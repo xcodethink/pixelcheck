@@ -58,6 +58,7 @@ export default defineConfig({
       "tests/integration/performance-collector-integration.test.ts",
       "tests/integration/report-xss.test.ts",
       "tests/integration/input-redaction.test.ts",
+      "tests/integration/stagehand-primitive-open.test.ts",
       "tests/integration/open-failure-closes-browser.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
