@@ -9,6 +9,11 @@
  * processes alive 15-19 hours after a "Timeout 30000ms exceeded." result,
  * holding sockets (one of them triggered a macOS firewall prompt).
  *
+ * Runs in the integration suite (`npm run test:integration`), where CI
+ * installs Chromium, and fails if the browser is missing. In the default
+ * suite a "no Chromium, return early" guard would report the real-browser
+ * cases as passed on CI runners that have no browser.
+ *
  * Two layers:
  *   1. Real Chromium (`see`, `act` with the Playwright engine) against a
  *      local TCP server that accepts connections and never answers, so
@@ -84,7 +89,6 @@ let workspace: string;
 let hangServer: net.Server;
 let hangUrl: string;
 const openSockets = new Set<net.Socket>();
-let chromiumAvailable = false;
 
 beforeAll(async () => {
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "open-failure-"));
@@ -99,13 +103,6 @@ beforeAll(async () => {
   const { port } = hangServer.address() as net.AddressInfo;
   hangUrl = `http://127.0.0.1:${port}/`;
 
-  try {
-    const probe = await chromium.launch({ headless: true });
-    await probe.close();
-    chromiumAvailable = true;
-  } catch {
-    chromiumAvailable = false; // minimal CI without browsers
-  }
 }, 60_000);
 
 afterAll(async () => {
@@ -137,7 +134,6 @@ function trackLaunches(): Browser[] {
 
 describe("default open path closes Chromium when navigation times out (real browser)", () => {
   it("see", async () => {
-    if (!chromiumAvailable) return;
     const launched = trackLaunches();
 
     const r = await see({
@@ -155,7 +151,6 @@ describe("default open path closes Chromium when navigation times out (real brow
   }, 30_000);
 
   it("act (playwright engine)", async () => {
-    if (!chromiumAvailable) return;
     const launched = trackLaunches();
 
     const r = await act({
