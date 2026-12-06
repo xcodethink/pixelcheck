@@ -927,60 +927,69 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       timezoneId: cfg.timezone,
     },
   });
-  await stagehand.init();
-  // v3: pages live on V3Context.pages(); `stagehand.page` is gone.
-  const ctx = stagehand.context;
-  const page = ctx.pages()[0] ?? (await ctx.newPage());
-  // ADR-034 Phase 0 — attach white-box collector. Stagehand V3Context is
-  // a real Playwright BrowserContext; same hooks as the pure Playwright
-  // path in see.ts / act.ts work here too.
-  const { WhiteboxCollector } = await import("../whitebox-collector.js");
-  const whitebox = new WhiteboxCollector(ctx, page);
-  whitebox.attach();
-  // PR-C: PerformanceSignalCollector for Web Vitals (must attach before goto).
-  const { PerformanceSignalCollector } = await import(
-    "../../agent/signals/performance.js"
-  );
-  const performance = new PerformanceSignalCollector(page);
-  await performance.attach();
-  const consoleErrors = wireConsoleListeners(page);
+  // `init()` launches Chromium. Any throw from here until we return —
+  // most often `page.goto` timing out — would leave that browser running
+  // inside the long-lived MCP server, because the caller never receives
+  // `close()`. Close it, then re-throw.
+  try {
+    await stagehand.init();
+    // v3: pages live on V3Context.pages(); `stagehand.page` is gone.
+    const ctx = stagehand.context;
+    const page = ctx.pages()[0] ?? (await ctx.newPage());
+    // ADR-034 Phase 0 — attach white-box collector. Stagehand V3Context is
+    // a real Playwright BrowserContext; same hooks as the pure Playwright
+    // path in see.ts / act.ts work here too.
+    const { WhiteboxCollector } = await import("../whitebox-collector.js");
+    const whitebox = new WhiteboxCollector(ctx, page);
+    whitebox.attach();
+    // PR-C: PerformanceSignalCollector for Web Vitals (must attach before goto).
+    const { PerformanceSignalCollector } = await import(
+      "../../agent/signals/performance.js"
+    );
+    const performance = new PerformanceSignalCollector(page);
+    await performance.attach();
+    const consoleErrors = wireConsoleListeners(page);
 
-  const waitUntil = normalizeWaitUntil(cfg.waitFor);
-  await page.goto(cfg.url, { waitUntil, timeout: cfg.timeoutMs });
-  if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
-    await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
+    const waitUntil = normalizeWaitUntil(cfg.waitFor);
+    await page.goto(cfg.url, { waitUntil, timeout: cfg.timeoutMs });
+    if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
+      await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
+    }
+
+    return {
+      page,
+      context: ctx,
+      consoleErrors,
+      whitebox,
+      performance,
+      extract: (args: ExtractCallArgs) => {
+        const instruction = args.instruction ?? "";
+        // v3 extract is positional: extract(instruction, schema?, options?).
+        // Selector forwarded; page is left to v3's `awaitActivePage()` —
+        // passing our Playwright Page errors with "Failed to resolve V3
+        // Page from Playwright page".
+        const options = args.selector ? { selector: args.selector } : undefined;
+        return stagehand.extract(instruction, args.schema, options);
+      },
+      readMetrics: async () => {
+        // v3 made metrics async — fetches from API in BROWSERBASE mode,
+        // returns local in LOCAL mode (which is what we use here).
+        const m = await stagehand.metrics;
+        return {
+          extractPromptTokens: m?.extractPromptTokens ?? 0,
+          extractCompletionTokens: m?.extractCompletionTokens ?? 0,
+        };
+      },
+      close: async () => {
+        try {
+          await stagehand.close({ force: true });
+        } catch {
+          /* ignore */
+        }
+      },
+    };
+  } catch (err) {
+    await stagehand.close({ force: true }).catch(() => {});
+    throw err;
   }
-
-  return {
-    page,
-    context: ctx,
-    consoleErrors,
-    whitebox,
-    performance,
-    extract: (args: ExtractCallArgs) => {
-      const instruction = args.instruction ?? "";
-      // v3 extract is positional: extract(instruction, schema?, options?).
-      // Selector forwarded; page is left to v3's `awaitActivePage()` —
-      // passing our Playwright Page errors with "Failed to resolve V3
-      // Page from Playwright page".
-      const options = args.selector ? { selector: args.selector } : undefined;
-      return stagehand.extract(instruction, args.schema, options);
-    },
-    readMetrics: async () => {
-      // v3 made metrics async — fetches from API in BROWSERBASE mode,
-      // returns local in LOCAL mode (which is what we use here).
-      const m = await stagehand.metrics;
-      return {
-        extractPromptTokens: m?.extractPromptTokens ?? 0,
-        extractCompletionTokens: m?.extractCompletionTokens ?? 0,
-      };
-    },
-    close: async () => {
-      try {
-        await stagehand.close({ force: true });
-      } catch {
-        /* ignore */
-      }
-    },
-  };
 };

@@ -29,7 +29,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
-import { chromium, type Page } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
@@ -629,6 +629,22 @@ Rules:
 
 const defaultOpen: OpenFn = async (cfg) => {
   const browser = await chromium.launch({ headless: cfg.headless });
+  // Everything after launch can fail (most often `page.goto` timing out on a
+  // slow or unreachable page). The caller only gets `close()` when this
+  // function returns, so a throw here would leave Chromium running for the
+  // life of the long-lived MCP server. Close it before re-throwing.
+  try {
+    return await openPageOnBrowser(browser, cfg);
+  } catch (err) {
+    await browser.close().catch(() => {});
+    throw err;
+  }
+};
+
+async function openPageOnBrowser(
+  browser: Browser,
+  cfg: Parameters<OpenFn>[0],
+): Promise<Awaited<ReturnType<OpenFn>>> {
   const context = await browser.newContext({
     viewport: cfg.viewport,
     locale: cfg.locale,
@@ -725,4 +741,4 @@ const defaultOpen: OpenFn = async (cfg) => {
       }
     },
   };
-};
+}
