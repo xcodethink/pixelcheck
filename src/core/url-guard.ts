@@ -175,13 +175,21 @@ export function classifyHost(hostname: string): HostClass | null {
   return null;
 }
 
+/**
+ * How to get past a block, written for the AI client reading the error: it can
+ * relay the setting to its user, or switch to a URL that needs none.
+ */
+const ALLOW_PRIVATE_HINT =
+  "To allow it, set PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment and restart the server; this allows localhost and every private network. Otherwise use a public URL for the page, such as a deployed preview.";
+
 const REASONS: Record<HostClass, string> = {
-  metadata: "cloud metadata endpoint is not allowed",
-  loopback: "localhost is not allowed",
-  unspecified: "localhost is not allowed",
-  private: "private/internal network address is not allowed",
-  "link-local": "private/internal network address is not allowed",
-  shared: "private/internal network address is not allowed",
+  metadata:
+    "cloud metadata endpoint is not allowed. It hands out credentials for the machine's cloud account, and no setting allows it.",
+  loopback: `localhost is not allowed by default. ${ALLOW_PRIVATE_HINT}`,
+  unspecified: `localhost is not allowed by default (this address reaches the local machine). ${ALLOW_PRIVATE_HINT}`,
+  private: `private/internal network address is not allowed by default. ${ALLOW_PRIVATE_HINT}`,
+  "link-local": `private/internal network address is not allowed by default (link-local). ${ALLOW_PRIVATE_HINT}`,
+  shared: `private/internal network address is not allowed by default (carrier-grade NAT or VPN range). ${ALLOW_PRIVATE_HINT}`,
 };
 
 /**
@@ -200,11 +208,17 @@ export function assertSafeUrl(
   try {
     parsed = new URL(raw);
   } catch {
-    throw new UnsafeUrlError(raw, "invalid URL");
+    throw new UnsafeUrlError(
+      raw,
+      "invalid URL. Pass an absolute http(s) URL, such as https://example.com/.",
+    );
   }
 
   if (!ALLOWED_SCHEMES.has(parsed.protocol)) {
-    throw new UnsafeUrlError(raw, `scheme "${parsed.protocol}" is not allowed (only http/https)`);
+    throw new UnsafeUrlError(
+      raw,
+      `scheme "${parsed.protocol}" is not allowed (only http/https). To check a local file, serve it over http on localhost (which needs PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment) or use a public URL.`,
+    );
   }
 
   const cls = classifyHost(parsed.hostname);
