@@ -10,9 +10,9 @@
  * holding sockets (one of them triggered a macOS firewall prompt).
  *
  * Runs in the integration suite (`npm run test:integration`), where CI
- * installs Chromium, and fails if the browser is missing. In the default
- * suite a "no Chromium, return early" guard would report the real-browser
- * cases as passed on CI runners that have no browser.
+ * installs Chromium. It used to sit in the default suite behind a "no
+ * Chromium, return early" guard, which made the real-browser cases report
+ * as passed on CI runners that have no browser.
  *
  * Two layers:
  *   1. Real Chromium (`see`, `act` with the Playwright engine) against a
@@ -20,12 +20,18 @@
  *      `page.goto` is guaranteed to time out. We wrap `chromium.launch` to
  *      keep a handle on every browser it returns and assert each one is
  *      disconnected afterwards.
- *   2. A stubbed Stagehand (`act` with the Stagehand engine, `extract`):
- *      its page's `goto` rejects, and we assert `close()` was called.
+ *   2. The Stagehand engine (`act` with the Stagehand engine, `extract`).
+ *      Playwright launches the browser and opens the page; Stagehand is
+ *      attached afterwards over CDP. Stagehand itself is stubbed (no model,
+ *      no CDP), the browser is real. We assert the browser is closed when
+ *      navigation times out (Stagehand is never constructed) and when
+ *      Stagehand's init fails after the page opened (Stagehand is closed
+ *      too).
  */
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -38,6 +44,8 @@ import { chromium, type Browser } from "playwright";
 
 const stagehandState = vi.hoisted(() => ({
   instances: [] as Array<{ initCalls: number; closeCalls: number }>,
+  /** When set, `init()` rejects with this message. */
+  initError: undefined as string | undefined,
 }));
 
 vi.mock("@browserbasehq/stagehand", async () => {
@@ -53,19 +61,15 @@ vi.mock("@browserbasehq/stagehand", async () => {
 
   class FakeStagehand {
     private readonly rec = { initCalls: 0, closeCalls: 0 };
-    private readonly page = stub({
-      goto: async () => {
-        throw new Error("Timeout 30000ms exceeded.");
-      },
-    });
     private readonly ctx = stub({
-      pages: () => [this.page],
+      pages: () => [],
     });
     constructor() {
       stagehandState.instances.push(this.rec);
     }
     async init() {
       this.rec.initCalls++;
+      if (stagehandState.initError) throw new Error(stagehandState.initError);
     }
     get context() {
       return this.ctx;
@@ -88,6 +92,8 @@ import { extract } from "../../src/core/primitives/extract.js";
 let workspace: string;
 let hangServer: net.Server;
 let hangUrl: string;
+let okServer: http.Server;
+let okUrl: string;
 const openSockets = new Set<net.Socket>();
 
 beforeAll(async () => {
@@ -103,17 +109,27 @@ beforeAll(async () => {
   const { port } = hangServer.address() as net.AddressInfo;
   hangUrl = `http://127.0.0.1:${port}/`;
 
+  // Answers at once, so the page opens and the failure lands in Stagehand.
+  okServer = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end("<!doctype html><title>ok</title><h1>ok</h1>");
+  });
+  await new Promise<void>((resolve) => okServer.listen(0, "127.0.0.1", resolve));
+  okUrl = `http://127.0.0.1:${(okServer.address() as net.AddressInfo).port}/`;
+
 }, 60_000);
 
 afterAll(async () => {
   for (const s of openSockets) s.destroy();
   await new Promise<void>((resolve) => hangServer.close(() => resolve()));
+  await new Promise<void>((resolve) => okServer.close(() => resolve()));
   fs.rmSync(workspace, { recursive: true, force: true });
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
   stagehandState.instances.length = 0;
+  stagehandState.initError = undefined;
 });
 
 /** Wrap the real `chromium.launch`, keeping every browser it returns. */
@@ -170,39 +186,88 @@ describe("default open path closes Chromium when navigation times out (real brow
 });
 
 // ─────────────────────────────────────────────────────────────
-// Layer 2 — Stagehand engine (stubbed)
+// Layer 2 — Stagehand engine (real browser, stubbed Stagehand)
 // ─────────────────────────────────────────────────────────────
 
-describe("Stagehand open path closes Stagehand when navigation fails", () => {
-  it("act (stagehand engine)", async () => {
+describe("Stagehand open path closes the browser when opening fails", () => {
+  it("act (stagehand engine): navigation times out", async () => {
+    const launched = trackLaunches();
+
     const r = await act({
-      url: "https://example.invalid/",
+      url: hangUrl,
       steps: [],
       engine: "stagehand",
       artifactsRoot: workspace,
-      timeoutMs: 1000,
+      waitFor: "domcontentloaded",
+      timeoutMs: 1500,
     });
 
     expect(r.status).toBe("error");
     expect(r.error).toMatch(/Timeout/i);
-    expect(stagehandState.instances).toHaveLength(1);
-    expect(stagehandState.instances[0]!.initCalls).toBe(1);
-    expect(stagehandState.instances[0]!.closeCalls).toBeGreaterThanOrEqual(1);
-  });
+    expect(launched).toHaveLength(1);
+    expect(launched[0]!.isConnected()).toBe(false);
+    // Navigation fails before Stagehand is attached.
+    expect(stagehandState.instances).toHaveLength(0);
+  }, 30_000);
 
-  it("extract", async () => {
+  it("extract: navigation times out", async () => {
+    const launched = trackLaunches();
+
     const r = await extract({
-      url: "https://example.invalid/",
+      url: hangUrl,
       instruction: "anything",
       artifactsRoot: workspace,
-      timeoutMs: 1000,
+      waitFor: "domcontentloaded",
+      timeoutMs: 1500,
       cache: false,
     });
 
     expect(r.status).toBe("error");
     expect(r.error).toMatch(/Timeout/i);
+    expect(launched).toHaveLength(1);
+    expect(launched[0]!.isConnected()).toBe(false);
+    expect(stagehandState.instances).toHaveLength(0);
+  }, 30_000);
+
+  it("act (stagehand engine): Stagehand init fails after the page opened", async () => {
+    const launched = trackLaunches();
+    stagehandState.initError = "stagehand init failed (stub)";
+
+    const r = await act({
+      url: okUrl,
+      steps: [],
+      engine: "stagehand",
+      artifactsRoot: workspace,
+      waitFor: "load",
+      timeoutMs: 5000,
+    });
+
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/stagehand init failed/);
+    expect(launched).toHaveLength(1);
+    expect(launched[0]!.isConnected()).toBe(false);
     expect(stagehandState.instances).toHaveLength(1);
-    expect(stagehandState.instances[0]!.initCalls).toBe(1);
     expect(stagehandState.instances[0]!.closeCalls).toBeGreaterThanOrEqual(1);
-  });
+  }, 30_000);
+
+  it("extract: Stagehand init fails after the page opened", async () => {
+    const launched = trackLaunches();
+    stagehandState.initError = "stagehand init failed (stub)";
+
+    const r = await extract({
+      url: okUrl,
+      instruction: "anything",
+      artifactsRoot: workspace,
+      waitFor: "load",
+      timeoutMs: 5000,
+      cache: false,
+    });
+
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/stagehand init failed/);
+    expect(launched).toHaveLength(1);
+    expect(launched[0]!.isConnected()).toBe(false);
+    expect(stagehandState.instances).toHaveLength(1);
+    expect(stagehandState.instances[0]!.closeCalls).toBeGreaterThanOrEqual(1);
+  }, 30_000);
 });
