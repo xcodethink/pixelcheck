@@ -137,8 +137,11 @@ export const auditUrlTool: ToolDefinition = {
     notes:
       "Full audit pipeline: navigation + scenario steps + critic vision pass + reporter. Cost scales with scenario step count. The per-call `budget_usd` cap (default $2) hard-limits worst case.",
   },
+  // The audit runs an autonomous agent loop (up to 15 actions) that clicks
+  // and types on the page, so it can change state there.
   sideEffects: [
     "navigation",
+    "state_changing",
     "network_egress",
     "fs_writes_artifacts",
     "fs_writes_history",

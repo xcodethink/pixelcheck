@@ -71,6 +71,7 @@ import { listCapabilitiesTool } from "./tools/list-capabilities.js";
 import { calibrateCriticTool } from "./tools/calibrate-critic.js";
 import { getLastReportTool } from "./tools/get-last-report.js";
 import { doctorTool } from "./tools/doctor.js";
+import { toMcpTool } from "./annotations.js";
 
 const log = getLogger("mcp.server");
 
@@ -166,16 +167,13 @@ export async function runMcpServer(): Promise<void> {
 
   const registry = buildDefaultRegistry();
 
-  // List tools. Map down to the spec-compliant subset; `kind` and
-  // `resultSchema` live on the registry record but are not part of the
-  // MCP `Tool` shape, so we don't leak them to clients that may strict-
-  // validate. `list_capabilities` will surface the richer fields.
+  // List tools. Map down to the spec-compliant subset plus annotations
+  // derived from each tool's side effects; `kind` and `resultSchema` live
+  // on the registry record but are not part of the MCP `Tool` shape, so we
+  // don't leak them to clients that may strict-validate.
+  // `list_capabilities` will surface the richer fields.
   server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: registry.list().map((d) => ({
-      name: d.name,
-      description: d.description,
-      inputSchema: d.inputSchema,
-    })),
+    tools: registry.list().map(toMcpTool),
   }));
 
   // Dispatch tool calls. Handlers return ToolResult; the SDK's ServerResult
