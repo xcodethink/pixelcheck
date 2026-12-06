@@ -498,6 +498,31 @@ describe("act — stagehand path", () => {
     expect(r.steps[1]!.status).toBe("skipped");
   });
 
+  it("Stagehand resolving with success:false is a step error, not a pass", async () => {
+    const { open: shOpen, actCalls } = fakeOpenStagehand({
+      stagehandActImpl: async () => ({
+        success: false,
+        message: "No element matched the instruction.",
+        actionDescription: "",
+        actions: [],
+      }),
+    });
+    const r = await act({
+      url: "https://x/",
+      steps: [
+        { type: "act", instruction: "What is the capital of the moon?" },
+        { type: "click", selector: ".second" },
+      ],
+      artifactsRoot: workspace,
+      _openStagehand: shOpen,
+    });
+    expect(actCalls).toHaveLength(1); // not retried
+    expect(r.status).toBe("error");
+    expect(r.steps[0]!.status).toBe("error");
+    expect(r.steps[0]!.error).toContain("No element matched the instruction");
+    expect(r.steps[1]!.status).toBe("skipped");
+  });
+
   it("explicit engine override bypasses pickEngine", async () => {
     const { open, actCalls } = fakeOpenStagehand({});
     const r = await act({
