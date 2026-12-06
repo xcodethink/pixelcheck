@@ -38,6 +38,9 @@ const mockState = vi.hoisted(() => {
     browserCloseCalls: number;
     videoPath: string | null;
     addInitScriptShouldThrow: boolean;
+    addCookiesShouldThrow: boolean;
+    newContextShouldThrow: boolean;
+    stagehandCtorShouldThrow: boolean;
     // Stagehand v3 capture
     stagehandCfg: Record<string, unknown> | null;
     stagehandInitCalls: number;
@@ -59,6 +62,9 @@ const mockState = vi.hoisted(() => {
     browserCloseCalls: 0,
     videoPath: "/tmp/fake-video.webm",
     addInitScriptShouldThrow: false,
+    addCookiesShouldThrow: false,
+    newContextShouldThrow: false,
+    stagehandCtorShouldThrow: false,
     stagehandCfg: null,
     stagehandInitCalls: 0,
     stagehandCloseCalls: 0,
@@ -90,6 +96,9 @@ vi.mock("playwright", async () => {
         mockState.capture.addInitScriptCalls.push(script);
       }),
       addCookies: vi.fn(async (cookies: unknown[]) => {
+        if (mockState.capture.addCookiesShouldThrow) {
+          throw new Error("cookie injection failed");
+        }
         mockState.capture.addCookiesCalls.push(cookies);
       }),
       tracing: {
@@ -116,6 +125,9 @@ vi.mock("playwright", async () => {
       const fakeContext = makeFakeContext();
       const fakeBrowser = {
         newContext: vi.fn(async (ctxOpts: Record<string, unknown>) => {
+          if (mockState.capture.newContextShouldThrow) {
+            throw new Error("newContext failed");
+          }
           mockState.capture.newContextCalls.push(ctxOpts);
           return fakeContext;
         }),
@@ -142,6 +154,9 @@ vi.mock("playwright", async () => {
 vi.mock("@browserbasehq/stagehand", async () => {
   class FakeStagehandV3 {
     constructor(cfg: Record<string, unknown>) {
+      if (mockState.capture.stagehandCtorShouldThrow) {
+        throw new Error("invalid model configuration");
+      }
       mockState.capture.stagehandCfg = cfg;
     }
     async init() {
@@ -231,6 +246,9 @@ beforeEach(() => {
   c.browserCloseCalls = 0;
   c.videoPath = "/tmp/fake-video.webm";
   c.addInitScriptShouldThrow = false;
+  c.addCookiesShouldThrow = false;
+  c.newContextShouldThrow = false;
+  c.stagehandCtorShouldThrow = false;
   c.stagehandCfg = null;
   c.stagehandInitCalls = 0;
   c.stagehandCloseCalls = 0;
@@ -633,6 +651,50 @@ describe("createStagehandWrapper — failure modes", () => {
     await expect(
       createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch }),
     ).rejects.toThrow(/Stagehand not installed/);
+  });
+
+  // A setup step that throws after Chromium is up used to leave the browser
+  // running for the life of the MCP server: the caller never received
+  // close(). Seen in the wild as headless Chromium processes alive for 15-19
+  // hours after a navigation timeout.
+  it("checks for Stagehand before launching Chromium, so a missing package launches nothing", async () => {
+    mockState.capture.StagehandShouldBeUndefined = true;
+    await expect(
+      createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch }),
+    ).rejects.toThrow(/Stagehand not installed/);
+    expect(mockState.capture.launchCalls).toHaveLength(0);
+    expect(mockState.capture.launchPersistentCalls).toHaveLength(0);
+  });
+
+  it("closes the browser when newContext throws", async () => {
+    mockState.capture.newContextShouldThrow = true;
+    await expect(
+      createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch }),
+    ).rejects.toThrow(/newContext failed/);
+    expect(mockState.capture.launchCalls).toHaveLength(1);
+    expect(mockState.capture.browserCloseCalls).toBe(1);
+  });
+
+  it("closes context and browser when addCookies throws", async () => {
+    mockState.capture.addCookiesShouldThrow = true;
+    await expect(
+      createStagehandWrapper({
+        persona: basePersona(),
+        artifactsDir: scratch,
+        cookies: [{ name: "s", value: "v", domain: "example.com", path: "/" }],
+      }),
+    ).rejects.toThrow(/cookie injection failed/);
+    expect(mockState.capture.contextCloseCalls).toBe(1);
+    expect(mockState.capture.browserCloseCalls).toBe(1);
+  });
+
+  it("closes context and browser when the Stagehand constructor throws", async () => {
+    mockState.capture.stagehandCtorShouldThrow = true;
+    await expect(
+      createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch }),
+    ).rejects.toThrow(/invalid model configuration/);
+    expect(mockState.capture.contextCloseCalls).toBe(1);
+    expect(mockState.capture.browserCloseCalls).toBe(1);
   });
 
   it("does not throw when addInitScript fails — logs and continues", async () => {

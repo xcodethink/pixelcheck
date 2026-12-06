@@ -266,6 +266,19 @@ export async function createStagehandWrapper(
     userDataDir: opts.userDataDir,
   });
 
+  // Dynamic-import Stagehand so the project still typechecks if the package
+  // is missing in odd environments. Checked BEFORE launching Chromium: a
+  // missing package used to throw after launch and leave the browser running.
+  const mod = (await import("@browserbasehq/stagehand").catch(() => null)) as
+    | { Stagehand?: new (...args: unknown[]) => unknown }
+    | null;
+
+  if (!mod || !mod.Stagehand) {
+    throw new Error(
+      "Stagehand not installed. Run `npm install @browserbasehq/stagehand`.",
+    );
+  }
+
   // Pick a free port for Chromium's remote-debugging endpoint and append
   // the flag onto the stealth args. Stagehand v3 will connect to this URL.
   const cdpPort = await getFreePort();
@@ -308,19 +321,36 @@ export async function createStagehandWrapper(
         tracesDir: stealthOpts.tracesDir,
       }),
     );
-    context = await browser.newContext({
-      viewport: stealthOpts.viewport,
-      deviceScaleFactor: stealthOpts.deviceScaleFactor,
-      hasTouch: stealthOpts.hasTouch,
-      locale: stealthOpts.locale,
-      timezoneId: stealthOpts.timezoneId,
-      extraHTTPHeaders: stealthOpts.extraHTTPHeaders,
-      recordHar: stealthOpts.recordHar,
-      recordVideo: stealthOpts.recordVideo,
-    });
+    try {
+      context = await browser.newContext({
+        viewport: stealthOpts.viewport,
+        deviceScaleFactor: stealthOpts.deviceScaleFactor,
+        hasTouch: stealthOpts.hasTouch,
+        locale: stealthOpts.locale,
+        timezoneId: stealthOpts.timezoneId,
+        extraHTTPHeaders: stealthOpts.extraHTTPHeaders,
+        recordHar: stealthOpts.recordHar,
+        recordVideo: stealthOpts.recordVideo,
+      });
+    } catch (err) {
+      await browser.close().catch(() => undefined);
+      releaseCdpPort(cdpPort);
+      throw err;
+    }
   }
 
-  const page = context.pages()[0] ?? (await context.newPage());
+  // From here until we return the wrapper, the caller has no `close()` to
+  // call — any setup step that throws must tear down what we launched, or
+  // Chromium outlives the run (inside the MCP server: indefinitely).
+  const abortLaunch = async (err: unknown): Promise<never> => {
+    await context.close().catch(() => undefined);
+    if (browser) await browser.close().catch(() => undefined);
+    releaseCdpPort(cdpPort);
+    throw err;
+  };
+
+  const page =
+    context.pages()[0] ?? (await context.newPage().catch(abortLaunch));
 
   // Stealth runtime patches — pre-navigation, applies to every new page
   try {
@@ -334,7 +364,7 @@ export async function createStagehandWrapper(
 
   // Cookies (e.g. admin auth)
   if (opts.cookies && opts.cookies.length > 0) {
-    await context.addCookies(opts.cookies);
+    await context.addCookies(opts.cookies).catch(abortLaunch);
   }
 
   // Playwright tracing — only on non-persistent contexts (persistent
@@ -368,18 +398,6 @@ export async function createStagehandWrapper(
   // Chromium now owns the port; concurrent units may reuse the number space.
   releaseCdpPort(cdpPort);
 
-  // Dynamic-import Stagehand so the project still typechecks if the package
-  // is missing in odd environments.
-  const mod = (await import("@browserbasehq/stagehand").catch(() => null)) as
-    | { Stagehand?: new (...args: unknown[]) => unknown }
-    | null;
-
-  if (!mod || !mod.Stagehand) {
-    throw new Error(
-      "Stagehand not installed. Run `npm install @browserbasehq/stagehand`.",
-    );
-  }
-
   // Stagehand v3 ModelConfiguration: nested object form. Unlike v2.5's
   // static modelToProviderMap, v3 routes through @ai-sdk/anthropic when
   // we prefix with "anthropic/" — works for newer models like
@@ -398,7 +416,7 @@ export async function createStagehandWrapper(
   };
   const Ctor = mod.Stagehand as new (cfg: Record<string, unknown>) => StagehandV3;
 
-  const stagehand = new Ctor({
+  const stagehandConfig: Record<string, unknown> = {
     env: "LOCAL",
     // cdpUrl lives INSIDE `localBrowserLaunchOptions`, not at the top
     // level — Stagehand v3 reads `lbo.cdpUrl` to decide between attach
@@ -443,7 +461,16 @@ export async function createStagehandWrapper(
       if (line.level === 0) log.warn(context, line.message);
       else log.debug(context, line.message);
     },
-  });
+  };
+
+  // The constructor validates its config (e.g. the model) and can throw;
+  // Chromium is already running at this point.
+  let stagehand: StagehandV3;
+  try {
+    stagehand = new Ctor(stagehandConfig);
+  } catch (err) {
+    return abortLaunch(err);
+  }
 
   try {
     await raceWithTimeout(

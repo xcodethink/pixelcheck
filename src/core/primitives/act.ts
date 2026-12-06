@@ -34,7 +34,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { chromium, type BrowserContext, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
@@ -677,6 +677,21 @@ async function openSession(
 
 const defaultOpenPlaywright: PlaywrightOpenFn = async (cfg) => {
   const browser = await chromium.launch({ headless: cfg.headless });
+  // The caller only gets `close()` once this returns; if navigation times
+  // out (or any other post-launch step throws) Chromium would otherwise
+  // outlive the call inside the long-lived MCP server. Close, then re-throw.
+  try {
+    return await openPlaywrightPage(browser, cfg);
+  } catch (err) {
+    await browser.close().catch(() => {});
+    throw err;
+  }
+};
+
+async function openPlaywrightPage(
+  browser: Browser,
+  cfg: Parameters<PlaywrightOpenFn>[0],
+): Promise<Awaited<ReturnType<PlaywrightOpenFn>>> {
   const context = await browser.newContext({
     viewport: cfg.viewport,
     locale: cfg.locale,
@@ -725,7 +740,7 @@ const defaultOpenPlaywright: PlaywrightOpenFn = async (cfg) => {
       }
     },
   };
-};
+}
 
 const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
   // Lazy import — keeps the primitive importable in test environments
@@ -764,55 +779,64 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       timezoneId: cfg.timezone,
     },
   });
-  await stagehand.init();
-  // v3 removed `stagehand.page`; pages now live on V3Context.pages().
-  // The active page (the one Stagehand will drive) is the most-recently-
-  // active tab — for our single-page primitive flow it's pages()[0].
-  const ctx = stagehand.context;
-  const pages = ctx.pages();
-  const page = pages[0] ?? (await ctx.newPage());
-  // ADR-034 Phase 0 — attach white-box collector. Stagehand's V3Context
-  // is a real Playwright BrowserContext under the hood, so the same
-  // popup / network / cookie / storage hooks work as in the pure
-  // Playwright path above.
-  const { WhiteboxCollector } = await import("../whitebox-collector.js");
-  const whitebox = new WhiteboxCollector(ctx, page);
-  whitebox.attach();
-  // PR-C: same PerformanceSignalCollector wiring as the Playwright path
-  // (Stagehand V3Context is a real Playwright BrowserContext).
-  const { PerformanceSignalCollector } = await import(
-    "../../agent/signals/performance.js"
-  );
-  const performance = new PerformanceSignalCollector(page);
-  await performance.attach();
-  const consoleErrors = wireConsoleListeners(page);
+  // `init()` launches Chromium. Any throw from here until we return —
+  // most often `page.goto` timing out — would leave that browser running
+  // inside the long-lived MCP server, because the caller never receives
+  // `close()`. Close it, then re-throw.
+  try {
+    await stagehand.init();
+    // v3 removed `stagehand.page`; pages now live on V3Context.pages().
+    // The active page (the one Stagehand will drive) is the most-recently-
+    // active tab — for our single-page primitive flow it's pages()[0].
+    const ctx = stagehand.context;
+    const pages = ctx.pages();
+    const page = pages[0] ?? (await ctx.newPage());
+    // ADR-034 Phase 0 — attach white-box collector. Stagehand's V3Context
+    // is a real Playwright BrowserContext under the hood, so the same
+    // popup / network / cookie / storage hooks work as in the pure
+    // Playwright path above.
+    const { WhiteboxCollector } = await import("../whitebox-collector.js");
+    const whitebox = new WhiteboxCollector(ctx, page);
+    whitebox.attach();
+    // PR-C: same PerformanceSignalCollector wiring as the Playwright path
+    // (Stagehand V3Context is a real Playwright BrowserContext).
+    const { PerformanceSignalCollector } = await import(
+      "../../agent/signals/performance.js"
+    );
+    const performance = new PerformanceSignalCollector(page);
+    await performance.attach();
+    const consoleErrors = wireConsoleListeners(page);
 
-  const waitUntil = normalizeWaitUntil(cfg.waitFor);
-  await page.goto(cfg.url, { waitUntil, timeout: cfg.timeoutMs });
-  if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
-    await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
+    const waitUntil = normalizeWaitUntil(cfg.waitFor);
+    await page.goto(cfg.url, { waitUntil, timeout: cfg.timeoutMs });
+    if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
+      await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
+    }
+
+    return {
+      page,
+      context: ctx,
+      consoleErrors,
+      whitebox,
+      performance,
+      // v3's act() is positional `act(instruction, options?)` on the
+      // Stagehand instance — not on the page like v2. We let Stagehand pick
+      // its V3Context's active page automatically; passing our Playwright
+      // Page object errors with "Failed to resolve V3 Page from Playwright
+      // page". Same CDP target underneath either way.
+      stagehandAct: (instruction: string) => stagehand.act(instruction),
+      close: async () => {
+        try {
+          await stagehand.close({ force: true });
+        } catch {
+          /* ignore */
+        }
+      },
+    };
+  } catch (err) {
+    await stagehand.close({ force: true }).catch(() => {});
+    throw err;
   }
-
-  return {
-    page,
-    context: ctx,
-    consoleErrors,
-    whitebox,
-    performance,
-    // v3's act() is positional `act(instruction, options?)` on the
-    // Stagehand instance — not on the page like v2. We let Stagehand pick
-    // its V3Context's active page automatically; passing our Playwright
-    // Page object errors with "Failed to resolve V3 Page from Playwright
-    // page". Same CDP target underneath either way.
-    stagehandAct: (instruction: string) => stagehand.act(instruction),
-    close: async () => {
-      try {
-        await stagehand.close({ force: true });
-      } catch {
-        /* ignore */
-      }
-    },
-  };
 };
 
 // ─────────────────────────────────────────────────────────────
