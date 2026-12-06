@@ -137,6 +137,13 @@ describe("assertSafeUrl — every spelling gets the same verdict", () => {
     );
   });
 
+  it("says how to allow a blocked private address, and that metadata cannot be allowed", () => {
+    expect(() => assertSafeUrl("http://localhost:3000/")).toThrow(/PIXELCHECK_ALLOW_PRIVATE=1/);
+    expect(() => assertSafeUrl("http://10.0.0.1/")).toThrow(/PIXELCHECK_ALLOW_PRIVATE=1/);
+    expect(() => assertSafeUrl("http://169.254.169.254/")).toThrow(/no setting allows it/);
+    expect(() => assertSafeUrl("http://169.254.169.254/")).not.toThrow(/PIXELCHECK_ALLOW_PRIVATE/);
+  });
+
   it("blocks non-http(s) schemes under every configuration", () => {
     for (const url of ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,hi", "ftp://example.com/"]) {
       expect(blocked(url, false)).toBe(true);
