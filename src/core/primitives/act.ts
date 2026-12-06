@@ -37,6 +37,7 @@ import * as path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
+import { stagehandActFailure } from "../stagehand-act-result.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
@@ -613,6 +614,20 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
           );
         }
         const out = await stagehandAct(ctx.step.instruction);
+        // Stagehand reports an action it could not perform by resolving with
+        // `success: false`, not by throwing. Record the step as an error so
+        // `stopOnError` stops the sequence; retrying here is unsafe because
+        // some of the reported actions may already have run.
+        const notPerformed = stagehandActFailure(out);
+        if (notPerformed) {
+          return {
+            ...base,
+            status: "error",
+            duration_ms: Date.now() - t0,
+            error: notPerformed,
+            output: out as unknown,
+          };
+        }
         return {
           ...base,
           duration_ms: Date.now() - t0,

@@ -20,6 +20,10 @@ import { waitForMessage } from "../core/email.js";
 import { diffAgainstBaseline, type DiffResult } from "../core/visual-diff.js";
 import { waitForPageStable } from "../core/page-stability.js";
 import { generateMutations, autoDiscoverSelectors } from "../core/instruction-mutator.js";
+import {
+  stagehandActFailure,
+  StagehandActFailedError,
+} from "../core/stagehand-act-result.js";
 
 export interface StepContext {
   page: Page;
@@ -202,8 +206,13 @@ async function handleAct(
   // ── Layer 2: Stagehand Semantic Action (primary) ─────────────────
   try {
     const result = await ctx.stagehand.act({ action: instruction });
+    const notPerformed = stagehandActFailure(result);
+    if (notPerformed) return actNotPerformed(step, notPerformed);
     return { status: "pass", output: result, execution_method: "stagehand" };
   } catch (stagehandErr) {
+    // A rejection from a later layer that already reported "not performed"
+    // must surface as is, not start the cascade over.
+    if (stagehandErr instanceof StagehandActFailedError) throw stagehandErr;
     // Primary failed — cascade through fallback layers
     const primaryError =
       stagehandErr instanceof Error ? stagehandErr.message : String(stagehandErr);
@@ -235,6 +244,8 @@ async function handleAct(
             // Re-gate stability before each mutation attempt
             await waitForPageStable(ctx.page, { timeout: 3000, skipNetwork: true });
             const result = await ctx.stagehand.act({ action: mutatedInstruction });
+            const notPerformed = stagehandActFailure(result);
+            if (notPerformed) return actNotPerformed(step, notPerformed);
             return {
               status: "pass",
               output: {
@@ -246,13 +257,15 @@ async function handleAct(
               },
               execution_method: "instruction_mutation",
             };
-          } catch {
+          } catch (mutationErr) {
+            if (mutationErr instanceof StagehandActFailedError) throw mutationErr;
             // This mutation also failed — try next
             continue;
           }
         }
       }
-    } catch {
+    } catch (mutationErr) {
+      if (mutationErr instanceof StagehandActFailedError) throw mutationErr;
       // Mutation generation itself failed — continue to Layer 3c
     }
 
@@ -315,6 +328,25 @@ async function handleAct(
     // All layers exhausted — propagate the original error
     throw stagehandErr;
   }
+}
+
+/**
+ * Stagehand ran and reported that it could not perform the action
+ * (`success: false`). The step is not a pass, and no fallback layer runs:
+ * some of the reported actions may already have happened (a click, a
+ * submitted form), so performing the action again by another route is not
+ * safe. A step whose author chose `fallback: skip` is skipped, which repeats
+ * nothing; otherwise the error goes to `executeStep`, which records `fail` for
+ * a critical step and `warn` for any other, with a failure screenshot.
+ */
+function actNotPerformed(
+  step: Extract<Step, { type: "act" }>,
+  explanation: string,
+): Partial<StepResult> {
+  if (step.fallback === "skip") {
+    return { status: "skip", output: { skipped: true, reason: explanation } };
+  }
+  throw new StagehandActFailedError(explanation);
 }
 
 async function handleExtract(

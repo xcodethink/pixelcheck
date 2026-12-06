@@ -464,6 +464,93 @@ describe("handleAct — 4-layer fallback", () => {
     expect(result.status).toBe("fail");
   });
 
+  it("success:false from stagehand.act is a failure and runs no fallback layer", async () => {
+    const ctx = makeCtx();
+    const stagehandAct = ctx.stagehand.act as ReturnType<typeof vi.fn>;
+    stagehandAct.mockResolvedValueOnce({
+      success: false,
+      message: "No element matched the instruction.",
+      actionDescription: "",
+      actions: [{ selector: "xpath=/html/body/button", description: "", method: "click" }],
+    });
+    const result = await executeStep(
+      {
+        id: "s1",
+        type: "act",
+        instruction: "click checkout",
+        selector_hint: "#checkout",
+        retry: 0,
+        critical: true,
+      } as Step,
+      ctx,
+    );
+    expect(result.status).toBe("fail");
+    expect(result.error).toContain("No element matched the instruction");
+    expect(result.error).toContain("click xpath=/html/body/button");
+    expect(stagehandAct).toHaveBeenCalledTimes(1);
+    expect(mockGenerateMutations).not.toHaveBeenCalled();
+    expect(mockAutoDiscoverSelectors).not.toHaveBeenCalled();
+    expect(mockRunComputerUseTask).not.toHaveBeenCalled();
+  });
+
+  it("success:false on a non-critical step is a warn", async () => {
+    const ctx = makeCtx();
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      success: false,
+      message: "nothing to do",
+      actionDescription: "",
+      actions: [],
+    });
+    const result = await executeStep(
+      { id: "s1", type: "act", instruction: "click checkout", retry: 0 } as Step,
+      ctx,
+    );
+    expect(result.status).toBe("warn");
+    expect(result.error).toContain("nothing to do");
+  });
+
+  it("success:false with fallback=skip skips the step without retrying", async () => {
+    const ctx = makeCtx();
+    const stagehandAct = ctx.stagehand.act as ReturnType<typeof vi.fn>;
+    stagehandAct.mockResolvedValueOnce({
+      success: false,
+      message: "nothing to do",
+      actionDescription: "",
+      actions: [],
+    });
+    const result = await executeStep(
+      { id: "s1", type: "act", instruction: "click x", fallback: "skip", retry: 0 } as Step,
+      ctx,
+    );
+    expect(result.status).toBe("skip");
+    expect(stagehandAct).toHaveBeenCalledTimes(1);
+  });
+
+  it("success:false from a rewritten instruction stops the cascade as a failure", async () => {
+    const ctx = makeCtx();
+    const stagehandAct = ctx.stagehand.act as ReturnType<typeof vi.fn>;
+    stagehandAct.mockRejectedValueOnce(new Error("stagehand 1 fail"));
+    stagehandAct.mockResolvedValueOnce({
+      success: false,
+      message: "still no match",
+      actionDescription: "",
+      actions: [],
+    });
+    mockGenerateMutations.mockResolvedValueOnce([
+      { type: "rephrase", instructions: ["press checkout", "tap checkout"] },
+    ]);
+    const result = await executeStep(
+      { id: "s1", type: "act", instruction: "click checkout", retry: 0, critical: true } as Step,
+      ctx,
+    );
+    expect(result.status).toBe("fail");
+    expect(result.error).toContain("still no match");
+    // The second rewrite is not tried, and no later layer runs.
+    expect(stagehandAct).toHaveBeenCalledTimes(2);
+    expect(mockAutoDiscoverSelectors).not.toHaveBeenCalled();
+    expect(mockRunComputerUseTask).not.toHaveBeenCalled();
+  });
+
   it("uses Opus + 8 iterations for critical_review steps", async () => {
     const ctx = makeCtx();
     (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("fail"));
