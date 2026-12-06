@@ -4,22 +4,48 @@
  * Used by MCP tool handlers to validate user-supplied URLs before passing them
  * to Playwright's page.goto(). This prevents SSRF attacks where a malicious MCP
  * client could direct the browser to internal network addresses or local files.
+ *
+ * The host is normalised before it is classified. The same address has many
+ * spellings — `[::ffff:127.0.0.1]`, `[::ffff:7f00:1]`, `app.localhost`,
+ * `localhost.` — and a check that compares spellings lets every one it did not
+ * list through to a browser that resolves them all to the same place.
+ * IPv4 spellings (decimal, octal, hex, short forms) are already canonicalised
+ * to dotted-decimal by the WHATWG URL parser; IPv6 hosts are expanded here and
+ * any IPv4 address embedded in them is classified as IPv4.
  */
 
 const ALLOWED_SCHEMES = new Set(["http:", "https:"]);
 
-const PRIVATE_RANGES = [
-  /^127\./,             // loopback
-  /^10\./,              // Class A private
-  /^172\.(1[6-9]|2\d|3[01])\./,  // Class B private
-  /^192\.168\./,        // Class C private
-  /^169\.254\./,        // link-local
-  /^0\./,               // current network
-  /^\[::1\]/,           // IPv6 loopback
-  /^\[fe80:/i,          // IPv6 link-local
-  /^\[fc/i,             // IPv6 unique local
-  /^\[fd/i,             // IPv6 unique local
-];
+/**
+ * What a host refers to, when it is not a public address.
+ * `metadata` is blocked under every configuration; the others are allowed by
+ * `allowPrivate`.
+ */
+export type HostClass =
+  | "loopback"
+  | "unspecified"
+  | "private"
+  | "link-local"
+  | "shared"
+  | "metadata";
+
+/**
+ * Cloud instance-metadata endpoints. They hand out credentials for the
+ * machine's cloud account, so no setting allows them.
+ */
+const METADATA_IPV4 = new Set([
+  "169.254.169.254", // AWS, GCP, Azure, Oracle, DigitalOcean, OpenStack
+  "169.254.170.2", // AWS ECS task metadata
+  "169.254.170.23", // AWS EKS Pod Identity agent
+  "100.100.100.200", // Alibaba Cloud
+]);
+const METADATA_HOSTNAMES = new Set([
+  "metadata.google.internal",
+  "metadata.google.com",
+  "metadata", // GCP resolves the bare name through its search domain
+]);
+/** AWS IMDS over IPv6, fd00:ec2::254, as eight 16-bit groups. */
+const METADATA_IPV6_AWS = [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
 
 export class UnsafeUrlError extends Error {
   constructor(url: string, reason: string) {
@@ -28,12 +54,143 @@ export class UnsafeUrlError extends Error {
   }
 }
 
+/** Parse a dotted-decimal IPv4 string into four octets, or null. */
+function parseIPv4(host: string): [number, number, number, number] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null;
+  const octets = m.slice(1).map(Number) as [number, number, number, number];
+  return octets.every((o) => o <= 255) ? octets : null;
+}
+
+function classifyIPv4([a, b, c, d]: [number, number, number, number]): HostClass | null {
+  if (METADATA_IPV4.has(`${a}.${b}.${c}.${d}`)) return "metadata";
+  if (a === 127) return "loopback";
+  if (a === 0) return "unspecified"; // 0.0.0.0/8 reaches this host
+  if (a === 10) return "private";
+  if (a === 172 && b >= 16 && b <= 31) return "private";
+  if (a === 192 && b === 168) return "private";
+  if (a === 169 && b === 254) return "link-local";
+  if (a === 100 && b >= 64 && b <= 127) return "shared"; // RFC 6598 carrier-grade NAT
+  return null;
+}
+
+/**
+ * Expand an IPv6 literal (no brackets, no zone) into eight 16-bit groups.
+ * Accepts a trailing dotted IPv4 part. Returns null if it is not valid.
+ */
+function parseIPv6(host: string): number[] | null {
+  let text = host;
+  const tail: number[] = [];
+  const v4 = /:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(text);
+  if (v4) {
+    const octets = parseIPv4(v4[1]!);
+    if (!octets) return null;
+    tail.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+    text = text.slice(0, v4.index + 1) + "0:0"; // two placeholder groups, replaced below
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const toGroups = (s: string): number[] | null => {
+    if (s === "") return [];
+    const parts = s.split(":");
+    const out: number[] = [];
+    for (const p of parts) {
+      if (!/^[0-9a-f]{1,4}$/i.test(p)) return null;
+      out.push(parseInt(p, 16));
+    }
+    return out;
+  };
+  const head = toGroups(halves[0]!);
+  const rest = halves.length === 2 ? toGroups(halves[1]!) : [];
+  if (!head || !rest) return null;
+  let groups: number[];
+  if (halves.length === 2) {
+    const fill = 8 - head.length - rest.length;
+    if (fill < 1) return null;
+    groups = [...head, ...new Array<number>(fill).fill(0), ...rest];
+  } else {
+    groups = head;
+  }
+  if (tail.length > 0) {
+    if (groups.length !== 8) return null;
+    // The last two groups are the placeholders; put the IPv4 part there.
+    groups = [...groups.slice(0, 6), ...tail];
+  }
+  return groups.length === 8 ? groups : null;
+}
+
+function embeddedIPv4(hi: number, lo: number): [number, number, number, number] {
+  return [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff];
+}
+
+function classifyIPv6(g: number[]): HostClass | null {
+  if (g.every((x, i) => x === METADATA_IPV6_AWS[i])) return "metadata";
+  const zeros = (from: number, to: number): boolean =>
+    g.slice(from, to).every((x) => x === 0);
+
+  if (zeros(0, 8)) return "unspecified"; // ::
+  if (zeros(0, 7) && g[7] === 1) return "loopback"; // ::1
+
+  // Forms that carry an IPv4 address: classify that address.
+  // ::ffff:a.b.c.d (IPv4-mapped)
+  if (zeros(0, 5) && g[5] === 0xffff) return classifyIPv4(embeddedIPv4(g[6]!, g[7]!));
+  // ::ffff:0:a.b.c.d (IPv4-translated)
+  if (zeros(0, 4) && g[4] === 0xffff && g[5] === 0) {
+    return classifyIPv4(embeddedIPv4(g[6]!, g[7]!));
+  }
+  // ::a.b.c.d (IPv4-compatible, deprecated)
+  if (zeros(0, 6)) return classifyIPv4(embeddedIPv4(g[6]!, g[7]!));
+  // 64:ff9b::/96 (NAT64 well-known prefix) and 64:ff9b:1::/48 (local-use)
+  if (g[0] === 0x64 && g[1] === 0xff9b && (zeros(2, 6) || g[2] === 1)) {
+    return classifyIPv4(embeddedIPv4(g[6]!, g[7]!));
+  }
+  // 2002::/16 (6to4): the IPv4 address sits in groups 1-2
+  if (g[0] === 0x2002) return classifyIPv4(embeddedIPv4(g[1]!, g[2]!));
+
+  if ((g[0]! & 0xffc0) === 0xfe80) return "link-local"; // fe80::/10
+  if ((g[0]! & 0xfe00) === 0xfc00) return "private"; // fc00::/7 unique local
+  return null;
+}
+
+/**
+ * Classify a URL hostname (as `new URL(...).hostname` returns it). Returns
+ * null for a public host. Exported for tests.
+ */
+export function classifyHost(hostname: string): HostClass | null {
+  // A trailing dot names the same host ("localhost." is localhost).
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+
+  if (host.startsWith("[") && host.endsWith("]")) {
+    const groups = parseIPv6(host.slice(1, -1).split("%")[0]!);
+    // Unparseable brackets cannot be a public name either.
+    return groups ? classifyIPv6(groups) : "private";
+  }
+
+  const v4 = parseIPv4(host);
+  if (v4) return classifyIPv4(v4);
+
+  if (METADATA_HOSTNAMES.has(host)) return "metadata";
+  // Browsers resolve localhost and every *.localhost name to loopback.
+  if (host === "localhost" || host.endsWith(".localhost")) return "loopback";
+  return null;
+}
+
+const REASONS: Record<HostClass, string> = {
+  metadata: "cloud metadata endpoint is not allowed",
+  loopback: "localhost is not allowed",
+  unspecified: "localhost is not allowed",
+  private: "private/internal network address is not allowed",
+  "link-local": "private/internal network address is not allowed",
+  shared: "private/internal network address is not allowed",
+};
+
 /**
  * Validate that a URL is safe for browser navigation.
  * Throws UnsafeUrlError if the URL uses a disallowed scheme or targets a private network.
  *
  * @param raw - The URL string to validate
- * @param opts.allowPrivate - If true, skip private network checks (for local development)
+ * @param opts.allowPrivate - If true, allow loopback and private networks (for
+ *   local development). Cloud metadata endpoints stay blocked.
  */
 export function assertSafeUrl(
   raw: string,
@@ -50,22 +207,8 @@ export function assertSafeUrl(
     throw new UnsafeUrlError(raw, `scheme "${parsed.protocol}" is not allowed (only http/https)`);
   }
 
-  if (opts.allowPrivate) return;
-
-  const hostname = parsed.hostname;
-
-  if (hostname === "localhost") {
-    throw new UnsafeUrlError(raw, "localhost is not allowed");
-  }
-
-  for (const pattern of PRIVATE_RANGES) {
-    if (pattern.test(hostname)) {
-      throw new UnsafeUrlError(raw, "private/internal network address is not allowed");
-    }
-  }
-
-  // Block metadata endpoints (cloud provider IMDS)
-  if (hostname === "metadata.google.internal" || hostname === "metadata.google.com") {
-    throw new UnsafeUrlError(raw, "cloud metadata endpoint is not allowed");
-  }
+  const cls = classifyHost(parsed.hostname);
+  if (cls === null) return;
+  if (cls !== "metadata" && opts.allowPrivate) return;
+  throw new UnsafeUrlError(raw, REASONS[cls]);
 }
