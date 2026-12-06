@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  Drop-in MCP server. Five browser primitives. Eighteen personas across fifteen countries.<br/>
+  Drop-in MCP server. Five browser primitives. Nineteen personas across seventeen countries and regions.<br/>
   Local-first &middot; Vendor-agnostic &middot; MIT-licensed &middot; Yours to own.
 </p>
 
@@ -103,7 +103,7 @@ Restart your client. Your agent has eyes.
 
 ## The Audit Preset — when *you* want to be the user, not the bridge
 
-The five primitives compose into something more powerful when you're the operator: PixelCheck bundles an **18-persona / 15-country audit preset** on top of the primitives — a CLI-first composition that runs "eighteen real users review your product" after every deployment.
+The five primitives compose into something more powerful when you're the operator: PixelCheck bundles a **19-persona audit preset (17 countries and regions)** on top of the primitives — a CLI-first composition that runs "nineteen real users review your product" after every deployment.
 
 You deploy. Tests pass. CI is green. But then:
 
@@ -115,7 +115,7 @@ You deploy. Tests pass. CI is green. But then:
 
 **No E2E test catches these.** They test whether code runs. They don't test whether the product *works* for real humans in real contexts.
 
-The audit preset launches real Chromium browsers as 18 different users from 17 countries, walks through your product's core flows, and delivers a verdict — like having a senior PM, QA engineer, and UX reviewer audit every deployment, in every language, on every device class.
+The audit preset launches real Chromium browsers as 19 different users from 17 countries and regions, walks through your product's core flows, and delivers a verdict — like having a senior PM, QA engineer, and UX reviewer audit every deployment, in every language, on every device class.
 
 ```bash
 pixelcheck init projects/my-app --name "My App" --url "https://myapp.com"
@@ -166,7 +166,7 @@ For each **(persona x scenario)** combination:
 | **MCP server out of the box** | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **Browser primitives an AI agent can call** | 5 (see / act / extract / judge / compare) | n/a (low-level page API) | n/a | 3 (act / extract / observe) | n/a |
 | **AI vision (judge / critique)** | ✅ via Anthropic | ❌ | ❌ | ❌ (action-only) | ❌ |
-| **Built-in personas** | 18 across 15 countries | ❌ | ❌ | ❌ | ❌ |
+| **Built-in personas** | 19 across 17 countries and regions | ❌ | ❌ | ❌ | ❌ |
 | **Localised report (5 languages)** | ✅ | ❌ | ❌ | ❌ | ❌ |
 | **WCAG 2.x audit + SARIF export** | ✅ (axe-core + GitHub Code Scanning ready) | manual via plugins | manual via plugins | ❌ | ❌ |
 | **Local-first by default** | ✅ (your machine, your API key) | ✅ | ✅ | ✅ (or Browserbase) | ❌ (cloud-only) |
@@ -178,7 +178,7 @@ For each **(persona x scenario)** combination:
 
 ## Personas
 
-18 built-in personas covering real-world user diversity. The **Subscriber Tier** column is the persona's subscription level *in the SaaS you're auditing* (Free user / Pro subscriber / Power-user / enterprise) — used so PixelCheck can audit your product's tiered features (paywalls, upsells, gated UI, Pro-only flows). **PixelCheck itself is MIT-licensed and 100% free with no paid tier or commercial fork.**
+19 built-in personas covering real-world user diversity. The **Subscriber Tier** column is the persona's subscription level *in the SaaS you're auditing* (Free user / Pro subscriber / Power-user / enterprise) — used so PixelCheck can audit your product's tiered features (paywalls, upsells, gated UI, Pro-only flows). **PixelCheck itself is MIT-licensed and 100% free with no paid tier or commercial fork.**
 
 | Persona | Country | Language | Device | Subscriber Tier (in your app) |
 |---|---|---|---|---|
@@ -186,6 +186,7 @@ For each **(persona x scenario)** combination:
 | Tokyo housewife | JP | Japanese | MacBook Pro | Pro |
 | Berlin security analyst | DE | German | iPad Pro | Power |
 | Shanghai student | CN | Chinese | Xiaomi Android | Free |
+| Shanghai marketing director | CN | Chinese | Windows laptop | Pro |
 | Sao Paulo freelancer | BR | Portuguese | Desktop | Free |
 | Riyadh businessman | SA | Arabic (RTL) | iPhone 15 Pro | Pro |
 | Mumbai office worker | IN | Hindi | Budget Android | Free |
@@ -828,7 +829,7 @@ One PixelCheck install serves all your projects:
 
 ```
 pixelcheck/
- |-- personas/              # 18 shared personas (used by all projects)
+ |-- personas/              # 19 shared personas (used by all projects)
  |-- projects/
       |-- my-saas/          # Project A
       |    |-- config.yaml
@@ -995,7 +996,7 @@ You have four real options if you want an AI agent to operate the visual web tod
 | **Question answered** | How do I control a browser? | Does this pass WCAG 2.x? | Can a product look at the web for me? | How does *my AI agent* see and operate the web? |
 | **Primary interface** | Library / SDK | CLI | Desktop app + cloud session | **MCP server** (+ CLI for humans) |
 | **Intelligence** | LLM-driven actions | Static rules | Hosted LLM (you pay per session) | LLM vision + rules + Computer Use, your LLM key |
-| **User simulation** | Single anonymous session | None | Single signed-in session | 18 personas × 17 countries × 6 script systems |
+| **User simulation** | Single anonymous session | None | Single signed-in session | 19 personas × 17 countries and regions × 6 script systems |
 | **Anti-detection** | None | N/A | Built-in (browser identity) | 9 fingerprints + 15 stealth patches |
 | **Output contract** | Action results | Pass/fail checklist | Conversational replies | **31 published JSON Schemas + 89 named API** |
 | **History** | None | None | Per-session, vendor-locked | SQLite trends + run-to-run diff, yours |
