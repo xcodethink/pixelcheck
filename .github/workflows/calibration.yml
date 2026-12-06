@@ -60,26 +60,19 @@ jobs:
       - name: Build
         run: npm run build
 
-      # Skip cleanly when no API key is configured (e.g. fork PRs that
-      # accidentally trigger this; or a maintainer running it before
-      # the secret is set up). Better to no-op than to fail confusingly.
-      - name: Check for ANTHROPIC_API_KEY
-        id: keycheck
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: |
-          if [ -z "${ANTHROPIC_API_KEY}" ]; then
-            echo "ANTHROPIC_API_KEY not configured — skipping calibration."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Run calibration
-        if: steps.keycheck.outputs.skip == 'false'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
+          # Without a key nothing is measured. That used to end the job
+          # green ("skipping calibration"), which reads as a passing
+          # calibration. This workflow only runs on a schedule or by hand,
+          # never on pull requests, so a missing key is a configuration
+          # gap to fix, and the run fails. Same rule as injection-asr.yml.
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::ANTHROPIC_API_KEY is not configured; nothing was calibrated."
+            exit 1
+          fi
           npx tsx src/cli.ts calibrate \
             --tag "${{ github.event.inputs.tag || 'weekly' }}" \
             --out reports/calibration
@@ -87,7 +80,7 @@ jobs:
       # Always upload — even on failure — so a maintainer can inspect
       # the per-sample detail without re-running.
       - name: Upload calibration artefacts
-        if: always() && steps.keycheck.outputs.skip == 'false'
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: calibration-${{ github.run_id }}
