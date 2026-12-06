@@ -1,0 +1,150 @@
+/**
+ * The URL guard must reach the same verdict for every spelling of an address.
+ *
+ * Before this table existed the guard compared spellings, and a browser
+ * resolves all of these to the same host: `[::ffff:127.0.0.1]`, `app.localhost`
+ * and `localhost.` reached a page served on this machine, and
+ * `[::ffff:a9fe:a9fe]` is the cloud metadata address. Only `assertSafeUrl` is
+ * called, so the table runs unchanged against any version of the guard.
+ */
+
+import { describe, it, expect } from "vitest";
+import { assertSafeUrl, UnsafeUrlError } from "../src/core/url-guard.js";
+
+/** Same verdict as `localhost`: blocked by default, allowed by allowPrivate. */
+const LOOPBACK = [
+  "http://localhost/",
+  "http://localhost:3000/admin",
+  "http://LOCALHOST/",
+  "http://localhost./",
+  "http://localhost../",
+  "http://app.localhost/",
+  "http://foo.localhost./",
+  "http://127.0.0.1/",
+  "http://127.0.0.1./",
+  "http://127.1/",
+  "http://2130706433/",
+  "http://0x7f.1/",
+  "http://[::1]/",
+  "http://[::ffff:127.0.0.1]/",
+  "http://[::ffff:7f00:1]/",
+  "http://[0:0:0:0:0:ffff:7f00:1]/",
+  "http://[::ffff:0:7f00:1]/",
+  "http://[::127.0.0.1]/",
+  "http://[::]/",
+  "http://0.0.0.0:8080/",
+];
+
+/** Private and internal networks: blocked by default, allowed by allowPrivate. */
+const PRIVATE = [
+  "http://10.0.0.1/",
+  "http://[::ffff:10.0.0.1]/",
+  "http://[::ffff:a00:1]/",
+  "http://172.16.0.1/",
+  "http://172.31.255.255/",
+  "http://192.168.1.1/",
+  "http://[::ffff:c0a8:101]/",
+  "http://169.254.1.1/",
+  "http://100.64.0.1/",
+  "http://[fd12:3456::1]/",
+  "http://[fc00::1]/",
+  "http://[fe80::1]/",
+  "http://[febf::1]/",
+  "http://[64:ff9b::a00:1]/",
+  "http://[2002:a00:1::]/",
+];
+
+/** Cloud metadata: blocked under every configuration. */
+const METADATA = [
+  "http://169.254.169.254/latest/meta-data/",
+  "http://2852039166/",
+  "http://[::ffff:169.254.169.254]/",
+  "http://[::ffff:a9fe:a9fe]/",
+  "http://[::a9fe:a9fe]/",
+  "http://[64:ff9b::a9fe:a9fe]/",
+  "http://[2002:a9fe:a9fe::]/",
+  "http://169.254.170.2/v2/credentials",
+  "http://100.100.100.200/latest/meta-data/",
+  "http://[::ffff:6464:64c8]/",
+  "http://[fd00:ec2::254]/",
+  "http://metadata.google.internal/computeMetadata/v1/",
+  "http://metadata.google.internal./",
+  "http://METADATA.GOOGLE.INTERNAL/",
+  "http://metadata/computeMetadata/v1/",
+];
+
+/** Public hosts: allowed. */
+const PUBLIC = [
+  "https://example.com/",
+  "http://8.8.8.8/",
+  "http://[2606:4700:4700::1111]/",
+  "http://[::ffff:8.8.8.8]/",
+  "http://localhost.example.com/",
+  "http://metadata.example.com/",
+  "http://172.32.0.1/",
+  "http://100.128.0.1/",
+];
+
+const blocked = (url: string, allowPrivate: boolean): boolean => {
+  try {
+    assertSafeUrl(url, { allowPrivate });
+    return false;
+  } catch (err) {
+    if (err instanceof UnsafeUrlError) return true;
+    throw err;
+  }
+};
+
+describe("assertSafeUrl — every spelling gets the same verdict", () => {
+  describe("loopback", () => {
+    for (const url of LOOPBACK) {
+      it(`blocks ${url} by default and allows it with allowPrivate`, () => {
+        expect(blocked(url, false)).toBe(true);
+        expect(blocked(url, true)).toBe(false);
+      });
+    }
+  });
+
+  describe("private networks", () => {
+    for (const url of PRIVATE) {
+      it(`blocks ${url} by default and allows it with allowPrivate`, () => {
+        expect(blocked(url, false)).toBe(true);
+        expect(blocked(url, true)).toBe(false);
+      });
+    }
+  });
+
+  describe("cloud metadata", () => {
+    for (const url of METADATA) {
+      it(`blocks ${url} even with allowPrivate`, () => {
+        expect(blocked(url, false)).toBe(true);
+        expect(blocked(url, true)).toBe(true);
+      });
+    }
+  });
+
+  describe("public hosts", () => {
+    for (const url of PUBLIC) {
+      it(`allows ${url}`, () => {
+        expect(blocked(url, false)).toBe(false);
+      });
+    }
+  });
+
+  it("names the metadata endpoint in the error", () => {
+    expect(() => assertSafeUrl("http://[::ffff:a9fe:a9fe]/", { allowPrivate: true })).toThrow(
+      /metadata/,
+    );
+  });
+
+  it("blocks non-http(s) schemes under every configuration", () => {
+    for (const url of ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,hi", "ftp://example.com/"]) {
+      expect(blocked(url, false)).toBe(true);
+      expect(blocked(url, true)).toBe(true);
+    }
+  });
+
+  it("rejects an unparseable URL", () => {
+    expect(blocked("not a url", false)).toBe(true);
+  });
+});
