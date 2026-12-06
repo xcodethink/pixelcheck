@@ -888,7 +888,8 @@ function normalizeWaitUntil(
 const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
   // Lazy import — keeps the primitive importable in test environments
   // where the Stagehand peer dep may be absent. Production paths fail
-  // here with a clear install hint when it isn't.
+  // here with a clear install hint when it isn't, before any browser is
+  // launched.
   const mod = (await import("@browserbasehq/stagehand").catch(() => null)) as
     | { Stagehand?: new (...args: unknown[]) => unknown }
     | null;
@@ -898,49 +899,33 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       "Stagehand not installed — `extract` requires @browserbasehq/stagehand. Run `npm install @browserbasehq/stagehand`.",
     );
   }
+  const { launchChromiumWithCdp, attachStagehandToCdp } = await import(
+    "../stagehand-wrapper.js"
+  );
 
-  type StagehandV3 = {
-    init(): Promise<void>;
-    extract(
-      instruction: string,
-      schema?: unknown,
-      options?: { selector?: string },
-    ): Promise<unknown>;
-    close(opts?: { force?: boolean }): Promise<void>;
-    get context(): BrowserContext;
-    get metrics(): Promise<StagehandMetricsSnapshot & Record<string, number>>;
-  };
-  const Ctor = mod.Stagehand as new (cfg: Record<string, unknown>) => StagehandV3;
-
-  const stagehand = new Ctor({
-    env: "LOCAL",
-    model: {
-      modelName: `anthropic/${cfg.model}`,
-      apiKey: process.env.ANTHROPIC_API_KEY,
-    },
-    verbose: 1,
-    disablePino: true,
-    localBrowserLaunchOptions: {
-      headless: cfg.headless,
+  // We launch the browser and open the page with Playwright, then attach
+  // Stagehand over CDP. The collectors need a Playwright BrowserContext;
+  // Stagehand's own V3Context is not one (it has no `.on()`), which is why
+  // letting Stagehand launch the browser failed on every call.
+  const { browser, cdpWsUrl } = await launchChromiumWithCdp({
+    headless: cfg.headless,
+  });
+  // The caller only gets `close()` once this returns; any throw from here
+  // on (navigation timeout, Stagehand init) must close the browser, or
+  // Chromium outlives the call inside the long-lived MCP server.
+  try {
+    const context = await browser.newContext({
       viewport: cfg.viewport,
       locale: cfg.locale,
       timezoneId: cfg.timezone,
-    },
-  });
-  // `init()` launches Chromium. Any throw from here until we return —
-  // most often `page.goto` timing out — would leave that browser running
-  // inside the long-lived MCP server, because the caller never receives
-  // `close()`. Close it, then re-throw.
-  try {
-    await stagehand.init();
-    // v3: pages live on V3Context.pages(); `stagehand.page` is gone.
-    const ctx = stagehand.context;
-    const page = ctx.pages()[0] ?? (await ctx.newPage());
-    // ADR-034 Phase 0 — attach white-box collector. Stagehand V3Context is
-    // a real Playwright BrowserContext; same hooks as the pure Playwright
-    // path in see.ts / act.ts work here too.
+      userAgent: cfg.userAgent,
+    });
+    const page = await context.newPage();
+    // ADR-034 Phase 0 — attach the white-box collector after newPage (so
+    // the popup listener doesn't capture the main page) and before goto
+    // (so the initial navigation's network events are captured).
     const { WhiteboxCollector } = await import("../whitebox-collector.js");
-    const whitebox = new WhiteboxCollector(ctx, page);
+    const whitebox = new WhiteboxCollector(context, page);
     whitebox.attach();
     // PR-C: PerformanceSignalCollector for Web Vitals (must attach before goto).
     const { PerformanceSignalCollector } = await import(
@@ -956,9 +941,15 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
     }
 
+    const stagehand = await attachStagehandToCdp(
+      mod.Stagehand as import("../stagehand-wrapper.js").StagehandCtor,
+      cdpWsUrl,
+      { modelName: cfg.model, apiKey: process.env.ANTHROPIC_API_KEY },
+    );
+
     return {
       page,
-      context: ctx,
+      context,
       consoleErrors,
       whitebox,
       performance,
@@ -981,15 +972,15 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
         };
       },
       close: async () => {
-        try {
-          await stagehand.close({ force: true });
-        } catch {
-          /* ignore */
-        }
+        // Stagehand only holds a CDP session on a browser it did not
+        // launch; close it first, then our context and browser.
+        await stagehand.close({ force: true }).catch(() => {});
+        await context.close().catch(() => {});
+        await browser.close().catch(() => {});
       },
     };
   } catch (err) {
-    await stagehand.close({ force: true }).catch(() => {});
+    await browser.close().catch(() => {});
     throw err;
   }
 };

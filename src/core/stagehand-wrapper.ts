@@ -236,6 +236,168 @@ async function waitForCdpWsEndpoint(
   );
 }
 
+/**
+ * The slice of a Stagehand v3 instance this codebase calls. Declared locally
+ * for the same reason as StagehandLogLine: the package's own class type sits
+ * behind a deep internal path.
+ */
+export interface StagehandV3Instance {
+  init(): Promise<void>;
+  act(instruction: string, options?: unknown): Promise<unknown>;
+  extract(
+    instruction: string,
+    schema?: unknown,
+    options?: unknown,
+  ): Promise<unknown>;
+  observe(instruction: string, options?: unknown): Promise<unknown>;
+  close(opts?: { force?: boolean }): Promise<void>;
+  readonly metrics: Promise<Record<string, number> | undefined>;
+  readonly context: {
+    activePage(): { url(): string } | undefined;
+    pages(): Array<{ url(): string }>;
+  };
+}
+
+export type StagehandCtor = new (
+  cfg: Record<string, unknown>,
+) => StagehandV3Instance;
+
+/**
+ * Build the Stagehand v3 constructor config for attaching to a browser we
+ * launched ourselves. Shared by the session wrapper and the one-shot
+ * primitives so both get the same model routing and the same logger: the
+ * primitives used to build their own config without a logger, which sent
+ * Stagehand's output to stdout.
+ */
+export function buildStagehandConfig(
+  cdpWsUrl: string,
+  modelName: string | undefined,
+  apiKey: string | undefined,
+): Record<string, unknown> {
+  // Stagehand v3 ModelConfiguration: nested object form. Unlike v2.5's
+  // static modelToProviderMap, v3 routes through @ai-sdk/anthropic when
+  // we prefix with "anthropic/" — works for newer models like
+  // claude-sonnet-4-6 that the legacy map didn't list.
+  const baseModel = modelName ?? "claude-sonnet-4-6";
+  const stagehandModel = baseModel.includes("/")
+    ? baseModel
+    : `anthropic/${baseModel}`;
+
+  return {
+    env: "LOCAL",
+    // cdpUrl lives INSIDE `localBrowserLaunchOptions`, not at the top
+    // level — Stagehand v3 reads `lbo.cdpUrl` to decide between attach
+    // and launch. Putting it at top level is silently ignored and
+    // Stagehand launches its own browser, parallel to ours, breaking
+    // the shared-target model.
+    localBrowserLaunchOptions: {
+      cdpUrl: cdpWsUrl,
+    },
+    model: {
+      modelName: stagehandModel,
+      apiKey,
+    },
+    verbose: process.env.AUDIT_DEBUG === "1" ? 2 : 1,
+    disablePino: true,
+    // Route Stagehand's own logging into ours.
+    //
+    // `disablePino: true` makes Stagehand fall back to a console.log-based
+    // logger, and console.log is stdout. In `explore` that meant 92 lines of
+    // internal LLM traffic — accessibility-tree dumps, raw response objects,
+    // token counts — landing in the result stream next to a six-line summary.
+    // Anyone redirecting to a file got the former and had to find the latter
+    // inside it. Under the MCP server, stdout is the protocol channel.
+    //
+    // `run` was already correct: structured logs to stderr, summary to stdout.
+    // This makes `explore` behave the same way rather than inverting it, and
+    // the detail is still available at debug level or in LOG_FILE.
+    logger: (line: StagehandLogLine) => {
+      const log = getLogger("stagehand");
+      const context = {
+        category: line.category,
+        ...(line.auxiliary
+          ? {
+              auxiliary: Object.fromEntries(
+                Object.entries(line.auxiliary).map(([k, v]) => [k, v.value]),
+              ),
+            }
+          : {}),
+      };
+      // Stagehand's own chatter is not a problem report; only its level 0 is.
+      // Mapping everything to warn would make every audit look alarming.
+      if (line.level === 0) log.warn(context, line.message);
+      else log.debug(context, line.message);
+    },
+  };
+}
+
+/**
+ * Launch a plain Playwright Chromium with a remote-debugging port, and return
+ * it with the CDP WebSocket URL Stagehand v3 attaches to.
+ *
+ * Used by the one-shot `act` and `extract` primitives. They need a real
+ * Playwright BrowserContext for their collectors (white-box, performance,
+ * console) and Stagehand only for the AI calls. Letting Stagehand launch the
+ * browser instead hands back a V3Context, which is not a Playwright
+ * BrowserContext and has no `.on()`, so attaching the collectors threw on
+ * every call.
+ *
+ * If anything fails after launch, the browser is closed before re-throwing.
+ */
+export async function launchChromiumWithCdp(opts: {
+  headless: boolean;
+}): Promise<{ browser: Browser; cdpWsUrl: string }> {
+  const cdpPort = await getFreePort();
+  let browser: Browser;
+  try {
+    browser = await launchWithBrowserAutoInstall(() =>
+      chromium.launch({
+        headless: opts.headless,
+        args: [`--remote-debugging-port=${cdpPort}`],
+      }),
+    );
+  } catch (err) {
+    releaseCdpPort(cdpPort);
+    throw err;
+  }
+  try {
+    const cdpWsUrl = await waitForCdpWsEndpoint(cdpPort);
+    return { browser, cdpWsUrl };
+  } catch (err) {
+    await browser.close().catch(() => undefined);
+    throw err;
+  } finally {
+    // Chromium owns the port now (or is gone); stop reserving it.
+    releaseCdpPort(cdpPort);
+  }
+}
+
+/**
+ * Attach Stagehand v3 to a browser launched by `launchChromiumWithCdp`, with
+ * the same bounded init as the session wrapper. On failure Stagehand's own
+ * session is closed; the browser belongs to the caller, who must close it.
+ */
+export async function attachStagehandToCdp(
+  Ctor: StagehandCtor,
+  cdpWsUrl: string,
+  opts: { modelName?: string; apiKey?: string },
+): Promise<StagehandV3Instance> {
+  const stagehand = new Ctor(
+    buildStagehandConfig(cdpWsUrl, opts.modelName, opts.apiKey),
+  );
+  try {
+    await raceWithTimeout(
+      stagehand.init(),
+      stagehandInitTimeoutMs(),
+      "stagehand.init()",
+    );
+  } catch (err) {
+    await stagehand.close({ force: true }).catch(() => undefined);
+    throw err;
+  }
+  return stagehand;
+}
+
 export async function createStagehandWrapper(
   opts: StagehandWrapperOptions,
 ): Promise<StagehandWrapper> {
@@ -398,74 +560,16 @@ export async function createStagehandWrapper(
   // Chromium now owns the port; concurrent units may reuse the number space.
   releaseCdpPort(cdpPort);
 
-  // Stagehand v3 ModelConfiguration: nested object form. Unlike v2.5's
-  // static modelToProviderMap, v3 routes through @ai-sdk/anthropic when
-  // we prefix with "anthropic/" — works for newer models like
-  // claude-sonnet-4-6 that the legacy map didn't list.
-  const baseModel = opts.modelName ?? "claude-sonnet-4-6";
-  const stagehandModel = baseModel.includes("/")
-    ? baseModel
-    : `anthropic/${baseModel}`;
-
-  type StagehandV3 = {
-    init(): Promise<void>;
-    act(instruction: string, options?: unknown): Promise<unknown>;
-    extract(instruction: string, schema?: unknown, options?: unknown): Promise<unknown>;
-    observe(instruction: string, options?: unknown): Promise<unknown>;
-    close(opts?: { force?: boolean }): Promise<void>;
-  };
-  const Ctor = mod.Stagehand as new (cfg: Record<string, unknown>) => StagehandV3;
-
-  const stagehandConfig: Record<string, unknown> = {
-    env: "LOCAL",
-    // cdpUrl lives INSIDE `localBrowserLaunchOptions`, not at the top
-    // level — Stagehand v3 reads `lbo.cdpUrl` to decide between attach
-    // and launch. Putting it at top level is silently ignored and
-    // Stagehand launches its own browser, parallel to ours, breaking
-    // the shared-target model.
-    localBrowserLaunchOptions: {
-      cdpUrl: cdpWsUrl,
-    },
-    model: {
-      modelName: stagehandModel,
-      apiKey: opts.apiKey,
-    },
-    verbose: process.env.AUDIT_DEBUG === "1" ? 2 : 1,
-    disablePino: true,
-    // Route Stagehand's own logging into ours.
-    //
-    // `disablePino: true` makes Stagehand fall back to a console.log-based
-    // logger, and console.log is stdout. In `explore` that meant 92 lines of
-    // internal LLM traffic — accessibility-tree dumps, raw response objects,
-    // token counts — landing in the result stream next to a six-line summary.
-    // Anyone redirecting to a file got the former and had to find the latter
-    // inside it.
-    //
-    // `run` was already correct: structured logs to stderr, summary to stdout.
-    // This makes `explore` behave the same way rather than inverting it, and
-    // the detail is still available at debug level or in LOG_FILE.
-    logger: (line: StagehandLogLine) => {
-      const log = getLogger("stagehand");
-      const context = {
-        category: line.category,
-        ...(line.auxiliary
-          ? {
-              auxiliary: Object.fromEntries(
-                Object.entries(line.auxiliary).map(([k, v]) => [k, v.value]),
-              ),
-            }
-          : {}),
-      };
-      // Stagehand's own chatter is not a problem report; only its level 0 is.
-      // Mapping everything to warn would make every audit look alarming.
-      if (line.level === 0) log.warn(context, line.message);
-      else log.debug(context, line.message);
-    },
-  };
+  const Ctor = mod.Stagehand as StagehandCtor;
+  const stagehandConfig = buildStagehandConfig(
+    cdpWsUrl,
+    opts.modelName,
+    opts.apiKey,
+  );
 
   // The constructor validates its config (e.g. the model) and can throw;
   // Chromium is already running at this point.
-  let stagehand: StagehandV3;
+  let stagehand: StagehandV3Instance;
   try {
     stagehand = new Ctor(stagehandConfig);
   } catch (err) {

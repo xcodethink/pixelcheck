@@ -40,6 +40,7 @@ export default defineConfig({
         // tests/integration/ is silently not run until it appears here.
         "tests/integration/report-xss.test.ts",
         "tests/integration/input-redaction.test.ts",
+        "tests/integration/stagehand-primitive-open.test.ts",
         "tests/integration/open-failure-closes-browser.test.ts",
     ],
     // Forks pool — fresh Node process per file.

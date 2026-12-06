@@ -744,7 +744,8 @@ async function openPlaywrightPage(
 
 const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
   // Lazy import — keeps the primitive importable in test environments
-  // where the Stagehand peer dep may be absent.
+  // where the Stagehand peer dep may be absent. Checked before launching
+  // Chromium so a missing package leaves nothing running.
   const mod = (await import("@browserbasehq/stagehand").catch(() => null)) as
     | { Stagehand?: new (...args: unknown[]) => unknown }
     | null;
@@ -754,87 +755,48 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       "Stagehand not installed — `act` steps require @browserbasehq/stagehand. Run `npm install @browserbasehq/stagehand`.",
     );
   }
+  const { launchChromiumWithCdp, attachStagehandToCdp } = await import(
+    "../stagehand-wrapper.js"
+  );
 
-  type StagehandV3 = {
-    init(): Promise<void>;
-    act(instruction: string, options?: unknown): Promise<unknown>;
-    close(opts?: { force?: boolean }): Promise<void>;
-    get context(): BrowserContext;
-  };
-  const Ctor = mod.Stagehand as new (cfg: Record<string, unknown>) => StagehandV3;
-
-  const baseModel = "claude-sonnet-4-6";
-  const stagehand = new Ctor({
-    env: "LOCAL",
-    model: {
-      modelName: `anthropic/${baseModel}`,
-      apiKey: process.env.ANTHROPIC_API_KEY,
-    },
-    verbose: 1,
-    disablePino: true,
-    localBrowserLaunchOptions: {
-      headless: cfg.headless,
-      viewport: cfg.viewport,
-      locale: cfg.locale,
-      timezoneId: cfg.timezone,
-    },
+  // We launch the browser and open the page with Playwright, then attach
+  // Stagehand over CDP. The collectors need a Playwright BrowserContext;
+  // Stagehand's own V3Context is not one (it has no `.on()`), which is why
+  // letting Stagehand launch the browser failed on every call.
+  const { browser, cdpWsUrl } = await launchChromiumWithCdp({
+    headless: cfg.headless,
   });
-  // `init()` launches Chromium. Any throw from here until we return —
-  // most often `page.goto` timing out — would leave that browser running
-  // inside the long-lived MCP server, because the caller never receives
-  // `close()`. Close it, then re-throw.
+  // The caller only gets `close()` once this returns; any throw from here
+  // on (navigation timeout, Stagehand init) must close what we opened, or
+  // Chromium outlives the call inside the long-lived MCP server.
+  let opened: OpenedPlaywright | undefined;
   try {
-    await stagehand.init();
-    // v3 removed `stagehand.page`; pages now live on V3Context.pages().
-    // The active page (the one Stagehand will drive) is the most-recently-
-    // active tab — for our single-page primitive flow it's pages()[0].
-    const ctx = stagehand.context;
-    const pages = ctx.pages();
-    const page = pages[0] ?? (await ctx.newPage());
-    // ADR-034 Phase 0 — attach white-box collector. Stagehand's V3Context
-    // is a real Playwright BrowserContext under the hood, so the same
-    // popup / network / cookie / storage hooks work as in the pure
-    // Playwright path above.
-    const { WhiteboxCollector } = await import("../whitebox-collector.js");
-    const whitebox = new WhiteboxCollector(ctx, page);
-    whitebox.attach();
-    // PR-C: same PerformanceSignalCollector wiring as the Playwright path
-    // (Stagehand V3Context is a real Playwright BrowserContext).
-    const { PerformanceSignalCollector } = await import(
-      "../../agent/signals/performance.js"
+    opened = await openPlaywrightPage(browser, cfg);
+    const stagehand = await attachStagehandToCdp(
+      mod.Stagehand as import("../stagehand-wrapper.js").StagehandCtor,
+      cdpWsUrl,
+      // Same model the previous open path hard-coded for Stagehand.
+      { modelName: "claude-sonnet-4-6", apiKey: process.env.ANTHROPIC_API_KEY },
     );
-    const performance = new PerformanceSignalCollector(page);
-    await performance.attach();
-    const consoleErrors = wireConsoleListeners(page);
-
-    const waitUntil = normalizeWaitUntil(cfg.waitFor);
-    await page.goto(cfg.url, { waitUntil, timeout: cfg.timeoutMs });
-    if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
-      await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
-    }
-
+    const playwright = opened;
     return {
-      page,
-      context: ctx,
-      consoleErrors,
-      whitebox,
-      performance,
+      ...playwright,
       // v3's act() is positional `act(instruction, options?)` on the
-      // Stagehand instance — not on the page like v2. We let Stagehand pick
-      // its V3Context's active page automatically; passing our Playwright
-      // Page object errors with "Failed to resolve V3 Page from Playwright
-      // page". Same CDP target underneath either way.
+      // Stagehand instance. We let Stagehand resolve its active page itself;
+      // passing our Playwright Page errors with "Failed to resolve V3 Page
+      // from Playwright page". Same CDP target underneath either way.
       stagehandAct: (instruction: string) => stagehand.act(instruction),
       close: async () => {
-        try {
-          await stagehand.close({ force: true });
-        } catch {
-          /* ignore */
-        }
+        // Stagehand only holds a CDP session on a browser it did not launch;
+        // closing it first, then our context and browser, mirrors the
+        // session wrapper's order.
+        await stagehand.close({ force: true }).catch(() => {});
+        await playwright.close();
       },
     };
   } catch (err) {
-    await stagehand.close({ force: true }).catch(() => {});
+    if (opened) await opened.close();
+    else await browser.close().catch(() => {});
     throw err;
   }
 };
