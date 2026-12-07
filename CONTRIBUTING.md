@@ -361,9 +361,9 @@ matches what `package.json` claims to support (`os: darwin, linux, win32` and
 
 | Check | Why it gates |
 |---|---|
-| `Test (ubuntu-latest · Node 20 / 22)` | linux-x64, the primary platform |
-| `Test (macos-14 · Node 20 / 22)` | darwin-arm64 |
-| `Test (macos-15-intel · Node 20 / 22)` | darwin-x64 |
+| `Test (ubuntu-latest · Node 22 / 24)` | linux-x64, the primary platform |
+| `Test (macos-15 · Node 22 / 24)` | darwin-arm64 |
+| `Test (macos-15-intel · Node 22 / 24)` | darwin-x64 |
 | `Playwright integration (real chromium)` | the browser paths unit tests cannot reach |
 | `Coverage gate (ADR-017 ratchet)` | the coverage floor |
 | `dogfood` | packaging: fresh install from a packed tarball, all bin entries, tarball size |

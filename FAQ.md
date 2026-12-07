@@ -278,7 +278,7 @@ links / CI:
 
 ### Q: ARM64 (Apple Silicon / Raspberry Pi / Docker buildx) — supported?
 
-- **Apple Silicon**: yes — tier-1 platform, CI matrix runs `macos-14` (M-series). Works out of the box.
+- **Apple Silicon**: yes — tier-1 platform, CI matrix runs `macos-15` (M-series). Works out of the box.
 - **Linux ARM64**: tier-2; prebuilt binaries exist for major deps but coverage varies by glibc version. Try `node:20-bookworm-slim` arm64 image.
 - **Windows ARM64**: skipped by `package.json os: ["darwin","linux","win32"]` cpu filter — npm refuses to install. Use Windows x64 + emulation if absolutely required.
 
