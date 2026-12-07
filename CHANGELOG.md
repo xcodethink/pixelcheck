@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- MCP `extract`, and `act` with a natural-language step, failed before
+  reaching the page with `this.context.on is not a function`. Broken since
+  1.4.2. Playwright now launches the browser and opens the page; Stagehand
+  attaches over CDP for the AI calls only.
+- A natural-language step Stagehand could not perform (it resolves with
+  `success: false` rather than throwing) was recorded as passed. Scenario
+  runs now fail the step (critical) or warn (non-critical) with Stagehand's
+  message, without running the fallback layer, since some actions may
+  already have happened; `fallback: skip` skips it. The `act` primitive
+  records the step as an error. **Steps that used to pass silently will now
+  show as failed or warned.**
+- The page summary sent to the model counted text a person cannot see as
+  visible: opacity 0, `visibility: hidden`, a transparent parent, text
+  moved off the page or clipped away, collapsed panels, screen-reader-only
+  boxes. A hidden "Payment successful" banner could make a checkout read
+  as passed. Text reachable by scrolling stays. Controls drop out only under
+  `visibility: hidden`.
+
+### Added
+
+- `tools/list` sends MCP tool annotations (`readOnlyHint`,
+  `destructiveHint`, `openWorldHint`), so clients no longer treat `doctor`
+  like `act`. `audit_url` now declares `state_changing`, as `explore_url`
+  already did.
+
+### Changed
+
+- `@browserbasehq/stagehand` is pinned to `~3.7.4` (was `^3.3.0`), the
+  latest v3 release.
+
 ## [2.1.1] - 2026-12-07 — the URL guard checks the address, not its spelling
 
 ### Security
