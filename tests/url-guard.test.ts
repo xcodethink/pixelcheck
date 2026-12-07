@@ -51,6 +51,11 @@ const PRIVATE = [
   "http://[fe80::1]/",
   "http://[febf::1]/",
   "http://[64:ff9b::a00:1]/",
+  // NAT64 local-use (64:ff9b:1::/48) is not globally reachable. The first
+  // embeds 127.0.0.1 in the /48 layout and 8.8.8.8 in the last 32 bits,
+  // which used to be the only position read; the second is 8.8.8.8 alone.
+  "http://[64:ff9b:1:7f00:0:100:808:808]/",
+  "http://[64:ff9b:1::808:808]/",
   "http://[2002:a00:1::]/",
 ];
 
@@ -62,6 +67,9 @@ const METADATA = [
   "http://[::ffff:a9fe:a9fe]/",
   "http://[::a9fe:a9fe]/",
   "http://[64:ff9b::a9fe:a9fe]/",
+  // 169.254.169.254 in the NAT64 local-use range, /48 and /96 layouts.
+  "http://[64:ff9b:1:a9fe:a9:fe00::]/",
+  "http://[64:ff9b:1::a9fe:a9fe]/",
   "http://[2002:a9fe:a9fe::]/",
   "http://169.254.170.2/v2/credentials",
   "http://100.100.100.200/latest/meta-data/",

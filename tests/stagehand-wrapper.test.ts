@@ -697,6 +697,50 @@ describe("createStagehandWrapper — failure modes", () => {
     expect(mockState.capture.browserCloseCalls).toBe(1);
   });
 
+  // The CDP port reservation is process-wide. Released a second time, once
+  // the browser has closed, it can drop another unit's reservation of the
+  // same number; never released, the number stays reserved for the life of
+  // the MCP server. The reservation set is private, so the test counts the
+  // Set deletions made for this run's port.
+  const cdpPortOf = (call: { args?: string[] } | undefined): number => {
+    const flag = (call?.args ?? []).find((a) => a.startsWith("--remote-debugging-port="));
+    return Number(flag?.split("=")[1]);
+  };
+
+  it("releases the CDP port reservation exactly once when the Stagehand constructor throws", async () => {
+    mockState.capture.stagehandCtorShouldThrow = true;
+    const deletes = vi.spyOn(Set.prototype, "delete");
+    try {
+      await expect(
+        createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch }),
+      ).rejects.toThrow(/invalid model configuration/);
+      const port = cdpPortOf(mockState.capture.launchCalls[0]);
+      expect(port).toBeGreaterThan(0);
+      expect(deletes.mock.calls.filter(([v]) => v === port)).toHaveLength(1);
+    } finally {
+      deletes.mockRestore();
+    }
+  });
+
+  it("releases the CDP port reservation when Chromium fails to launch", async () => {
+    const { chromium } = await import("playwright");
+    vi.mocked(chromium.launch).mockImplementationOnce(async (opts) => {
+      mockState.capture.launchCalls.push({ args: opts?.args, opts: opts ?? {} });
+      throw new Error("launch failed");
+    });
+    const deletes = vi.spyOn(Set.prototype, "delete");
+    try {
+      await expect(
+        createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch }),
+      ).rejects.toThrow(/launch failed/);
+      const port = cdpPortOf(mockState.capture.launchCalls[0]);
+      expect(port).toBeGreaterThan(0);
+      expect(deletes.mock.calls.filter(([v]) => v === port)).toHaveLength(1);
+    } finally {
+      deletes.mockRestore();
+    }
+  });
+
   it("does not throw when addInitScript fails — logs and continues", async () => {
     mockState.capture.addInitScriptShouldThrow = true;
     const w = await createStagehandWrapper({

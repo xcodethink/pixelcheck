@@ -43,6 +43,7 @@
  *   }
  */
 
+import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -247,7 +248,25 @@ export async function runMcpServer(): Promise<void> {
 // `pathToFileURL` is Node's canonical conversion that handles drive
 // letters, backslashes, and percent-encoding consistently across
 // platforms — the standard ESM entry-check pattern.
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+//
+// It is not enough on its own. npm installs `pixelcheck-mcp` on macOS
+// and Linux as a symlink (`node_modules/.bin/pixelcheck-mcp` →
+// `../pixelcheck/dist/mcp/server.js`), and so do global installs and
+// `npx -p pixelcheck pixelcheck-mcp`. Node keeps the link path in
+// `process.argv[1]` but names the main module by its real path, so the
+// URLs differ and the process exited 0 without serving. Compare the
+// real path as well.
+export function isMainModule(moduleUrl: string, argv1: string | undefined): boolean {
+  if (argv1 === undefined || argv1 === "") return false;
+  if (moduleUrl === pathToFileURL(argv1).href) return true;
+  try {
+    return moduleUrl === pathToFileURL(realpathSync(argv1)).href;
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule(import.meta.url, process.argv[1])) {
   runMcpServer().catch((err) => {
     log.fatal(
       {

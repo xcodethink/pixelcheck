@@ -5,10 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.2.0] - 2026-12-07 — extract and natural-language act open the page again
+## [2.2.0] - 2026-12-07 — pixelcheck-mcp starts when launched by name; extract and natural-language act open the page again
+
+### Security
+
+- The URL guard read the NAT64 local-use range (`64:ff9b:1::/48`) by its
+  last 32 bits only. Where the IPv4 address sits in that range depends on the
+  prefix length the network chose, so a literal could carry `127.0.0.1` in one
+  position and a public address in the last 32 bits, and was allowed. The
+  range is not globally reachable, so all of it is now blocked by default
+  (`PIXELCHECK_ALLOW_PRIVATE=1` allows it), and a cloud metadata address in
+  any position is refused under every setting. Reaching anything through it
+  needed a network that routes this prefix. Affects 2.1.1.
 
 ### Fixed
 
+- **`pixelcheck-mcp` exited without serving when started by name on macOS
+  and Linux.** npm installs the command as a symlink, and that is how the
+  README config (`"command": "pixelcheck-mcp"`), global installs and the MCP
+  Registry entry (`npx -p pixelcheck pixelcheck-mcp`) start it. The entry
+  check compared the link path with the module's real path, found them
+  different, and the process exited 0 before answering `initialize`; clients
+  reported the connection as closed. Starting `node dist/mcp/server.js`
+  directly worked, and so did Windows, where npm uses a shim. Affects every
+  release up to 2.1.1. The tarball check now starts the installed command
+  through its link and completes an MCP handshake.
 - MCP `extract`, and `act` with a natural-language step, failed before
   reaching the page with `this.context.on is not a function`. Broken since
   1.4.2. Playwright now launches the browser and opens the page; Stagehand
@@ -16,16 +37,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A natural-language step Stagehand could not perform (it resolves with
   `success: false` rather than throwing) was recorded as passed. Scenario
   runs now fail the step (critical) or warn (non-critical) with Stagehand's
-  message, without running the fallback layer, since some actions may
-  already have happened; `fallback: skip` skips it. The `act` primitive
-  records the step as an error. **Steps that used to pass silently will now
-  show as failed or warned.**
+  message, without running the fallback layer or retrying the step (even
+  with `PIXELCHECK_MAX_RETRIES` set), since some actions may already have
+  happened; `fallback: skip` skips it. The `act` primitive records the step
+  as an error. **Steps that used to pass silently will now show as failed or
+  warned.**
 - The page summary sent to the model counted text a person cannot see as
   visible: opacity 0, `visibility: hidden`, a transparent parent, text
   moved off the page or clipped away, collapsed panels, screen-reader-only
-  boxes. A hidden "Payment successful" banner could make a checkout read
-  as passed. Text reachable by scrolling stays. Controls drop out only under
-  `visibility: hidden`.
+  boxes, and hidden parts nested inside visible text. A hidden "Payment
+  successful" banner could make a checkout read as passed. Text reachable by
+  scrolling stays. Controls drop out only under `visibility: hidden`, and
+  keep their full text: an icon button's screen-reader-only label is its
+  name.
+- When the Stagehand constructor threw, the reserved CDP port was released
+  twice, and the second release could drop another parallel unit's
+  reservation of the same port. When Chromium failed to launch, the port was
+  never released and stayed reserved for the life of the MCP server.
 
 ### Added
 

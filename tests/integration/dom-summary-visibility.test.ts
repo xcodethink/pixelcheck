@@ -124,6 +124,74 @@ describe("extractDomSummary visibility", () => {
     expect(summary.elements).not.toContain("Ghost button");
   });
 
+  it("leaves out hidden text nested inside visible text and headings", async () => {
+    // Each hidden part sits in a tag the summary does not collect on its own,
+    // so the only way it can reach [Visible Text] is through its visible
+    // parent's text.
+    const summary = await summarise(`
+      <h2>Plan <span style="opacity:0">Nested heading secret</span> details</h2>
+      <p>Order status: <b style="opacity:0">Nested payment approved</b> pending</p>
+      <p>Shipping <em style="visibility:hidden">Nested visibility hidden</em> label</p>
+      <p>Coupon <b style="display:none">Nested display none</b> applied</p>
+      <p>Card ending 4242 <strong style="${SR_ONLY}">Nested screen reader text</strong></p>
+      <ul><li>Item one <i style="position:absolute;clip-path:inset(50%)">Nested clip path text</i></li></ul>
+      <p>Total <b style="position:absolute;left:-9999px">Nested off page text</b> due</p>
+      <p>Receipt <span style="position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap"><b>Nested in a one pixel box</b></span> sent</p>
+      <button><svg width="16" height="16"></svg><span style="${SR_ONLY}">Close dialog</span></button>
+    `);
+    for (const text of [
+      "Nested payment approved",
+      "Nested visibility hidden",
+      "Nested display none",
+      "Nested screen reader text",
+      "Nested clip path text",
+      "Nested off page text",
+      "Nested in a one pixel box",
+    ]) {
+      expect(summary.textContent, `"${text}" was reported as visible`).not.toContain(text);
+    }
+    expect(summary.elements).not.toContain("Nested heading secret");
+
+    // The visible parts of the same elements stay.
+    expect(summary.elements).toContain("h2: Plan details");
+    for (const text of [
+      "Order status: pending",
+      "Shipping label",
+      "Coupon applied",
+      "Card ending 4242",
+      "Item one",
+      "Total due",
+      "Receipt sent",
+    ]) {
+      expect(summary.textContent, `"${text}" is missing`).toContain(text);
+    }
+    // A control keeps its screen-reader-only label: that is its name.
+    expect(summary.elements).toContain("Close dialog");
+  });
+
+  it("judges a display:contents text holder by its own visibility, not only its box's", async () => {
+    // display:contents has no box, so the box check runs on an ancestor; the
+    // text still inherits the holder's visibility.
+    const summary = await summarise(`
+      <p>Delivery <span style="display:contents;visibility:hidden">Contents hidden by visibility</span> booked</p>
+      <span style="display:contents;visibility:hidden">Contents holder hidden itself</span>
+    `);
+    expect(summary.textContent).not.toContain("Contents hidden by visibility");
+    expect(summary.textContent).not.toContain("Contents holder hidden itself");
+    expect(summary.textContent).toContain("Delivery booked");
+  });
+
+  it("applies the length limit to the visible text, not to hidden parts", async () => {
+    // A long screen-reader-only description inside a short visible line must
+    // not push the line over the limit.
+    const longHidden = "Extended description for assistive technology. ".repeat(8);
+    const summary = await summarise(`
+      <p>Short visible caption <span style="${SR_ONLY}">${longHidden}</span></p>
+    `);
+    expect(summary.textContent).toContain("Short visible caption");
+    expect(summary.textContent).not.toContain("Extended description");
+  });
+
   it("keeps text below the first screen of an app shell that scrolls an inner pane", async () => {
     const summary = await summarise(`
       <style>html, body { height: 100%; margin: 0; overflow: hidden; }</style>

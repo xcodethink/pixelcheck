@@ -140,9 +140,24 @@ function classifyIPv6(g: number[]): HostClass | null {
   }
   // ::a.b.c.d (IPv4-compatible, deprecated)
   if (zeros(0, 6)) return classifyIPv4(embeddedIPv4(g[6]!, g[7]!));
-  // 64:ff9b::/96 (NAT64 well-known prefix) and 64:ff9b:1::/48 (local-use)
-  if (g[0] === 0x64 && g[1] === 0xff9b && (zeros(2, 6) || g[2] === 1)) {
+  // 64:ff9b::/96 (NAT64 well-known prefix): the IPv4 address is the last
+  // 32 bits.
+  if (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6)) {
     return classifyIPv4(embeddedIPv4(g[6]!, g[7]!));
+  }
+  // 64:ff9b:1::/48 (NAT64 local-use, RFC 8215) is not globally reachable, so
+  // the whole range is private. Where the IPv4 address sits depends on the
+  // prefix length the network chose (RFC 6052: /48, /56, /64 or /96), so a
+  // metadata address in any of those positions is refused as metadata.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) {
+    const b = (i: number): number => (i % 2 === 0 ? g[i >> 1]! >> 8 : g[i >> 1]! & 0xff);
+    const layouts: Array<[number, number, number, number]> = [
+      [b(6), b(7), b(9), b(10)], // /48: bits 48-63 and 72-87
+      [b(7), b(9), b(10), b(11)], // /56: bits 56-63 and 72-95
+      [b(9), b(10), b(11), b(12)], // /64: bits 72-103
+      [b(12), b(13), b(14), b(15)], // /96: bits 96-127
+    ];
+    return layouts.some((v4) => classifyIPv4(v4) === "metadata") ? "metadata" : "private";
   }
   // 2002::/16 (6to4): the IPv4 address sits in groups 1-2
   if (g[0] === 0x2002) return classifyIPv4(embeddedIPv4(g[1]!, g[2]!));
