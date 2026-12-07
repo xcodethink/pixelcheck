@@ -62,7 +62,6 @@ export async function extractDomSummary(
       ];
       for (const [kind, els] of groups) {
         for (const el of els) {
-          let text = "";
           if (kind === "interactive") {
             total++;
             if (items.length >= maxEl) continue;
@@ -70,8 +69,10 @@ export async function extractDomSummary(
             if (headings.length >= 10) break;
           } else {
             if (textLen >= maxText) break;
-            text = (el.textContent ?? "").trim().replace(/\s+/g, " ");
-            if (text.length < 5 || text.length > 200) continue;
+            // Cheap filter before the visibility work. Taking hidden parts
+            // out only shortens the text, so these stay unusable.
+            const raw = (el.textContent ?? "").trim().replace(/\s+/g, " ");
+            if (raw.length < 5 || raw.length > 200) continue;
           }
 
           // ── Is it visible? ─────────────────────────────────────
@@ -82,120 +83,157 @@ export async function extractDomSummary(
           // clipping are not checked for them.
           const strict = kind !== "interactive";
 
-          // display:contents has no box of its own: judge it by the nearest
-          // ancestor that has one, and measure its contents.
-          let box: Element | null = el;
-          while (box && getComputedStyle(box).display === "contents") box = box.parentElement;
-          if (!box) continue;
-          const check = (box as Element & { checkVisibility?: (o: object) => boolean })
-            .checkVisibility;
-          if (check) {
-            const shown = check.call(box, {
-              checkOpacity: strict,
-              opacityProperty: strict,
-              checkVisibilityCSS: true,
-              visibilityProperty: true,
-            });
-            if (!shown) continue;
-          } else if (getComputedStyle(box).visibility !== "visible") {
-            continue;
-          }
-
-          let rect: DOMRect;
-          if (box === el) {
-            rect = el.getBoundingClientRect();
-          } else {
-            const range = document.createRange();
-            range.selectNodeContents(el);
-            rect = range.getBoundingClientRect();
-          }
-          if (rect.width === 0 && rect.height === 0) continue;
-
+          // Headings and text are read from the text a person can see, not
+          // from textContent: a visible paragraph can hold a hidden "Payment
+          // successful" span. So each element that directly holds text inside
+          // this one is judged as well, by the same rules. Controls keep their
+          // full text: an icon button's screen-reader-only label is its name.
+          const targets: Element[] = [el];
           if (strict) {
-            // The 1px box of the screen-reader-only recipe.
-            if (rect.width <= 1 && rect.height <= 1) continue;
-            // Past the page's top or left edge, where scrolling cannot reach
-            // (left: -9999px).
-            if (rect.right + window.scrollX <= 0 || rect.bottom + window.scrollY <= 0) continue;
-
-            // Clipped away by itself or an ancestor: clip: rect(0 0 0 0),
-            // clip-path: inset(50%), or a collapsed overflow:hidden panel.
-            // Inside a scroll container any part can be scrolled into view,
-            // so from there on the container's box is what is judged. Once
-            // an absolutely positioned or fixed box is passed, outer
-            // overflow may not apply, so it is no longer checked: this
-            // errs towards keeping text. <body> and <html> are left out;
-            // their overflow governs the window's scrolling.
-            let left = rect.left;
-            let top = rect.top;
-            let right = rect.right;
-            let bottom = rect.bottom;
-            let clipped = false;
-            let escaped = false;
-            for (
-              let a: Element | null = box;
-              a && a !== document.body && a !== document.documentElement;
-              a = a.parentElement
-            ) {
-              const s = getComputedStyle(a);
-              const clipRect =
-                /^rect\(\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px\s*\)$/.exec(
-                  s.clip,
-                );
-              if (clipRect && (s.position === "absolute" || s.position === "fixed")) {
-                const [ct, cr, cb, cl] = clipRect.slice(1).map(Number) as [number, number, number, number];
-                if (cr <= cl || cb <= ct) {
-                  clipped = true;
-                  break;
-                }
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+              const owner = n.parentElement;
+              if (owner && owner !== el && (n.nodeValue ?? "").trim() && !targets.includes(owner)) {
+                targets.push(owner);
               }
-              const inset = /^inset\(\s*([\d.]+)%\s*\)$/.exec(s.clipPath);
-              if (inset && Number(inset[1]) >= 50) {
-                clipped = true;
-                break;
-              }
-              if (a !== box && !escaped) {
-                const ar = a.getBoundingClientRect();
-                if (/hidden|clip/.test(s.overflowX)) {
-                  left = Math.max(left, ar.left);
-                  right = Math.min(right, ar.right);
-                }
-                if (/hidden|clip/.test(s.overflowY)) {
-                  top = Math.max(top, ar.top);
-                  bottom = Math.min(bottom, ar.bottom);
-                }
-                if (/auto|scroll|overlay/.test(s.overflowX)) {
-                  left = ar.left;
-                  right = ar.right;
-                }
-                if (/auto|scroll|overlay/.test(s.overflowY)) {
-                  top = ar.top;
-                  bottom = ar.bottom;
-                }
-                if (right - left <= 0 || bottom - top <= 0) {
-                  clipped = true;
-                  break;
-                }
-              }
-              if (s.position === "absolute" || s.position === "fixed") escaped = true;
             }
-            if (clipped) continue;
+          }
+
+          // A target stays in `hidden` unless it passes every check.
+          const hidden = new Set<Element>();
+          for (const target of targets) {
+            hidden.add(target);
+            // display:contents has no box of its own: judge it by the nearest
+            // ancestor that has one, and measure its contents.
+            let box: Element | null = target;
+            while (box && getComputedStyle(box).display === "contents") box = box.parentElement;
+            if (!box) continue;
+            const check = (box as Element & { checkVisibility?: (o: object) => boolean })
+              .checkVisibility;
+            if (check) {
+              const shown = check.call(box, {
+                checkOpacity: strict,
+                opacityProperty: strict,
+                checkVisibilityCSS: true,
+                visibilityProperty: true,
+              });
+              if (!shown) continue;
+            } else if (getComputedStyle(box).visibility !== "visible") {
+              continue;
+            }
+
+            let rect: DOMRect;
+            if (box === target) {
+              rect = target.getBoundingClientRect();
+            } else {
+              const range = document.createRange();
+              range.selectNodeContents(target);
+              rect = range.getBoundingClientRect();
+            }
+            if (rect.width === 0 && rect.height === 0) continue;
+
+            if (strict) {
+              // The 1px box of the screen-reader-only recipe.
+              if (rect.width <= 1 && rect.height <= 1) continue;
+              // Past the page's top or left edge, where scrolling cannot reach
+              // (left: -9999px).
+              if (rect.right + window.scrollX <= 0 || rect.bottom + window.scrollY <= 0) continue;
+
+              // Clipped away by itself or an ancestor: clip: rect(0 0 0 0),
+              // clip-path: inset(50%), or a collapsed overflow:hidden panel.
+              // Inside a scroll container any part can be scrolled into view,
+              // so from there on the container's box is what is judged. Once
+              // an absolutely positioned or fixed box is passed, outer
+              // overflow may not apply, so it is no longer checked: this
+              // errs towards keeping text. <body> and <html> are left out;
+              // their overflow governs the window's scrolling.
+              let left = rect.left;
+              let top = rect.top;
+              let right = rect.right;
+              let bottom = rect.bottom;
+              let clipped = false;
+              let escaped = false;
+              for (
+                let a: Element | null = box;
+                a && a !== document.body && a !== document.documentElement;
+                a = a.parentElement
+              ) {
+                const s = getComputedStyle(a);
+                const clipRect =
+                  /^rect\(\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px\s*\)$/.exec(
+                    s.clip,
+                  );
+                if (clipRect && (s.position === "absolute" || s.position === "fixed")) {
+                  const [ct, cr, cb, cl] = clipRect.slice(1).map(Number) as [number, number, number, number];
+                  if (cr <= cl || cb <= ct) {
+                    clipped = true;
+                    break;
+                  }
+                }
+                const inset = /^inset\(\s*([\d.]+)%\s*\)$/.exec(s.clipPath);
+                if (inset && Number(inset[1]) >= 50) {
+                  clipped = true;
+                  break;
+                }
+                if (a !== box && !escaped) {
+                  const ar = a.getBoundingClientRect();
+                  if (/hidden|clip/.test(s.overflowX)) {
+                    left = Math.max(left, ar.left);
+                    right = Math.min(right, ar.right);
+                  }
+                  if (/hidden|clip/.test(s.overflowY)) {
+                    top = Math.max(top, ar.top);
+                    bottom = Math.min(bottom, ar.bottom);
+                  }
+                  if (/auto|scroll|overlay/.test(s.overflowX)) {
+                    left = ar.left;
+                    right = ar.right;
+                  }
+                  if (/auto|scroll|overlay/.test(s.overflowY)) {
+                    top = ar.top;
+                    bottom = ar.bottom;
+                  }
+                  if (right - left <= 0 || bottom - top <= 0) {
+                    clipped = true;
+                    break;
+                  }
+                }
+                if (s.position === "absolute" || s.position === "fixed") escaped = true;
+              }
+              // What is left after clipping is the screen-reader-only 1px box
+              // (text nested inside it has a box of its own).
+              if (right - left <= 1 && bottom - top <= 1) clipped = true;
+              if (clipped) continue;
+            }
+            hidden.delete(target);
+          }
+          if (hidden.has(el)) continue;
+
+          let shownText = "";
+          if (strict) {
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+              const owner = n.parentElement;
+              if (owner && owner !== el && hidden.has(owner)) continue;
+              shownText += n.nodeValue ?? "";
+            }
+            shownText = shownText.trim().replace(/\s+/g, " ");
           }
 
           if (kind === "heading") {
             const level = el.tagName.toLowerCase();
-            const htext = (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 80);
-            headings.push(`${level}: ${htext}`);
+            headings.push(`${level}: ${shownText.slice(0, 80)}`);
             continue;
           }
           if (kind === "text") {
-            textParts.push(text);
-            textLen += text.length;
+            if (shownText.length < 5) continue;
+            textParts.push(shownText);
+            textLen += shownText.length;
             continue;
           }
 
           const tag = el.tagName.toLowerCase();
-          text = (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
+          const text = (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
           const role = el.getAttribute("role") ?? "";
           const type = (el as HTMLInputElement).type ?? "";
           const placeholder = el.getAttribute("placeholder") ?? "";
