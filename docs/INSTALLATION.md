@@ -42,7 +42,7 @@ For **troubleshooting**, jump to the [Common errors](#common-install-errors--fix
 
 - ubuntu-latest × Node 22 / 24
 - macos-15-intel (Intel x64) × Node 22 / 24
-- macos-14 (Apple Silicon arm64) × Node 22 / 24
+- macos-15 (Apple Silicon arm64) × Node 22 / 24
 - windows-latest × Node 22 / 24 — **non-blocking** (`continue-on-error`):
   the Windows configs run every PR and results are visible, but a Windows
   failure does not gate merges while a few cross-process test races
