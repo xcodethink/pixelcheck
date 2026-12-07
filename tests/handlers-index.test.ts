@@ -493,6 +493,32 @@ describe("handleAct — 4-layer fallback", () => {
     expect(mockRunComputerUseTask).not.toHaveBeenCalled();
   });
 
+  it("success:false is not retried when PIXELCHECK_MAX_RETRIES is set", async () => {
+    // The env override lifts the act step's zero retry cap; the actions
+    // Stagehand reported may already have happened, so the step must not run
+    // again.
+    process.env.PIXELCHECK_MAX_RETRIES = "2";
+    try {
+      const ctx = makeCtx();
+      const stagehandAct = ctx.stagehand.act as ReturnType<typeof vi.fn>;
+      stagehandAct.mockResolvedValueOnce({
+        success: false,
+        message: "No element matched the instruction.",
+        actionDescription: "",
+        actions: [{ selector: "xpath=/html/body/button", description: "", method: "click" }],
+      });
+      const result = await executeStep(
+        { id: "s1", type: "act", instruction: "click checkout", retry: 0, critical: true } as Step,
+        ctx,
+      );
+      expect(result.status).toBe("fail");
+      expect(stagehandAct).toHaveBeenCalledTimes(1);
+      expect(result.retries_used ?? 0).toBe(0);
+    } finally {
+      delete process.env.PIXELCHECK_MAX_RETRIES;
+    }
+  });
+
   it("success:false on a non-critical step is a warn", async () => {
     const ctx = makeCtx();
     (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockResolvedValueOnce({

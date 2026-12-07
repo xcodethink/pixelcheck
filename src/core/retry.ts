@@ -50,6 +50,13 @@ const NON_RETRYABLE_NAMES = new Set([
   // credential is how a key gets rate-limited.
   "AuthenticationError",
   "PermissionDeniedError",
+  // Stagehand ran the step and reported it could not perform it. Some of its
+  // actions may already have happened (a click, a submitted form), so
+  // running the step again is not safe. Named here rather than imported so
+  // the retry module does not depend on Stagehand. PIXELCHECK_MAX_RETRIES
+  // lifts the act step's zero retry cap, which is why the step's own cap is
+  // not enough.
+  "StagehandActFailedError",
 ]);
 
 /**

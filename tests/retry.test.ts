@@ -11,6 +11,7 @@ import {
 } from "../src/core/retry.js";
 import { BudgetExceededError } from "../src/core/cost-guard.js";
 import { ConsentDeclinedError } from "../src/core/consent.js";
+import { StagehandActFailedError } from "../src/core/stagehand-act-result.js";
 
 // Stub sleep so tests run instantly.
 const sleepFn = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue(undefined);
@@ -275,6 +276,17 @@ describe("withRetry", () => {
     ).rejects.toThrow("env-override");
     // Env says 1 retry, not 5
     expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it("never retries a step Stagehand reported it could not perform, even under PIXELCHECK_MAX_RETRIES", async () => {
+    process.env.PIXELCHECK_MAX_RETRIES = "3";
+    const err = new StagehandActFailedError("No element matched the instruction.");
+    const fn = vi.fn().mockRejectedValue(err);
+    await expect(
+      withRetry(fn, { maxRetries: 3 }, "act", { sleepFn, randFn: noJitter }),
+    ).rejects.toBe(err);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(sleepFn).not.toHaveBeenCalled();
   });
 
   it("ignores invalid PIXELCHECK_MAX_RETRIES values", async () => {
