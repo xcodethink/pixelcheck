@@ -5,6 +5,57 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - 2026-12-07 — the URL guard checks the address, not its spelling
+
+### Security
+
+- The URL guard could be bypassed by writing a blocked address another way.
+  Affects 2.1.0 and every earlier release; upgrade if PixelCheck runs on a
+  cloud host or anywhere its MCP client or the pages it opens are not fully
+  trusted.
+
+  The guard compared host spellings, so any spelling it did not list reached
+  the browser, which resolves them all to the same address: IPv4-mapped IPv6
+  (`[::ffff:127.0.0.1]`, `[::ffff:10.0.0.1]`, and the cloud metadata address
+  `[::ffff:a9fe:a9fe]`), `*.localhost` names, and a trailing dot
+  (`localhost.`). Chromium reached a page served on the local machine through
+  four of these. On a cloud host the metadata endpoint hands out credentials
+  for the machine's cloud account.
+
+  The host is now normalised and then classified. An IPv4 address carried
+  inside an IPv6 literal (mapped, translated, compatible, NAT64, 6to4) is
+  classified as IPv4; trailing dots are dropped; `localhost` and every
+  `*.localhost` name count as loopback.
+
+- Cloud metadata endpoints are blocked even with
+  `PIXELCHECK_ALLOW_PRIVATE=1`. The flag used to allow them along with private
+  networks. The list now also covers AWS ECS and EKS Pod Identity, Alibaba
+  Cloud (`100.100.100.200`), AWS IMDS over IPv6 (`fd00:ec2::254`) and GCP's
+  bare `metadata` name.
+
+- Not fixed in this release: zod 3 carries GHSA-mrhx-c7xc-m3w5 (high;
+  memory exhaustion while validating a very large array), fixed only in
+  zod 4. Moving to zod 4 changes the published result schemas, so it ships
+  separately. `SECURITY.md` records what the advisory can reach in
+  PixelCheck. CI accepts this one advisory until 2027-01-31 and still fails
+  on any other at moderate or above.
+
+### Changed
+
+- Also blocked by default: `[::]` and `0.0.0.0/8`, which reach the local
+  machine, and `100.64.0.0/10` (carrier-grade NAT, also used by some VPN
+  overlays). `PIXELCHECK_ALLOW_PRIVATE=1` allows these like any other private
+  range. If you browse hosts on such a VPN through PixelCheck, set it.
+- URL guard errors say what to do next: which setting allows the address and
+  what it opens, or that no setting allows it.
+
+### Fixed
+
+- A failure between launching Chromium and handing back the page (most often
+  a navigation timeout) left the browser running. Inside the long-lived MCP
+  server that meant an orphaned Chromium process per failed `see`, `act` or
+  `extract` call. Every setup step now tears down what it started.
+
 ## [2.1.0] - 2026-08-04 — the report says how much of the matrix ran
 
 ### Added
