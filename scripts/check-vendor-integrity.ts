@@ -38,6 +38,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isEntryPoint } from "./lib/is-entry-point.js";
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -174,6 +176,6 @@ function main(): void {
 }
 
 // Only run the CLI when executed directly, not when imported by tests.
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntryPoint(import.meta.url, process.argv[1])) {
   main();
 }
