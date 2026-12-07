@@ -2,7 +2,7 @@
 #
 # Matrix: 4 platforms × 2 Node versions = 8 configurations.
 # Steps: clean install → build → unit tests → schemas idempotence
-#        → npm audit (production, level=moderate).
+#        → dependency audit (production, moderate+, named exceptions).
 #
 # Why this exists:
 # Pre-T26 the project had ZERO CI workflows running its own tests —
@@ -155,22 +155,27 @@ jobs:
             exit 1
           fi
 
-      - name: npm audit (production, moderate+)
-        # ADR-029 (Stagehand v3 migration) closed the 3 v1.0 transitive
-        # moderate waivers. Stagehand v3.3.0 introduced 5 new transitive
-        # moderate findings (langsmith / uuid family); we resolve them
-        # via `package.json#overrides` (`langsmith ^0.6.0`, `uuid
-        # ^14.0.0`) — verified by the Stagehand smoke test at runtime. Result:
-        # `npm audit --production` reports 0 MODERATE-or-higher findings, so
-        # this gate runs at `--audit-level=moderate` (not `high`).
+      - name: Dependency audit (production, moderate+)
+        # `npm audit --omit=dev` at moderate and above, as before, but through
+        # scripts/check-audit.ts, because npm cannot accept a single advisory:
+        # one finding with no fix reachable from a release blocked every pull
+        # request, including the one fixing a URL guard bypass.
         #
-        # NOTE: there ARE 17 LOW advisories in the production tree (all one
-        # root cause: @ai-sdk/provider-utils "Uncontrolled Resource
-        # Consumption", fanned out across the @ai-sdk/* + `ai` packages).
-        # They are below this gate by design and tracked in SECURITY.md
-        # ("Known Advisories"). The dev tree additionally has 1 moderate
-        # (brace-expansion) that is NOT in --production and not shipped.
-        run: npm audit --production --audit-level=moderate
+        # Exceptions are named by GHSA id and package, carry an expiry date,
+        # and fail the gate once they lapse or stop matching anything. Each
+        # one is recorded in SECURITY.md with what it reaches and what removes
+        # it, and is printed as a warning on every run.
+        #
+        # Low advisories stay below this gate, as they always were.
+        #
+        # History: ADR-029 (Stagehand v3 migration) closed the v1.0 moderate
+        # waivers, and `package.json#overrides` (langsmith, uuid) cleared the
+        # transitive moderates Stagehand v3.3.0 brought in. After that the
+        # production tree reported 0 MODERATE-or-higher findings, with
+        # 17 LOW advisories below the gate (one root cause,
+        # @ai-sdk/provider-utils).
+        # SECURITY.md has the current state.
+        run: npm run check:audit
 
       - name: License compliance (allowlist)
         # Run only on Ubuntu × Node 20 — license metadata is the same
