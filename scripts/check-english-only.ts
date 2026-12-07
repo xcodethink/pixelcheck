@@ -27,6 +27,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isEntryPoint } from "./lib/is-entry-point.js";
+
 const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(__filename), "..");
 
@@ -141,6 +143,6 @@ function main(): void {
   process.stdout.write("english-only check: ok\n");
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isEntryPoint(import.meta.url, process.argv[1])) {
   main();
 }
