@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { evaluate, EXCEPTIONS, type AuditException } from "../scripts/check-audit.js";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { evaluate, EXCEPTIONS, isEntryPoint, type AuditException } from "../scripts/check-audit.js";
 
 /**
  * The dependency audit gate, decided from `npm audit --json` reports.
@@ -150,4 +156,40 @@ describe("the shipped exception list", () => {
     // the current entry; a renewal edits both the date and this bound.
     for (const e of EXCEPTIONS) expect(e.expires <= "2027-03-07").toBe(true);
   });
+});
+
+describe("running the gate as a script", () => {
+  it("recognises itself as the entry point from any path", () => {
+    // resolve() gives the platform's own form: C:\\... on the Windows runners.
+    const script = resolve("gate dir", "check-audit.ts");
+    expect(isEntryPoint(pathToFileURL(script).href, script)).toBe(true);
+    expect(isEntryPoint(pathToFileURL(script).href, resolve("other.ts"))).toBe(false);
+    expect(isEntryPoint(pathToFileURL(script).href, undefined)).toBe(false);
+  });
+
+  it(
+    "audits when started from a directory whose path needs encoding",
+    () => {
+      // The entry check used to compare against `file://${argv[1]}` by hand;
+      // from a path like this one (a space, and on macOS a symlinked temp
+      // directory) and from any path on Windows, the script exited 0 without
+      // auditing. With no lockfile there, a gate that runs must fail.
+      const dir = mkdtempSync(join(tmpdir(), "audit gate "));
+      try {
+        const script = join(dir, "check-audit.ts");
+        copyFileSync(resolve("scripts/check-audit.ts"), script);
+        const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
+        const r = spawnSync(process.execPath, [tsxCli, script], {
+          cwd: dir,
+          encoding: "utf8",
+          env: { ...process.env, GITHUB_ACTIONS: "" },
+        });
+        expect(r.status, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(1);
+        expect(r.stderr).toContain("dependency audit failed");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
 });
