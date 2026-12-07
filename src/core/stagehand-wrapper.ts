@@ -448,6 +448,15 @@ export async function createStagehandWrapper(
     ...stealthOpts.args,
     `--remote-debugging-port=${cdpPort}`,
   ];
+  // Released exactly once, on every path. A second release after Chromium
+  // took the port, made once the browser has closed and the OS may have
+  // handed the number to another unit, would drop that unit's reservation.
+  let portReleased = false;
+  const releasePort = (): void => {
+    if (portReleased) return;
+    portReleased = true;
+    releaseCdpPort(cdpPort);
+  };
 
   // Launch Playwright. Persistent (userDataDir) and ephemeral paths diverge
   // because Playwright's API requires distinct entry points.
@@ -473,7 +482,10 @@ export async function createStagehandWrapper(
         recordHar: stealthOpts.recordHar,
         recordVideo: stealthOpts.recordVideo,
       }),
-    );
+    ).catch((err: unknown) => {
+      releasePort();
+      throw err;
+    });
   } else {
     browser = await launchWithBrowserAutoInstall(() =>
       chromium.launch({
@@ -482,7 +494,10 @@ export async function createStagehandWrapper(
         proxy: stealthOpts.proxy,
         tracesDir: stealthOpts.tracesDir,
       }),
-    );
+    ).catch((err: unknown) => {
+      releasePort();
+      throw err;
+    });
     try {
       context = await browser.newContext({
         viewport: stealthOpts.viewport,
@@ -496,7 +511,7 @@ export async function createStagehandWrapper(
       });
     } catch (err) {
       await browser.close().catch(() => undefined);
-      releaseCdpPort(cdpPort);
+      releasePort();
       throw err;
     }
   }
@@ -507,7 +522,7 @@ export async function createStagehandWrapper(
   const abortLaunch = async (err: unknown): Promise<never> => {
     await context.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
-    releaseCdpPort(cdpPort);
+    releasePort();
     throw err;
   };
 
@@ -554,11 +569,11 @@ export async function createStagehandWrapper(
     // down so we don't leak the browser (and free the reserved port).
     await context.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
-    releaseCdpPort(cdpPort);
+    releasePort();
     throw err;
   }
   // Chromium now owns the port; concurrent units may reuse the number space.
-  releaseCdpPort(cdpPort);
+  releasePort();
 
   const Ctor = mod.Stagehand as StagehandCtor;
   const stagehandConfig = buildStagehandConfig(
