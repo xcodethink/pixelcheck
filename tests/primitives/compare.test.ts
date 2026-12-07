@@ -9,15 +9,16 @@
  *      modes, error paths, captures vs urls, ledger cost accounting,
  *      sidecar JSON write, anchor-bias-free double-blind path.
  *   4. Real Chromium integration — fixture site A vs A (same URL twice)
- *      end-to-end with stub vision.
+ *      end-to-end with stub vision. It is in
+ *      tests/integration/primitives-real-browser.test.ts, which runs in the
+ *      integration suite where CI installs a browser.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { chromium, type Browser } from "playwright";
 
 import {
   compare,
@@ -33,7 +34,6 @@ import type { CompareOptions } from "../../src/core/primitives/compare.js";
 import type { JudgeOptions } from "../../src/core/primitives/judge.js";
 import { AESTHETIC_CRITERIA } from "../../src/core/critics/aesthetic.js";
 import { RESULT_SCHEMA_VERSION, type JudgeResultShape } from "../../src/core/result-schema.js";
-import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
 
 // ─────────────────────────────────────────────────────────────
 // Fixtures
@@ -593,73 +593,3 @@ describe("compare — fast mode", () => {
   });
 });
 
-// ─────────────────────────────────────────────────────────────
-// Real Chromium integration
-// ─────────────────────────────────────────────────────────────
-
-describe("compare — integration (real Chromium + fixture site, stubbed vision)", () => {
-  let fixture: FixtureServer;
-  let intWorkspace: string;
-  let warmBrowser: Browser | null = null;
-
-  beforeAll(async () => {
-    fixture = await startFixtureServer();
-    intWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "compare-int-"));
-    try {
-      warmBrowser = await chromium.launch({ headless: true });
-    } catch {
-      warmBrowser = null;
-    }
-  }, 60_000);
-
-  afterAll(async () => {
-    await warmBrowser?.close().catch(() => {});
-    await fixture?.close().catch(() => {});
-    try {
-      fs.rmSync(intWorkspace, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
-  });
-
-  it("compares the same fixture URL twice (A=B), uses real captures end-to-end, returns tie", async () => {
-    if (!warmBrowser) return;
-
-    const synthMock = JSON.stringify({
-      per_criterion: AESTHETIC_CRITERIA.slice(0, 2).map((c) => ({
-        criterion_id: c.id,
-        score_a: 7,
-        score_b: 7,
-        winner: "tie" as const,
-        rationale: "Identical pages.",
-      })),
-      overall_winner: "tie",
-      summary: "Both sides identical.",
-    });
-
-    const r = await compare({
-      a: { url: `${fixture.url}/index.html` },
-      b: { url: `${fixture.url}/index.html` },
-      rubrics: ["aesthetic"],
-      mode: "fast", // cheaper for integration; only 1 stub vision call total
-      artifactsRoot: intWorkspace,
-      waitFor: "domcontentloaded",
-      timeoutMs: 15000,
-      _callVision: visionStub(synthMock, 0.005),
-    });
-    expect(r.status).toBe("ok");
-    expect(r.side_a.url_final).toContain("index.html");
-    expect(r.side_b.url_final).toContain("index.html");
-    expect(r.side_a.title).toBe("AV Fixture — Home");
-    expect(r.side_b.title).toBe("AV Fixture — Home");
-    expect(r.side_a.screenshot).not.toBeNull();
-    expect(r.side_b.screenshot).not.toBeNull();
-    expect(fs.statSync(r.side_a.screenshot!.path).size).toBeGreaterThan(100);
-    expect(fs.statSync(r.side_b.screenshot!.path).size).toBeGreaterThan(100);
-    expect(r.overall_winner).toBe("tie");
-    expect(r.per_criterion.every((v) => v.winner === "tie")).toBe(true);
-    expect(r.summary).toBe("Both sides identical.");
-    expect(fs.existsSync(path.join(r.artifacts_dir, "compare.json"))).toBe(true);
-    expect(r.cost_usd).toBeCloseTo(0.005, 5);
-  }, 60_000);
-});

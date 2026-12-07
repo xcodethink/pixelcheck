@@ -9,22 +9,21 @@
  *      isolation, env override.
  *   3. Integration test with real Chromium + fixture site — exercises the
  *      navigation / DOM-summary / screenshot / data-artifact path with
- *      the LLM call stubbed via `_callExtract` (no real Stagehand spin).
+ *      the LLM call stubbed (no real Stagehand spin). It is in
+ *      tests/integration/primitives-real-browser.test.ts, which runs in the
+ *      integration suite where CI installs a browser.
  */
 
 import {
   describe,
   it,
   expect,
-  beforeAll,
-  afterAll,
   beforeEach,
   afterEach,
 } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { chromium, type Browser } from "playwright";
 import { z } from "zod";
 
 import {
@@ -41,7 +40,6 @@ import {
   type StagehandOpenFn,
   type StagehandMetricsSnapshot,
 } from "../../src/core/primitives/extract.js";
-import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
 import type { ConsoleError } from "../../src/core/types.js";
 import { RESULT_SCHEMA_VERSION } from "../../src/core/result-schema.js";
 import {
@@ -808,150 +806,6 @@ describe("extract — defaults", () => {
   it("DEFAULT_MODEL is a known PRICING entry (claude-sonnet-4-6)", () => {
     expect(DEFAULT_MODEL).toBe("claude-sonnet-4-6");
   });
-});
-
-// ─────────────────────────────────────────────────────────────
-// Integration test — real Chromium + fixture site (LLM stubbed)
-// ─────────────────────────────────────────────────────────────
-
-describe("extract — integration (real Chromium + fixture site, stubbed LLM)", () => {
-  let fixture: FixtureServer;
-  let intWorkspace: string;
-  let warmBrowser: Browser | null = null;
-
-  beforeAll(async () => {
-    fixture = await startFixtureServer();
-    intWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "extract-int-"));
-    try {
-      warmBrowser = await chromium.launch({ headless: true });
-    } catch {
-      warmBrowser = null;
-    }
-  }, 60_000);
-
-  afterAll(async () => {
-    await warmBrowser?.close().catch(() => {});
-    await fixture?.close().catch(() => {});
-    try {
-      fs.rmSync(intWorkspace, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
-  });
-
-  /**
-   * Minimal Stagehand-shaped open that uses real Chromium to load the
-   * fixture page (so we exercise navigation + DOM extraction + screenshot
-   * for real) but stubs `extract()` so no LLM is ever called.
-   */
-  function realChromiumStubExtract(extracted: unknown): {
-    open: StagehandOpenFn;
-    /** Invocation count of the stubbed extract. */
-    count: () => number;
-  } {
-    let calls = 0;
-    let metrics: StagehandMetricsSnapshot = {
-      extractPromptTokens: 0,
-      extractCompletionTokens: 0,
-    };
-    const open: StagehandOpenFn = async (cfg) => {
-      const browser = await chromium.launch({ headless: cfg.headless });
-      const context = await browser.newContext({
-        viewport: cfg.viewport,
-        locale: cfg.locale,
-        timezoneId: cfg.timezone,
-        userAgent: cfg.userAgent,
-      });
-      const page = await context.newPage();
-      const consoleErrors: ConsoleError[] = [];
-      page.on("console", (msg) => {
-        if (msg.type() === "error") {
-          consoleErrors.push({
-            type: "console",
-            text: msg.text(),
-            location: msg.location()?.url,
-            timestamp: new Date().toISOString(),
-          });
-        }
-      });
-      await page.goto(cfg.url, {
-        waitUntil:
-          cfg.waitFor === "load" ||
-          cfg.waitFor === "domcontentloaded" ||
-          cfg.waitFor === "networkidle"
-            ? cfg.waitFor
-            : "domcontentloaded",
-        timeout: cfg.timeoutMs,
-      });
-      return {
-        page,
-        context,
-        consoleErrors,
-        extract: async () => {
-          calls++;
-          metrics = {
-            extractPromptTokens: metrics.extractPromptTokens + 800,
-            extractCompletionTokens: metrics.extractCompletionTokens + 100,
-          };
-          return extracted;
-        },
-        readMetrics: () => ({ ...metrics }),
-        close: async () => {
-          try {
-            await context.close();
-          } catch {
-            // ignore
-          }
-          try {
-            await browser.close();
-          } catch {
-            // ignore
-          }
-        },
-      };
-    };
-    return { open, count: () => calls };
-  }
-
-  it("loads the fixture page, runs the (stubbed) LLM extract, persists data.json + screenshot", async () => {
-    if (!warmBrowser) {
-      // Skip when Chromium isn't installed.
-      return;
-    }
-    const expected = { headline: "AV Fixture Site", links_count: 5 };
-    const { open, count } = realChromiumStubExtract(expected);
-    const opts: ExtractOptions = {
-      url: `${fixture.url}/index.html`,
-      schema: {
-        type: "object",
-        properties: {
-          headline: { type: "string" },
-          links_count: { type: "integer" },
-        },
-        required: ["headline", "links_count"],
-      },
-      artifactsRoot: intWorkspace,
-      waitFor: "domcontentloaded",
-      timeoutMs: 15000,
-      _openStagehand: open,
-    };
-    const r = await extract(opts);
-    expect(count()).toBe(1);
-    expect(r.status).toBe("ok");
-    expect(r.engine).toBe("stagehand");
-    expect(r.title).toContain("AV Fixture");
-    expect(r.data).toEqual(expected);
-    expect(r.dom).not.toBeNull();
-    expect(r.dom!.interactive_count).toBeGreaterThan(0);
-    expect(r.screenshot).not.toBeNull();
-    expect(fs.existsSync(r.screenshot!.path)).toBe(true);
-    expect(fs.statSync(r.screenshot!.path).size).toBeGreaterThan(100);
-    const dataPath = path.join(r.artifacts_dir, "data.json");
-    expect(fs.existsSync(dataPath)).toBe(true);
-    expect(JSON.parse(fs.readFileSync(dataPath, "utf8"))).toEqual(expected);
-    // 800 in + 100 out tokens at sonnet pricing = 800*3 + 100*15 = 3900 micro-usd
-    expect(r.cost_usd).toBeCloseTo(0.0039, 6);
-  }, 30_000);
 });
 
 // Suppress unused-warning for BudgetExceededError import since it's only

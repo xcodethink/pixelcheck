@@ -5,19 +5,20 @@
  *   1. Unit tests with the `_open` test seam — fast, no real browser. Verify
  *      schema field plumbing, error path, dom/console/screenshot toggles,
  *      persona resolution, note-from-goal cost accounting.
- *   2. Integration test with real Chromium against the existing fixture site.
- *      This proves the default Playwright open path actually loads HTML and
- *      that DOM extraction sees real interactive elements.
+ *   2. Integration test with real Chromium against the existing fixture site,
+ *      proving the default Playwright open path loads HTML and DOM extraction
+ *      sees real interactive elements. It is in
+ *      tests/integration/primitives-real-browser.test.ts, which runs in the
+ *      integration suite where CI installs a browser.
  *
  * The note path is exercised via the `_callVision` test seam — we never spend
  * real LLM credits in CI.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { chromium, type Browser, type BrowserContext } from "playwright";
 
 import {
   see,
@@ -28,7 +29,6 @@ import {
   type SeeOptions,
   type SeeResult,
 } from "../../src/core/primitives/see.js";
-import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
 import type { ConsoleError } from "../../src/core/types.js";
 import { RESULT_SCHEMA_VERSION } from "../../src/core/result-schema.js";
 
@@ -319,68 +319,6 @@ describe("see — artifacts directory", () => {
       if (prevLegacyHome !== undefined) process.env.AUDIT_HOME = prevLegacyHome;
     }
   });
-});
-
-// ─────────────────────────────────────────────────────────────
-// Integration test — real Chromium + fixture server
-// ─────────────────────────────────────────────────────────────
-
-describe("see — integration (real Chromium + fixture site)", () => {
-  let fixture: FixtureServer;
-  let intWorkspace: string;
-  let warmBrowser: Browser | null = null;
-  let warmCtx: BrowserContext | null = null;
-
-  beforeAll(async () => {
-    fixture = await startFixtureServer();
-    intWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "see-int-"));
-    // Warm a browser to reduce per-test startup cost when we run multiple
-    // assertions; each test still uses see's default open path though, so
-    // the warm browser is unused except as a sanity probe that Chromium is
-    // installed in this environment.
-    try {
-      warmBrowser = await chromium.launch({ headless: true });
-      warmCtx = await warmBrowser.newContext();
-    } catch {
-      warmBrowser = null;
-      warmCtx = null;
-    }
-  }, 60_000);
-
-  afterAll(async () => {
-    await warmCtx?.close().catch(() => {});
-    await warmBrowser?.close().catch(() => {});
-    await fixture?.close().catch(() => {});
-    try {
-      fs.rmSync(intWorkspace, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
-  });
-
-  it("loads a real fixture page, captures DOM + screenshot, no critic note", async () => {
-    if (!warmBrowser) {
-      // Skip when Chromium isn't installed (e.g. minimal CI).
-      return;
-    }
-    const r: SeeResult = await see({
-      url: `${fixture.url}/index.html`,
-      artifactsRoot: intWorkspace,
-      waitFor: "domcontentloaded",
-      timeoutMs: 15000,
-    });
-    expect(r.status).toBe("ok");
-    expect(r.url_final).toContain("index.html");
-    expect(r.title).toBe("AV Fixture — Home");
-    expect(r.dom).not.toBeNull();
-    expect(r.dom!.interactive_count).toBeGreaterThan(0);
-    // Real fixture has a "AV Fixture Site" h1 plus h2 cards.
-    expect(r.dom!.headings.some((h) => h.includes("AV Fixture Site"))).toBe(true);
-    expect(r.screenshot).not.toBeNull();
-    expect(fs.statSync(r.screenshot!.path).size).toBeGreaterThan(100);
-    expect(r.note).toBeNull();
-    expect(r.cost_usd).toBe(0);
-  }, 30_000);
 });
 
 // ─────────────────────────────────────────────────────────────
