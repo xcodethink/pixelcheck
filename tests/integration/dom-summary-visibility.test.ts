@@ -169,6 +169,29 @@ describe("extractDomSummary visibility", () => {
     expect(summary.elements).toContain("Close dialog");
   });
 
+  it("judges a display:contents text holder by its own visibility, not only its box's", async () => {
+    // display:contents has no box, so the box check runs on an ancestor; the
+    // text still inherits the holder's visibility.
+    const summary = await summarise(`
+      <p>Delivery <span style="display:contents;visibility:hidden">Contents hidden by visibility</span> booked</p>
+      <span style="display:contents;visibility:hidden">Contents holder hidden itself</span>
+    `);
+    expect(summary.textContent).not.toContain("Contents hidden by visibility");
+    expect(summary.textContent).not.toContain("Contents holder hidden itself");
+    expect(summary.textContent).toContain("Delivery booked");
+  });
+
+  it("applies the length limit to the visible text, not to hidden parts", async () => {
+    // A long screen-reader-only description inside a short visible line must
+    // not push the line over the limit.
+    const longHidden = "Extended description for assistive technology. ".repeat(8);
+    const summary = await summarise(`
+      <p>Short visible caption <span style="${SR_ONLY}">${longHidden}</span></p>
+    `);
+    expect(summary.textContent).toContain("Short visible caption");
+    expect(summary.textContent).not.toContain("Extended description");
+  });
+
   it("keeps text below the first screen of an app shell that scrolls an inner pane", async () => {
     const summary = await summarise(`
       <style>html, body { height: 100%; margin: 0; overflow: hidden; }</style>

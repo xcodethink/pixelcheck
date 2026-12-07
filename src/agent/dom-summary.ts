@@ -62,6 +62,7 @@ export async function extractDomSummary(
       ];
       for (const [kind, els] of groups) {
         for (const el of els) {
+          let rawLength = 0;
           if (kind === "interactive") {
             total++;
             if (items.length >= maxEl) continue;
@@ -69,10 +70,10 @@ export async function extractDomSummary(
             if (headings.length >= 10) break;
           } else {
             if (textLen >= maxText) break;
-            // Cheap filter before the visibility work. Taking hidden parts
-            // out only shortens the text, so these stay unusable.
-            const raw = (el.textContent ?? "").trim().replace(/\s+/g, " ");
-            if (raw.length < 5 || raw.length > 200) continue;
+            // Cheap filter before the visibility work: taking hidden parts
+            // out only shortens the text, so this stays too short.
+            rawLength = (el.textContent ?? "").trim().replace(/\s+/g, " ").length;
+            if (rawLength < 5) continue;
           }
 
           // ── Is it visible? ─────────────────────────────────────
@@ -98,11 +99,27 @@ export async function extractDomSummary(
               }
             }
           }
+          // The length limit applies to the visible text. When the element
+          // holds all of its text itself, that is its whole text if it is
+          // visible at all, so a long one is skipped without the checks.
+          if (kind === "text" && targets.length === 1 && rawLength > 200) continue;
+
+          // What is judged, per element that holds text: display:none and
+          // content-visibility (checkVisibility), visibility on the element
+          // itself (inherited, so it also covers a display:contents holder
+          // whose box belongs to an ancestor), opacity on it or an ancestor,
+          // an empty or 1px box, clipping by clip, clip-path or overflow,
+          // and a position past the page's top or left edge. Not judged:
+          // transparent text colour (gradient text uses it and is visible),
+          // font-size 0 or text-indent inside a box that is itself shown, and
+          // text covered by another element.
 
           // A target stays in `hidden` unless it passes every check.
           const hidden = new Set<Element>();
           for (const target of targets) {
             hidden.add(target);
+            const ownVisibility = getComputedStyle(target).visibility;
+            if (ownVisibility === "hidden" || ownVisibility === "collapse") continue;
             // display:contents has no box of its own: judge it by the nearest
             // ancestor that has one, and measure its contents.
             let box: Element | null = target;
@@ -226,7 +243,7 @@ export async function extractDomSummary(
             continue;
           }
           if (kind === "text") {
-            if (shownText.length < 5) continue;
+            if (shownText.length < 5 || shownText.length > 200) continue;
             textParts.push(shownText);
             textLen += shownText.length;
             continue;
