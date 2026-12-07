@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.2.0] - 2026-12-07 — extract and natural-language act open the page again
+## [2.2.0] - 2026-12-07 — pixelcheck-mcp starts when launched by name; extract and natural-language act open the page again
 
 ### Security
 
@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`pixelcheck-mcp` exited without serving when started by name on macOS
+  and Linux.** npm installs the command as a symlink, and that is how the
+  README config (`"command": "pixelcheck-mcp"`), global installs and the MCP
+  Registry entry (`npx -p pixelcheck pixelcheck-mcp`) start it. The entry
+  check compared the link path with the module's real path, found them
+  different, and the process exited 0 before answering `initialize`; clients
+  reported the connection as closed. Starting `node dist/mcp/server.js`
+  directly worked, and so did Windows, where npm uses a shim. Affects every
+  release up to 2.1.1. The tarball check now starts the installed command
+  through its link and completes an MCP handshake.
 - MCP `extract`, and `act` with a natural-language step, failed before
   reaching the page with `this.context.on is not a function`. Broken since
   1.4.2. Playwright now launches the browser and opens the page; Stagehand

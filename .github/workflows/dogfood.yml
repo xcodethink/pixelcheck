@@ -144,6 +144,22 @@ jobs:
             exit 1
           fi
 
+      # Every release up to 2.1.1 shipped a `pixelcheck-mcp` that exited 0
+      # without serving when started through npm's bin link, which is how
+      # the README config (`"command": "pixelcheck-mcp"`) and the MCP
+      # Registry entry (`npx -p pixelcheck pixelcheck-mcp`) start it on
+      # macOS and Linux. No step here launched it, and the stdio test in
+      # the dev tree used the real path. Start it the way users do and
+      # complete an MCP initialize handshake.
+      - name: Verify pixelcheck-mcp answers initialize through the bin link
+        working-directory: ${{ steps.install.outputs.dogfood_dir }}
+        run: |
+          test -L node_modules/.bin/pixelcheck-mcp || (echo "::error::expected npm to install pixelcheck-mcp as a symlink" && exit 1)
+          INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"dogfood","version":"0"}}}'
+          OUTPUT=$(printf '%s\n' "$INIT" | timeout 60 npx pixelcheck-mcp 2>/dev/null) || true
+          echo "$OUTPUT"
+          echo "$OUTPUT" | grep -q '"serverInfo"' || (echo "::error::pixelcheck-mcp did not answer initialize when started through node_modules/.bin" && exit 1)
+
       - name: Print success summary
         if: always()
         run: |
