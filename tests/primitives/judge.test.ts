@@ -9,15 +9,16 @@
  *      field plumbing, error paths, capture re-use, artifacts isolation,
  *      cost accounting, sidecar JSON write.
  *   5. Real Chromium integration test — end-to-end against the fixture
- *      site with a stub vision call (no real LLM credit spend).
+ *      site with a stub vision call (no real LLM credit spend). It is in
+ *      tests/integration/primitives-real-browser.test.ts, which runs in the
+ *      integration suite where CI installs a browser.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { chromium, type Browser } from "playwright";
 
 import {
   judge,
@@ -35,7 +36,6 @@ import type { SeeResult } from "../../src/core/primitives/see.js";
 import { AESTHETIC_CRITERIA } from "../../src/core/critics/aesthetic.js";
 import { DARK_PATTERN_CRITERIA } from "../../src/core/critics/dark-pattern.js";
 import { RESULT_SCHEMA_VERSION } from "../../src/core/result-schema.js";
-import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
 
 // ─────────────────────────────────────────────────────────────
 // Fixtures
@@ -662,77 +662,3 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
   });
 });
 
-// ─────────────────────────────────────────────────────────────
-// Real Chromium integration
-// ─────────────────────────────────────────────────────────────
-
-describe("judge — integration (real Chromium + fixture site, stubbed vision)", () => {
-  let fixture: FixtureServer;
-  let intWorkspace: string;
-  let warmBrowser: Browser | null = null;
-
-  beforeAll(async () => {
-    fixture = await startFixtureServer();
-    intWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "judge-int-"));
-    try {
-      warmBrowser = await chromium.launch({ headless: true });
-    } catch {
-      warmBrowser = null;
-    }
-  }, 60_000);
-
-  afterAll(async () => {
-    await warmBrowser?.close().catch(() => {});
-    await fixture?.close().catch(() => {});
-    try {
-      fs.rmSync(intWorkspace, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
-  });
-
-  it("loads a real fixture page, navigates via see, runs judge with stub vision", async () => {
-    if (!warmBrowser) return;
-    const mockJson = JSON.stringify({
-      verdicts: AESTHETIC_CRITERIA.slice(0, 2).map((c) => ({
-        criterion_id: c.id,
-        score: 7,
-        rationale: `${c.label} looks ok`,
-        evidence: [],
-      })),
-      findings: [
-        {
-          severity: "low" as const,
-          criterion_id: "visual_hierarchy",
-          description: "Headline could be bolder.",
-          location: "hero",
-          recommendation: "Increase headline weight to 700.",
-        },
-      ],
-      summary: "Solid first impression.",
-    });
-
-    const r = await judge({
-      url: `${fixture.url}/index.html`,
-      rubrics: ["aesthetic"],
-      artifactsRoot: intWorkspace,
-      waitFor: "domcontentloaded",
-      timeoutMs: 15000,
-      _callVision: visionStub(mockJson, 0.0042),
-    });
-    expect(r.status).toBe("ok");
-    expect(r.url_final).toContain("index.html");
-    expect(r.title).toBe("AV Fixture — Home");
-    expect(r.dom).not.toBeNull();
-    expect(r.dom!.interactive_count).toBeGreaterThan(0);
-    expect(r.screenshot).not.toBeNull();
-    expect(fs.statSync(r.screenshot!.path).size).toBeGreaterThan(100);
-    expect(r.verdicts.length).toBe(2);
-    expect(r.findings.length).toBe(1);
-    expect(r.findings[0]!.criterion_id).toBe("visual_hierarchy");
-    expect(r.summary).toBe("Solid first impression.");
-    expect(r.cost_usd).toBeCloseTo(0.0042, 5);
-    // sidecar
-    expect(fs.existsSync(path.join(r.artifacts_dir, "judge.json"))).toBe(true);
-  }, 30_000);
-});

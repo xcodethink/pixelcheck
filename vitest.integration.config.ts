@@ -43,6 +43,7 @@ export default defineConfig({
         "tests/integration/stagehand-primitive-open.test.ts",
         "tests/integration/open-failure-closes-browser.test.ts",
         "tests/integration/dom-summary-visibility.test.ts",
+        "tests/integration/primitives-real-browser.test.ts",
     ],
     // Forks pool — fresh Node process per file.
     // vitest 4+ moved poolOptions to top-level `forks` / `threads` keys.

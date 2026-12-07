@@ -9,15 +9,16 @@
  *   2. Integration test with real Chromium against the existing fixture
  *      site. Exercises only the raw-Playwright engine — Stagehand's
  *      cold-start would dominate test time and isn't needed to prove the
- *      step dispatcher works.
+ *      step dispatcher works. It is in
+ *      tests/integration/primitives-real-browser.test.ts, which runs in the
+ *      integration suite where CI installs a browser.
  *   3. note synthesis via `_callVision` seam — never burns real LLM credits.
  */
 
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { chromium, type Browser } from "playwright";
 
 import {
   act,
@@ -31,7 +32,6 @@ import {
   type PlaywrightOpenFn,
   type StagehandOpenFn,
 } from "../../src/core/primitives/act.js";
-import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
 import type { ConsoleError } from "../../src/core/types.js";
 import { RESULT_SCHEMA_VERSION } from "../../src/core/result-schema.js";
 
@@ -644,60 +644,3 @@ describe("act — artifacts directory", () => {
   });
 });
 
-// ─────────────────────────────────────────────────────────────
-// Integration test — real Chromium + fixture site
-// ─────────────────────────────────────────────────────────────
-
-describe("act — integration (real Chromium + fixture site)", () => {
-  let fixture: FixtureServer;
-  let intWorkspace: string;
-  let warmBrowser: Browser | null = null;
-
-  beforeAll(async () => {
-    fixture = await startFixtureServer();
-    intWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), "act-int-"));
-    try {
-      warmBrowser = await chromium.launch({ headless: true });
-    } catch {
-      warmBrowser = null;
-    }
-  }, 60_000);
-
-  afterAll(async () => {
-    await warmBrowser?.close().catch(() => {});
-    await fixture?.close().catch(() => {});
-    try {
-      fs.rmSync(intWorkspace, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
-  });
-
-  it("runs a multi-step sequence on the fixture site (fill + screenshot + scroll)", async () => {
-    if (!warmBrowser) {
-      // Skip when Chromium isn't installed.
-      return;
-    }
-    const opts: ActOptions = {
-      url: `${fixture.url}/index.html`,
-      steps: [
-        { type: "fill", selector: "#email", value: "user@example.com" },
-        { type: "screenshot", label: "after-fill" },
-        { type: "scroll", to_bottom: true },
-      ],
-      artifactsRoot: intWorkspace,
-      waitFor: "domcontentloaded",
-      timeoutMs: 15000,
-    };
-    const r = await act(opts);
-    expect(r.status).toBe("ok");
-    expect(r.engine).toBe("playwright");
-    expect(r.steps.map((s) => s.status)).toEqual(["ok", "ok", "ok"]);
-    expect(r.steps[1]!.screenshot).toBeDefined();
-    expect(fs.existsSync(r.steps[1]!.screenshot!.path)).toBe(true);
-    expect(fs.statSync(r.steps[1]!.screenshot!.path).size).toBeGreaterThan(100);
-    expect(r.dom).not.toBeNull();
-    expect(r.dom!.interactive_count).toBeGreaterThan(0);
-    expect(r.screenshot).not.toBeNull();
-  }, 30_000);
-});
