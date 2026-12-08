@@ -46,7 +46,7 @@ function fakeOpen(args: {
   title?: string;
   png?: Buffer;
   consoleErrors?: ConsoleError[];
-  domSummary?: { totalInteractive: number; elements: string; textContent: string };
+  domSummary?: Record<string, unknown>;
   headings?: string[];
   navigateError?: Error;
 }): OpenFn {
@@ -55,14 +55,19 @@ function fakeOpen(args: {
     const png = args.png ?? makeTinyPng();
     const calls: { evaluate: number } = { evaluate: 0 };
     const evalImpls = [
-      // First evaluate call: extractDomSummary's page.evaluate(({...}) => {...})
+      // First evaluate call: extractDomSummary's page.evaluate(({...}) => {...}),
+      // which returns what it collected in the page.
       () =>
         args.domSummary ?? {
           title: args.title ?? "fake",
-          elements: "[Headings]\nh1: Hi\n\n[Interactive Elements] (3)\n<button>Go</button>",
+          headings: ["h1: Hi"],
+          headingsTotal: 1,
+          interactive: [{ tag: "button", id: "", type: "submit", role: "", ariaLabel: "", placeholder: "", href: "", absHref: "", text: "Go", value: "", disabled: false }],
           totalInteractive: 3,
-          headings: "h1: Hi",
-          textContent: "Hello world",
+          lines: ["Hello world"],
+          textShown: 11,
+          textTotal: 11,
+          textCapped: false,
         },
       // Second evaluate call: extractHeadings — return an array
       () => args.headings ?? ["h1: Hi"],

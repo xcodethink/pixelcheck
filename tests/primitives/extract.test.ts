@@ -73,13 +73,20 @@ function makeFakePage(state: FakePageState): import("playwright").Page {
     },
     screenshot: async () => makeTinyPng(),
     evaluate: async () => {
+      // What the dom-summary call collects in the page.
       return {
         title: state.title,
-        elements:
-          "[Headings]\nh1: Pricing\n\n[Interactive Elements] (3)\n<a href=\"#\">Free</a>\n<a href=\"#\">Pro</a>\n<a href=\"#\">Max</a>",
+        headings: ["h1: Pricing"],
+        headingsTotal: 1,
+        interactive: ["Free", "Pro", "Max"].map((text) => ({
+          tag: "a", id: "", type: "", role: "", ariaLabel: "", placeholder: "",
+          href: "#", absHref: "#", text, value: "", disabled: false,
+        })),
         totalInteractive: 3,
-        headings: "h1: Pricing",
-        textContent: "Pricing page text",
+        lines: ["Pricing page text"],
+        textShown: 17,
+        textTotal: 17,
+        textCapped: false,
       } as unknown;
     },
     on: () => undefined,

@@ -116,13 +116,17 @@ function makeFakePage(state: FakePageState): import("playwright").Page {
       // Used for both DOM summary extraction (object) and headings (array).
       // Return a heading array on every other call so DOM section + headings work.
       if (state.calls.evaluate % 2 === 1) {
-        // Pretend this is the dom-summary call:
+        // Pretend this is the dom-summary call (what it collects in the page):
         return {
           title: state.title,
-          elements: "[Headings]\nh1: Hello\n\n[Interactive Elements] (1)\n<button>Go</button>",
+          headings: ["h1: Hello"],
+          headingsTotal: 1,
+          interactive: [{ tag: "button", id: "", type: "submit", role: "", ariaLabel: "", placeholder: "", href: "", absHref: "", text: "Go", value: "", disabled: false }],
           totalInteractive: 1,
-          headings: "h1: Hello",
-          textContent: "Hello world",
+          lines: ["Hello world"],
+          textShown: 11,
+          textTotal: 11,
+          textCapped: false,
         } as unknown;
       }
       return ["h1: Hello"] as unknown;
