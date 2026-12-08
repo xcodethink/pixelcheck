@@ -63,6 +63,32 @@ describe.runIf(posix)("new private files are created owner-only", () => {
     expect(mode(dbPath)).toBe(0o640);
   });
 
+  it("a database path that is a link to a missing file gets its target created 0600", () => {
+    // SQLite follows the link; without this the target was created with the
+    // process umask (usually 0644), and the startup repair, which does not
+    // follow links, never tightened it.
+    const target = path.join(workspace, "elsewhere", "result-cache.db");
+    fs.mkdirSync(path.dirname(target), { mode: 0o700 });
+    const dbPath = path.join(workspace, "data", "result-cache.db");
+    fs.mkdirSync(path.dirname(dbPath), { mode: 0o700 });
+    fs.symlinkSync(target, dbPath);
+    const db = openManagedDatabase({ dbPath, migrations: MIGRATIONS });
+    db.close();
+    expect(fs.lstatSync(dbPath).isSymbolicLink()).toBe(true);
+    expect(mode(target)).toBe(0o600);
+  });
+
+  it("a database path that is a link to an existing file leaves that file as it is", () => {
+    const target = path.join(workspace, "shared.db");
+    fs.writeFileSync(target, "");
+    fs.chmodSync(target, 0o640);
+    const dbPath = path.join(workspace, "linked.db");
+    fs.symlinkSync(target, dbPath);
+    const db = openManagedDatabase({ dbPath, migrations: MIGRATIONS });
+    db.close();
+    expect(mode(target)).toBe(0o640);
+  });
+
   it("the spend ledger is written 0600", () => {
     const ledgerPath = path.join(workspace, "home", "cost-ledger.json");
     const guard = new CostGuard({ ledgerPath, disabled: false });

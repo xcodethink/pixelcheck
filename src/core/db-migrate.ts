@@ -154,15 +154,24 @@ export function runMigrations(
 }
 
 /**
- * Create an empty file readable by its owner only, unless something is
- * already at that path. SQLite treats an empty file as a new database.
+ * Create an empty file readable by its owner only when nothing is at that
+ * path. SQLite treats an empty file as a new database.
+ *
+ * Opened with O_CREAT and without O_EXCL, so a symbolic link is followed the
+ * way SQLite will follow it: a link whose target is missing gets the target
+ * created 0600, where SQLite would have created it with the process umask.
+ * An existing file, linked or not, is opened read-only and left as it is;
+ * the mode applies only to a file this call creates. O_NONBLOCK keeps a FIFO
+ * at the path from blocking the open. A directory at the path is left for
+ * SQLite to report.
  */
 function createPrivateFileIfMissing(filePath: string): void {
   if (filePath === ":memory:" || filePath === "") return;
+  const { O_CREAT, O_RDONLY, O_NONBLOCK } = fs.constants;
   try {
-    fs.closeSync(fs.openSync(filePath, "wx", 0o600));
+    fs.closeSync(fs.openSync(filePath, O_CREAT | O_RDONLY | (O_NONBLOCK ?? 0), 0o600));
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    if ((e as NodeJS.ErrnoException).code !== "EISDIR") throw e;
   }
 }
 
