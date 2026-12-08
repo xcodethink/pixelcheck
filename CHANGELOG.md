@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Releases now reach `latest` only after they have been checked.** A
+  version tag publishes to npm under the `next` dist-tag. A plain
+  `npm install pixelcheck` keeps resolving to the previous version until the
+  release is promoted to `latest` by hand, and the GitHub Release is marked
+  latest and the MCP Registry entry published at that same step rather than
+  on the tag. To try a release before promotion, install `pixelcheck@next`.
+  Before this, a tag went straight to `latest`, to the registry and to the
+  GitHub "Latest" marker at once, so a bad build reached everyone before
+  anyone could look at it.
+
 ## [2.2.0] - 2026-12-07 — pixelcheck-mcp starts when launched by name; extract and natural-language act open the page again
 
 ### Security

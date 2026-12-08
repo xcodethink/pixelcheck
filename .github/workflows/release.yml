@@ -32,6 +32,25 @@
 # Cutting a release:
 #   npm version <patch|minor|major>   # bumps package.json + creates the tag
 #   git push --follow-tags            # pushes the commit + vX.Y.Z tag → this runs
+#
+# A tag publishes under the `next` dist-tag, not `latest` (NPM_DIST_TAG below).
+# Nothing reaches users who run a plain `npm install pixelcheck` until the
+# build has been installed from `next` and checked. Promotion is three manual
+# steps, run by a maintainer after that check:
+#
+#   npm dist-tag add pixelcheck@X.Y.Z latest       # maintainer's own npm login
+#   gh release edit vX.Y.Z --latest                # GitHub Release (sbom.yml leaves it unmarked)
+#   gh workflow run publish-mcp.yml --ref vX.Y.Z   # MCP Registry entry
+#
+# The dist-tag step is not automated on purpose. Trusted publishing grants this
+# workflow permission to publish and nothing more; moving a dist-tag would need
+# a separate credential, and keeping promotion out of CI is what makes `next`
+# a real buffer. If the account enforces two-factor auth, add --otp=<code>.
+#
+# Rolling back a promoted release: point `latest` at the previous version
+# (`npm dist-tag add pixelcheck@<previous> latest`), run
+# `npm deprecate pixelcheck@X.Y.Z "<reason>"`, move the GitHub Release marker
+# back (`gh release edit v<previous> --latest`), then publish a fixed version.
 
 name: Release
 
@@ -65,6 +84,12 @@ concurrency:
 env:
   # A tag push publishes. Anything else rehearses.
   DRY_RUN: ${{ github.event_name != 'push' }}
+  # Where a tag push lands on npm. `next`, so a release is installable for
+  # checking before it is promoted to `latest` by hand (see the header). Both
+  # the publish and the rehearsal read this, so the rehearsal shows the tag a
+  # release would use. tests/release-channel.test.ts holds every npm publish
+  # in every workflow to an explicit --tag.
+  NPM_DIST_TAG: next
 
 jobs:
   publish:
@@ -191,7 +216,10 @@ jobs:
         # No NODE_AUTH_TOKEN: authentication is OIDC. If this step fails with an
         # authentication error, the trusted publisher configuration on npmjs.com
         # no longer matches this file — check the workflow filename first.
-        run: npm publish --provenance
+        #
+        # --tag is required, not decoration: without it npm publishes to
+        # `latest`, which is the route this workflow exists to close.
+        run: npm publish --provenance --tag "$NPM_DIST_TAG"
 
       - name: Rehearsal — publish dry run
         if: env.DRY_RUN == 'true'
@@ -239,9 +267,9 @@ jobs:
             }
             fs.writeFileSync('server.json', JSON.stringify(d, null, 2) + '\n');
           "
-          echo "Dry-running a publish as ${REHEARSAL_VERSION} (real version is ${PKG})"
+          echo "Dry-running a publish as ${REHEARSAL_VERSION} under dist-tag ${NPM_DIST_TAG} (real version is ${PKG})"
           set +e
-          npm publish --dry-run
+          npm publish --dry-run --tag "$NPM_DIST_TAG"
           STATUS=$?
           set -e
           mv package.json.orig package.json
