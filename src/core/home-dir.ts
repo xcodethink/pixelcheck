@@ -23,6 +23,7 @@
  * flooding logs in long-running MCP server sessions.
  */
 
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { getLogger } from "./logger.js";
@@ -75,4 +76,100 @@ export function pixelcheckHome(): string {
  */
 export function _resetDeprecationWarningForTests(): void {
   warned = false;
+}
+
+/**
+ * Files PixelCheck writes into its data directory that can hold page
+ * content, extracted data, spend history or an API key.
+ */
+const PRIVATE_FILE = /^(?:(?:result-cache|plan-cache|memory)\.db(?:-wal|-shm)?|cost-ledger\.json|consent\.json|prune-stamp\.json|\.env)$/;
+
+/** Per-call artifact folders (screenshots, page text, extracted data). */
+const PRIVATE_DIRS = new Set(["sees", "acts", "extracts", "judges", "compares", "diagnoses"]);
+
+/**
+ * True when neither `PIXELCHECK_HOME` nor `AUDIT_HOME` is set, so the data
+ * directory is the one PixelCheck chose and owns outright.
+ */
+export function isDefaultPixelcheckHome(): boolean {
+  return !process.env.PIXELCHECK_HOME && !process.env.AUDIT_HOME;
+}
+
+export interface SecureHomeOptions {
+  /**
+   * Whether `home` is PixelCheck's own default directory. Only then is the
+   * directory itself tightened: a directory named by an environment variable
+   * may be shared with other files, so only PixelCheck's own entries in it
+   * are changed.
+   */
+  isDefaultLocation?: boolean;
+}
+
+/**
+ * Make PixelCheck's data directory readable by its owner only.
+ *
+ * Earlier versions created the directory and its databases with the
+ * process umask, typically 0755 and 0644, so other users on the same
+ * machine could read cached page content and the spend ledger. This
+ * removes group and other access from the directory (when it is the
+ * default one) and from the files and folders PixelCheck itself writes
+ * there. Anything else in the directory is left as it is.
+ *
+ * Symbolic links are never followed, entries owned by another user are
+ * never touched, and a missing directory is not created. Does nothing on
+ * Windows, where access is governed by ACLs rather than mode bits.
+ *
+ * Best effort: an entry that cannot be changed is skipped. Returns the
+ * paths whose permissions were changed, and logs one warning listing them.
+ */
+export function securePixelcheckHome(
+  home: string = pixelcheckHome(),
+  opts: SecureHomeOptions = {},
+): string[] {
+  if (process.platform === "win32") return [];
+  const isDefaultLocation = opts.isDefaultLocation ?? isDefaultPixelcheckHome();
+  const uid = process.getuid?.();
+  const changed: string[] = [];
+
+  const tighten = (p: string, want: number, kind: "file" | "dir"): void => {
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(p);
+    } catch {
+      return;
+    }
+    if (kind === "file" ? !st.isFile() : !st.isDirectory()) return;
+    if (uid !== undefined && st.uid !== uid) return;
+    const current = st.mode & 0o777;
+    if ((current & 0o077) === 0) return;
+    try {
+      fs.chmodSync(p, current & want);
+      changed.push(p);
+    } catch {
+      // Not ours to change after all (read-only filesystem, race); skip.
+    }
+  };
+
+  let entries: fs.Dirent[];
+  try {
+    if (!fs.lstatSync(home).isDirectory()) return [];
+    entries = fs.readdirSync(home, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  if (isDefaultLocation) tighten(home, 0o700, "dir");
+  for (const entry of entries) {
+    const p = path.join(home, entry.name);
+    if (entry.isFile() && PRIVATE_FILE.test(entry.name)) tighten(p, 0o600, "file");
+    else if (entry.isDirectory() && PRIVATE_DIRS.has(entry.name)) tighten(p, 0o700, "dir");
+  }
+
+  if (changed.length > 0) {
+    log.warn(
+      { paths: changed },
+      "PixelCheck data was readable by other users on this machine; it is now owner-only.",
+    );
+  }
+  return changed;
 }

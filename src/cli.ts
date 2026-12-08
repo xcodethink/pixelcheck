@@ -56,7 +56,7 @@ import {
   installFullChromium,
   resolveHeadlessShell,
 } from "./core/browser-install.js";
-import { pixelcheckHome } from "./core/home-dir.js";
+import { pixelcheckHome, securePixelcheckHome } from "./core/home-dir.js";
 import {
   findLatestReport,
   loadAuditReport,
@@ -1371,6 +1371,14 @@ program
     }
     process.stdout.write(generateCompletion(lower as Shell, program));
   });
+
+// Earlier versions left the data directory readable by other users.
+// Best effort: a failure here must not stop the command.
+try {
+  securePixelcheckHome();
+} catch {
+  // ignore
+}
 
 program.parse();
 
