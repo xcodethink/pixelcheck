@@ -42,7 +42,7 @@ const PASSWORD_FORMS = [
   Buffer.from(`${USERNAME}:${PASSWORD}`).toString("base64"),
 ];
 
-const persona = {
+const persona: Persona = {
   id: "har-probe",
   display_name: "HAR probe",
   country: "US",
@@ -52,9 +52,8 @@ const persona = {
   device_class: "desktop",
   payment_tier: "free",
   mental_model: "Signs in once.",
-  motivation: "Sign in",
-  success_criteria: "Signed in",
-} as Persona;
+  critical_concerns: [],
+};
 
 let fixture: FixtureServer;
 let workspace: string;
