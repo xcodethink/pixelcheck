@@ -100,6 +100,39 @@ describe("redactUrl", () => {
     expect(redactUrl(`https://example.com/#${JWT}`)).toBe("https://example.com/#[redacted]");
   });
 
+  it("judges a hash route like a path: credential segments and OAuth routes", () => {
+    // The route, not the page path, is where a single-page app's callback lives.
+    expect(redactUrl("https://app.example.com/#/callback?code=oauth-code-1")).toBe(
+      "https://app.example.com/#/callback?code=[redacted]",
+    );
+    expect(redactUrl("https://app.example.com/#/auth/oauth/return?code=oauth-code-2&next=%2Fhome")).toBe(
+      "https://app.example.com/#/auth/oauth/return?code=[redacted]&next=%2Fhome",
+    );
+    // A credential-shaped route segment, with or without parameters after it.
+    expect(redactUrl(`https://app.example.com/#/reset/${JWT}?lang=en`)).toBe(
+      "https://app.example.com/#/reset/[redacted]?lang=en",
+    );
+    expect(redactUrl(`https://app.example.com/#/reset/${JWT}`)).toBe("https://app.example.com/#/reset/[redacted]");
+    // A route with neither keeps its bytes.
+    expect(redactUrl("https://app.example.com/#/orders/4412?code=SUMMER")).toBe(
+      "https://app.example.com/#/orders/4412?code=SUMMER",
+    );
+  });
+
+  it("redacts a credential that sits where a parameter name would be", () => {
+    // No `=`: the whole part is the name.
+    expect(redactUrl(`https://example.com/?${AWS_KEY_ID}`)).toBe("https://example.com/?[redacted]");
+    expect(redactUrl(`https://example.com/download?${GH_TOKEN}&page=2`)).toBe(
+      "https://example.com/download?[redacted]&page=2",
+    );
+    // Base64 padding: the first `=` is read as the separator, leaving the
+    // token as the name and an empty value.
+    expect(redactUrl(`https://example.com/#${JWT}=`)).toBe("https://example.com/#[redacted]");
+    expect(redactUrl(`https://example.com/?${JWT}==&page=2`)).toBe("https://example.com/?[redacted]&page=2");
+    // Ordinary names without a value are untouched.
+    expect(redactUrl("https://example.com/?debug&page=")).toBe("https://example.com/?debug&page=");
+  });
+
   it("handles schemes other than http", () => {
     expect(redactUrl("mailto:help@example.com?subject=Hi")).toBe("mailto:help@example.com?subject=Hi");
     expect(redactUrl("javascript:void(0)")).toBe("javascript:void(0)");

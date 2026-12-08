@@ -148,6 +148,9 @@ function redactParamString(raw: string, oauthPath: boolean, siblingNames: Set<st
   const azureSas = names.has("sig");
   return parts
     .map((p) => {
+      // A credential where the name would be: a bare token with no `=`, or
+      // one whose base64 padding `=` was read as the separator.
+      if (looksLikeSecretValue(p.name)) return REDACTED;
       if (!p.hasValue || p.value === "") return p.raw;
       const lower = p.name.toLowerCase();
       const sensitive =
@@ -162,18 +165,35 @@ function redactParamString(raw: string, oauthPath: boolean, siblingNames: Set<st
     .join("&");
 }
 
-/** Redact a fragment (without `#`): parameters if it has any, else its shape. */
+/** True when a path (or a hash route) looks like an OAuth endpoint. */
+function isOauthPath(path: string): boolean {
+  return /callback|oauth|authorize/i.test(path);
+}
+
+/** Replace each `/`-separated segment that has the shape of a credential. */
+function redactPathSegments(path: string): string {
+  return path
+    .split("/")
+    .map((segment) => (segment && looksLikeSecretValue(decodeComponent(segment)) ? REDACTED : segment))
+    .join("/");
+}
+
+/**
+ * Redact a fragment (without `#`). A hash route (`#/reset/abc?x=1`) is
+ * judged like a URL: its segments by shape, its parameters by name, and
+ * `code` is sensitive when the route looks like an OAuth callback. Other
+ * fragments are a parameter list if they contain `=`, else one value.
+ */
 function redactFragment(raw: string, oauthPath: boolean, queryNames: Set<string>): string {
   if (raw === "") return raw;
-  if (raw.includes("=")) {
-    // `#/route?x=1` (hash routers) keeps its route; only the part after `?`
-    // is a parameter list.
-    const q = raw.indexOf("?");
-    if (q !== -1 && !raw.slice(0, q).includes("=")) {
-      return raw.slice(0, q + 1) + redactParamString(raw.slice(q + 1), oauthPath, queryNames);
-    }
-    return redactParamString(raw, oauthPath, queryNames);
+  const q = raw.indexOf("?");
+  const route = q === -1 ? raw : raw.slice(0, q);
+  if (route.includes("/") && !route.includes("=")) {
+    if (q === -1) return redactPathSegments(route);
+    const routeIsOauth = oauthPath || isOauthPath(route);
+    return `${redactPathSegments(route)}?${redactParamString(raw.slice(q + 1), routeIsOauth, queryNames)}`;
   }
+  if (raw.includes("=")) return redactParamString(raw, oauthPath, queryNames);
   return looksLikeSecretValue(decodeComponent(raw)) ? REDACTED : raw;
 }
 
@@ -202,18 +222,13 @@ export function redactUrl(input: string): string {
   // `https://host/path` and `myapp://callback` have an authority and a
   // path of segments; `mailto:`, `javascript:` and `about:blank` do not.
   const hierarchical = url.href.startsWith(`${url.protocol}//`);
-  const oauthPath = /callback|oauth|authorize/i.test(hierarchical ? url.pathname : "");
+  const oauthPath = hierarchical && isOauthPath(url.pathname);
   const rawQuery = url.search.startsWith("?") ? url.search.slice(1) : "";
   const rawFragment = url.hash.startsWith("#") ? url.hash.slice(1) : "";
   const queryNames = queryNamesOf(rawQuery);
 
   const head = hierarchical ? `${url.protocol}//${url.host}` : url.protocol;
-  const path = hierarchical
-    ? url.pathname
-        .split("/")
-        .map((segment) => (segment && looksLikeSecretValue(decodeComponent(segment)) ? REDACTED : segment))
-        .join("/")
-    : redactShapes(url.pathname);
+  const path = hierarchical ? redactPathSegments(url.pathname) : redactShapes(url.pathname);
   const query = rawQuery ? redactParamString(rawQuery, oauthPath, new Set()) : "";
   const fragment = redactFragment(rawFragment, oauthPath, queryNames);
 
