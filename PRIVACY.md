@@ -85,6 +85,24 @@ The `~/.pixelcheck/` cache root is overridable via `PIXELCHECK_HOME=/some/path`
 (legacy alias `AUDIT_HOME` still honoured for users upgrading from v0.x;
 slated for removal in v2.0 per [DEPRECATION-POLICY.md](docs/DEPRECATION-POLICY.md)).
 
+### What a report folder holds besides the report
+
+Each audit unit's folder under `reports/<runId>/` can also hold:
+
+| File | What it is | What is removed |
+|---|---|---|
+| `network.har` | Every request and response the unit made | The `Cookie`, `Set-Cookie`, `Authorization` and `Proxy-Authorization` headers; credentials in addresses (token and signature parameters, `user:pass@`); fields of form, multipart and JSON request bodies whose name marks a credential (`password`, `token`, `otp`, ...); and every known secret wherever it appears, as typed and in its URL-encoded, form-encoded and JSON forms. Known secrets are `redact_patterns`, the secret environment variables PixelCheck recognises, the variables a scenario read, and the persona's test credentials. Response bodies are otherwise kept: they are the page. Written `0600`; a recording that cannot be scrubbed is deleted instead of kept. |
+| `video/` | A recording of the screen | Nothing. It shows what was on screen, including text typed into fields other than password fields. |
+| `trace/trace.zip` | Only with `--trace`: a Playwright trace with page snapshots and every action | Nothing. It records the values typed into fields, passwords included. |
+| `user-data/` | Only for scenarios with `persistent_storage: true`: the browser profile | Nothing. It holds the cookies and saved sign-ins of the sites visited, in a form any program that can read the folder can use. `pixelcheck doctor` lists the ones it finds. |
+
+PixelCheck writes a `.gitignore` containing `*` into each report folder it
+writes to (`reports/` by default, and the folders the MCP tools,
+calibration and benchmarks use), so `git add .` does not commit reports.
+It never replaces an existing `.gitignore`, and never writes one into the
+folder you run from, your home directory, a folder above either, or the
+top of a git repository. Delete it if you do want reports committed.
+
 ---
 
 ## What data leaves your machine

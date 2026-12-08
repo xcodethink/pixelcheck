@@ -96,6 +96,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   session and similar parameters, and popup text and every log line have
   credential-shaped values (JWTs, cloud and API keys) replaced, by the same
   rules as the page summary. Log lines needed no registered secret for this.
+- **The network log an audit keeps no longer holds the sign-in.** Each
+  unit's `network.har` used to keep the `Cookie`, `Set-Cookie` and
+  `Authorization` headers and the request bodies, so a scenario that signed
+  in left the password in a file under the project's `reports/`. The HAR is
+  now scrubbed when the browser closes: those headers are dropped, address
+  credentials and the credential fields of form, multipart and JSON bodies
+  are redacted, and the run's known secrets (`redact_patterns`, the
+  variables a scenario read, the persona's test credentials) are removed in
+  every encoding. The file is written 0600, and a recording that cannot be
+  scrubbed is deleted rather than kept. `PRIVACY.md` lists what else a
+  report folder holds (video, trace, browser profiles).
+- **Reports stay out of git.** Report folders get a `.gitignore` containing
+  `*`, including a `reports/` folder written by an earlier version. An
+  existing `.gitignore` is never replaced, and none is written into the
+  folder PixelCheck runs from, the home directory, a folder above either, or
+  the top of a repository. `pixelcheck doctor` warns about browser profiles
+  that scenarios with `persistent_storage` left under `reports/`.
 
 ## [3.0.0] - 2026-12-08 — zod 4 and result contract 2.0.0; releases reach `latest` only after a check
 
