@@ -575,6 +575,62 @@ describe("runAudit — execution failures", () => {
     }
   });
 
+  it("a screenshot already in progress when the deadline fires is kept", async () => {
+    const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+    process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+    try {
+      mockAutonomousLoop.mockResolvedValueOnce({
+        stepResults: [],
+        criticResults: [],
+        issues: [],
+        agent_summary: {
+          mode: "autonomous",
+          total_actions: 0,
+          plan_count: 1,
+          convergence_reason: "error",
+          criteria_met: [],
+          criteria_missed: ["goal"],
+        },
+        crashError: "ANTHROPIC_API_KEY not set",
+      });
+      // The crash handler's screenshot is slow and is aborted if the browser
+      // closes first; any later screenshot is quick.
+      let closed = false;
+      let abortSlow: () => void = () => {};
+      mockPageScreenshot.mockImplementationOnce(
+        ({ path: target }) =>
+          new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              fs.writeFileSync(target, "png");
+              resolve();
+            }, 300);
+            abortSlow = () => {
+              clearTimeout(timer);
+              reject(new Error("Target page, context or browser has been closed"));
+            };
+          }),
+      );
+      mockPageScreenshot.mockImplementationOnce(async ({ path: target }) => {
+        if (closed) throw new Error("Target page, context or browser has been closed");
+        fs.writeFileSync(target, "png");
+      });
+      mockStagehandClose.mockImplementationOnce(async () => {
+        closed = true;
+        abortSlow();
+        return "/tmp/run/video.webm";
+      });
+      const scenario = mkScenario({ mode: "autonomous", goal: "find the CTA" } as Partial<Scenario>);
+      const { executionFailures } = await run(scenario);
+      expect(executionFailures).toHaveLength(1);
+      expect(executionFailures[0]!.error).toBe("Autonomous loop crashed: ANTHROPIC_API_KEY not set");
+      expect(executionFailures[0]!.screenshot_path).toMatch(/failure\.png$/);
+      expect(fs.existsSync(executionFailures[0]!.screenshot_path!)).toBe(true);
+    } finally {
+      if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+    }
+  });
+
   it("a crash recorded before the deadline keeps its own reason", async () => {
     const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
     process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";

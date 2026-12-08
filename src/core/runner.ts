@@ -389,6 +389,13 @@ async function runOne(
   // and found problems leaves this unset.
   let executionError: string | undefined;
   let failureScreenshot: string | undefined;
+  // At most one failure screenshot per unit. Every path that wants one
+  // shares this capture: a second capture started while the first is in
+  // flight would race it for the same file, and once the deadline closes
+  // the browser the first one is aborted and would report nothing.
+  let failureCapture: Promise<string | undefined> | undefined;
+  const takeFailureScreenshot = (): Promise<string | undefined> =>
+    (failureCapture ??= captureFailureScreenshot(wrapper?.page, unitDir));
 
   // Per-unit wall-clock deadline. Step (30s) and LLM (120s) timeouts bound
   // individual ops, but a wedged browser/CDP call or unbounded fallback could
@@ -514,7 +521,7 @@ async function runOne(
       agentSummary = autoResult.agent_summary;
       if (autoResult.crashError !== undefined) {
         executionError = `Autonomous loop crashed: ${autoResult.crashError}`;
-        failureScreenshot = await captureFailureScreenshot(wrapper.page, unitDir);
+        failureScreenshot = await takeFailureScreenshot();
       }
     } else {
       // Scripted mode: execute steps sequentially (existing behavior)
@@ -582,10 +589,9 @@ async function runOne(
   } catch (err) {
     const description = `Scenario crashed: ${err instanceof Error ? err.message : String(err)}`;
     // The first failure recorded is the cause; a later one, including the
-    // throw a deadline's forced close produces, keeps its reason and
-    // screenshot rather than replacing them.
+    // throw a deadline's forced close produces, does not replace its reason.
     executionError ??= description;
-    failureScreenshot ??= await captureFailureScreenshot(wrapper?.page, unitDir);
+    failureScreenshot = await takeFailureScreenshot();
     issues.push({
       severity: "critical",
       description,
@@ -625,11 +631,11 @@ async function runOne(
     // A reason recorded before the deadline fired is the cause; the unit
     // then hung on its way out.
     const errorBeforeDeadline = executionError;
-    // Photograph the page while it is still open: once the browser is
-    // closed below, the unit's own crash handler can no longer take one.
-    // The capture has its own short timeout, so a hung page cannot hold
-    // the teardown for long.
-    failureScreenshot ??= await captureFailureScreenshot(wrapper?.page, unitDir);
+    // Photograph the page while it is still open, or wait for the capture
+    // already under way: once the browser is closed below, no screenshot can
+    // be taken and one in flight is aborted. The capture has its own short
+    // timeout, so a hung page cannot hold the teardown for long.
+    failureScreenshot = await takeFailureScreenshot();
     // Force teardown so any in-flight browser op rejects and nothing leaks,
     // then let the (now-unblocked) work promise unwind before we aggregate.
     if (screencastHandle) await screencastHandle.stop().catch(() => {});
