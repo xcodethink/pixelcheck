@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/persona-summary.schema.json",
   "title": "PersonaSummary",
   "description": "Short persona descriptor used inside ListPersonasResult.",
-  "x-result-schema-version": "1.4.0",
+  "x-result-schema-version": "2.0.0",
   "$ref": "#/definitions/PersonaSummary",
   "definitions": {
     "PersonaSummary": {
@@ -37,6 +37,29 @@
             "max",
             "power"
           ]
+        },
+        "locale": {
+          "type": "string"
+        },
+        "viewport": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "height": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

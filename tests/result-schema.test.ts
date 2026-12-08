@@ -67,12 +67,12 @@ describe("result-schema — version constant", () => {
     expect(RESULT_SCHEMA_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
-  it("RESULT_SCHEMA_VERSION is 1.4.0 (added the optional summary.planned count)", () => {
+  it("RESULT_SCHEMA_VERSION is 2.0.0 (nullable health score, optional capability fields)", () => {
     // Pinned on purpose: bumping the constant has to be a decision, and the
     // published schemas, the contract document and this line all have to move
     // together. They did not, the first time — the contract tests caught the
     // three documents still on the old number.
-    expect(RESULT_SCHEMA_VERSION).toBe("1.4.0");
+    expect(RESULT_SCHEMA_VERSION).toBe("2.0.0");
   });
 });
 
@@ -1378,9 +1378,27 @@ describe("result-schema — ToolCapabilitySchema", () => {
     expect(() => ToolCapabilitySchema.parse({ ...minimalCap, name: "" })).toThrow();
   });
 
-  it("rejects when cacheable is missing", () => {
-    const { cacheable: _ignored, ...withoutCacheable } = minimalCap;
-    expect(() => ToolCapabilitySchema.parse(withoutCacheable)).toThrow();
+  // Since 2.0.0 the descriptive fields are optional so a compact listing can
+  // leave out what `tools/list` already carries. This used to assert that a
+  // missing `cacheable` was rejected; the contract now says the opposite, on
+  // purpose. What must still be rejected is a capability without the three
+  // fields a caller cannot do without.
+  it("accepts a compact capability with only name, kind and requires", () => {
+    const compact = { name: "see", kind: "primitive" as const, requires: minimalCap.requires };
+    expect(() => ToolCapabilitySchema.parse(compact)).not.toThrow();
+  });
+
+  it.each(["name", "kind", "requires"] as const)("rejects when %s is missing", (field) => {
+    const { [field]: _ignored, ...without } = minimalCap;
+    expect(() => ToolCapabilitySchema.parse(without)).toThrow();
+  });
+
+  it("still validates the optional fields when they are present", () => {
+    expect(() => ToolCapabilitySchema.parse({ ...minimalCap, cacheable: "yes" })).toThrow();
+    expect(() => ToolCapabilitySchema.parse({ ...minimalCap, description: "" })).toThrow();
+    expect(() =>
+      ToolCapabilitySchema.parse({ ...minimalCap, side_effects: ["teleport"] }),
+    ).toThrow();
   });
 });
 
@@ -1397,7 +1415,17 @@ describe("result-schema — EnvVarDocSchema", () => {
     expect(() => EnvVarDocSchema.parse(minimalDoc)).not.toThrow();
   });
 
-  it.each(["auth", "cache", "cost_guard", "artifacts", "logging", "memory", "reports"])(
+  it.each([
+    "auth",
+    "cache",
+    "cost_guard",
+    "artifacts",
+    "logging",
+    "memory",
+    "reports",
+    "network",
+    "browser",
+  ])(
     "accepts scope %s",
     (scope) => {
       expect(() => EnvVarDocSchema.parse({ ...minimalDoc, scope })).not.toThrow();

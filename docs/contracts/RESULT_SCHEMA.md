@@ -1,10 +1,10 @@
 # Result Schema — Stability Contract
 
-> **Status**: stable (v1.4.0) — applies to every result the auditor emits to AI agents and external consumers.
+> **Status**: stable (v2.0.0) — applies to every result the auditor emits to AI agents and external consumers.
 > **Source of truth**: [`src/core/result-schema.ts`](../../src/core/result-schema.ts)
 > **Generated artefacts**: [`docs/schemas/`](../schemas/) (Draft-7 JSON Schema files, regenerable via `npm run schemas`)
 > **Related ADRs**: [ADR-007](../decisions/ADR-007-result-schema-versioning.md), [ADR-015](../decisions/ADR-015-result-cache.md), [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md)
-> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun`
+> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in
 
 This document is the long-form spec for the `RESULT_SCHEMA_VERSION` SemVer string and the rules for evolving it. The TL;DR lives in `result-schema.ts`; everything below is binding.
 
@@ -26,7 +26,7 @@ Internal-to-internal data structures (e.g. `AutonomousRunResult`, `PlannerResult
 ## 2. The version
 
 ```ts
-export const RESULT_SCHEMA_VERSION = "1.4.0";
+export const RESULT_SCHEMA_VERSION = "2.0.0";
 ```
 
 ### Version history
@@ -34,6 +34,49 @@ export const RESULT_SCHEMA_VERSION = "1.4.0";
 - **1.0.0** — initial release. 19 schemas covering audit / critic / gate / benchmark / mutation / MCP envelopes / history.
 - **1.1.0** (additive minor) — added optional `cache?: ResultCacheMeta` field on the five primitive result envelopes (`SeeResult`, `ActResult`, `ExtractResult`, `JudgeResult`, `CompareResult`) so the result cache can annotate hits/misses without breaking 1.0.0 consumers. Schema count 19 → 25 (cumulative incl. primitive envelopes added in N-1/2/3/4/8 plus the new `ResultCacheMeta`). See [ADR-015](../decisions/ADR-015-result-cache.md).
 - **1.2.0** (additive minor) — added the self-describe envelope and its building blocks: `ListCapabilitiesResult` + `ToolCapability` + `EnvVarDoc` + `CostEstimate` + `CacheInfo`. The new `list_capabilities` MCP tool is the proper exit for fields kept off the spec-level `tools/list` (kind, cacheable, cost band, side-effects, dependencies). No existing envelope changed shape. Schema count 25 → 30. See [ADR-016](../decisions/ADR-016-mcp-self-describe.md).
+- **2.0.0** (major) — two existing fields loosened, everything else additive.
+  It ships with pixelcheck 3.0.0, which also moves the exported zod schemas
+  to zod 4.
+
+  Loosened (why this is a major):
+
+  - `DiagnoseResult.overall_health_score` is `number | null`. `null` means no
+    score could be computed — the diagnosis call failed, say — where a failed
+    run could previously only report a number. **Migration**: treat `null` as
+    unknown. Do not default it to 100 or to 0.
+  - `ToolCapability.description`, `input_schema`, `cacheable`,
+    `cost_estimate_usd` and `side_effects` are optional; `name`, `kind` and
+    `requires` stay required. This lets `list_capabilities` return a compact
+    listing that leaves out what `tools/list` already carries. Whether a tool
+    needs an API key is `requires.api_keys`. **Migration**: read those five
+    fields as possibly absent; take descriptions and input schemas from the
+    MCP `tools/list` response.
+
+  Added, all optional (a consumer of 1.x can ignore them):
+
+  - `AuditUrlResult`: `execution_failed`, `error`, `screenshot_path`,
+    `warnings`. `ExploreUrlResult`: `execution_failed`, `error`,
+    `screenshot_path`, `report_json`, `report_html`. `status` on these two
+    stays the audit verdict; `execution_failed: true` says the run itself did
+    not complete (crash, timeout, missing key).
+  - `layout` (`PageLayout`: viewport width, scroll width, horizontal overflow,
+    and a viewport screenshot when the page overflows) on `SeeResult`,
+    `ActResult` and `ExtractResult`.
+  - `may_still_be_loading` on `SeeResult`, `ActResult`, `ExtractResult` and
+    `DiagnoseResult`.
+  - `diagnostics.cookie_count`.
+  - `PersonaSummary.locale` and `PersonaSummary.viewport`.
+  - `EnvVarDoc.scope` values `network` and `browser`.
+
+  The new fields are added in one version ahead of the changes that fill them,
+  so the contract moves once instead of once per change; until a field's
+  producer lands it is simply absent.
+
+  The result cache now stamps each row with the contract version **and** the
+  package version (`2.0.0+pixelcheck.3.0.0`), so every release starts with a
+  cold cache instead of serving values the previous release computed. Rows
+  from 1.x never match and are pruned.
+
 - **1.4.0** (additive minor) — added optional `summary.planned` on `AuditRun`:
   the number of units the matrix asked for, alongside `summary.total`, which
   counts the ones that produced a result. A unit skipped on budget or dropped
