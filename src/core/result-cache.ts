@@ -34,9 +34,12 @@
  *
  * TTL: default 24h, override via `AUDIT_RESULT_CACHE_TTL_MS`. Entries
  * older than the TTL are treated as misses and pruned opportunistically
- * when the DB is opened. Entries written under a different
- * `RESULT_SCHEMA_VERSION` major+minor are also treated as misses and
- * deleted on read.
+ * when the DB is opened. Each row also records the version it was
+ * written under — the result contract plus the package release, see
+ * {@link cacheEntryVersion} — and a row from any other version is a miss
+ * and is pruned. Tying rows to the release, not only to the contract,
+ * means a release that fixes how a result is computed never serves a
+ * value the previous release cached.
  *
  * Bypass:
  *   - `AUDIT_RESULT_CACHE_DISABLED=1` — global off-switch (no read, no write)
@@ -62,10 +65,26 @@ import { openManagedDatabase, type Migration } from "./db-migrate.js";
 import { pixelcheckHome } from "./home-dir.js";
 import { getLogger } from "./logger.js";
 import { RESULT_SCHEMA_VERSION, type ResultCacheMeta } from "./result-schema.js";
+import { getPackageVersion } from "./version.js";
 
 const log = getLogger("result-cache");
 
 export type { ResultCacheMeta };
+
+/**
+ * The version a cache row is stamped with and must match to be served:
+ * `<result contract version>+pixelcheck.<package version>`, e.g.
+ * `2.0.0+pixelcheck.3.0.0` (SemVer build-metadata form). It lives in the
+ * existing `schema_version` column, so rows written before this format —
+ * a bare contract version such as `1.4.0` — simply never match.
+ *
+ * The contract version alone is not enough: a release can change how a
+ * value is computed without changing its shape, and a row cached by the
+ * release before it would then be served for up to a full TTL.
+ */
+export function cacheEntryVersion(): string {
+  return `${RESULT_SCHEMA_VERSION}+pixelcheck.${getPackageVersion()}`;
+}
 
 export interface ResultCacheConfig {
   /** Override the SQLite path. Defaults to env or `~/.pixelcheck/result-cache.db`. */
@@ -300,7 +319,7 @@ export function pruneCache(opts: {
   const stmt = handle.db.prepare(
     `DELETE FROM result_cache WHERE created_at < ? OR schema_version != ?`,
   );
-  const info = stmt.run(cutoff, RESULT_SCHEMA_VERSION);
+  const info = stmt.run(cutoff, cacheEntryVersion());
   handle.lastPruneAt = now;
   const removed = Number(info.changes ?? 0);
 
@@ -461,9 +480,9 @@ export function lookupCache<T = unknown>(args: {
 
   if (!row) return { hit: false };
 
-  if (row.schema_version !== RESULT_SCHEMA_VERSION) {
-    // Mismatched envelope schema — treat as miss; it'll be re-written
-    // and the next prune will sweep stragglers.
+  if (row.schema_version !== cacheEntryVersion()) {
+    // Written by another release or under another contract — treat as a
+    // miss; it'll be re-written and the next prune will sweep stragglers.
     return { hit: false };
   }
 
@@ -541,7 +560,7 @@ export function storeCache(args: {
            created_at = excluded.created_at,
            last_used_at = excluded.last_used_at`,
       )
-      .run(args.key, args.primitive, json, RESULT_SCHEMA_VERSION, now, now);
+      .run(args.key, args.primitive, json, cacheEntryVersion(), now, now);
   } catch (err) {
     log.warn(
       { err: err instanceof Error ? err.message : String(err), primitive: args.primitive },

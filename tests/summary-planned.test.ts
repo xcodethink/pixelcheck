@@ -81,8 +81,12 @@ describe("summary.planned in the schema", () => {
 
   it("was published under a new schema version", () => {
     // Additive, so a minor. A consumer pinned to 1.3.x still parses these
-    // reports; one that wants the field can require >=1.4.0.
-    expect(RESULT_SCHEMA_VERSION).toBe("1.4.0");
+    // reports; one that wants the field can require >=1.4.0. The exact
+    // current version is pinned in result-schema.test.ts; this only holds
+    // that the field never ships under a version older than the one that
+    // introduced it.
+    const [major, minor] = RESULT_SCHEMA_VERSION.split(".").map(Number);
+    expect(major > 1 || (major === 1 && minor >= 4)).toBe(true);
   });
 });
 
