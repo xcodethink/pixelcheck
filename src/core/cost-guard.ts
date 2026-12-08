@@ -240,9 +240,13 @@ function pruneLedger(ledger: LedgerSnapshot, now: Date): LedgerSnapshot {
 
 function writeLedgerAtomic(filePath: string, ledger: LedgerSnapshot): void {
   const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
+  // The ledger records what was spent and when; keep it owner-only.
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(ledger, null, 2), "utf-8");
+  fs.writeFileSync(tmp, JSON.stringify(ledger, null, 2), { encoding: "utf-8", mode: 0o600 });
+  // `mode` only applies when the file is created; a leftover temp file keeps
+  // its old permissions, and the rename below carries them to the ledger.
+  fs.chmodSync(tmp, 0o600);
   fs.renameSync(tmp, filePath);
 }
 

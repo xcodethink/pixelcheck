@@ -154,6 +154,28 @@ export function runMigrations(
 }
 
 /**
+ * Create an empty file readable by its owner only when nothing is at that
+ * path. SQLite treats an empty file as a new database.
+ *
+ * Opened with O_CREAT and without O_EXCL, so a symbolic link is followed the
+ * way SQLite will follow it: a link whose target is missing gets the target
+ * created 0600, where SQLite would have created it with the process umask.
+ * An existing file, linked or not, is opened read-only and left as it is;
+ * the mode applies only to a file this call creates. O_NONBLOCK keeps a FIFO
+ * at the path from blocking the open. A directory at the path is left for
+ * SQLite to report.
+ */
+function createPrivateFileIfMissing(filePath: string): void {
+  if (filePath === ":memory:" || filePath === "") return;
+  const { O_CREAT, O_RDONLY, O_NONBLOCK } = fs.constants;
+  try {
+    fs.closeSync(fs.openSync(filePath, O_CREAT | O_RDONLY | (O_NONBLOCK ?? 0), 0o600));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EISDIR") throw e;
+  }
+}
+
+/**
  * Open a SQLite database file with the project's standard concurrency-safe
  * opening sequence and apply migrations. Throws after closing the handle if
  * any migration fails.
@@ -161,7 +183,12 @@ export function runMigrations(
 export function openManagedDatabase(
   opts: OpenManagedDatabaseOpts,
 ): Database.Database {
-  fs.mkdirSync(path.dirname(opts.dbPath), { recursive: true });
+  // These databases cache page content and agent memory, so a new file
+  // and any folder created for it are owner-only. SQLite gives the -wal
+  // and -shm files the main file's permissions. An existing file keeps
+  // whatever permissions its owner chose.
+  fs.mkdirSync(path.dirname(opts.dbPath), { recursive: true, mode: 0o700 });
+  createPrivateFileIfMissing(opts.dbPath);
   const db = new Database(opts.dbPath);
   db.pragma(`busy_timeout = ${opts.busyTimeoutMs ?? 5000}`);
   if (opts.wal !== false) {

@@ -70,6 +70,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the controls, and `dom.text_excerpt` holds the visible text. The text
   used to appear in both.
 
+### Security
+
+- **PixelCheck's data directory is now readable by its owner only.** Earlier
+  versions created `~/.pixelcheck` as 0755 and the result cache, plan cache,
+  agent memory and spend ledger as 0644, so other users on the same machine
+  could read cached page content and spend history. New databases and the
+  ledger are now created 0600 in 0700 folders. On start, the MCP server and
+  the CLI remove group and other access from the files and folders
+  PixelCheck writes in its data directory, and from the directory itself
+  when it is the default `~/.pixelcheck`, then log one warning listing what
+  changed. When `PIXELCHECK_HOME` points elsewhere, other files in that
+  folder are left alone. Symbolic links are not followed. Not applicable on
+  Windows.
+
 ## [3.0.0] - 2026-12-08 — zod 4 and result contract 2.0.0; releases reach `latest` only after a check
 
 ### Upgrading from 2.x

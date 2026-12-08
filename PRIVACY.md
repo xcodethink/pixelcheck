@@ -65,11 +65,17 @@ Three locations, all on your local filesystem:
 | Path | What's there | Permissions | Retention default |
 |---|---|---|---|
 | `<projectDir>/reports/<runId>/` | Per-run artifacts: audit.json, audit.html, audit.pdf, audit.sarif, screenshots, console.log | `0700` (owner-only) | Forever (manual delete) |
-| `~/.pixelcheck/result-cache.db` | Memoised LLM results to avoid re-burning vision tokens | `0700` | TTL 24h, auto-pruned |
-| `~/.pixelcheck/cost-ledger.json` | Daily cost counter for budget enforcement | `0700` | TTL 30d, auto-pruned |
-| `~/.pixelcheck/plan-cache.db` | Cached autonomous plans by site host + DOM hash | `0700` | TTL 7d, auto-pruned |
-| `~/.pixelcheck/memory.db` | Per-site facts learned across runs | `0700` | TTL 30d, auto-pruned |
-| `~/.pixelcheck/consent.json` | Records that you acknowledged the first-run consent prompt | `0700` | Forever (delete to re-prompt) |
+| `~/.pixelcheck/result-cache.db` | Memoised LLM results to avoid re-burning vision tokens | `0600` | TTL 24h, auto-pruned |
+| `~/.pixelcheck/cost-ledger.json` | Daily cost counter for budget enforcement | `0600` | TTL 30d, auto-pruned |
+| `~/.pixelcheck/plan-cache.db` | Cached autonomous plans by site host + DOM hash | `0600` | TTL 7d, auto-pruned |
+| `~/.pixelcheck/memory.db` | Per-site facts learned across runs | `0600` | TTL 30d, auto-pruned |
+| `~/.pixelcheck/consent.json` | Records that you acknowledged the first-run consent prompt | `0600` | Forever (delete to re-prompt) |
+
+`~/.pixelcheck/` itself and its per-call folders (`sees/`, `acts/`,
+`extracts/`, `judges/`, `compares/`, `diagnoses/`) are `0700`. Versions
+before this change created the databases and ledger readable by other
+users; the MCP server and the CLI now remove that access when they start.
+On Windows these mode bits do not apply.
 
 `<projectDir>` defaults to your shell `cwd` when you ran `pixelcheck run`
 (or the legacy alias `ai-audit run`). You can override the report
