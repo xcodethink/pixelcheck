@@ -325,6 +325,54 @@ function checkDataDirWritable(): DoctorCheck {
   }
 }
 
+/** How deep under `reports/` to look: reports/mcp/<run>/<unit>/user-data. */
+const PROFILE_SEARCH_DEPTH = 4;
+/** Stop after this many folders, so a huge reports tree cannot stall doctor. */
+const PROFILE_SEARCH_LIMIT = 5_000;
+
+/**
+ * Browser profiles left under `reports/`. A scenario with
+ * `persistent_storage: true` keeps its Chromium profile in the unit's report
+ * folder, and a profile holds the cookies and saved sign-ins of the sites it
+ * visited in a form any program that can read the folder can use. Returns
+ * null when there are none, so a project without them sees no extra line.
+ * Symbolic links are not followed.
+ */
+export function checkBrowserProfilesInReports(projectDir: string): DoctorCheck | null {
+  const root = path.join(projectDir, "reports");
+  const found: string[] = [];
+  let visited = 0;
+  const walk = (dir: string, depth: number): void => {
+    if (depth > PROFILE_SEARCH_DEPTH || visited >= PROFILE_SEARCH_LIMIT) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || visited >= PROFILE_SEARCH_LIMIT) continue;
+      visited++;
+      const full = path.join(dir, entry.name);
+      if (entry.name === "user-data") found.push(full);
+      else walk(full, depth + 1);
+    }
+  };
+  walk(root, 1);
+  if (found.length === 0) return null;
+  const shown = found.slice(0, 5).map((p) => path.relative(projectDir, p));
+  const more = found.length > shown.length ? `, and ${found.length - shown.length} more` : "";
+  return {
+    name: "Browser profiles in reports/",
+    status: "warn",
+    message: `${found.length} found: ${shown.join(", ")}${more}`,
+    remedy:
+      "Kept by scenarios with `persistent_storage: true`. A profile holds the cookies and saved " +
+      "sign-ins of the sites it visited, readable by anything that can read the folder. " +
+      "Delete the ones you no longer need, and keep reports/ out of version control.",
+  };
+}
+
 /**
  * Free disk space at the data directory root. A typical 5-unit audit run
  * writes ~25-50 MB of artifacts (screenshots + DOM dumps + LLM responses).
@@ -574,6 +622,8 @@ export async function runDoctor(
   checks.push(checkConfigYaml(projectDir));
   checks.push(checkScenariosDir(projectDir));
   checks.push(checkPersonasDir(projectDir));
+  const profiles = checkBrowserProfilesInReports(projectDir);
+  if (profiles) checks.push(profiles);
   checks.push(checkProxyConfig());
   checks.push(checkDataDirWritable());
   checks.push(checkDiskSpace());

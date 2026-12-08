@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>AV Fixture — Sign in</title>
+  <style>body{font:15px/1.4 system-ui;padding:2rem;} label{display:block;margin:.5rem 0;}</style>
+</head>
+<body>
+  <h1>Sign in</h1>
+  <!-- A real form post: the browser sends the password to the server, so it
+       is in the network log. -->
+  <form method="post" action="/api/login">
+    <label>Username <input name="username" autocomplete="username" /></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" /></label>
+    <button type="submit">Sign in</button>
+  </form>
+</body>
+</html>
