@@ -419,14 +419,16 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
       _callVision: opts._callVision,
     };
     const captured: SeeResult = await seeImpl(seeOpts);
-    if (captured.status !== "ok") {
-      throw new Error(captured.error ?? "see failed during diagnose capture");
-    }
+    // Copied before the status check so a failed capture still reports
+    // the screenshot it took and what it spent.
     urlFinal = captured.url_final;
     title = captured.title;
     screenshot = captured.screenshot;
     diagnostics = captured.diagnostics;
     costUsd += captured.cost_usd;
+    if (captured.status !== "ok") {
+      throw new Error(captured.error ?? "see failed during diagnose capture");
+    }
 
     if (!screenshot) {
       throw new Error("diagnose: see returned no screenshot");
@@ -509,8 +511,12 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
     return b.confidence - a.confidence;
   });
 
-  const dimensionScores = buildDimensionScores(findings, diagnostics);
-  const overallHealth = computeOverallHealthScore(dimensionScores, findings);
+  // A failed diagnosis evaluated nothing. Scoring it would rate every
+  // dimension with data "No findings — passes" and the page 100, which a
+  // caller reading only the score takes for a clean bill of health.
+  const failed = status === "error";
+  const dimensionScores = failed ? [] : buildDimensionScores(findings, diagnostics);
+  const overallHealth = failed ? null : computeOverallHealthScore(dimensionScores, findings);
   const findingsByDimension = indexFindingsByDimension(findings);
 
   const durationMs = Date.now() - t0;

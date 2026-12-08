@@ -23,6 +23,30 @@ A result is any structured payload the auditor emits to a consumer who is *not* 
 
 Internal-to-internal data structures (e.g. `AutonomousRunResult`, `PlannerResult`, `MicroReplanResult`, `DiffResult`) are **not** part of the contract for v1.0.0. They may change without bumping `RESULT_SCHEMA_VERSION`.
 
+### Failure replies from the URL tools
+
+When one of the eight URL tools (`see`, `act`, `extract`, `judge`, `compare`,
+`diagnose`, `audit_url`, `explore_url`) could not do its job, the MCP reply
+has `isError: true`. For the six primitives that is `status: "error"`; for
+`audit_url` and `explore_url` it is `execution_failed: true` (their `status`
+stays the audit verdict, so a completed audit that found serious problems is
+`status: "fail"` without `isError`).
+
+The body of a failure reply is still a valid instance of the tool's result
+type, written to be read in full by a client that truncates long errors:
+
+- at most 5,000 characters, written without indentation;
+- `error` first, then the URL, the screenshot path when there is one, and
+  report paths; `error` is cut to 500 characters;
+- fields that only matter when the call worked are emptied: a `compare`
+  side's `judge` is `null`, echoed `criteria` are `[]`, and a screenshot
+  keeps only `path` and `sha256`;
+- if the body is still too long, `diagnostics` lists are cut, then
+  `diagnostics` is dropped and `dom` set to `null`, then other lists and
+  text are shortened. A second line of `error` says what was cut.
+
+Successful replies are unchanged.
+
 ## 2. The version
 
 ```ts

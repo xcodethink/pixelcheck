@@ -62,6 +62,7 @@ export default defineConfig({
       "tests/integration/open-failure-closes-browser.test.ts",
       "tests/integration/dom-summary-visibility.test.ts",
       "tests/integration/primitives-real-browser.test.ts",
+      "tests/integration/mcp-failure-replies.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
     // skip when neither AUDIT_E2E_REPLAY=1 nor AUDIT_E2E_RECORD=1 is

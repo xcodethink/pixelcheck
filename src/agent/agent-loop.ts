@@ -81,6 +81,10 @@ export interface AutonomousRunResult {
   criticResults: CriticResult[];
   issues: Issue[];
   agent_summary: NonNullable<ScenarioRunResult["agent_summary"]>;
+  /** Set when the loop crashed (start page did not open, planner call
+   *  failed, missing API key): the run did not complete. Absent when the
+   *  loop ended on its own, whatever it found. */
+  crashError?: string;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -119,6 +123,7 @@ export async function runAutonomousLoop(
   );
 
   let convergenceReason: AutonomousRunResult["agent_summary"]["convergence_reason"] = "error";
+  let crashError: string | undefined;
 
   // Build StepContext for reusing existing handlers
   const ctx: StepContext = {
@@ -596,6 +601,7 @@ export async function runAutonomousLoop(
     const errMsg = err instanceof Error ? err.message : String(err);
     const errStack = err instanceof Error ? err.stack : undefined;
     log.error({ err: errMsg, stack: errStack }, `agent loop crashed`);
+    crashError = errMsg;
     issues.push({
       severity: "critical",
       description: `Autonomous loop crashed: ${errMsg}`,
@@ -631,6 +637,7 @@ export async function runAutonomousLoop(
       criteria_missed: Array.from(criteriaState.pending),
       convergence_reason: convergenceReason,
     },
+    ...(crashError !== undefined ? { crashError } : {}),
   };
 }
 

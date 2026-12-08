@@ -12,6 +12,7 @@ import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { AuditUrlResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { presetFailureFields } from "../preset-failure.js";
 import { requireString, resolvePersona } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
@@ -97,7 +98,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   });
 
   const outRoot = path.resolve("./reports/mcp");
-  const { audit } = await runAudit({
+  const { audit, executionFailures } = await runAudit({
     config,
     personas,
     scenarios: [scenario],
@@ -119,6 +120,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     critical_issues: audit.summary.critical_issues,
     report_json: jsonPath,
     report_html: spaPath,
+    ...presetFailureFields({ label: "audit", url, audit, executionFailures }),
   });
 }
 

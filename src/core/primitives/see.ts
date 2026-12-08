@@ -33,7 +33,7 @@ import { chromium, type Browser, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
-import { callVision, type VisionResponse } from "../llm.js";
+import { callVision, isMissingApiKeyError, type VisionResponse } from "../llm.js";
 import {
   compressForVision,
   compressForVisionMulti,
@@ -393,14 +393,26 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       }
 
       if (opts.goal) {
-        const noteResult = await synthesizeNote({
-          buf,
-          goal: opts.goal,
-          model: opts.criticModel ?? DEFAULT_CRITIC_MODEL,
-          callVisionImpl: opts._callVision ?? callVision,
-        });
-        note = noteResult.text;
-        costUsd += noteResult.costUsd;
+        // The answer to the goal is what the caller asked for. When the
+        // vision call fails, or answers with nothing, the call failed:
+        // say why and where the screenshot is, and leave `note` null.
+        try {
+          const noteResult = await synthesizeNote({
+            buf,
+            goal: opts.goal,
+            model: opts.criticModel ?? DEFAULT_CRITIC_MODEL,
+            callVisionImpl: opts._callVision ?? callVision,
+          });
+          costUsd += noteResult.costUsd;
+          if (noteResult.text.length === 0) {
+            throw new Error("the vision model returned an empty answer");
+          }
+          note = noteResult.text;
+        } catch (err) {
+          status = "error";
+          errorMsg = describeGoalFailure(err, screenshotPath);
+          log.warn({ err: errorMsg }, "see: answering the goal failed");
+        }
       }
 
       // Visual state + key-elements detection. This makes its OWN vision call,
@@ -408,9 +420,11 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       // (documented as 0 LLM cost, and snapshot-cacheable) would silently pay
       // for a Sonnet call on every snapshot. Gating on goal restores the
       // "0 cost without goal" contract and the goal-less cache.
+      // Skipped after a failed goal answer: the same model would fail the
+      // same way, and the call has already failed.
       const hasGoalForVisualState =
         typeof opts.goal === "string" && opts.goal.length > 0;
-      if (buf && !opts._open && hasGoalForVisualState) {
+      if (buf && !opts._open && hasGoalForVisualState && status === "ok") {
         try {
           const vsResult = await detectVisualState({
             buf,
@@ -551,34 +565,46 @@ async function extractHeadings(page: Page): Promise<string[]> {
     .catch(() => [] as string[]);
 }
 
+/** Throws when the vision call fails; the caller records the failure. */
 async function synthesizeNote(args: {
   buf: Buffer;
   goal: string;
   model: string;
   callVisionImpl: typeof callVision;
 }): Promise<{ text: string; costUsd: number }> {
-  try {
-    const compressed = await compressForVisionMulti(args.buf);
-    const multiImage = compressed.length > 1;
-    const resp: VisionResponse = await args.callVisionImpl({
-      model: args.model,
-      systemPrompt:
-        "You are a careful UI observer. Answer the user's question about the page in 1-3 sentences. Cite only what you can actually see. If the question cannot be answered from what is shown, say so plainly. Do not speculate or invent.",
-      userPrompt: multiImage ? args.goal + MULTI_IMAGE_PROMPT_NOTE : args.goal,
-      images: compressed.map((c) => ({
-        base64: c.base64,
-        mediaType: c.mediaType,
-      })),
-      maxTokens: 512,
-    });
-    return { text: resp.text.trim(), costUsd: resp.costUsd };
-  } catch (err) {
-    log.warn(
-      { err: err instanceof Error ? err.message : String(err) },
-      "see: note synthesis failed",
-    );
-    return { text: "", costUsd: 0 };
-  }
+  const compressed = await compressForVisionMulti(args.buf);
+  const multiImage = compressed.length > 1;
+  const resp: VisionResponse = await args.callVisionImpl({
+    model: args.model,
+    systemPrompt:
+      "You are a careful UI observer. Answer the user's question about the page in 1-3 sentences. Cite only what you can actually see. If the question cannot be answered from what is shown, say so plainly. Do not speculate or invent.",
+    userPrompt: multiImage ? args.goal + MULTI_IMAGE_PROMPT_NOTE : args.goal,
+    images: compressed.map((c) => ({
+      base64: c.base64,
+      mediaType: c.mediaType,
+    })),
+    maxTokens: 512,
+  });
+  return { text: resp.text.trim(), costUsd: resp.costUsd };
+}
+
+/**
+ * One line saying why the goal went unanswered, where the screenshot is,
+ * and that the caller can look at it directly. `see` calls the Anthropic
+ * API for vision, so a missing ANTHROPIC_API_KEY means there is no vision
+ * model at all.
+ */
+function describeGoalFailure(err: unknown, screenshotPath: string): string {
+  const reason = isMissingApiKeyError(err)
+    ? "No vision model is available to answer the goal: ANTHROPIC_API_KEY is not set."
+    : `The vision call that answers the goal failed: ${firstLine(err)}.`;
+  return `${reason} The screenshot is at ${screenshotPath}; open that image to look at the page yourself.`;
+}
+
+function firstLine(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  const line = message.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) ?? "unknown error";
+  return line.replace(/\.$/, "");
 }
 
 async function detectVisualState(args: {

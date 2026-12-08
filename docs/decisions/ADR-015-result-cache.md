@@ -90,6 +90,12 @@ On hit the primitive's `cost_usd` is **zeroed** and the original cost moves to `
 | `compare` | ❌ direct, ✅ transparent | Compare's two per-side judge calls hit cache automatically when called repeatedly with the same A/B URLs. The synthesis call is small (~30% of total compare cost) and not separately cached. The `cache?` field exists for future expansion. |
 | `audit_url` / `explore_url` | ❌ | Heavyweight, many-variable; deferred to a future task. |
 
+**Failures are not cached (3.x).** Only results with no `status` field or
+with `status: "ok"` are stored, and a stored failure is treated as a miss. A
+failure such as a missing or rejected API key is specific to the moment it
+happened; caching it replayed the same failure for the whole TTL after the
+cause was fixed.
+
 ### Concurrency
 
 - `INSERT ... ON CONFLICT(key) DO UPDATE` — atomic upsert so two writers on the same key converge cleanly without partial state.

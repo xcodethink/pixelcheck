@@ -60,6 +60,22 @@ export interface RunnerOptions {
 }
 
 /**
+ * A unit that did not run to completion: it crashed, hit the wall-clock
+ * deadline, could not open its start page, or had no API key. Its
+ * ScenarioRunResult still says `fail`, the same status a unit gets when it
+ * finishes and finds serious problems; this list is how a caller tells the
+ * two apart. It is not persisted in the AuditRun.
+ */
+export interface UnitExecutionFailure {
+  scenario_id: string;
+  persona_id: string;
+  /** Why the unit did not complete, as recorded when it stopped. */
+  error: string;
+  /** A screenshot of the page when the unit stopped, if one was taken. */
+  screenshot_path?: string;
+}
+
+/**
  * Run the full (persona × scenario) matrix with concurrency control.
  *
  * Rules:
@@ -70,7 +86,11 @@ export interface RunnerOptions {
  */
 export async function runAudit(
   opts: RunnerOptions,
-): Promise<{ audit: AuditRun; eventBus?: AgentEventBus }> {
+): Promise<{
+  audit: AuditRun;
+  eventBus?: AgentEventBus;
+  executionFailures: UnitExecutionFailure[];
+}> {
   // Each audit gets its own cost-guard run scope. Two concurrent
   // runAudit() calls (eg. parallel MCP tool dispatches into the runner)
   // see separate per-run counters and never interfere. The persistent
@@ -81,7 +101,11 @@ export async function runAudit(
 
 async function runAuditInner(
   opts: RunnerOptions,
-): Promise<{ audit: AuditRun; eventBus?: AgentEventBus }> {
+): Promise<{
+  audit: AuditRun;
+  eventBus?: AgentEventBus;
+  executionFailures: UnitExecutionFailure[];
+}> {
   const concurrency = opts.concurrency ?? opts.config.default_concurrency;
   const limit = pLimit(concurrency);
   const throttle = new OriginThrottle();
@@ -142,6 +166,7 @@ async function runAuditInner(
   const startedAt = new Date().toISOString();
   const startMs = Date.now();
   const results: ScenarioRunResult[] = [];
+  const executionFailures: UnitExecutionFailure[] = [];
   const totalCost = { value: 0 };
   let stoppedForBudget = false;
 
@@ -171,7 +196,7 @@ async function runAuditInner(
       if (unitBus && runEventBus) {
         unitBus.on("*", (event) => runEventBus.emit("*", event));
       }
-      const result = await throttle.run(origin, () =>
+      const { result, executionFailure } = await throttle.run(origin, () =>
         runOne({
           config: opts.config,
           persona: resolvePersonaSecrets(persona),
@@ -197,6 +222,7 @@ async function runAuditInner(
         );
       }
       results.push(result);
+      if (executionFailure) executionFailures.push(executionFailure);
       printUnitSummary(result);
     }),
   );
@@ -294,7 +320,7 @@ async function runAuditInner(
   }
 
   audit.redact_patterns = redactPatterns;
-  return { audit, eventBus: runEventBus };
+  return { audit, eventBus: runEventBus, executionFailures };
 }
 
 interface RunOneOpts {
@@ -310,7 +336,24 @@ interface RunOneOpts {
   observer?: ObserverServer;
 }
 
-async function runOne(opts: RunOneOpts): Promise<ScenarioRunResult> {
+/** Best-effort screenshot of the page at the point a unit stopped. */
+async function captureFailureScreenshot(
+  page: { screenshot?: (o: { path: string; timeout?: number }) => Promise<unknown> } | undefined,
+  unitDir: string,
+): Promise<string | undefined> {
+  if (!page || typeof page.screenshot !== "function") return undefined;
+  const target = path.join(unitDir, "failure.png");
+  try {
+    await page.screenshot({ path: target, timeout: 5_000 });
+    return fs.existsSync(target) ? target : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function runOne(
+  opts: RunOneOpts,
+): Promise<{ result: ScenarioRunResult; executionFailure?: UnitExecutionFailure }> {
   const unitDir = path.join(
     opts.runDir,
     `${opts.persona.id}__${opts.scenario.id}`,
@@ -342,6 +385,10 @@ async function runOne(opts: RunOneOpts): Promise<ScenarioRunResult> {
   const issues: Issue[] = [];
   let fingerprintId = "unknown";
   let agentSummary: ScenarioRunResult["agent_summary"];
+  // Why the unit did not complete, when it did not. A unit that finished
+  // and found problems leaves this unset.
+  let executionError: string | undefined;
+  let failureScreenshot: string | undefined;
 
   // Per-unit wall-clock deadline. Step (30s) and LLM (120s) timeouts bound
   // individual ops, but a wedged browser/CDP call or unbounded fallback could
@@ -465,6 +512,10 @@ async function runOne(opts: RunOneOpts): Promise<ScenarioRunResult> {
       criticResults.push(...autoResult.criticResults);
       issues.push(...autoResult.issues);
       agentSummary = autoResult.agent_summary;
+      if (autoResult.crashError !== undefined) {
+        executionError = `Autonomous loop crashed: ${autoResult.crashError}`;
+        failureScreenshot = await captureFailureScreenshot(wrapper.page, unitDir);
+      }
     } else {
       // Scripted mode: execute steps sequentially (existing behavior)
       for (const step of steps) {
@@ -529,9 +580,12 @@ async function runOne(opts: RunOneOpts): Promise<ScenarioRunResult> {
 
     recorder.flushConsoleLog();
   } catch (err) {
+    const description = `Scenario crashed: ${err instanceof Error ? err.message : String(err)}`;
+    executionError = description;
+    failureScreenshot = await captureFailureScreenshot(wrapper?.page, unitDir);
     issues.push({
       severity: "critical",
-      description: `Scenario crashed: ${err instanceof Error ? err.message : String(err)}`,
+      description,
       recommendation: "Check the logs and verify environment / credentials.",
     });
   } finally {
@@ -558,9 +612,10 @@ async function runOne(opts: RunOneOpts): Promise<ScenarioRunResult> {
       { scenarioId: opts.scenario.id, personaId: opts.persona.id, unitDeadlineMs },
       "unit exceeded wall-clock deadline — forcing teardown",
     );
+    const deadlineMessage = `Unit exceeded the ${Math.round(unitDeadlineMs / 1000)}s wall-clock deadline and was aborted.`;
     issues.push({
       severity: "critical",
-      description: `Unit exceeded the ${Math.round(unitDeadlineMs / 1000)}s wall-clock deadline and was aborted.`,
+      description: deadlineMessage,
       recommendation:
         "A browser or LLM operation hung. Raise PIXELCHECK_UNIT_DEADLINE_MS if the unit legitimately needs longer, otherwise investigate the hang.",
     });
@@ -569,6 +624,9 @@ async function runOne(opts: RunOneOpts): Promise<ScenarioRunResult> {
     if (screencastHandle) await screencastHandle.stop().catch(() => {});
     if (wrapper) await wrapper.close().catch(() => {});
     await work.catch(() => {});
+    // Set after the work unwinds: the forced close makes the in-flight
+    // operation throw, and that crash is a symptom of the deadline.
+    executionError = deadlineMessage;
   }
 
   // Aggregate scores from critic results
@@ -624,7 +682,7 @@ async function runOne(opts: RunOneOpts): Promise<ScenarioRunResult> {
     issues_count: issues.length,
   });
 
-  return {
+  const result: ScenarioRunResult = {
     scenario_id: opts.scenario.id,
     scenario_name: opts.scenario.name,
     persona_id: opts.persona.id,
@@ -645,6 +703,16 @@ async function runOne(opts: RunOneOpts): Promise<ScenarioRunResult> {
     },
     cost_usd: cost.value,
     agent_summary: agentSummary,
+  };
+  if (executionError === undefined) return { result };
+  return {
+    result,
+    executionFailure: {
+      scenario_id: opts.scenario.id,
+      persona_id: opts.persona.id,
+      error: executionError,
+      ...(failureScreenshot ? { screenshot_path: failureScreenshot } : {}),
+    },
   };
 }
 

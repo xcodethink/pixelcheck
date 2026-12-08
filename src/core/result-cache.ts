@@ -619,7 +619,9 @@ export async function withResultCache<T>(args: WithResultCacheArgs<T>): Promise<
 
   if (!args.cacheBust) {
     const lookup = lookupCache<T>({ key, ttlMs: args.ttlMs });
-    if (lookup.hit) {
+    // A failed result never counts as a hit, including one an older
+    // version stored before failures stopped being cached.
+    if (lookup.hit && isCacheableResult(lookup.value)) {
       const cost = extractCost(lookup.value);
       const meta: ResultCacheMeta = {
         hit: true,
@@ -632,9 +634,23 @@ export async function withResultCache<T>(args: WithResultCacheArgs<T>): Promise<
   }
 
   const fresh = await args.compute(key);
-  storeCache({ key, primitive: args.primitive, value: fresh });
+  if (isCacheableResult(fresh)) {
+    storeCache({ key, primitive: args.primitive, value: fresh });
+  }
   const meta: ResultCacheMeta = { hit: false, age_ms: 0, key };
   return apply(fresh, meta, false);
+}
+
+/**
+ * Only results that worked are cached: those with no `status` field or
+ * with `status: "ok"`. A failure (no API key, a rejected key, a page that
+ * did not open) is specific to the moment it happened. Caching it would
+ * replay the same failure for the whole TTL after the cause was fixed.
+ */
+export function isCacheableResult(value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return true;
+  if (!("status" in value)) return true;
+  return (value as { status?: unknown }).status === "ok";
 }
 
 // ─────────────────────────────────────────────────────────────

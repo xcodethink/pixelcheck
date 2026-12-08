@@ -319,6 +319,62 @@ describe("withResultCache", () => {
     });
   });
 
+  it("does not store a failed result, so the next call computes again", async () => {
+    let computeCalls = 0;
+    const compute = async () => {
+      computeCalls++;
+      return computeCalls === 1
+        ? { status: "error", error: "ANTHROPIC_API_KEY not set", cost_usd: 0 }
+        : { status: "ok", note: "answer", cost_usd: 0.01 };
+    };
+    const first = (await withResultCache({
+      primitive: "see",
+      cacheKeyInputs: { url: "https://x.com", goal: "g" },
+      compute,
+    })) as { status: string; cache: ResultCacheMeta };
+    expect(first.status).toBe("error");
+    expect(first.cache.hit).toBe(false);
+
+    const second = (await withResultCache({
+      primitive: "see",
+      cacheKeyInputs: { url: "https://x.com", goal: "g" },
+      compute,
+    })) as { status: string; cache: ResultCacheMeta };
+    expect(computeCalls).toBe(2);
+    expect(second.status).toBe("ok");
+    expect(second.cache.hit).toBe(false);
+  });
+
+  it("stores results with no status field and results with status 'ok'", async () => {
+    for (const [i, value] of [{ score: 1 }, { status: "ok", score: 2 }].entries()) {
+      let computeCalls = 0;
+      const compute = async () => {
+        computeCalls++;
+        return value;
+      };
+      await withResultCache({ primitive: "judge", cacheKeyInputs: { i }, compute });
+      await withResultCache({ primitive: "judge", cacheKeyInputs: { i }, compute });
+      expect(computeCalls).toBe(1);
+    }
+  });
+
+  it("treats a failed result an older version stored as a miss", async () => {
+    const key = cacheKeyFor("see", { url: "https://old.example" });
+    storeCache({ key, primitive: "see", value: { status: "error", error: "old failure" } });
+    let computeCalls = 0;
+    const result = (await withResultCache({
+      primitive: "see",
+      cacheKeyInputs: { url: "https://old.example" },
+      compute: async () => {
+        computeCalls++;
+        return { status: "ok", note: "fresh" };
+      },
+    })) as { status: string; note: string; cache: ResultCacheMeta };
+    expect(computeCalls).toBe(1);
+    expect(result.note).toBe("fresh");
+    expect(result.cache.hit).toBe(false);
+  });
+
   it("serves from cache on the second call", async () => {
     let computeCalls = 0;
     const compute = async () => {
