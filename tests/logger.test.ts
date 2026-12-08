@@ -324,6 +324,38 @@ describe("logger redaction", () => {
       expect(raw).toContain("failed at https://example.com/cb?code=[redacted]&state=[redacted]");
     });
 
+    it("redacts a URL object, which would otherwise be written as its raw address", async () => {
+      const { raw, lines } = await logToFile((log) => {
+        log.info({ target: new URL("https://user:pw-url-obj@example.com/reset?token=url-obj-token") }, "navigating");
+      });
+      expect(raw).not.toContain("url-obj-token");
+      expect(raw).not.toContain("pw-url-obj");
+      expect(lines[0].target).toBe("https://example.com/reset?token=[redacted]");
+    });
+
+    it("redacts string fields of a class instance and of values nested past the walk's depth", async () => {
+      class Step {
+        constructor(public href: string) {}
+      }
+      let deep: Record<string, unknown> = { href: "https://example.com/?access_token=deep-token-1" };
+      for (let i = 0; i < 30; i++) deep = { next: deep };
+      const { raw } = await logToFile((log) => {
+        log.info({ step: new Step("https://example.com/?token=class-token-1"), deep }, "nested");
+      });
+      expect(raw).not.toContain("class-token-1");
+      expect(raw).not.toContain("deep-token-1");
+    });
+
+    it("logs an object that refers back to itself without throwing", async () => {
+      const loop: Record<string, unknown> = { href: "https://example.com/?token=loop-token-1" };
+      loop.self = loop;
+      const { raw } = await logToFile((log) => {
+        log.info({ loop }, "cycle");
+      });
+      expect(raw).not.toContain("loop-token-1");
+      expect(raw).toContain("cycle");
+    });
+
     it("keeps an Error's message and stack when the error is logged as an object", async () => {
       const { lines } = await logToFile((log) => {
         log.error({ err: new Error("connect refused") }, "request failed");

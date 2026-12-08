@@ -113,29 +113,80 @@ function redactValueString(input: string): string {
   return redactText(out);
 }
 
+/** Past this many levels, the rest of a value is logged as redacted JSON text. */
+const MAX_WALK_DEPTH = 16;
+
+/** JSON text for a value the walk does not descend into. Never throws. */
+function jsonText(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return "[Unserializable]";
+  }
+}
+
 /**
- * Walk a JSON-ish payload and redact every string in it. Only arrays and
- * plain objects are walked; an Error is copied with its message, stack and
- * other own properties redacted, so pino still serialises it as an error.
- * Anything else (a Date, a Buffer) is passed through.
+ * Walk a logged payload and redact every string in it, in the shape pino
+ * serialises it to:
+ *   - arrays and plain objects are walked;
+ *   - an Error is copied with its message, stack and other own properties
+ *     redacted, so pino still serialises it as an error;
+ *   - an object with `toJSON` (a URL, a Date, a Buffer) is replaced by what
+ *     `toJSON` returns, which is what serialisation would write, and that is
+ *     walked: a URL would otherwise be written as its raw address;
+ *   - any other object (a class instance, a Map) is replaced by a plain copy
+ *     of its own enumerable properties, which is also all serialisation
+ *     would write;
+ *   - past {@link MAX_WALK_DEPTH} levels, or at a reference back to an
+ *     object on the current path, the rest is turned into JSON text and the
+ *     text is redacted, rather than written as it was.
  */
-function redactValuesDeep(value: unknown, depth = 0): unknown {
-  if (depth > 8) return value; // hard cap on recursion
+function redactValuesDeep(value: unknown, depth = 0, path: Set<object> = new Set()): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value === "string") return redactValueString(value);
   if (typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((v) => redactValuesDeep(v, depth + 1));
-  if (value instanceof Error) return redactError(value, depth);
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return value;
+  if (depth > MAX_WALK_DEPTH || path.has(value)) return redactValueString(jsonText(value));
+  path.add(value);
+  try {
+    if (Array.isArray(value)) return value.map((v) => redactValuesDeep(v, depth + 1, path));
+    if (value instanceof Error) return redactError(value, depth, path);
+    const toJSON = (value as { toJSON?: unknown }).toJSON;
+    if (typeof toJSON === "function") {
+      let serialised: unknown;
+      try {
+        serialised = (toJSON as () => unknown).call(value);
+      } catch {
+        return "[Unserializable]";
+      }
+      return redactValuesDeep(serialised, depth + 1, path);
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = redactValuesDeep(v, depth + 1, path);
+    }
+    return out;
+  } finally {
+    path.delete(value);
+  }
+}
+
+/**
+ * The leading object of a log call. pino merges its own properties into the
+ * line rather than serialising it whole, so its `toJSON` is never called:
+ * keep it an object with the same fields, redacted. Arrays and errors are
+ * handled as anywhere else.
+ */
+function redactMergingObject(arg: object): unknown {
+  if (Array.isArray(arg) || arg instanceof Error) return redactValuesDeep(arg);
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = redactValuesDeep(v, depth + 1);
+  const path = new Set<object>([arg]);
+  for (const [k, v] of Object.entries(arg as Record<string, unknown>)) {
+    out[k] = redactValuesDeep(v, 1, path);
   }
   return out;
 }
 
-function redactError(err: Error, depth: number): Error {
+function redactError(err: Error, depth: number, path: Set<object>): Error {
   const copy = Object.create(Object.getPrototypeOf(err)) as Error;
   for (const key of Object.getOwnPropertyNames(err)) {
     let v: unknown;
@@ -145,7 +196,7 @@ function redactError(err: Error, depth: number): Error {
       continue;
     }
     Object.defineProperty(copy, key, {
-      value: redactValuesDeep(v, depth + 1),
+      value: redactValuesDeep(v, depth + 1, path),
       writable: true,
       configurable: true,
       enumerable: Object.getOwnPropertyDescriptor(err, key)?.enumerable ?? false,
@@ -200,9 +251,11 @@ function buildOptions(): LoggerOptions {
       // the only hook that sees both, so it's the only place that catches
       // a secret accidentally interpolated into the message.
       logMethod(inputArgs, method) {
-        const safe = inputArgs.map((arg) => {
+        const safe = inputArgs.map((arg, i) => {
           if (typeof arg === "string") return redactValueString(arg);
-          if (arg && typeof arg === "object") return redactValuesDeep(arg);
+          if (arg && typeof arg === "object") {
+            return i === 0 ? redactMergingObject(arg) : redactValuesDeep(arg);
+          }
           return arg;
         }) as Parameters<typeof method>;
         return method.apply(this, safe);
