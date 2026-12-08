@@ -160,6 +160,17 @@ jobs:
           echo "$OUTPUT"
           echo "$OUTPUT" | grep -q '"serverInfo"' || (echo "::error::pixelcheck-mcp did not answer initialize when started through node_modules/.bin" && exit 1)
 
+      # The repository audit in ci.yml reads package-lock.json, which is not
+      # published. `npm install pixelcheck` resolves every version range again
+      # and can get versions the lockfile never had, so audit the tree this
+      # job just installed from the tarball: same gate, with the exceptions
+      # listed for an installed tree in scripts/check-audit.ts and SECURITY.md.
+      # Last, so a failure here never hides the functional checks above.
+      - name: Audit the installed dependency tree
+        env:
+          DOGFOOD_DIR: ${{ steps.install.outputs.dogfood_dir }}
+        run: npx tsx scripts/check-audit.ts --installed-tree "$DOGFOOD_DIR"
+
       - name: Print success summary
         if: always()
         run: |

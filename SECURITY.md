@@ -125,6 +125,13 @@ lapses, and also fails if an exception stops matching anything, so the
 change that removes the vulnerable version removes the exception with it.
 Accepted findings are printed as warnings on every CI run.
 
+The repository audit reads `package-lock.json`, which is not published: a
+user's `npm install pixelcheck` resolves every version range again and can get
+versions the lockfile never had. So the tarball dogfood workflow also runs the
+gate against the tree it installs from the packed tarball
+(`scripts/check-audit.ts --installed-tree <dir>`), with its own list of
+exceptions, recorded below like the others.
+
 When `@browserbasehq/stagehand` ships a new minor / patch that bumps
 its own internal langsmith / uuid pins, the `overrides` block can be
 removed in a follow-up PR (the override is harmless to keep but
@@ -134,11 +141,62 @@ unnecessary once upstream catches up).
 
 ## Accepted with an expiry
 
-None at present. The last entry, zod 3 (GHSA-mrhx-c7xc-m3w5, high, memory
-exhaustion while validating oversized collections), was removed when the
-package moved to zod 4.6.7, the first line the advisory does not cover. The
-gate in `scripts/check-audit.ts` fails on any new finding at moderate or above
-until it is fixed or added here with an expiry and a reason.
+In the repository's lockfile, none at present. The last entry there, zod 3
+(GHSA-mrhx-c7xc-m3w5, high, memory exhaustion while validating oversized
+collections), was removed when the package moved to zod 4.6.7, the first line
+the advisory does not cover. In the tree a fresh install produces, one chain is
+accepted, below. The gate in `scripts/check-audit.ts` fails on any new finding
+at moderate or above, in either tree, until it is fixed or added here with an
+expiry and a reason.
+
+### undici 5 in a fresh install — 15 advisories (6 high) — accepted until 2027-03-07
+
+These are not in the repository's lockfile, which pins `@ai-sdk/provider-utils`
+3.0.30. A fresh `npm install pixelcheck` resolves it to the newest 3.0.x, and
+from 3.0.40 that release depends on `undici@^5.29.0`. undici 5 has no release
+with these fixes (they are in 6.x), so nothing a pixelcheck release can choose
+removes them while it depends on `@browserbasehq/stagehand` 3.x. Every published
+release up to 2.2.0 installs the same tree.
+
+| Advisory | Severity | Package |
+|---|---|---|
+| [GHSA-2m5v-pch6-74hx](https://github.com/advisories/GHSA-2m5v-pch6-74hx) — TLS certificate validation bypass via dropped tls options in Agent | high | `undici` |
+| [GHSA-qrxm-fqhp-jwvm](https://github.com/advisories/GHSA-qrxm-fqhp-jwvm) — denial of service via TLS 1.2 certificate-changing renegotiation | high | `undici` |
+| [GHSA-v9p9-hfj2-hcw8](https://github.com/advisories/GHSA-v9p9-hfj2-hcw8) — unhandled exception in the WebSocket client (`server_max_window_bits`) | high | `undici` |
+| [GHSA-vrm6-8vpv-qv8q](https://github.com/advisories/GHSA-vrm6-8vpv-qv8q) — unbounded memory in WebSocket permessage-deflate decompression | high | `undici` |
+| [GHSA-vxpw-j846-p89q](https://github.com/advisories/GHSA-vxpw-j846-p89q) — WebSocket client denial of service via fragment count bypass | high | `undici` |
+| [GHSA-2mjp-6q6p-2qxm](https://github.com/advisories/GHSA-2mjp-6q6p-2qxm) — HTTP request/response smuggling | moderate | `undici` |
+| [GHSA-4992-7rv2-5pvq](https://github.com/advisories/GHSA-4992-7rv2-5pvq) — CRLF injection via the `upgrade` option | moderate | `undici` |
+| [GHSA-8xcm-r25x-g524](https://github.com/advisories/GHSA-8xcm-r25x-g524) — response desynchronization via the retry interceptor | moderate | `undici` |
+| [GHSA-9fm3-97px-rjf6](https://github.com/advisories/GHSA-9fm3-97px-rjf6) — WebSocket client denial of service via unbounded PONG buffering | moderate | `undici` |
+| [GHSA-g9mf-h72j-4rw9](https://github.com/advisories/GHSA-g9mf-h72j-4rw9) — unbounded decompression chain via `Content-Encoding` | moderate | `undici` |
+| [GHSA-m8rv-5g2x-5cg5](https://github.com/advisories/GHSA-m8rv-5g2x-5cg5) — CRLF injection via a blob-like body `type` | moderate | `undici` |
+| [GHSA-p88m-4jfj-68fv](https://github.com/advisories/GHSA-p88m-4jfj-68fv) — header injection via `Set-Cookie` percent-decoding | moderate | `undici` |
+| [GHSA-v3r7-h72x-cjcm](https://github.com/advisories/GHSA-v3r7-h72x-cjcm) — cookie attribute injection via unsanitized domain | moderate | `undici` |
+| [GHSA-x8mw-p69m-v3mx](https://github.com/advisories/GHSA-x8mw-p69m-v3mx) — denial of service via a prototype-named multipart header | high | `@fastify/busboy` (a dependency of undici 5) |
+| [GHSA-gxm5-99cw-xjw9](https://github.com/advisories/GHSA-gxm5-99cw-xjw9) — CRLF injection via multipart `Content-Disposition` | moderate | `@fastify/busboy` |
+
+Three low advisories in the same undici release are below the gate. The 17
+`@ai-sdk/*` packages and `ai` are flagged only because they depend on
+`@ai-sdk/provider-utils`.
+
+**What the advisories can reach here.** An assessment from reading the code,
+not a test. `@ai-sdk/provider-utils` loads undici only for fetches of URLs it
+has to validate first — a file a model message refers to by URL, and the
+redirects that follow — which it sends through an undici `Agent` with a DNS
+check. Requests to the model APIs themselves use the global `fetch`. PixelCheck
+sends screenshots to the model as image data, not as URLs, and nothing in its
+own source imports undici; none of the code paths it uses is known to reach the
+validated-URL fetch.
+
+**When it clears.** `@browserbasehq/stagehand` 4 no longer depends on the AI
+SDK provider packages, so moving to it removes the whole chain; that move is
+planned separately because it changes the browser automation layer. If
+`@ai-sdk/provider-utils` drops undici 5 first, the installed-tree audit stops
+matching these entries and fails until they are removed from
+`scripts/check-audit.ts` and from this section. If 2027-03-07 arrives first,
+the gate fails and the entries are renewed here with a reason, or the chain is
+gone.
 
 ## Known low advisories (2026-06-02 audit)
 

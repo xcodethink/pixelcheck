@@ -5,7 +5,16 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { evaluate, EXCEPTIONS, isEntryPoint, type AuditException } from "../scripts/check-audit.js";
+import {
+  evaluate,
+  EXCEPTIONS,
+  INSTALLED_TREE_EXCEPTIONS,
+  isEntryPoint,
+  parseArgs,
+  type AuditException,
+} from "../scripts/check-audit.js";
+import { readFileSync } from "node:fs";
+import { parse } from "yaml";
 
 /**
  * The dependency audit gate, decided from `npm audit --json` reports.
@@ -192,4 +201,175 @@ describe("running the gate as a script", () => {
     },
     60_000,
   );
+});
+
+/**
+ * The installed tree: what `npm install pixelcheck` actually resolves, which
+ * the lockfile does not pin. The dogfood workflow audits it with
+ * `--installed-tree`. Each tree has its own exception list that must match
+ * there; the other tree's list applies when it matches but may miss.
+ */
+const UNDICI: AuditException = {
+  advisory: "GHSA-2m5v-pch6-74hx",
+  package: "undici",
+  expires: "2027-03-07",
+  reason: "test",
+};
+
+function undiciChain() {
+  return {
+    auditReportVersion: 2,
+    vulnerabilities: {
+      undici: { name: "undici", severity: "high", via: [advisory("GHSA-2m5v-pch6-74hx", "high")] },
+      "@ai-sdk/provider-utils": { name: "@ai-sdk/provider-utils", severity: "moderate", via: ["undici"] },
+    },
+  };
+}
+
+describe("the other tree's exceptions (alsoAccepted)", () => {
+  it("apply when they match", () => {
+    const r = evaluate(undiciChain(), [], "2026-12-08", [UNDICI]);
+    expect(r.failures).toEqual([]);
+    expect(r.ok).toBe(true);
+    expect(r.excepted.join("\n")).toMatch(/@ai-sdk\/provider-utils: only through undici/);
+  });
+
+  it("do not fail the gate when they match nothing", () => {
+    const r = evaluate({ auditReportVersion: 2, vulnerabilities: {} }, [], "2026-12-08", [UNDICI]);
+    expect(r).toEqual({ ok: true, failures: [], excepted: [] });
+  });
+
+  it("still expire", () => {
+    const r = evaluate(undiciChain(), [], "2027-03-08", [UNDICI]);
+    expect(r.ok).toBe(false);
+    expect(r.failures.join("\n")).toMatch(/GHSA-2m5v-pch6-74hx in undici expired on 2027-03-07/);
+    // Once expired it no longer covers the finding either.
+    expect(r.failures.join("\n")).toMatch(/^undici: GHSA-2M5V-PCH6-74HX \(high\)$/m);
+  });
+
+  it("leave the tree's own list bound to match", () => {
+    const r = evaluate({ auditReportVersion: 2, vulnerabilities: {} }, [UNDICI], "2026-12-08", [ZOD]);
+    expect(r.ok).toBe(false);
+    expect(r.failures.join("\n")).toMatch(/exception for GHSA-2m5v-pch6-74hx in undici matches nothing/);
+  });
+
+  it("do not cover another advisory in the same package", () => {
+    const report = undiciChain();
+    report.vulnerabilities.undici.via.push(advisory("GHSA-aaaa-bbbb-cccc", "moderate"));
+    const r = evaluate(report, [], "2026-12-08", [UNDICI]);
+    expect(r.ok).toBe(false);
+    expect(r.failures.join("\n")).toMatch(/undici: GHSA-AAAA-BBBB-CCCC \(moderate\)/);
+  });
+});
+
+describe("the shipped installed-tree exception list", () => {
+  it("names each advisory by GHSA id and package, once, with a real date and a reason", () => {
+    const seen = new Set<string>();
+    for (const e of INSTALLED_TREE_EXCEPTIONS) {
+      expect(e.advisory).toMatch(/^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/);
+      expect(e.package).not.toBe("");
+      expect(e.expires).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(Number.isNaN(Date.parse(e.expires))).toBe(false);
+      expect(e.reason.length).toBeGreaterThan(20);
+      const key = `${e.package} ${e.advisory}`;
+      expect(seen.has(key), key).toBe(false);
+      seen.add(key);
+    }
+  });
+
+  it("does not run more than three months from when it was added", () => {
+    for (const e of INSTALLED_TREE_EXCEPTIONS) expect(e.expires <= "2027-03-07").toBe(true);
+  });
+
+  it("does not overlap the lockfile list", () => {
+    for (const e of INSTALLED_TREE_EXCEPTIONS) {
+      expect(EXCEPTIONS.some((x) => x.advisory === e.advisory && x.package === e.package)).toBe(false);
+    }
+  });
+
+  it("is recorded in SECURITY.md, advisory by advisory", () => {
+    const sec = readFileSync(resolve("SECURITY.md"), "utf8");
+    for (const e of INSTALLED_TREE_EXCEPTIONS) expect(sec, e.advisory).toContain(e.advisory);
+  });
+});
+
+describe("command-line arguments", () => {
+  it("audits the repository tree with no arguments", () => {
+    expect(parseArgs([])).toEqual({});
+  });
+
+  it("audits an installed tree with --installed-tree <dir>", () => {
+    expect(parseArgs(["--installed-tree", "/tmp/x"])).toEqual({ installedTree: "/tmp/x" });
+  });
+
+  it.each([[["--installed-tree"]], [["--installed-tree", ""]], [["--bogus"]], [["/tmp/x"]], [["--installed-tree", "a", "b"]]])(
+    "rejects %j instead of silently auditing the wrong tree",
+    (argv) => {
+      expect(parseArgs(argv)).toHaveProperty("error");
+    },
+  );
+
+  it(
+    "audits the directory it is given, not the one it runs from",
+    () => {
+      // Run from the repository (whose lockfile audits clean) against an empty
+      // directory with no lockfile: a gate that honours the argument fails.
+      const dir = mkdtempSync(join(tmpdir(), "audit-installed-"));
+      try {
+        const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
+        const r = spawnSync(process.execPath, [tsxCli, resolve("scripts/check-audit.ts"), "--installed-tree", dir], {
+          encoding: "utf8",
+          env: { ...process.env, GITHUB_ACTIONS: "" },
+        });
+        expect(r.status, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(1);
+        expect(r.stderr).toContain(`installed tree at ${dir}`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+});
+
+describe("the dogfood workflow audits the tree it installs", () => {
+  // The installed-tree exceptions are only checked for staleness when this
+  // step runs. Without it, the list would keep accepting advisories that may
+  // have cleared, and nothing would look at what a fresh install gets.
+  interface Step {
+    id?: string;
+    name?: string;
+    run?: string;
+    if?: string;
+    env?: Record<string, string>;
+    "continue-on-error"?: unknown;
+  }
+  const wf = parse(readFileSync(resolve(".github/workflows/dogfood.yml"), "utf8")) as {
+    on?: Record<string, unknown>;
+    jobs?: Record<string, { steps?: Step[] }>;
+  };
+  const steps = wf.jobs?.dogfood?.steps ?? [];
+  const installAt = steps.findIndex((s) => s.id === "install");
+  const auditAt = steps.findIndex((s) => (s.run ?? "").includes("scripts/check-audit.ts --installed-tree"));
+
+  it("runs on pull requests and on pushes to main", () => {
+    expect(wf.on).toHaveProperty("pull_request");
+    expect(wf.on).toHaveProperty("push");
+  });
+
+  it("has an installed-tree audit step after the tarball is installed", () => {
+    expect(installAt).toBeGreaterThanOrEqual(0);
+    expect(auditAt).toBeGreaterThan(installAt);
+  });
+
+  it("points the audit at the directory the install step created", () => {
+    const step = steps[auditAt];
+    expect(step?.env?.DOGFOOD_DIR).toBe("${{ steps.install.outputs.dogfood_dir }}");
+    expect(step?.run).toContain('--installed-tree "$DOGFOOD_DIR"');
+  });
+
+  it("can fail the job: no condition and no continue-on-error", () => {
+    const step = steps[auditAt];
+    expect(step?.if).toBeUndefined();
+    expect(step?.["continue-on-error"]).toBeUndefined();
+  });
 });
