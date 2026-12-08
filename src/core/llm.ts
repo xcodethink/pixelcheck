@@ -16,11 +16,21 @@ export function llmTimeoutMs(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : 120_000;
 }
 
+/** The message `getAnthropicClient` throws when no key is configured. */
+export const MISSING_API_KEY_MESSAGE = "ANTHROPIC_API_KEY not set";
+
+/** True when `err` is the "no API key configured" failure. Matched by
+ *  message so a test seam that throws the same error is recognised too. */
+export function isMissingApiKeyError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return message === MISSING_API_KEY_MESSAGE;
+}
+
 export function getAnthropicClient(): Anthropic {
   if (!client) {
     const key = process.env.ANTHROPIC_API_KEY;
     if (!key) {
-      throw new Error("ANTHROPIC_API_KEY not set");
+      throw new Error(MISSING_API_KEY_MESSAGE);
     }
     client = new Anthropic({
       apiKey: key,

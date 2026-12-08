@@ -31,6 +31,7 @@ import {
 } from "../../src/core/primitives/see.js";
 import type { ConsoleError } from "../../src/core/types.js";
 import { RESULT_SCHEMA_VERSION } from "../../src/core/result-schema.js";
+import { _resetCacheForTests } from "../../src/core/result-cache.js";
 
 // ─────────────────────────────────────────────────────────────
 // Test fakes
@@ -267,7 +268,7 @@ describe("see — note synthesis", () => {
     expect(r.cost_usd).toBe(0);
   });
 
-  it("swallows vision failure and returns empty note (cost stays zero)", async () => {
+  it("reports a missing API key as an error, keeping the screenshot (cost stays zero)", async () => {
     const r = await see({
       url: "https://x/",
       goal: "Anything visible?",
@@ -277,9 +278,109 @@ describe("see — note synthesis", () => {
         throw new Error("ANTHROPIC_API_KEY not set");
       },
     });
-    expect(r.note).toBe("");
+    expect(r.status).toBe("error");
+    expect(r.note).toBeNull();
     expect(r.cost_usd).toBe(0);
-    expect(r.status).toBe("ok");
+    expect(r.screenshot).not.toBeNull();
+    expect(fs.existsSync(r.screenshot!.path)).toBe(true);
+    expect(r.error).toContain("No vision model is available");
+    expect(r.error).toContain("ANTHROPIC_API_KEY is not set");
+    expect(r.error).toContain(r.screenshot!.path);
+    expect(r.error).toContain("look at the page yourself");
+  });
+
+  it("reports a rejected API key (401) as an error with the reason and the screenshot path", async () => {
+    const r = await see({
+      url: "https://x/",
+      goal: "Anything visible?",
+      artifactsRoot: workspace,
+      _open: fakeOpen({}),
+      _callVision: async () => {
+        throw new Error(
+          '401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+        );
+      },
+    });
+    expect(r.status).toBe("error");
+    expect(r.note).toBeNull();
+    expect(r.error).toContain("401");
+    expect(r.error).toContain("authentication_error");
+    expect(r.error).toContain(r.screenshot!.path);
+    expect(r.error).toContain("look at the page yourself");
+    // DOM and console are still returned: the page did load.
+    expect(r.dom).not.toBeNull();
+  });
+
+  it("treats an empty answer as a failed call and still counts what it cost", async () => {
+    const r = await see({
+      url: "https://x/",
+      goal: "Anything visible?",
+      artifactsRoot: workspace,
+      _open: fakeOpen({}),
+      _callVision: async () => ({ text: "   ", inputTokens: 900, outputTokens: 0, costUsd: 0.003 }),
+    });
+    expect(r.status).toBe("error");
+    expect(r.note).toBeNull();
+    expect(r.error).toContain("empty answer");
+    expect(r.cost_usd).toBeCloseTo(0.003, 6);
+  });
+});
+
+describe("see — a failure is not cached", () => {
+  const saved: Record<string, string | undefined> = {};
+  const keys = ["PIXELCHECK_HOME", "AUDIT_RESULT_CACHE_DISABLED", "AUDIT_RESULT_CACHE_PATH"];
+
+  beforeEach(() => {
+    for (const k of keys) saved[k] = process.env[k];
+    _resetCacheForTests();
+  });
+
+  afterEach(() => {
+    _resetCacheForTests();
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
+
+  it("asking again after the key is fixed gets a fresh answer, not the cached failure", async () => {
+    // A fresh home, with the result cache on (the test setup turns it off).
+    process.env.PIXELCHECK_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "see-cache-home-"));
+    delete process.env.AUDIT_RESULT_CACHE_DISABLED;
+    delete process.env.AUDIT_RESULT_CACHE_PATH;
+    const opts = {
+      url: "https://x/",
+      goal: "What does the heading say?",
+      artifactsRoot: workspace,
+      _open: fakeOpen({}),
+    };
+
+    const first = await see({
+      ...opts,
+      _callVision: async () => {
+        throw new Error("ANTHROPIC_API_KEY not set");
+      },
+    });
+    expect(first.status).toBe("error");
+
+    // The key is now configured; the vision call is simulated, no API is called.
+    const second = await see({
+      ...opts,
+      _callVision: async () => ({ text: "It says Hi.", inputTokens: 10, outputTokens: 5, costUsd: 0.001 }),
+    });
+    expect(second.cache?.hit).toBe(false);
+    expect(second.status).toBe("ok");
+    expect(second.note).toBe("It says Hi.");
+
+    // The working answer is cached.
+    const third = await see({
+      ...opts,
+      _callVision: async () => {
+        throw new Error("should be served from the cache");
+      },
+    });
+    expect(third.cache?.hit).toBe(true);
+    expect(third.note).toBe("It says Hi.");
   });
 });
 

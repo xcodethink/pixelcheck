@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A URL tool that could not do its job now says so with `isError: true`.**
+  `see`, `act`, `extract`, `judge`, `compare` and `diagnose` set it when
+  their result has `status: "error"`; `audit_url` and `explore_url` set it
+  when the run did not complete (it crashed, timed out, could not open the
+  start page, or had no API key), reported as `execution_failed: true` with
+  the reason in `error`. An audit that completes and finds serious problems
+  is still `status: "fail"` without `isError`. Previously none of these
+  failures were flagged.
+- **Failure replies are short enough to keep their reason.** A failure reply
+  is at most 5,000 characters and starts with the reason, the URL and the
+  screenshot path. A `compare` without an API key used to reply with about
+  15,800 characters, past the point where clients cut long errors.
+  `docs/contracts/RESULT_SCHEMA.md` describes the shape.
+- **`see` with a `goal` no longer reports success when the vision call
+  fails.** A missing or rejected API key, or an empty answer, gives
+  `status: "error"`, `note: null`, and an `error` that names the cause and
+  the screenshot path so the caller can look at the image itself. The
+  screenshot, DOM and console sections are still returned.
+- **Failures are no longer cached.** Configuring a key and asking again used
+  to return the cached failure for up to 24 hours. Only successful results
+  are stored now.
+- **`diagnose` no longer reports a failed diagnosis as a healthy page.** When
+  it fails, `overall_health_score` is `null` and `dimension_scores` is empty;
+  it used to report 100 with every dimension "passing". A failed capture
+  still reports its screenshot.
+- **`audit_url` and `explore_url` report why a run failed.** The reply
+  carries the reason, a screenshot of the page when the run stopped (taken
+  before the browser is closed when the time limit stops it), and the report
+  paths. When a run fails and then also hits the time limit, the first
+  reason is the one reported. `explore_url` now writes the same JSON and HTML reports as
+  `audit_url`, under `./reports/mcp-explore`; a failed exploration used to
+  reply with no reason and no report.
+
 ## [3.0.0] - 2026-12-08 — zod 4 and result contract 2.0.0; releases reach `latest` only after a check
 
 ### Upgrading from 2.x

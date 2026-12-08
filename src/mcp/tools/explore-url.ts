@@ -2,9 +2,10 @@
  * `explore_url` — autonomous agent run with a free-form goal.
  *
  * Composed `preset` tool. Lighter than `audit_url`: no scenario YAML,
- * no full reporter pipeline, just goal + URL → agent loop → convergence
- * summary. Once N-1 (`see`) and N-2 (`act`) primitives ship, AI clients
- * can either keep using this preset or wire their own loop.
+ * just goal + URL → agent loop → convergence summary, plus the same JSON
+ * and HTML reports `audit_url` writes. Once N-1 (`see`) and N-2 (`act`)
+ * primitives ship, AI clients can either keep using this preset or wire
+ * their own loop.
  */
 
 import * as path from "node:path";
@@ -12,6 +13,7 @@ import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { ExploreUrlResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { presetFailureFields } from "../preset-failure.js";
 import { requireString, resolvePersona } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
@@ -52,6 +54,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     typeof args.max_actions === "number" ? args.max_actions : 30;
 
   const { runAudit } = await import("../../core/runner.js");
+  const { writeSpaReport } = await import("../../core/reporter-spa.js");
+  const { writeJsonReport } = await import("../../core/reporter.js");
   const personas = await loadPersonas(resolvePersonasDir());
   const persona = resolvePersona(personas, personaId);
 
@@ -85,7 +89,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   });
 
   const outRoot = path.resolve("./reports/mcp-explore");
-  const { audit } = await runAudit({
+  const { audit, executionFailures } = await runAudit({
     config,
     personas,
     scenarios: [scenario],
@@ -95,6 +99,11 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     tag: "explore",
   });
 
+  // Written for every run, so a failed or surprising exploration can be
+  // inspected the same way as an audit_url run.
+  const runDir = path.join(outRoot, audit.run_id);
+  const jsonPath = writeJsonReport(audit, runDir);
+  const spaPath = writeSpaReport(audit, runDir);
   const r = audit.results[0];
   return stampedTextResult("ExploreUrlResult", ExploreUrlResultSchema, {
     status: r?.status,
@@ -103,6 +112,9 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     criteria_missed: r?.agent_summary?.criteria_missed,
     total_actions: r?.agent_summary?.total_actions,
     cost_usd: audit.summary.total_cost_usd,
+    report_json: jsonPath,
+    report_html: spaPath,
+    ...presetFailureFields({ label: "exploration", url, audit, executionFailures }),
   });
 }
 

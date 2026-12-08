@@ -640,6 +640,47 @@ describe("diagnose — primitive plumbing", () => {
     expect(r.executive_summary).toContain("Diagnose failed");
   });
 
+  it("a diagnosis that fails for lack of an API key has no health score and no passing dimensions", async () => {
+    const screenshotPath = path.join(workspace, "nokey.png");
+    const r = await diagnose({
+      url: "https://target.example/",
+      artifactsRoot: workspace,
+      // The capture works; the diagnosis call has no key.
+      _see: fakeSee({ screenshot_path: screenshotPath, diagnostics: richDiagnostics() }),
+      _callVision: async () => {
+        throw new Error("ANTHROPIC_API_KEY not set");
+      },
+    });
+    expect(r.status).toBe("error");
+    expect(r.error).toContain("ANTHROPIC_API_KEY not set");
+    expect(r.overall_health_score).toBeNull();
+    expect(r.dimension_scores).toEqual([]);
+    expect(JSON.stringify(r)).not.toContain("passes audit");
+    // The screenshot it did take is still reported.
+    expect(r.screenshot?.path).toBe(screenshotPath);
+    expect(() => DiagnoseResultSchema.parse(r)).not.toThrow();
+  });
+
+  it("a failed capture keeps the screenshot and cost the capture reported", async () => {
+    const screenshotPath = path.join(workspace, "failed-capture.png");
+    const okSee = fakeSee({ screenshot_path: screenshotPath, cost: 0.004 });
+    const r = await diagnose({
+      url: "https://target.example/",
+      artifactsRoot: workspace,
+      _see: async (opts) => ({
+        ...(await okSee(opts)),
+        status: "error" as const,
+        error: "The vision call that answers the goal failed: 529 overloaded.",
+      }),
+      _callVision: visionStub("{}"),
+    });
+    expect(r.status).toBe("error");
+    expect(r.error).toContain("529 overloaded");
+    expect(r.screenshot?.path).toBe(screenshotPath);
+    expect(r.cost_usd).toBeCloseTo(0.004, 6);
+    expect(r.overall_health_score).toBeNull();
+  });
+
   it("system prompt embeds the schema + anti-hallucination rules", () => {
     const sys = buildDiagnoseSystemPrompt();
     expect(sys).toContain("evidence_refs");
