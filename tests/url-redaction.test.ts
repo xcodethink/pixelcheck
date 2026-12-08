@@ -4,6 +4,7 @@ import {
   isSensitiveParamName,
   looksLikeSecretValue,
   SENSITIVE_PARAM_NAMES,
+  SENSITIVE_PARAM_PARTS,
 } from "../src/core/url-redaction.js";
 
 // Built at runtime so no credential-shaped literal sits in the source.
@@ -117,6 +118,73 @@ describe("redactUrl", () => {
     expect(redactUrl("https://app.example.com/#/orders/4412?code=SUMMER")).toBe(
       "https://app.example.com/#/orders/4412?code=SUMMER",
     );
+  });
+
+  it("treats the part of a fragment before `?` as a route, with or without a slash", () => {
+    expect(redactUrl("https://app.example.com/#login?code=oauth-c&state=s1")).toBe(
+      "https://app.example.com/#login?code=[redacted]&state=[redacted]",
+    );
+    expect(redactUrl("https://app.example.com/#reset?api_key=k-123&lang=en")).toBe(
+      "https://app.example.com/#reset?api_key=[redacted]&lang=en",
+    );
+    expect(redactUrl("https://app.example.com/#!/callback?code=c2")).toBe(
+      "https://app.example.com/#!/callback?code=[redacted]",
+    );
+    expect(redactUrl("https://app.example.com/#?session=abc")).toBe("https://app.example.com/#?session=[redacted]");
+    expect(redactUrl("https://app.example.com/#view?sig=abc&se=2026-01-01&sp=r")).toBe(
+      "https://app.example.com/#view?sig=[redacted]&se=[redacted]&sp=[redacted]",
+    );
+    expect(redactUrl("https://example.com/docs#faq?")).toBe("https://example.com/docs#faq?");
+  });
+
+  it("never keeps the value of a sensitive parameter, wherever it is placed", () => {
+    // Every exact name, in the query, in fragment parameters, and in the
+    // parameters of every kind of fragment route.
+    const value = "leak-check-value-91";
+    const placements = [
+      (pair: string) => `https://example.com/page?${pair}&page=2`,
+      (pair: string) => `https://example.com/page#${pair}&page=2`,
+      (pair: string) => `https://example.com/page#?${pair}`,
+      (pair: string) => `https://example.com/page#login?${pair}`,
+      (pair: string) => `https://example.com/page#/a/b?page=2&${pair}`,
+      (pair: string) => `https://example.com/page#!/a?${pair}`,
+      (pair: string) => `myapp://callback#${pair}`,
+    ];
+    const leaked: string[] = [];
+    const names = [...SENSITIVE_PARAM_NAMES, ...SENSITIVE_PARAM_PARTS.map((part) => `app_${part}_v`)];
+    for (const name of names) {
+      // `code` needs an OAuth context, and `se` / `sp` need `sig` beside them.
+      const extra = name === "code" ? "&state=s" : name === "se" || name === "sp" ? "&sig=x" : "";
+      for (const place of placements) {
+        const url = place(`${name}=${value}${extra}`);
+        if (redactUrl(url).includes(value)) leaked.push(url);
+      }
+    }
+    expect(leaked).toEqual([]);
+  });
+
+  it("never keeps a credential-shaped value, wherever it is placed", () => {
+    const shapes = [JWT, AWS_KEY_ID, GH_TOKEN, ANTHROPIC_KEY];
+    const placements = [
+      (v: string) => `https://example.com/${v}/next`,
+      (v: string) => `https://example.com/page?ref=${v}`,
+      (v: string) => `https://example.com/page?${v}`,
+      (v: string) => `https://example.com/page#${v}`,
+      (v: string) => `https://example.com/page#ref=${v}`,
+      (v: string) => `https://example.com/page#/reset/${v}`,
+      (v: string) => `https://example.com/page#/reset/${v}?lang=en`,
+      (v: string) => `https://example.com/page#login?ref=${v}`,
+      (v: string) => `https://example.com/page#${v}?lang=en`,
+      (v: string) => `javascript:go('${v}')`,
+    ];
+    const leaked: string[] = [];
+    for (const v of shapes) {
+      for (const place of placements) {
+        const url = place(v);
+        if (redactUrl(url).includes(v)) leaked.push(url);
+      }
+    }
+    expect(leaked).toEqual([]);
   });
 
   it("redacts a credential that sits where a parameter name would be", () => {

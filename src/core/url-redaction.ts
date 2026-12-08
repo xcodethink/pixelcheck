@@ -179,22 +179,26 @@ function redactPathSegments(path: string): string {
 }
 
 /**
- * Redact a fragment (without `#`). A hash route (`#/reset/abc?x=1`) is
- * judged like a URL: its segments by shape, its parameters by name, and
- * `code` is sensitive when the route looks like an OAuth callback. Other
- * fragments are a parameter list if they contain `=`, else one value.
+ * Redact a fragment (without `#`). Its forms:
+ *   - a route, then `?` and parameters: `#/callback?code=1`, `#login?next=2`,
+ *     `#!/a?b=3`, `#?token=4`. The route is whatever comes before the first
+ *     `?`, slash or not, as long as it holds no `=`. Its segments are judged
+ *     by shape, the rest as a parameter list, and a route that looks like an
+ *     OAuth callback makes `code` sensitive;
+ *   - a parameter list with no route: `#access_token=1&state=2`;
+ *   - a route or anchor alone: `#/reset/<token>`, `#install`, judged by
+ *     shape segment by segment.
  */
 function redactFragment(raw: string, oauthPath: boolean, queryNames: Set<string>): string {
   if (raw === "") return raw;
   const q = raw.indexOf("?");
-  const route = q === -1 ? raw : raw.slice(0, q);
-  if (route.includes("/") && !route.includes("=")) {
-    if (q === -1) return redactPathSegments(route);
+  if (q !== -1 && !raw.slice(0, q).includes("=")) {
+    const route = raw.slice(0, q);
     const routeIsOauth = oauthPath || isOauthPath(route);
     return `${redactPathSegments(route)}?${redactParamString(raw.slice(q + 1), routeIsOauth, queryNames)}`;
   }
   if (raw.includes("=")) return redactParamString(raw, oauthPath, queryNames);
-  return looksLikeSecretValue(decodeComponent(raw)) ? REDACTED : raw;
+  return redactPathSegments(raw);
 }
 
 function queryNamesOf(search: string): Set<string> {
