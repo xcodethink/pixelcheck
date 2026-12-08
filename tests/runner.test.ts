@@ -119,6 +119,7 @@ vi.mock("../src/core/email.js", async () => {
 // ─────────────────────────────────────────────────────────────
 
 import { runAudit } from "../src/core/runner.js";
+import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
 
 let tmp: string;
 
@@ -190,6 +191,11 @@ beforeEach(() => {
   mockAutonomousLoop.mockReset();
   mockStagehandClose.mockClear();
   mockStartScreencast.mockClear();
+  // Drop one-off screenshot stubs a previous test queued but did not use.
+  mockPageScreenshot.mockReset();
+  mockPageScreenshot.mockImplementation(async () => {
+    throw new Error("no screenshot in this test");
+  });
   // Default step handler: pass
   mockStepHandler.mockResolvedValue(makeStepResult());
 });
@@ -625,6 +631,40 @@ describe("runAudit — execution failures", () => {
       expect(executionFailures[0]!.error).toBe("Autonomous loop crashed: ANTHROPIC_API_KEY not set");
       expect(executionFailures[0]!.screenshot_path).toMatch(/failure\.png$/);
       expect(fs.existsSync(executionFailures[0]!.screenshot_path!)).toBe(true);
+    } finally {
+      if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+    }
+  });
+
+  it("a deadline that fires before the browser opens does not block a later screenshot", async () => {
+    const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+    process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+    try {
+      // The browser takes longer to open than the deadline, then the unit
+      // crashes with the page open.
+      vi.mocked(createStagehandWrapper).mockImplementationOnce((async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        return {
+          page: {
+            on: vi.fn(),
+            off: vi.fn(),
+            url: () => "https://example.com",
+            screenshot: (o: { path: string }) => mockPageScreenshot(o),
+          },
+          stagehand: {},
+          fingerprint: { id: "fp-test-123" },
+          close: mockStagehandClose,
+          harPath: "/tmp/run/network.har",
+        };
+      }) as unknown as typeof createStagehandWrapper);
+      mockPageScreenshot.mockImplementationOnce(async ({ path: target }) => {
+        fs.writeFileSync(target, "png");
+      });
+      mockStepHandler.mockRejectedValueOnce(new Error("synthetic crash"));
+      const { executionFailures } = await run(mkScenario());
+      expect(executionFailures).toHaveLength(1);
+      expect(executionFailures[0]!.screenshot_path).toMatch(/failure\.png$/);
     } finally {
       if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
       else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
