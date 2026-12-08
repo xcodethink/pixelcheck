@@ -10,6 +10,22 @@
 #     1.2.1, 1.3.0 and 1.4.0 all shipped to npm while the registry stayed
 #     on 1.2.0, because publishing was a manual step nobody remembered.
 #
+# Manual only. A tag push no longer runs this: release.yml publishes a tag
+# to npm's `next` dist-tag, and the registry entry is what MCP clients pick
+# up, so publishing it on the tag would put an unchecked build in front of
+# registry users while npm users are still shielded. Run it after the version
+# has been promoted to `latest` on npm, against the release tag:
+#
+#   gh workflow run publish-mcp.yml --ref vX.Y.Z
+#
+# --ref matters: the job reads package.json and server.json from the ref it
+# is dispatched on, and the default ref is main, which may already carry the
+# next version. Dispatched on a tag, the tag check below still applies.
+#
+# A registry version cannot be published twice. A bad entry is withdrawn by
+# marking it deprecated (`mcp-publisher status --status deprecated ...`) and
+# publishing a higher fixed version.
+#
 # Auth is GitHub OIDC (`login github-oidc`) — the registry maps the OIDC
 # token's repository owner to the `io.github.xcodethink` namespace, so
 # there is no long-lived secret to store or rotate. This is the method the
@@ -22,10 +38,7 @@
 name: Publish to MCP Registry
 
 on:
-  push:
-    tags:
-      - "v*.*.*"
-  # Manual backfill / retry. Runs against the checked-out ref's server.json.
+  # Manual only (see the header). Runs against the dispatched ref's server.json.
   workflow_dispatch:
 
 permissions:
@@ -92,8 +105,8 @@ jobs:
       - name: Wait for the npm version to be visible
         # The registry fetches the tarball to verify the `mcpName` ownership
         # claim, so publishing before npm has propagated fails validation.
-        # On a tag push this workflow starts alongside release.yml, which
-        # takes ~2 min to publish; poll rather than guess a sleep.
+        # Dispatched after promotion the version is normally already visible;
+        # the poll stays for a dispatch that comes soon after release.yml.
         if: steps.existing.outputs.skip == 'false'
         shell: bash
         run: |

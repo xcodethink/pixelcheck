@@ -58,7 +58,13 @@ jobs:
 
       - name: Attach SBOM to release
         if: startsWith(github.ref, 'refs/tags/v')
+        # This step creates the GitHub Release when none exists. Without
+        # make_latest, GitHub marks the new release "Latest" — on a tag push,
+        # before the build has been checked and while npm still serves it
+        # under `next`. The marker moves at promotion instead:
+        #   gh release edit vX.Y.Z --latest
         uses: softprops/action-gh-release@v3
         with:
           files: sbom.json
           fail_on_unmatched_files: true
+          make_latest: false
