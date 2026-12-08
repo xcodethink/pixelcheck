@@ -17,19 +17,22 @@
  * What is removed:
  *   - the `Cookie`, `Set-Cookie`, `Authorization` and `Proxy-Authorization`
  *     headers, and the contents of the HAR `cookies` arrays;
+ *   - the value of any other header whose name marks it as a credential
+ *     (`X-API-Key`, `X-Auth-Token`, `X-Session-Id`, `X-CSRF-Token`, ...);
  *   - credentials in the request URL and its `queryString`, the redirect URL
  *     and the `Referer`, `Location` and `Content-Location` headers, by the
  *     rules every other address PixelCheck reports follows
  *     (`url-redaction.ts`);
- *   - in a form-encoded, multipart or JSON request body, the value of every
- *     field whose name marks it as a credential (`password`, `token`,
- *     `otp`, ...) or whose value has the shape of one;
+ *   - in a form-encoded, multipart or JSON request body, and in a JSON
+ *     response body, the value of every field whose name marks it as a
+ *     credential (`password`, `access_token`, `otp`, ...) or whose value has
+ *     the shape of one;
  *   - every known secret value (the run's redaction patterns, which include
  *     the values of the environment variables scenarios read), anywhere in
  *     the file, as typed, URL-encoded, form-encoded and JSON-escaped.
  *
- * Response bodies get only the last of these: they are the page itself,
- * which is what a HAR is for.
+ * Other response bodies (HTML, scripts, text) get only the last of these:
+ * they are the page itself, which is what a HAR is for.
  */
 
 import * as fs from "node:fs";
@@ -51,6 +54,15 @@ export const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
   "authorization",
   "proxy-authorization",
 ]);
+
+/**
+ * True for a header that carries a credential under a name of its own
+ * choosing: anything a parameter of that name would be redacted for, plus
+ * `api-key`, `auth` and `session` anywhere in the name.
+ */
+function isCredentialHeader(name: string): boolean {
+  return isSensitiveParamName(name) || /api[-_]?key|auth|session/i.test(name);
+}
 
 /** Headers whose value is an address. Compared lower-cased. */
 const URL_HEADERS: ReadonlySet<string> = new Set([
@@ -112,8 +124,12 @@ function scrubHeaders(headers: unknown): unknown {
     }
     const name = header.name.toLowerCase();
     if (CREDENTIAL_HEADERS.has(name)) continue;
-    if (URL_HEADERS.has(name) && typeof header.value === "string") {
+    if (typeof header.value !== "string" || header.value === "") {
+      kept.push(header);
+    } else if (URL_HEADERS.has(name)) {
       kept.push({ ...header, value: redactAddress(header.value) });
+    } else if (isCredentialHeader(header.name)) {
+      kept.push({ ...header, value: REDACTED });
     } else {
       kept.push(header);
     }
@@ -214,6 +230,16 @@ function scrubPostData(postData: unknown): unknown {
   return out;
 }
 
+/** A JSON response body gets the same field rule as a JSON request body. */
+function scrubResponseContent(content: JsonObject): JsonObject {
+  const mime = typeof content.mimeType === "string" ? content.mimeType.toLowerCase() : "";
+  if (!mime.includes("json") || content.encoding === "base64" || typeof content.text !== "string") {
+    return content;
+  }
+  const text = scrubJsonBody(content.text);
+  return text === content.text ? content : { ...content, text };
+}
+
 function scrubEntry(entry: unknown): unknown {
   if (!isObject(entry)) return entry;
   const out: JsonObject = { ...entry };
@@ -238,6 +264,7 @@ function scrubEntry(entry: unknown): unknown {
     if (typeof response.redirectURL === "string") {
       response.redirectURL = redactAddress(response.redirectURL);
     }
+    if (isObject(response.content)) response.content = scrubResponseContent(response.content);
     out.response = response;
   }
   return out;

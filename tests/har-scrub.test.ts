@@ -72,6 +72,27 @@ describe("scrubHar — headers and cookies", () => {
     expect((out.response as Json).headers).toEqual([h("Content-Type", "text/html")]);
   });
 
+  it("redacts the value of a custom credential header and keeps its name", () => {
+    const out = entriesOf(
+      scrubHar(
+        har(
+          entry({
+            request: {
+              headers: [h("X-API-Key", "k-1"), h("X-Auth-Token", "t-1"), h("x-session-id", "s-1"), h("X-CSRF-Token", "c-1"), h("X-Request-Id", "r-1")],
+            },
+          }),
+        ),
+      ),
+    )[0];
+    expect((out.request as Json).headers).toEqual([
+      h("X-API-Key", "[redacted]"),
+      h("X-Auth-Token", "[redacted]"),
+      h("x-session-id", "[redacted]"),
+      h("X-CSRF-Token", "[redacted]"),
+      h("X-Request-Id", "r-1"),
+    ]);
+  });
+
   it("empties the HAR cookies arrays", () => {
     const out = entriesOf(
       scrubHar(
@@ -169,6 +190,34 @@ describe("scrubHar — request bodies", () => {
     )[0];
     const body = JSON.parse(((out.request as Json).postData as Json).text as string);
     expect(body).toEqual({ user: { email: "a@b.example", password: "[redacted]" }, otp: "[redacted]", items: [{ apiKey: "[redacted]" }] });
+  });
+
+  it("redacts credential fields of a JSON response, such as the token a sign-in returns", () => {
+    const out = entriesOf(
+      scrubHar(
+        har(
+          entry({
+            response: {
+              content: {
+                size: 60,
+                mimeType: "application/json; charset=utf-8",
+                text: JSON.stringify({ access_token: "at-1", refresh_token: "rt-1", user: { name: "Ann" } }),
+              },
+            },
+          }),
+        ),
+      ),
+    )[0];
+    const body = JSON.parse(((out.response as Json).content as Json).text as string);
+    expect(body).toEqual({ access_token: "[redacted]", refresh_token: "[redacted]", user: { name: "Ann" } });
+  });
+
+  it("leaves an HTML response alone apart from known values", () => {
+    const html = '<a href="/x?token=page-link">x</a> password: shown on the page';
+    const out = entriesOf(
+      scrubHar(har(entry({ response: { content: { size: html.length, mimeType: "text/html", text: html } } }))),
+    )[0];
+    expect(((out.response as Json).content as Json).text).toBe(html);
   });
 
   it("leaves a JSON body with nothing to redact exactly as it was", () => {

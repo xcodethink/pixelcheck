@@ -100,9 +100,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unit's `network.har` used to keep the `Cookie`, `Set-Cookie` and
   `Authorization` headers and the request bodies, so a scenario that signed
   in left the password in a file under the project's `reports/`. The HAR is
-  now scrubbed when the browser closes: those headers are dropped, address
-  credentials and the credential fields of form, multipart and JSON bodies
-  are redacted, and the run's known secrets (`redact_patterns`, the
+  now scrubbed when the browser closes: those headers are dropped, other
+  credential headers (`X-API-Key`, ...), address credentials, and the
+  credential fields of form, multipart and JSON request bodies and of JSON
+  responses are redacted, and the run's known secrets (`redact_patterns`, the
   variables a scenario read, the persona's test credentials) are removed in
   every encoding. The file is written 0600, and a recording that cannot be
   scrubbed is deleted rather than kept. `PRIVACY.md` lists what else a
