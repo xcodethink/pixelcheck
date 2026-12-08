@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   redactUrl,
+  redactText,
   isSensitiveParamName,
   looksLikeSecretValue,
   SENSITIVE_PARAM_NAMES,
@@ -238,3 +239,39 @@ describe("isSensitiveParamName / looksLikeSecretValue", () => {
     expect(looksLikeSecretValue("eyJ")).toBe(false);
   });
 });
+
+describe("redactText", () => {
+  it("redacts URLs inside free text and leaves the words around them", () => {
+    const text = `Open https://example.com/reset?token=abc123&lang=en to reset, or go to https://example.com/help.`;
+    expect(redactText(text)).toBe(
+      "Open https://example.com/reset?token=[redacted]&lang=en to reset, or go to https://example.com/help.",
+    );
+  });
+
+  it("removes user:pass@ from a URL in text", () => {
+    expect(redactText("proxy is http://admin:hunter2@10.0.0.1:3128 now")).toBe("proxy is http://10.0.0.1:3128 now");
+  });
+
+  it("redacts credential shapes that are not inside a URL", () => {
+    const text = `token ${JWT} key ${AWS_KEY_ID} gh ${GH_TOKEN} anthropic ${ANTHROPIC_KEY}`;
+    const out = redactText(text);
+    for (const secret of [JWT, AWS_KEY_ID, GH_TOKEN, ANTHROPIC_KEY]) expect(out).not.toContain(secret);
+    expect(out).toBe("token [redacted] key [redacted] gh [redacted] anthropic [redacted]");
+  });
+
+  it("keeps text without credentials unchanged, including punctuation after a URL", () => {
+    const texts = [
+      "Welcome back. Your order #4412 ships Tuesday.",
+      "See (https://example.com/docs?page=2), then continue.",
+      "Email us at help@example.com.",
+    ];
+    for (const t of texts) expect(redactText(t)).toBe(t);
+  });
+
+  it("never throws on odd input", () => {
+    expect(redactText("")).toBe("");
+    expect(redactText("https://")).toBe("https://");
+    expect(redactText("http://[::1")).toBe("http://[::1");
+  });
+});
+

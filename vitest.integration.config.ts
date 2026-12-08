@@ -35,6 +35,7 @@ export default defineConfig({
       "tests/integration/agent-loop-e2e.test.ts",
       "tests/integration/signals-e2e.test.ts",
       "tests/integration/whitebox-collector.test.ts",
+      "tests/integration/whitebox-act-redaction.test.ts",
       "tests/integration/performance-collector-integration.test.ts",
         // This list is an allowlist, not a glob: a new file added under
         // tests/integration/ is silently not run until it appears here.

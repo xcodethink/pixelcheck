@@ -179,6 +179,7 @@ describe("listCapabilitiesTool — envelope completeness", () => {
       "AUDIT_EXTRACTS_DIR",
       "AUDIT_JUDGES_DIR",
       "AUDIT_COMPARES_DIR",
+      "AUDIT_WHITEBOX_RAW_VALUES",
       "AUDIT_REPORTS_DIR",
       "AUDIT_MEMORY_PATH",
       "AUDIT_MEMORY_DISABLED",

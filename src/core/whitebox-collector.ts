@@ -17,11 +17,23 @@
  *   4. Storage — `localStorage` + `sessionStorage` snapshot via
  *      `page.evaluate()` at collect() time.
  *
- * Privacy: cookie values and storage values are key-redacted via
- * {@link redactByKey} when the key name matches sensitive substrings
- * (password / token / secret / session / api_key / ...). The value-
- * substring redaction (registered secrets via {@link redact}) is
- * applied separately by the primitive after `collect()` returns.
+ * Privacy: the result goes to the calling model and its transcript, so it
+ * carries no session values by default. Every cookie value is
+ * `[REDACTED]` (name, domain, path, expiry and flags are kept); every
+ * storage value is `[REDACTED:<length>]` and is never read out of the
+ * page. Guessing from the name is not enough: `sid`, `connect.sid` and
+ * `PHPSESSID` are session cookies whose names contain no keyword.
+ * Network and popup addresses pass through {@link redactUrl} and popup
+ * text through {@link redactText}, always.
+ *
+ * Setting `AUDIT_WHITEBOX_RAW_VALUES=1` returns cookie and storage values
+ * as earlier versions did: values are given, except under names that
+ * match a sensitive substring (password / token / secret / session /
+ * api_key / ...), which {@link redactByKey} replaces. It is read from the
+ * environment only, never from a tool argument, so a page cannot talk a
+ * model into turning it on. The value-substring redaction (registered
+ * secrets via {@link redact}) is applied separately by the primitive
+ * after `collect()` returns.
  *
  * Resource caps:
  *   - POPUP_CAP = 50 — refuses excess popups (window.open() loops),
@@ -43,6 +55,7 @@ import {
   DEFAULT_SENSITIVE_KEY_PATTERNS,
   redactByKey,
 } from "./secrets.js";
+import { redactText, redactUrl } from "./url-redaction.js";
 
 // ─────────────────────────────────────────────────────────────
 // Caps and constants (exported so primitives + tests can reference them)
@@ -64,6 +77,22 @@ export const STORAGE_VALUE_MAX_BYTES = 2_000;
 
 /** Concurrency cap for parallel popup serialization in collect(). */
 export const LIST_POPUPS_CONCURRENCY = 10;
+
+/** Extra popup text read past the cap so a credential that straddles the
+ *  cut is still whole when it is redacted. */
+const POPUP_REDACTION_MARGIN = 2_000;
+
+/** Environment variable that makes the collector return cookie and
+ *  storage values (debugging only). */
+export const WHITEBOX_RAW_VALUES_ENV = "AUDIT_WHITEBOX_RAW_VALUES";
+
+/** Placeholder for a cookie value. */
+export const COOKIE_VALUE_REDACTED = "[REDACTED]";
+
+function rawValuesFromEnv(): boolean {
+  const v = (process.env[WHITEBOX_RAW_VALUES_ENV] ?? "").toLowerCase();
+  return v === "1" || v === "true" || v === "yes";
+}
 
 // ─────────────────────────────────────────────────────────────
 // Output data shapes (mirror the schemas in result-schema.ts)
@@ -156,6 +185,9 @@ export interface WhiteboxCollectorOptions {
    *  {@link DEFAULT_SENSITIVE_KEY_PATTERNS} for cookie / storage key
    *  redaction. */
   extraSensitiveKeyPatterns?: readonly string[];
+  /** Return cookie and storage values (key-name redaction still applies).
+   *  Defaults to the `AUDIT_WHITEBOX_RAW_VALUES` environment variable. */
+  rawValues?: boolean;
 }
 
 export class WhiteboxCollector {
@@ -178,6 +210,7 @@ export class WhiteboxCollector {
   private failureCount = 0;
 
   private readonly sensitiveKeyPatterns: readonly string[];
+  private readonly rawValues: boolean;
 
   constructor(
     private readonly context: BrowserContext,
@@ -189,6 +222,7 @@ export class WhiteboxCollector {
       ...DEFAULT_SENSITIVE_KEY_PATTERNS,
       ...extra,
     ];
+    this.rawValues = opts.rawValues ?? rawValuesFromEnv();
   }
 
   /** Register listeners on the context + main page. Idempotent. */
@@ -310,8 +344,8 @@ export class WhiteboxCollector {
         title: "",
         body_text: "",
         closed: true,
-        last_seen_url: cached?.last_seen_url,
-        last_seen_title: cached?.last_seen_title,
+        last_seen_url: cached ? redactUrl(cached.last_seen_url) : undefined,
+        last_seen_title: cached ? redactText(cached.last_seen_title) : undefined,
       };
     }
     // Best-effort: give popup time to navigate past about:blank, then read state.
@@ -324,7 +358,7 @@ export class WhiteboxCollector {
       .evaluate((cap: number) => {
         const t = document.body?.innerText ?? "";
         return t.length > cap ? t.slice(0, cap) : t;
-      }, POPUP_BODY_TEXT_MAX_BYTES)
+      }, POPUP_BODY_TEXT_MAX_BYTES + POPUP_REDACTION_MARGIN)
       .catch(() => "");
     // Snapshot for "what was this popup?" reconstruction once it closes.
     // Skip caching about:blank — the popup may still navigate elsewhere.
@@ -336,9 +370,9 @@ export class WhiteboxCollector {
     }
     return {
       index,
-      url,
-      title,
-      body_text: bodyText,
+      url: redactUrl(url),
+      title: redactText(title),
+      body_text: redactText(bodyText).slice(0, POPUP_BODY_TEXT_MAX_BYTES),
       closed: false,
     };
   }
@@ -351,7 +385,7 @@ export class WhiteboxCollector {
     for (const rec of this.requests.values()) {
       if (rec.failure_text !== null) {
         failures.push({
-          url: rec.url,
+          url: redactUrl(rec.url),
           method: rec.method,
           resource_type: rec.resource_type,
           error_text: rec.failure_text,
@@ -360,7 +394,7 @@ export class WhiteboxCollector {
         const duration =
           rec.end_ms !== null ? Math.max(0, rec.end_ms - rec.start_ms) : null;
         requests.push({
-          url: rec.url,
+          url: redactUrl(rec.url),
           method: rec.method,
           resource_type: rec.resource_type,
           status: rec.status,
@@ -390,14 +424,17 @@ export class WhiteboxCollector {
 
   private async collectCookies(): Promise<CookieData[]> {
     const raw = await this.context.cookies().catch(() => []);
-    // Build a map of {name: value} so we can apply redactByKey, then
-    // re-zip into the per-cookie shape with redacted values.
-    const valueMap: Record<string, string> = {};
-    for (const c of raw) valueMap[c.name] = c.value;
-    const redactedValues = redactByKey(valueMap, this.sensitiveKeyPatterns);
+    // Raw mode only: build a map of {name: value} so we can apply
+    // redactByKey, then re-zip into the per-cookie shape.
+    const redactedValues: Record<string, unknown> = {};
+    if (this.rawValues) {
+      const valueMap: Record<string, string> = {};
+      for (const c of raw) valueMap[c.name] = c.value;
+      Object.assign(redactedValues, redactByKey(valueMap, this.sensitiveKeyPatterns));
+    }
     return raw.map((c) => ({
       name: c.name,
-      value: String(redactedValues[c.name] ?? c.value),
+      value: this.rawValues ? String(redactedValues[c.name] ?? c.value) : COOKIE_VALUE_REDACTED,
       domain: c.domain,
       path: c.path,
       expires: c.expires,
@@ -410,28 +447,42 @@ export class WhiteboxCollector {
   // ── storage collection ──────────────────────────────────────
 
   private async collectStorage(): Promise<StorageSnapshot> {
+    // Outside raw mode the page returns only each value's length, so the
+    // values never leave the browser.
     const raw = await this.mainPage
-      .evaluate((cap: number) => {
-        const dump = (s: any): Record<string, string> => {
-          const out: Record<string, string> = {};
-          if (!s) return out;
-          for (let i = 0; i < s.length; i++) {
-            const key = s.key(i);
-            if (key === null) continue;
-            const v = s.getItem(key) ?? "";
-            out[key] = v.length > cap ? `${v.slice(0, cap)}[…truncated ${v.length - cap} bytes]` : v;
-          }
-          return out;
-        };
-        return {
-          local_storage: dump((globalThis as { localStorage?: unknown }).localStorage),
-          session_storage: dump((globalThis as { sessionStorage?: unknown }).sessionStorage),
-        };
-      }, STORAGE_VALUE_MAX_BYTES)
+      .evaluate(
+        ({ cap, withValues }: { cap: number; withValues: boolean }) => {
+          const dump = (s: any): Record<string, string> => {
+            const out: Record<string, string> = {};
+            if (!s) return out;
+            for (let i = 0; i < s.length; i++) {
+              const key = s.key(i);
+              if (key === null) continue;
+              const v = s.getItem(key) ?? "";
+              if (!withValues) out[key] = `[REDACTED:${v.length}]`;
+              else out[key] = v.length > cap ? `${v.slice(0, cap)}[…truncated ${v.length - cap} bytes]` : v;
+            }
+            return out;
+          };
+          return {
+            local_storage: dump((globalThis as { localStorage?: unknown }).localStorage),
+            session_storage: dump((globalThis as { sessionStorage?: unknown }).sessionStorage),
+          };
+        },
+        { cap: STORAGE_VALUE_MAX_BYTES, withValues: this.rawValues },
+      )
       .catch(() => ({ local_storage: {}, session_storage: {} }));
 
     const localKeys = Object.keys(raw.local_storage).length;
     const sessionKeys = Object.keys(raw.session_storage).length;
+    if (!this.rawValues) {
+      return {
+        local_storage: raw.local_storage,
+        session_storage: raw.session_storage,
+        local_storage_keys: localKeys,
+        session_storage_keys: sessionKeys,
+      };
+    }
     return {
       local_storage: redactByKey(raw.local_storage, this.sensitiveKeyPatterns) as Record<string, string>,
       session_storage: redactByKey(raw.session_storage, this.sensitiveKeyPatterns) as Record<string, string>,

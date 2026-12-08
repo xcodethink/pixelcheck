@@ -297,11 +297,13 @@ Sample log line (JSON mode):
 
 ### Redaction
 
-Two layers protect against secret leakage in log output:
+Three layers protect against secret leakage in log output:
 
 **Path-based** — well-known field names always get `[REDACTED]` regardless of value. Built into pino via the `redact.paths` option. Covers: `apiKey` / `api_key` / `password` / `token` / `secret` / `cookie` / `cookies` / `authorization` / `auth` / `anthropic_api_key` / `ANTHROPIC_API_KEY`, both at top level and one level deep (`*.apiKey`, etc.). Cheap — fast-redact under the hood.
 
 **Value-based** — concrete secret strings registered at startup get substring-replaced anywhere they appear in any log payload, including inside the message string. Implemented as a `hooks.logMethod` interceptor that runs before pino composes the line.
+
+**URL credentials and credential shapes** — the same interceptor passes every string through `redactText` (`src/core/url-redaction.ts`): URLs lose `user:pass@` and the values of token, signature, session and similar parameters, and JWTs, cloud and API keys are replaced wherever they appear. This needs no registration, so a page address with a reset token in it is redacted even though nobody knew the token in advance.
 
 Bootstrap (in `cli.ts` and `mcp/server.ts`):
 

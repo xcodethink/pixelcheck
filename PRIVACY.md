@@ -116,6 +116,25 @@ Anthropic's processing of this data is governed by their published policy:
 
 ## Data minimization controls
 
+### Session values and addresses in tool results (default ON)
+
+`see`, `act`, `extract` and `diagnose` return diagnostics about the page
+(cookies, storage, network requests, popups) to the calling model, which
+keeps them in its transcript. By default:
+
+- every cookie value is `[REDACTED]`; the name, domain, path, expiry and
+  `HttpOnly` / `Secure` / `SameSite` flags are kept;
+- every `localStorage` / `sessionStorage` value is `[REDACTED:<length>]`
+  and is not read out of the page;
+- network and popup addresses have token, signature, session and similar
+  parameter values replaced by `[redacted]` and `user:pass@` removed, and
+  popup text has credential-shaped values (JWTs, cloud and API keys)
+  replaced. The same applies to every log line.
+
+For debugging only, `AUDIT_WHITEBOX_RAW_VALUES=1` returns cookie and
+storage values, except under names such as `session`, `token` or
+`password`. It is read from the environment, never from a tool argument.
+
 ### Password / secret input redaction (default ON)
 
 Before each screenshot, the auditor automatically replaces the contents
