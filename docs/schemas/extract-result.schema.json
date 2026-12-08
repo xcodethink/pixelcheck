@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/extract-result.schema.json",
   "title": "ExtractResult",
   "description": "MCP tool envelope returned by `extract` (N-4 primitive). Schema-bound structured extraction: caller passes a JSON Schema describing the desired shape, the primitive runs Stagehand's extract() and returns matching `data` plus DOM summary, console errors, and screenshot.",
-  "x-result-schema-version": "1.4.0",
+  "x-result-schema-version": "2.0.0",
   "$ref": "#/definitions/ExtractResult",
   "definitions": {
     "ExtractResult": {
@@ -172,6 +172,64 @@
               "type": "null"
             }
           ]
+        },
+        "layout": {
+          "type": "object",
+          "properties": {
+            "viewport_width": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "scroll_width": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "horizontal_overflow": {
+              "type": "boolean"
+            },
+            "viewport_screenshot": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "sha256": {
+                  "type": "string"
+                },
+                "width": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "height": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "bytes": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "path",
+                "sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "viewport_width",
+            "scroll_width",
+            "horizontal_overflow"
+          ],
+          "additionalProperties": false
+        },
+        "may_still_be_loading": {
+          "type": "boolean"
         },
         "persona_id": {
           "type": "string"
@@ -425,6 +483,11 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "cookie_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "storage": {
               "type": "object",

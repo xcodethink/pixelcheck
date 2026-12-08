@@ -32,6 +32,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Parsing keeps zod 3 behaviour in the three places zod 4 would have
   tightened it: `findings_by_dimension` still accepts a subset of dimensions,
   and `CriticResult.raw` and `ExtractResult.data` may still be absent.
+- **Result contract 2.0.0** (`RESULT_SCHEMA_VERSION` 1.4.0 → 2.0.0, major).
+  Two fields loosen: `DiagnoseResult.overall_health_score` may be `null` when
+  no score could be computed — read it as unknown, not as 100 — and
+  `ToolCapability` keeps only `name`, `kind` and `requires` required, so
+  `description`, `input_schema`, `cacheable`, `cost_estimate_usd` and
+  `side_effects` may be absent. Migration notes are in
+  `docs/contracts/RESULT_SCHEMA.md`. Every other change is an optional field
+  (below); MCP tool arguments do not change.
+- The result cache stamps each row with the contract version and the package
+  version, so a new release starts with a cold cache instead of serving what
+  the previous release computed. The first call after upgrading recomputes.
+
+### Added
+
+- Optional result fields, added together ahead of the fixes that fill them:
+  `execution_failed`, `error` and `screenshot_path` on `AuditUrlResult` and
+  `ExploreUrlResult` (plus `warnings` on the first, and `report_json` /
+  `report_html` on the second), so a run that did not complete is told apart
+  from a page that failed the audit; `layout` (viewport width, scroll width,
+  horizontal overflow, viewport screenshot) on `SeeResult`, `ActResult` and
+  `ExtractResult`; `may_still_be_loading` on those three and on
+  `DiagnoseResult`; `diagnostics.cookie_count`; `locale` and `viewport` on
+  `PersonaSummary`; `network` and `browser` scopes on `EnvVarDoc`.
 
 ### Security
 

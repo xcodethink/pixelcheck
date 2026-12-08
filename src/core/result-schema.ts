@@ -83,8 +83,21 @@ import { getLogger } from "./logger.js";
  *           diagnostics are passive observers). Additive minor per
  *           ADR-007 — pre-1.3.0 consumers see the field as unknown and
  *           ignore it. (Phase 0 / ADR-034)
+ *   1.4.0 — added optional `summary.planned` on AuditRun.
+ *   2.0.0 — major. Two loosened fields: `DiagnoseResult.overall_health_score`
+ *           may be `null` (no score could be computed, as opposed to a
+ *           perfect 100), and five `ToolCapability` fields (`description`,
+ *           `input_schema`, `cacheable`, `cost_estimate_usd`,
+ *           `side_effects`) became optional; `name`, `kind` and `requires`
+ *           stay required. Everything else is additive: execution-failure
+ *           fields on AuditUrlResult / ExploreUrlResult, `layout` and
+ *           `may_still_be_loading` on the page primitives,
+ *           `diagnostics.cookie_count`, `locale` / `viewport` on
+ *           PersonaSummary, and the `network` / `browser` env-var scopes.
+ *           The fields land together, ahead of the code that fills them,
+ *           so the contract moves once instead of once per change.
  */
-export const RESULT_SCHEMA_VERSION = "1.4.0";
+export const RESULT_SCHEMA_VERSION = "2.0.0";
 
 const SchemaVersionField = z
   .string()
@@ -344,6 +357,9 @@ export const DiagnosticsSchema = z.object({
   popups: z.array(PopupSnapshotSchema).optional(),
   network: NetworkLogSchema.optional(),
   cookies: z.array(CookieSchema).optional(),
+  /** Number of cookies in the browser context when the snapshot was
+   *  taken. Absent on payloads written before 2.0.0. */
+  cookie_count: z.number().int().nonnegative().optional(),
   storage: StorageSnapshotSchema.optional(),
   performance: PerformanceMetricsSchema.optional(),
   visual: VisualScoringSchema.optional(),
@@ -679,6 +695,14 @@ export const MutationResultSchema = z.object({
 // MCP tool result envelopes (the JSON shape inside ToolResult.content[0].text)
 // ─────────────────────────────────────────────────────────────
 
+// `status` on the two preset envelopes is the audit VERDICT (did the page
+// pass?). Whether the run itself worked is a separate question:
+// `execution_failed: true` means it crashed, timed out or lacked a
+// required key, so the verdict and counts describe an incomplete run.
+// A run that completed and found serious problems is `status: "fail"`
+// with `execution_failed` absent or false. All of these fields are
+// optional; payloads written before 2.0.0 omit them.
+
 export const AuditUrlResultSchema = z.object({
   schema_version: SchemaVersionField,
   status: z.enum(["pass", "pass_with_issues", "fail"]).optional(),
@@ -688,6 +712,15 @@ export const AuditUrlResultSchema = z.object({
   critical_issues: z.number().int().nonnegative(),
   report_json: z.string(),
   report_html: z.string(),
+  /** True when the run did not complete (crash, timeout, missing key). */
+  execution_failed: z.boolean().optional(),
+  /** Why the run did not complete, first line first. */
+  error: z.string().optional(),
+  /** A screenshot of the page at the point of failure, when one exists. */
+  screenshot_path: z.string().optional(),
+  /** Non-fatal degradations, e.g. video recording skipped because ffmpeg
+   *  is missing. One human-readable line each. */
+  warnings: z.array(z.string()).optional(),
 });
 
 export const ExploreUrlResultSchema = z.object({
@@ -700,6 +733,15 @@ export const ExploreUrlResultSchema = z.object({
   criteria_missed: z.array(z.string()).optional(),
   total_actions: z.number().int().nonnegative().optional(),
   cost_usd: z.number().nonnegative(),
+  /** True when the run did not complete (crash, timeout, missing key). */
+  execution_failed: z.boolean().optional(),
+  /** Why the run did not complete, first line first. */
+  error: z.string().optional(),
+  /** A screenshot of the page at the point of failure, when one exists. */
+  screenshot_path: z.string().optional(),
+  /** Written report, same meaning as on AuditUrlResult. */
+  report_json: z.string().optional(),
+  report_html: z.string().optional(),
 });
 
 export const CalibrateCriticResultSchema = z.object({
@@ -737,6 +779,24 @@ export const SeeScreenshotSchema = z.object({
   bytes: z.number().int().positive().optional(),
 });
 
+/** Page geometry measured after load. `horizontal_overflow` is
+ *  `scroll_width > viewport_width`: content wider than the viewport, the
+ *  usual sign of a layout that breaks on narrow screens. When the page
+ *  overflows, `viewport_screenshot` holds a capture of just the visible
+ *  viewport, which shows what a visitor actually sees, where a full-page
+ *  capture would be stretched to the overflowing width. */
+export const PageLayoutSchema = z.object({
+  viewport_width: z.number().int().positive(),
+  scroll_width: z.number().int().nonnegative(),
+  horizontal_overflow: z.boolean(),
+  viewport_screenshot: SeeScreenshotSchema.optional(),
+});
+
+/** Set to true when the page had not settled within the wait budget, so
+ *  the capture may be missing content that was still loading. Absent
+ *  means the page settled, or the payload predates 2.0.0. */
+const MayStillBeLoadingField = z.boolean().optional();
+
 export const SeeResultSchema = z.object({
   schema_version: SchemaVersionField,
   url_input: z.string(),
@@ -748,6 +808,8 @@ export const SeeResultSchema = z.object({
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
+  layout: PageLayoutSchema.optional(),
+  may_still_be_loading: MayStillBeLoadingField,
   note: z.string().nullable(),
   persona_id: z.string(),
   artifacts_dir: z.string(),
@@ -866,6 +928,8 @@ export const ActResultSchema = z.object({
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
+  layout: PageLayoutSchema.optional(),
+  may_still_be_loading: MayStillBeLoadingField,
   persona_id: z.string(),
   artifacts_dir: z.string(),
   cost_usd: z.number().nonnegative(),
@@ -913,6 +977,8 @@ export const ExtractResultSchema = z.object({
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
+  layout: PageLayoutSchema.optional(),
+  may_still_be_loading: MayStillBeLoadingField,
   persona_id: z.string(),
   artifacts_dir: z.string(),
   cost_usd: z.number().nonnegative(),
@@ -1208,8 +1274,11 @@ export const DiagnoseResultSchema = z.object({
   /** PM/CTO-readable summary (≤ 3 sentences). */
   executive_summary: z.string(),
   /** 0..100 single-number health score across all dimensions.
-   *  Computed as a severity-weighted aggregation of dimension_scores. */
-  overall_health_score: z.number().min(0).max(100),
+   *  Computed as a severity-weighted aggregation of dimension_scores.
+   *  `null` when no score could be computed (e.g. the diagnosis call
+   *  failed): treat it as unknown, never as a clean bill of health.
+   *  Nullable since 2.0.0. */
+  overall_health_score: z.number().min(0).max(100).nullable(),
   /** Per-dimension drill-down. One entry per dimension actually
    *  evaluated (absent dimensions had no diagnostics data). */
   dimension_scores: z.array(DiagnoseDimensionScoreSchema),
@@ -1221,6 +1290,7 @@ export const DiagnoseResultSchema = z.object({
   /** Upstream `see`-style metadata so consumers don't need to read the
    *  raw see envelope to get screenshot / dom / console info. */
   screenshot: SeeScreenshotSchema.nullable(),
+  may_still_be_loading: MayStillBeLoadingField,
   /** Persona id used for the upstream capture. */
   persona_id: z.string(),
   artifacts_dir: z.string(),
@@ -1242,6 +1312,15 @@ export const PersonaSummarySchema = z.object({
   language: z.string(),
   device: z.enum(["desktop", "tablet", "mobile"]),
   payment_tier: z.enum(["free", "pro", "max", "power"]),
+  /** BCP 47 locale the browser context runs with (e.g. "pt-BR"). */
+  locale: z.string().optional(),
+  /** Viewport the persona's browser opens at, when the persona pins one. */
+  viewport: z
+    .object({
+      width: z.number().int().positive(),
+      height: z.number().int().positive(),
+    })
+    .optional(),
 });
 
 export const ListPersonasResultSchema = z.array(PersonaSummarySchema);
@@ -1329,21 +1408,26 @@ export const ToolRequirementsSchema = z.object({
  * `input_schema` the MCP `tools/list` returns, plus the richer fields
  * that are deliberately kept off the spec-level catalog (see
  * server.ts comment).
+ *
+ * Since 2.0.0 only `name`, `kind` and `requires` are required. The other
+ * descriptive fields may be left out, so a compact listing can skip what
+ * `tools/list` already carries; whether a tool needs an API key is read
+ * from `requires.api_keys`.
  */
 export const ToolCapabilitySchema = z.object({
   name: z.string().min(1),
-  description: z.string().min(1),
+  description: z.string().min(1).optional(),
   kind: z.enum(["preset", "primitive", "meta"]),
   /** Raw JSON Schema the MCP catalog publishes for `arguments`. */
-  input_schema: z.record(z.string(), z.unknown()),
+  input_schema: z.record(z.string(), z.unknown()).optional(),
   /** Title of the published JSON Schema in `docs/schemas/`. */
   result_schema: z.string().optional(),
   /** Whether the result cache will key on this tool's inputs. */
-  cacheable: z.boolean(),
+  cacheable: z.boolean().optional(),
   /** Static cost band for one invocation. */
-  cost_estimate_usd: CostEstimateSchema,
+  cost_estimate_usd: CostEstimateSchema.optional(),
   /** Effects the handler itself may produce. */
-  side_effects: z.array(ToolSideEffectSchema),
+  side_effects: z.array(ToolSideEffectSchema).optional(),
   /** Static dependency declarations (no runtime state probed). */
   requires: ToolRequirementsSchema,
 });
@@ -1372,6 +1456,10 @@ export const EnvVarDocSchema = z.object({
     "logging",
     "memory",
     "reports",
+    /** Which addresses the browser may reach (private ranges, loopback, allow-lists). */
+    "network",
+    /** Browser installation and launch. */
+    "browser",
   ]),
   default: z.string(),
   required: z.boolean(),

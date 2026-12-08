@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/critic-result.schema.json",
   "title": "CriticResult",
   "description": "Output of the vision critic (runCritic).",
-  "x-result-schema-version": "1.4.0",
+  "x-result-schema-version": "2.0.0",
   "$ref": "#/definitions/CriticResult",
   "definitions": {
     "CriticResult": {

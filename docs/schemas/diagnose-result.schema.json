@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/diagnose-result.schema.json",
   "title": "DiagnoseResult",
   "description": "MCP tool envelope returned by `diagnose` (PR-E preset / ADR-034). Holistic page-health diagnosis. Captures the URL with eager visual scoring, reads every diagnostics dimension (performance / network / popups / cookies / storage / visual), and returns a commercial-grade structured report: per-finding severity + dimension + confidence + evidence_refs + standards_mapping (Core Web Vitals / WCAG / OWASP / GDPR), a 0-100 overall_health_score, per-dimension drill-down scores, and a CTO-readable executive_summary.",
-  "x-result-schema-version": "1.4.0",
+  "x-result-schema-version": "2.0.0",
   "$ref": "#/definitions/DiagnoseResult",
   "definitions": {
     "DiagnoseResult": {
@@ -39,9 +39,16 @@
           "type": "string"
         },
         "overall_health_score": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 100
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "dimension_scores": {
           "type": "array",
@@ -293,6 +300,9 @@
               "type": "null"
             }
           ]
+        },
+        "may_still_be_loading": {
+          "type": "boolean"
         },
         "persona_id": {
           "type": "string"
@@ -549,6 +559,11 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "cookie_count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "storage": {
               "type": "object",
