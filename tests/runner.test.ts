@@ -34,6 +34,10 @@ import type {
 const mockStepHandler = vi.fn<(step: unknown, ctx: unknown) => Promise<StepResult>>();
 const mockAutonomousLoop = vi.fn();
 const mockStagehandClose = vi.fn(async () => "/tmp/run/video.webm");
+// The stub page has no working screenshot unless a test provides one.
+const mockPageScreenshot = vi.fn<(o: { path: string }) => Promise<void>>(async () => {
+  throw new Error("no screenshot in this test");
+});
 const mockStartScreencast = vi.fn(async () => ({
   stop: vi.fn(async () => undefined),
 }));
@@ -52,6 +56,7 @@ vi.mock("../src/core/stagehand-wrapper.js", () => ({
       on: vi.fn(),
       off: vi.fn(),
       url: () => "https://example.com",
+      screenshot: (o: { path: string }) => mockPageScreenshot(o),
     },
     stagehand: {},
     fingerprint: { id: "fp-test-123" },
@@ -534,6 +539,78 @@ describe("runAudit — execution failures", () => {
       const { executionFailures } = await run(mkScenario());
       expect(executionFailures).toHaveLength(1);
       expect(executionFailures[0]!.error).toMatch(/wall-clock deadline/);
+    } finally {
+      if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+    }
+  });
+
+  it("a unit stopped by the deadline gets its screenshot before the browser is closed", async () => {
+    const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+    process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+    try {
+      // A closed page cannot be photographed, as in a real browser.
+      let closed = false;
+      mockPageScreenshot.mockImplementationOnce(async ({ path: target }) => {
+        if (closed) throw new Error("Target page, context or browser has been closed");
+        fs.writeFileSync(target, "png");
+      });
+      let rejectStep: (e: Error) => void = () => {};
+      mockStepHandler.mockImplementationOnce(
+        () => new Promise<StepResult>((_, reject) => { rejectStep = reject; }),
+      );
+      mockStagehandClose.mockImplementationOnce(async () => {
+        closed = true;
+        rejectStep(new Error("Target page, context or browser has been closed"));
+        return "/tmp/run/video.webm";
+      });
+      const { executionFailures } = await run(mkScenario());
+      expect(executionFailures).toHaveLength(1);
+      expect(executionFailures[0]!.error).toMatch(/wall-clock deadline/);
+      expect(executionFailures[0]!.screenshot_path).toMatch(/failure\.png$/);
+      expect(fs.existsSync(executionFailures[0]!.screenshot_path!)).toBe(true);
+    } finally {
+      if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+    }
+  });
+
+  it("a crash recorded before the deadline keeps its own reason", async () => {
+    const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+    process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+    try {
+      mockAutonomousLoop.mockResolvedValueOnce({
+        stepResults: [],
+        criticResults: [],
+        issues: [],
+        agent_summary: {
+          mode: "autonomous",
+          total_actions: 0,
+          plan_count: 1,
+          convergence_reason: "error",
+          criteria_met: [],
+          criteria_missed: ["goal"],
+        },
+        crashError: "ANTHROPIC_API_KEY not set",
+      });
+      // The unit's own teardown hangs until the deadline closes the browser
+      // a second time, which releases it.
+      let releaseTeardown: () => void = () => {};
+      mockStagehandClose.mockImplementationOnce(
+        () => new Promise<string>((resolve) => {
+          releaseTeardown = () => resolve("/tmp/run/video.webm");
+        }),
+      );
+      mockStagehandClose.mockImplementationOnce(async () => {
+        releaseTeardown();
+        return "/tmp/run/video.webm";
+      });
+      const scenario = mkScenario({ mode: "autonomous", goal: "find the CTA" } as Partial<Scenario>);
+      const { audit, executionFailures } = await run(scenario);
+      expect(executionFailures).toHaveLength(1);
+      expect(executionFailures[0]!.error).toBe("Autonomous loop crashed: ANTHROPIC_API_KEY not set");
+      // The deadline is still reported as an issue of its own.
+      expect(audit.results[0].issues.some((i) => /wall-clock deadline/.test(i.description))).toBe(true);
     } finally {
       if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
       else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;

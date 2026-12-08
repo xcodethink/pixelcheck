@@ -581,8 +581,11 @@ async function runOne(
     recorder.flushConsoleLog();
   } catch (err) {
     const description = `Scenario crashed: ${err instanceof Error ? err.message : String(err)}`;
-    executionError = description;
-    failureScreenshot = await captureFailureScreenshot(wrapper?.page, unitDir);
+    // The first failure recorded is the cause; a later one, including the
+    // throw a deadline's forced close produces, keeps its reason and
+    // screenshot rather than replacing them.
+    executionError ??= description;
+    failureScreenshot ??= await captureFailureScreenshot(wrapper?.page, unitDir);
     issues.push({
       severity: "critical",
       description,
@@ -619,6 +622,14 @@ async function runOne(
       recommendation:
         "A browser or LLM operation hung. Raise PIXELCHECK_UNIT_DEADLINE_MS if the unit legitimately needs longer, otherwise investigate the hang.",
     });
+    // A reason recorded before the deadline fired is the cause; the unit
+    // then hung on its way out.
+    const errorBeforeDeadline = executionError;
+    // Photograph the page while it is still open: once the browser is
+    // closed below, the unit's own crash handler can no longer take one.
+    // The capture has its own short timeout, so a hung page cannot hold
+    // the teardown for long.
+    failureScreenshot ??= await captureFailureScreenshot(wrapper?.page, unitDir);
     // Force teardown so any in-flight browser op rejects and nothing leaks,
     // then let the (now-unblocked) work promise unwind before we aggregate.
     if (screencastHandle) await screencastHandle.stop().catch(() => {});
@@ -626,7 +637,7 @@ async function runOne(
     await work.catch(() => {});
     // Set after the work unwinds: the forced close makes the in-flight
     // operation throw, and that crash is a symptom of the deadline.
-    executionError = deadlineMessage;
+    executionError = errorBeforeDeadline ?? deadlineMessage;
   }
 
   // Aggregate scores from critic results

@@ -35,8 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it used to report 100 with every dimension "passing". A failed capture
   still reports its screenshot.
 - **`audit_url` and `explore_url` report why a run failed.** The reply
-  carries the reason, a screenshot of the page when the run stopped, and the
-  report paths. `explore_url` now writes the same JSON and HTML reports as
+  carries the reason, a screenshot of the page when the run stopped (taken
+  before the browser is closed when the time limit stops it), and the report
+  paths. When a run fails and then also hits the time limit, the first
+  reason is the one reported. `explore_url` now writes the same JSON and HTML reports as
   `audit_url`, under `./reports/mcp-explore`; a failed exploration used to
   reply with no reason and no report.
 
