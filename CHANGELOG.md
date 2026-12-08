@@ -38,6 +38,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - zod 3 advisory GHSA-mrhx-c7xc-m3w5 (high, memory exhaustion while validating
   oversized collections) no longer applies; the audit exception that accepted
   it until 2027-01-31 is removed.
+- **The dependency audit now also checks what a fresh install gets.** The
+  lockfile is not published, so `npm install pixelcheck` resolves version
+  ranges again and can pick up releases the repository never tested. The
+  tarball dogfood workflow now runs the audit gate against the tree it
+  installs, and it found one chain the repository audit could not see:
+  `@ai-sdk/provider-utils` 3.0.40 and later (pulled in by
+  `@browserbasehq/stagehand` 3.x) depend on undici 5, which carries 15
+  advisories at moderate or above (6 high) with no fixed 5.x release. They
+  are accepted until 2027-03-07 and listed in `SECURITY.md` with what they
+  can reach; PixelCheck does not import undici and sends screenshots to the
+  model as data, not URLs. Moving to Stagehand 4 removes the chain. Every
+  release up to 2.2.0 installs the same tree.
 
 ## [2.2.0] - 2026-12-07 — pixelcheck-mcp starts when launched by name; extract and natural-language act open the page again
 

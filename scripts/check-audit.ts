@@ -21,6 +21,16 @@
  *   - Excepted findings are printed on every run (as warnings in GitHub
  *     Actions), so an accepted risk stays in sight.
  *
+ * Two trees, two lists. By default the gate audits the repository's own
+ * tree, which `package-lock.json` pins. That lockfile is not published: a
+ * user's `npm install pixelcheck` resolves every version range again and can
+ * get versions the lockfile never had. `--installed-tree <dir>` audits a
+ * directory where the packed tarball was installed (the dogfood workflow does
+ * this), so the gate also sees what users actually get. Each tree has its own
+ * exception list, which must match there; the other list still applies when
+ * it matches, because an accepted advisory is accepted for the package, not
+ * for one way of looking at it.
+ *
  * Each exception is recorded in SECURITY.md with what it reaches and what
  * removes it.
  *
@@ -47,6 +57,35 @@ export const EXCEPTIONS: readonly AuditException[] = [
   // Empty. zod 3 (GHSA-mrhx-c7xc-m3w5) was the last entry; it cleared with the
   // move to zod 4. Add an entry here and to SECURITY.md together.
 ];
+
+const UNDICI_5 =
+  "only in a fresh install, not in the lockfile: @browserbasehq/stagehand 3.x pulls @ai-sdk/provider-utils 3.0.x, " +
+  "which from 3.0.40 depends on undici ^5.29.0, and undici 5 has no release with the fix. provider-utils loads undici " +
+  "only in its download-by-URL helper; PixelCheck passes images to the model as data, not URLs (read from the code, " +
+  "not tested). Removed by moving to Stagehand 4, which no longer depends on the AI SDK providers (SECURITY.md)";
+
+/**
+ * Exceptions for the tree a fresh `npm install pixelcheck` produces, checked
+ * with `--installed-tree`. Only advisories at or above the gate are listed;
+ * low ones pass anyway.
+ */
+export const INSTALLED_TREE_EXCEPTIONS: readonly AuditException[] = [
+  ["undici", "GHSA-2m5v-pch6-74hx"],
+  ["undici", "GHSA-qrxm-fqhp-jwvm"],
+  ["undici", "GHSA-v9p9-hfj2-hcw8"],
+  ["undici", "GHSA-vrm6-8vpv-qv8q"],
+  ["undici", "GHSA-vxpw-j846-p89q"],
+  ["undici", "GHSA-2mjp-6q6p-2qxm"],
+  ["undici", "GHSA-4992-7rv2-5pvq"],
+  ["undici", "GHSA-8xcm-r25x-g524"],
+  ["undici", "GHSA-9fm3-97px-rjf6"],
+  ["undici", "GHSA-g9mf-h72j-4rw9"],
+  ["undici", "GHSA-m8rv-5g2x-5cg5"],
+  ["undici", "GHSA-p88m-4jfj-68fv"],
+  ["undici", "GHSA-v3r7-h72x-cjcm"],
+  ["@fastify/busboy", "GHSA-x8mw-p69m-v3mx"],
+  ["@fastify/busboy", "GHSA-gxm5-99cw-xjw9"],
+].map(([pkg, advisory]) => ({ advisory, package: pkg, expires: "2027-03-07", reason: UNDICI_5 }));
 
 const SEVERITIES = ["info", "low", "moderate", "high", "critical"] as const;
 const GATED = new Set<string>(["moderate", "high", "critical"]);
@@ -90,11 +129,16 @@ function isGated(severity: string): boolean {
 /**
  * Decide the gate from an `npm audit --json` report (report version 2).
  * `today` is a UTC date, YYYY-MM-DD.
+ *
+ * `exceptions` must each match something in the report. `alsoAccepted` are
+ * applied the same way when they match, but a miss is not a failure: they
+ * belong to the other tree (see the header). Both lists expire.
  */
 export function evaluate(
   report: unknown,
   exceptions: readonly AuditException[],
   today: string,
+  alsoAccepted: readonly AuditException[] = [],
 ): GateResult {
   const failures: string[] = [];
   const excepted: string[] = [];
@@ -116,7 +160,7 @@ export function evaluate(
   }
   const entries = Object.entries(vulns as Record<string, Vulnerability>);
 
-  for (const e of exceptions) {
+  for (const e of [...exceptions, ...alsoAccepted]) {
     if (today > e.expires) {
       failures.push(
         `exception for ${e.advisory} in ${e.package} expired on ${e.expires}. ` +
@@ -124,7 +168,7 @@ export function evaluate(
       );
     }
   }
-  const active = exceptions.filter((e) => today <= e.expires);
+  const active = [...exceptions, ...alsoAccepted].filter((e) => today <= e.expires);
   const used = new Set<AuditException>();
 
   // Packages with a gated advisory of their own that no exception covers.
@@ -185,8 +229,8 @@ export function evaluate(
     if (through.length > 0) excepted.push(`${name}: only through ${through.join(", ")}`);
   }
 
-  for (const e of active) {
-    if (!used.has(e)) {
+  for (const e of exceptions) {
+    if (today <= e.expires && !used.has(e)) {
       failures.push(
         `exception for ${e.advisory} in ${e.package} matches nothing in this audit. ` +
           `Remove it from scripts/check-audit.ts and SECURITY.md.`,
@@ -197,8 +241,9 @@ export function evaluate(
   return { ok: failures.length === 0, failures, excepted };
 }
 
-function runAudit(): unknown {
+function runAudit(cwd?: string): unknown {
   const r = spawnSync("npm", ["audit", "--omit=dev", "--json"], {
+    cwd,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     // npm is a .cmd shim on Windows, which Node only spawns through a shell.
@@ -212,23 +257,39 @@ function runAudit(): unknown {
   }
 }
 
+/** `--installed-tree <dir>` selects the installed-tree audit; nothing else is accepted. */
+export function parseArgs(argv: readonly string[]): { installedTree?: string } | { error: string } {
+  if (argv.length === 0) return {};
+  if (argv[0] === "--installed-tree" && argv.length === 2 && argv[1] !== "") return { installedTree: argv[1] };
+  return { error: `usage: check-audit.ts [--installed-tree <dir>] (got: ${argv.join(" ")})` };
+}
+
 function main(): void {
+  const args = parseArgs(process.argv.slice(2));
+  if ("error" in args) {
+    process.stderr.write(`ERROR: ${args.error}\n`);
+    process.exit(1);
+  }
   const today = new Date().toISOString().slice(0, 10);
-  const result = evaluate(runAudit(), EXCEPTIONS, today);
+  const installed = args.installedTree;
+  const result = installed
+    ? evaluate(runAudit(installed), INSTALLED_TREE_EXCEPTIONS, today, EXCEPTIONS)
+    : evaluate(runAudit(), EXCEPTIONS, today, INSTALLED_TREE_EXCEPTIONS);
+  const scope = installed ? `installed tree at ${installed}` : "repository lockfile";
   const inActions = process.env.GITHUB_ACTIONS === "true";
 
   for (const line of result.excepted) {
     process.stdout.write(inActions ? `::warning title=Accepted advisory::${line}\n` : `accepted: ${line}\n`);
   }
   if (!result.ok) {
-    process.stderr.write("ERROR: dependency audit failed (npm audit --omit=dev, moderate and above).\n");
+    process.stderr.write(`ERROR: dependency audit failed (npm audit --omit=dev, moderate and above, ${scope}).\n`);
     for (const line of result.failures) {
       process.stderr.write(inActions ? `::error::${line}\n` : `  ${line}\n`);
     }
     process.exit(1);
   }
   process.stdout.write(
-    `dependency audit: ok${result.excepted.length ? ` (${result.excepted.length} accepted, listed above)` : ""}\n`,
+    `dependency audit (${scope}): ok${result.excepted.length ? ` (${result.excepted.length} accepted, listed above)` : ""}\n`,
   );
 }
 
