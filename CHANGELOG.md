@@ -5,7 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.0.0] - 2026-12-08 — zod 4 and result contract 2.0.0; releases reach `latest` only after a check
+
+### Upgrading from 2.x
+
+- **MCP and CLI users:** no configuration changes. Tool names and arguments
+  are unchanged.
+- **Code that reads results:** `DiagnoseResult.overall_health_score` can be
+  `null` when no score could be computed (treat it as unknown), and
+  `list_capabilities` entries may omit `description`, `input_schema`,
+  `cacheable`, `cost_estimate_usd` and `side_effects`. The fields added in
+  this release are optional and may be absent. Details are in
+  `docs/contracts/RESULT_SCHEMA.md` under 2.0.0.
+- **Code that imports the zod schemas from the package:** they are zod 4
+  schemas now, so calls to zod 3-only APIs on them need updating.
+- **Result cache:** entries written by an earlier release are not reused and
+  are pruned, so the first calls after upgrading run uncached.
 
 ### Changed
 
