@@ -72,7 +72,7 @@ export function loadPersonaFile(filePath: string): Persona {
   const result = PersonaSchema.safeParse(parsed);
   if (!result.success) {
     throw new Error(
-      `Invalid persona ${path.basename(filePath)}:\n${result.error.errors
+      `Invalid persona ${path.basename(filePath)}:\n${result.error.issues
         .map((e) => `  - ${e.path.join(".")}: ${e.message}`)
         .join("\n")}`,
     );

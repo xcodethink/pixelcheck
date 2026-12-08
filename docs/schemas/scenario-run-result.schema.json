@@ -123,7 +123,8 @@
               },
               "retries_used": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "maximum": 9007199254740991
               },
               "execution_method": {
                 "type": "string",
@@ -263,11 +264,13 @@
             },
             "plan_count": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "total_actions": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 9007199254740991
             },
             "criteria_met": {
               "type": "array",

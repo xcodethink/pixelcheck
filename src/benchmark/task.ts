@@ -46,7 +46,7 @@ export const ReferenceAnswersSchema = z
 export const ProgramHtmlCheckSchema = z.object({
   url: z.string(),
   locator: z.string(),
-  required_contents: z.record(z.unknown()).optional(),
+  required_contents: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const TaskEvalSchema = z.object({

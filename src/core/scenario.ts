@@ -31,7 +31,7 @@ export function loadScenarioFile(filePath: string): Scenario {
   const result = ScenarioSchema.safeParse(parsed);
   if (!result.success) {
     throw new Error(
-      `Invalid scenario ${path.basename(filePath)}:\n${result.error.errors
+      `Invalid scenario ${path.basename(filePath)}:\n${result.error.issues
         .map((e) => `  - ${e.path.join(".")}: ${e.message}`)
         .join("\n")}`,
     );

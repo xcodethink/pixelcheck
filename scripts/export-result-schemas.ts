@@ -16,8 +16,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { zodToJsonSchema } from "zod-to-json-schema";
-import type { z } from "zod";
+import { z } from "zod";
 
 import {
   RESULT_SCHEMA_VERSION,
@@ -280,11 +279,32 @@ function main(): void {
   const indexEntries: Array<{ slug: string; title: string; description: string; file: string }> = [];
 
   for (const entry of ENTRIES) {
-    const json = zodToJsonSchema(entry.schema, {
-      name: entry.title,
-      $refStrategy: "none",
-      target: "jsonSchema7",
+    // zod 4 converts its own schemas; zod-to-json-schema only reads zod 3.
+    // The options keep the published contract as zod-to-json-schema wrote it:
+    //   - `io: "input"`: a field with a default stays optional. "output"
+    //     would mark every defaulted field required, which rejects reports
+    //     the previous schemas accepted.
+    //   - `override`: zod-to-json-schema wrote `additionalProperties: false`
+    //     for a plain object and `true` for a passthrough one; zod 4 in input
+    //     mode writes nothing and `{}` respectively. Restored here, so the
+    //     contract does not quietly loosen.
+    //   - `reused: "inline"`, like the old `$refStrategy: "none"`.
+    // The `$ref` + `definitions` wrapper keeps the layout consumers read.
+    const body = z.toJSONSchema(entry.schema, {
+      target: "draft-7",
+      io: "input",
+      reused: "inline",
+      unrepresentable: "any",
+      override: ({ zodSchema, jsonSchema }) => {
+        const def = zodSchema._zod.def as { type: string; catchall?: { _zod: { def: { type: string } } } };
+        if (def.type !== "object") return;
+        const catchall = def.catchall?._zod.def.type;
+        if (catchall === undefined) jsonSchema.additionalProperties = false;
+        else if (catchall === "unknown" || catchall === "any") jsonSchema.additionalProperties = true;
+      },
     }) as Record<string, unknown>;
+    delete body.$schema;
+    const json = { $ref: `#/definitions/${entry.title}`, definitions: { [entry.title]: body } };
 
     // Stamp identification at the top of every emitted document so consumers
     // can match by $id / x-schema-version without parsing structure.

@@ -25,7 +25,7 @@ export const PersonaSchema = z.object({
   proxy_env: z.string().optional(),
   mental_model: z.string(),
   critical_concerns: z.array(z.string()).default([]),
-  test_credentials: z.record(z.string()).optional(),
+  test_credentials: z.record(z.string(), z.string()).optional(),
 });
 
 export type Persona = z.infer<typeof PersonaSchema>;
@@ -66,7 +66,7 @@ export const ActStepSchema = BaseStepSchema.extend({
 export const ExtractStepSchema = BaseStepSchema.extend({
   type: z.literal("extract"),
   instruction: z.string(),
-  schema: z.record(z.any()).optional(),
+  schema: z.record(z.string(), z.any()).optional(),
   store_as: z.string().optional(),
 });
 
@@ -159,7 +159,7 @@ export const AssertA11yStepSchema = BaseStepSchema.extend({
 export const CustomStepSchema = BaseStepSchema.extend({
   type: z.literal("custom"),
   handler: z.string(),
-  inputs: z.record(z.any()).optional(),
+  inputs: z.record(z.string(), z.any()).optional(),
 });
 
 export const StepSchema = z.discriminatedUnion("type", [
