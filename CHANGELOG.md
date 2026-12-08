@@ -69,6 +69,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `extract`, `dom.summary` holds the headings (now `h1`–`h6`, up to 20)
   and the controls, and `dom.text_excerpt` holds the visible text. The text
   used to appear in both.
+- **Screenshot sizes are the size of the image.** In `see`, `act` and
+  `extract` (and in `judge` and `compare` when they open the page
+  themselves), `screenshot.width` and `screenshot.height` are read from the
+  saved PNG.
+  They used to be the viewport, so a full-page capture of a 4,000 px page at
+  375 × 812 reported 375 × 812. `act` step screenshots now report a size
+  too. On a fixed set of 36 captures (six pages, three viewports, full page
+  on and off) 12 sizes were wrong before and none are now.
+- **Pages wider than the viewport are flagged.** `see`, `act` and `extract`
+  fill `layout`: the viewport width, the page's scroll width, and
+  `horizontal_overflow`. When the page overflows, `layout.viewport_screenshot`
+  shows what a visitor sees before scrolling sideways, because a full-page
+  capture of such a page is stretched to the whole width. `full_page` still
+  defaults to true.
 
 ### Security
 

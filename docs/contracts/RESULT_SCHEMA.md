@@ -47,6 +47,24 @@ type, written to be read in full by a client that truncates long errors:
 
 Successful replies are unchanged.
 
+### Screenshots and page layout in primitive results
+
+`screenshot.width` and `screenshot.height` (and the same fields on `act`
+step screenshots and on `layout.viewport_screenshot`) are the pixel size of
+the PNG file at `path`, read from its header. They are not the viewport: a
+full-page capture is as tall as the page, as wide as the page when it is
+wider than the viewport, and scaled by the device pixel ratio. They are
+absent only when the file's header cannot be read.
+
+`layout` on `SeeResult`, `ActResult` and `ExtractResult` is measured after
+load (for `act`, after the last step): `viewport_width` is the window's
+inner width, `scroll_width` the document's scroll width, and
+`horizontal_overflow` is `scroll_width > viewport_width`. A wide table that
+scrolls inside its own box does not count. When the page overflows,
+`viewport_screenshot` shows just the viewport: a separate capture when the
+main one is full-page, or the main capture itself when it is
+viewport-only. `layout` is absent when the page could not be measured.
+
 ## 2. The version
 
 ```ts
