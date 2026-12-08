@@ -154,6 +154,19 @@ export function runMigrations(
 }
 
 /**
+ * Create an empty file readable by its owner only, unless something is
+ * already at that path. SQLite treats an empty file as a new database.
+ */
+function createPrivateFileIfMissing(filePath: string): void {
+  if (filePath === ":memory:" || filePath === "") return;
+  try {
+    fs.closeSync(fs.openSync(filePath, "wx", 0o600));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  }
+}
+
+/**
  * Open a SQLite database file with the project's standard concurrency-safe
  * opening sequence and apply migrations. Throws after closing the handle if
  * any migration fails.
@@ -161,7 +174,12 @@ export function runMigrations(
 export function openManagedDatabase(
   opts: OpenManagedDatabaseOpts,
 ): Database.Database {
-  fs.mkdirSync(path.dirname(opts.dbPath), { recursive: true });
+  // These databases cache page content and agent memory, so a new file
+  // and any folder created for it are owner-only. SQLite gives the -wal
+  // and -shm files the main file's permissions. An existing file keeps
+  // whatever permissions its owner chose.
+  fs.mkdirSync(path.dirname(opts.dbPath), { recursive: true, mode: 0o700 });
+  createPrivateFileIfMissing(opts.dbPath);
   const db = new Database(opts.dbPath);
   db.pragma(`busy_timeout = ${opts.busyTimeoutMs ?? 5000}`);
   if (opts.wal !== false) {

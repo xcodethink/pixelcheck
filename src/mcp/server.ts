@@ -57,6 +57,7 @@ import { buildRedactPatterns } from "../core/secrets.js";
 import { withCostRun } from "../core/cost-guard.js";
 import { errorResult, type ToolResult } from "./result.js";
 import { getPackageVersion } from "../core/version.js";
+import { securePixelcheckHome } from "../core/home-dir.js";
 import { ToolRegistry, type ToolDefinition } from "./registry.js";
 import { auditUrlTool } from "./tools/audit-url.js";
 import { exploreUrlTool } from "./tools/explore-url.js";
@@ -222,6 +223,17 @@ export async function runMcpServer(): Promise<void> {
     log.warn(
       { err: err instanceof Error ? err.message : String(err) },
       "lazy artifact prune failed",
+    );
+  }
+
+  // Earlier versions left the data directory readable by other users.
+  // Best effort: never block server start.
+  try {
+    securePixelcheckHome();
+  } catch (err) {
+    log.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      "could not check data directory permissions",
     );
   }
 
