@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Corpus: horizontal overflow</title>
+<style>body{margin:0;font-family:system-ui}.wide{width:1600px;height:300px;background:linear-gradient(90deg,#e3f2fd,#ffe0b2);padding:16px;box-sizing:border-box}</style></head>
+<body><!-- A 1600px-wide block: scrollWidth > innerWidth at 375 / 768 / 1280,
+     so the overflow signal must be true at every corpus viewport. -->
+<h1>Page wider than the viewport</h1>
+<div class="wide">This block is 1600 px wide. The right edge marker is at x = 1580.<span style="position:relative;left:1100px">RIGHT-EDGE</span></div>
+<p>Below the wide block.</p>
+</body></html>

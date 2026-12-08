@@ -59,7 +59,7 @@ const inputSchema = {
     },
     full_page: {
       type: "boolean",
-      description: "Capture full-page screenshot vs viewport-only. Default true.",
+      description: "Capture full-page screenshot vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true and `layout.viewport_screenshot` shows just the viewport.",
     },
     include_dom: {
       type: "boolean",

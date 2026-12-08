@@ -67,7 +67,7 @@ const inputSchema = {
     viewport_height: { type: "number", description: "Override viewport height." },
     full_page: {
       type: "boolean",
-      description: "Final-screenshot full-page vs viewport-only. Default true.",
+      description: "Final-screenshot full-page vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true and `layout.viewport_screenshot` shows just the viewport.",
     },
     include_dom: {
       type: "boolean",
