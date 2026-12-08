@@ -37,7 +37,7 @@
  *   - const (use a single-element enum instead)
  *
  * The root schema must be `type: "object"` because Stagehand's
- * `page.extract()` requires `T extends z.AnyZodObject`.
+ * `page.extract()` requires `T extends z.ZodObject`.
  *
  * Cost-guard: Stagehand v2 exposes a running `metrics` object on the
  * Stagehand instance (extractPromptTokens / extractCompletionTokens).
@@ -253,7 +253,7 @@ export interface StagehandMetricsSnapshot {
 
 export interface ExtractCallArgs {
   instruction?: string;
-  schema?: z.AnyZodObject;
+  schema?: z.ZodObject;
   selector?: string;
 }
 
@@ -319,13 +319,13 @@ const UNSUPPORTED_KEYWORDS: ReadonlySet<string> = new Set([
 
 /**
  * Convert a JSON Schema subset to a Zod schema. The root must describe an
- * object (Stagehand.extract requires `T extends z.AnyZodObject`).
+ * object (Stagehand.extract requires `T extends z.ZodObject`).
  *
  * Throws a precise error message identifying which keyword and path
  * tripped the converter, so callers can fix their schema instead of
  * staring at silent partial extraction.
  */
-export function jsonSchemaToZod(schema: unknown): z.AnyZodObject {
+export function jsonSchemaToZod(schema: unknown): z.ZodObject {
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
     throw new Error("extract: schema must be a JSON Schema object");
   }
@@ -338,7 +338,7 @@ export function jsonSchemaToZod(schema: unknown): z.AnyZodObject {
     );
   }
   const normalised = { ...root, type: "object" } as JsonSchemaSubset;
-  return jsonSchemaToZodInner(normalised, "") as z.AnyZodObject;
+  return jsonSchemaToZodInner(normalised, "") as z.ZodObject;
 }
 
 function jsonSchemaToZodInner(
@@ -549,7 +549,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
 
   // Convert schema up-front so a malformed JSON Schema fails fast
   // (before we burn ~5 s on Stagehand cold-start).
-  let zodSchema: z.AnyZodObject | undefined;
+  let zodSchema: z.ZodObject | undefined;
   if (opts.schema !== undefined) {
     try {
       zodSchema = jsonSchemaToZod(opts.schema);

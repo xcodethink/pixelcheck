@@ -993,7 +993,7 @@ program
       const validated = ScenarioSchema.safeParse(scenario);
       if (!validated.success) {
         throw new Error(
-          `Invalid explore scenario:\n${validated.error.errors.map((e) => `  - ${e.path.join(".")}: ${e.message}`).join("\n")}`,
+          `Invalid explore scenario:\n${validated.error.issues.map((e) => `  - ${e.path.join(".")}: ${e.message}`).join("\n")}`,
         );
       }
       const validScenario = validated.data;

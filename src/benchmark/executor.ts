@@ -118,7 +118,7 @@ export function taskToScenario(task: BenchmarkTask): Scenario {
   const parsed = ScenarioSchema.safeParse(rawScenario);
   if (!parsed.success) {
     throw new Error(
-      `task-to-scenario conversion failed: ${parsed.error.errors
+      `task-to-scenario conversion failed: ${parsed.error.issues
         .map((e) => `${e.path.join(".")}: ${e.message}`)
         .join("; ")}`,
     );

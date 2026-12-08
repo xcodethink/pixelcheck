@@ -18,6 +18,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Before this, a tag went straight to `latest`, to the registry and to the
   GitHub "Latest" marker at once, so a bad build reached everyone before
   anyone could look at it.
+- **zod 4.** The package depends on zod 4.6.7 instead of zod 3. The zod
+  schemas exported from the package root (`AuditRunSchema`, `SeeResultSchema`
+  and the rest of `src/core/result-schema.ts`) are now zod 4 schemas, so code
+  that imports them and calls zod 3-only APIs on them needs updating; this is
+  why the next release is a major version. MCP tools, their arguments and
+  their results are unchanged. The JSON Schemas under `docs/schemas/` mean the
+  same as before: compared field by field (`type`, `required`, `enum`,
+  `properties`, `additionalProperties`) there is no difference. zod 4 adds two
+  annotations: integer fields carry the safe-integer bounds
+  (`maximum: 9007199254740991`), and string-keyed maps carry
+  `propertyNames: { "type": "string" }`.
+- Parsing keeps zod 3 behaviour in the three places zod 4 would have
+  tightened it: `findings_by_dimension` still accepts a subset of dimensions,
+  and `CriticResult.raw` and `ExtractResult.data` may still be absent.
+
+### Security
+
+- zod 3 advisory GHSA-mrhx-c7xc-m3w5 (high, memory exhaustion while validating
+  oversized collections) no longer applies; the audit exception that accepted
+  it until 2027-01-31 is removed.
 
 ## [2.2.0] - 2026-12-07 — pixelcheck-mcp starts when launched by name; extract and natural-language act open the page again
 

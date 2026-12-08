@@ -55,6 +55,9 @@
               },
               "input_schema": {
                 "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
                 "additionalProperties": {}
               },
               "result_schema": {

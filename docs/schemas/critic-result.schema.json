@@ -17,6 +17,7 @@
           "type": "object",
           "properties": {
             "scores": {
+              "default": [],
               "type": "array",
               "items": {
                 "type": "object",
@@ -39,10 +40,10 @@
                   "justification"
                 ],
                 "additionalProperties": false
-              },
-              "default": []
+              }
             },
             "issues": {
+              "default": [],
               "type": "array",
               "items": {
                 "type": "object",
@@ -72,8 +73,7 @@
                   "recommendation"
                 ],
                 "additionalProperties": false
-              },
-              "default": []
+              }
             },
             "passed": {
               "type": "boolean"

@@ -44,13 +44,8 @@ export interface AuditException {
 }
 
 export const EXCEPTIONS: readonly AuditException[] = [
-  {
-    advisory: "GHSA-mrhx-c7xc-m3w5",
-    package: "zod",
-    expires: "2027-01-31",
-    reason:
-      "fixed only in zod >= 4.6.6; moving to zod 4 changes the published result schemas, so it ships as its own release (SECURITY.md)",
-  },
+  // Empty. zod 3 (GHSA-mrhx-c7xc-m3w5) was the last entry; it cleared with the
+  // move to zod 4. Add an entry here and to SECURITY.md together.
 ];
 
 const SEVERITIES = ["info", "low", "moderate", "high", "critical"] as const;

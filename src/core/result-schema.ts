@@ -529,7 +529,7 @@ export const CriticResultSchema = z.object({
   scores: z.array(DimensionScoreSchema),
   issues: z.array(IssueSchema),
   costUsd: z.number().nonnegative(),
-  raw: z.unknown(),
+  raw: z.unknown().optional(),
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -583,7 +583,7 @@ export const CalibrationReportSchema = z.object({
   dimensions_aligned: z.number().int().nonnegative(),
   mean_agreement: z.number(),
   mean_max_distance: z.number(),
-  per_dimension_stats: z.record(
+  per_dimension_stats: z.record(z.string(), 
     z.object({
       count: z.number().int().nonnegative(),
       in_range: z.number().int().nonnegative(),
@@ -637,14 +637,14 @@ export const BenchmarkReportSchema = z.object({
   total_tasks: z.number().int().nonnegative(),
   passed: z.number().int().nonnegative(),
   pass_at_1: z.number(),
-  by_difficulty: z.record(
+  by_difficulty: z.record(z.string(), 
     z.object({
       total: z.number().int().nonnegative(),
       passed: z.number().int().nonnegative(),
       pass_rate: z.number(),
     }),
   ),
-  by_tag: z.record(
+  by_tag: z.record(z.string(), 
     z.object({
       total: z.number().int().nonnegative(),
       passed: z.number().int().nonnegative(),
@@ -906,7 +906,7 @@ export const ExtractResultSchema = z.object({
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
   engine: z.literal("stagehand"),
-  data: z.unknown(),
+  data: z.unknown().optional(),
   schema_used: z.unknown().optional(),
   instruction_used: z.string().optional(),
   selector_used: z.string().optional(),
@@ -1217,7 +1217,7 @@ export const DiagnoseResultSchema = z.object({
   findings: z.array(DiagnoseFindingSchema),
   /** Convenience index: dimension → array of finding ids. Saves
    *  consumers from scanning findings[] when grouping for a UI. */
-  findings_by_dimension: z.record(DiagnoseDimensionSchema, z.array(z.string())),
+  findings_by_dimension: z.partialRecord(DiagnoseDimensionSchema, z.array(z.string())),
   /** Upstream `see`-style metadata so consumers don't need to read the
    *  raw see envelope to get screenshot / dom / console info. */
   screenshot: SeeScreenshotSchema.nullable(),
@@ -1335,7 +1335,7 @@ export const ToolCapabilitySchema = z.object({
   description: z.string().min(1),
   kind: z.enum(["preset", "primitive", "meta"]),
   /** Raw JSON Schema the MCP catalog publishes for `arguments`. */
-  input_schema: z.record(z.unknown()),
+  input_schema: z.record(z.string(), z.unknown()),
   /** Title of the published JSON Schema in `docs/schemas/`. */
   result_schema: z.string().optional(),
   /** Whether the result cache will key on this tool's inputs. */
@@ -1419,7 +1419,7 @@ export const HistoryEntrySchema = z.object({
   totalIssues: z.number().int().nonnegative(),
   criticalIssues: z.number().int().nonnegative(),
   overallScore: z.number(),
-  dimensionAverages: z.record(z.number()),
+  dimensionAverages: z.record(z.string(), z.number()),
   /** Result schema version this row was written under (camelCase for parity with HistoryEntry). */
   schemaVersion: z.string().optional(),
 });

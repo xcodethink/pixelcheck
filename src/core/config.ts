@@ -11,7 +11,7 @@ export function loadProjectConfig(filePath: string): ProjectConfig {
   const result = ProjectConfigSchema.safeParse(parsed);
   if (!result.success) {
     throw new Error(
-      `Invalid project config:\n${result.error.errors
+      `Invalid project config:\n${result.error.issues
         .map((e) => `  - ${e.path.join(".")}: ${e.message}`)
         .join("\n")}`,
     );

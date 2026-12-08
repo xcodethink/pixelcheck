@@ -70,24 +70,28 @@
                 "type": "object",
                 "properties": {
                   "critical": {
+                    "default": 0,
                     "type": "integer",
                     "minimum": 0,
-                    "default": 0
+                    "maximum": 9007199254740991
                   },
                   "high": {
+                    "default": 0,
                     "type": "integer",
                     "minimum": 0,
-                    "default": 0
+                    "maximum": 9007199254740991
                   },
                   "medium": {
+                    "default": 0,
                     "type": "integer",
                     "minimum": 0,
-                    "default": 0
+                    "maximum": 9007199254740991
                   },
                   "low": {
+                    "default": 0,
                     "type": "integer",
                     "minimum": 0,
-                    "default": 0
+                    "maximum": 9007199254740991
                   }
                 },
                 "additionalProperties": false
@@ -156,6 +160,7 @@
                 "maximum": 1
               },
               "evidence_refs": {
+                "default": [],
                 "type": "array",
                 "items": {
                   "type": "object",
@@ -176,10 +181,10 @@
                     "value"
                   ],
                   "additionalProperties": false
-                },
-                "default": []
+                }
               },
               "standards_mapping": {
+                "default": [],
                 "type": "array",
                 "items": {
                   "type": "object",
@@ -204,8 +209,7 @@
                     "id"
                   ],
                   "additionalProperties": false
-                },
-                "default": []
+                }
               },
               "affected_location": {
                 "type": "string"
@@ -232,13 +236,8 @@
         },
         "findings_by_dimension": {
           "type": "object",
-          "additionalProperties": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
           "propertyNames": {
+            "type": "string",
             "enum": [
               "performance",
               "visual",
@@ -249,6 +248,12 @@
               "privacy",
               "cross_cutting"
             ]
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "screenshot": {
@@ -264,15 +269,18 @@
                 },
                 "width": {
                   "type": "integer",
-                  "exclusiveMinimum": 0
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
                 },
                 "height": {
                   "type": "integer",
-                  "exclusiveMinimum": 0
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
                 },
                 "bytes": {
                   "type": "integer",
-                  "exclusiveMinimum": 0
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
                 }
               },
               "required": [
@@ -333,12 +341,12 @@
           "type": "object",
           "properties": {
             "collected_at": {
+              "default": "always",
               "type": "string",
               "enum": [
                 "always",
                 "on_failure"
-              ],
-              "default": "always"
+              ]
             },
             "popups": {
               "type": "array",
@@ -347,7 +355,8 @@
                 "properties": {
                   "index": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "url": {
                     "type": "string"
@@ -383,11 +392,13 @@
               "properties": {
                 "request_count": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 },
                 "failure_count": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 },
                 "requests": {
                   "type": "array",
@@ -406,7 +417,9 @@
                       "status": {
                         "anyOf": [
                           {
-                            "type": "integer"
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
                           },
                           {
                             "type": "null"
@@ -428,7 +441,8 @@
                         "anyOf": [
                           {
                             "type": "integer",
-                            "minimum": 0
+                            "minimum": 0,
+                            "maximum": 9007199254740991
                           },
                           {
                             "type": "null"
@@ -477,7 +491,8 @@
                 },
                 "truncated_count": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 }
               },
               "required": [
@@ -540,23 +555,31 @@
               "properties": {
                 "local_storage": {
                   "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
                   "additionalProperties": {
                     "type": "string"
                   }
                 },
                 "session_storage": {
                   "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
                   "additionalProperties": {
                     "type": "string"
                   }
                 },
                 "local_storage_keys": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 },
                 "session_storage_keys": {
                   "type": "integer",
-                  "minimum": 0
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 }
               },
               "required": [
@@ -617,23 +640,28 @@
                   "properties": {
                     "total": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "script": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "stylesheet": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "image": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "xhr_or_fetch": {
                       "type": "integer",
-                      "minimum": 0
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -686,6 +714,7 @@
                   ]
                 },
                 "rubrics": {
+                  "default": [],
                   "type": "array",
                   "items": {
                     "type": "string",
@@ -694,10 +723,10 @@
                       "dark_pattern",
                       "custom"
                     ]
-                  },
-                  "default": []
+                  }
                 },
                 "verdicts": {
+                  "default": [],
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -727,11 +756,11 @@
                         "type": "string"
                       },
                       "evidence": {
+                        "default": [],
                         "type": "array",
                         "items": {
                           "type": "string"
-                        },
-                        "default": []
+                        }
                       }
                     },
                     "required": [
@@ -742,10 +771,10 @@
                       "rationale"
                     ],
                     "additionalProperties": false
-                  },
-                  "default": []
+                  }
                 },
                 "findings": {
+                  "default": [],
                   "type": "array",
                   "items": {
                     "type": "object",
@@ -782,8 +811,7 @@
                       "recommendation"
                     ],
                     "additionalProperties": false
-                  },
-                  "default": []
+                  }
                 },
                 "overall_score": {
                   "anyOf": [
@@ -807,14 +835,14 @@
                   "type": "string"
                 },
                 "cost_usd": {
+                  "default": 0,
                   "type": "number",
-                  "minimum": 0,
-                  "default": 0
+                  "minimum": 0
                 },
                 "duration_ms": {
+                  "default": 0,
                   "type": "number",
-                  "minimum": 0,
-                  "default": 0
+                  "minimum": 0
                 }
               },
               "required": [

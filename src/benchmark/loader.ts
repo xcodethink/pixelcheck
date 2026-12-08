@@ -38,7 +38,7 @@ export function loadTasks(input: string, opts: LoadOpts = {}): BenchmarkTask[] {
     const result = BenchmarkTaskSchema.safeParse(entry);
     if (!result.success) {
       throw new Error(
-        `benchmark task #${i} failed schema validation:\n  ${result.error.errors
+        `benchmark task #${i} failed schema validation:\n  ${result.error.issues
           .map((e) => `${e.path.join(".")}: ${e.message}`)
           .join("\n  ")}`,
       );

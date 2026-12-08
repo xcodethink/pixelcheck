@@ -277,8 +277,9 @@ describe("jsonSchemaToZod — supported subset", () => {
       properties: { price: { type: "number", description: "Monthly price in USD" } },
       required: ["price"],
     });
-    // Zod stores `description` on the underlying ZodType definition.
-    const desc = (z1.shape.price._def as { description?: string }).description;
+    // Read through the public `.description` accessor. zod 3 kept it on
+    // `_def`; zod 4 keeps it in a registry, and the accessor reads either.
+    const desc = z1.shape.price.description;
     expect(desc).toBe("Monthly price in USD");
   });
 
