@@ -41,6 +41,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reason is the one reported. `explore_url` now writes the same JSON and HTML reports as
   `audit_url`, under `./reports/mcp-explore`; a failed exploration used to
   reply with no reason and no report.
+- **The page summary keeps the text it used to drop, once.** `see`, `act`,
+  `extract` and the audit agent read a summary of each page. It now keeps
+  table headers and short cells (a table row is one line, cells separated by
+  ` | `), text in `div`, `dd` and `h4`–`h6`, and cuts a paragraph over 200
+  characters instead of dropping it. Text nested in a list item or a table
+  cell appears once, a line repeated on the page is listed once, and a line
+  made only of control labels the control list already shows is not
+  repeated. When the visible text passes the limit (500 characters by
+  default), the summary ends with `(truncated: showing N of M characters)`
+  instead of stopping mid-word without saying so.
+- **Links in the summary are full addresses, with credentials removed.**
+  Links used to show only their path. They now show the absolute address,
+  with the values of token, signature, session and similar parameters
+  replaced by `[redacted]`, `user:pass@` removed, and credential-shaped
+  values (JWTs, cloud and API keys) redacted wherever they appear. A link to
+  a place on the same page shows as its `#fragment`. The page address in the
+  agent's prompt is redacted the same way.
+- **Attribute values in the summary are quoted safely.** A newline or a
+  quote inside an `aria-label` or `placeholder` can no longer start a line
+  that reads as another control or section.
+- **The control count matches the list.** Only visible, usable controls are
+  counted, in the summary header and in `dom.interactive_count`, and the
+  header says `showing first 50 of N` when the list is cut. Hidden controls
+  used to be counted, so a page could report "50 shown" with none listed.
+- **`dom.summary` no longer repeats `dom.text_excerpt`.** In `see`, `act`
+  and `extract`, `dom.summary` holds the headings (now `h1`–`h6`, up to 20)
+  and the controls, and `dom.text_excerpt` holds the visible text. The text
+  used to appear in both.
 
 ## [3.0.0] - 2026-12-08 — zod 4 and result contract 2.0.0; releases reach `latest` only after a check
 

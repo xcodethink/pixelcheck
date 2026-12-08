@@ -189,9 +189,12 @@ export interface ExtractResult {
   instruction_used?: string;
   selector_used?: string;
   dom: {
+    /** Visible, usable controls on the page. */
     interactive_count: number;
     headings: string[];
+    /** Headings and controls (links as absolute addresses, credentials redacted). */
     summary: string;
+    /** Visible text, one block per line; ends with a "(truncated: …)" line when cut. */
     text_excerpt?: string;
   } | null;
   console: { errors_count: number; errors: ConsoleError[] } | null;
@@ -665,7 +668,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
           dom = {
             interactive_count: summary.totalInteractive,
             headings,
-            summary: summary.elements,
+            summary: summary.outline,
             text_excerpt: summary.textContent || undefined,
           };
         } catch (err) {

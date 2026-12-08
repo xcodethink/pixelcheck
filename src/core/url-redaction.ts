@@ -1,0 +1,232 @@
+/**
+ * Redact credentials from URLs before they reach a model, a report or a log.
+ *
+ * Links on a page and the addresses a page loads routinely carry live
+ * credentials: password-reset and magic-login tokens, OAuth codes and
+ * implicit-flow access tokens in the fragment, pre-signed storage URLs
+ * (`X-Amz-Signature`, `X-Goog-Signature`, Azure `sig`), API keys pasted into
+ * a query string, and `user:pass@` in the authority. Any of them handed to a
+ * model is a credential the model provider, the transcript and every log
+ * downstream now hold.
+ *
+ * What is removed:
+ *   - `user:pass@` in the authority, always.
+ *   - The value of a query or fragment parameter whose name is sensitive
+ *     (case-insensitive): an exact name from {@link SENSITIVE_PARAM_NAMES},
+ *     or a name containing one of {@link SENSITIVE_PARAM_PARTS}. The name
+ *     stays so a reader can still tell what the link does.
+ *   - `code`, only on an OAuth-looking URL (a path with `callback`, `oauth`
+ *     or `authorize`, or a `state` parameter beside it), so a country or
+ *     discount code elsewhere is left alone.
+ *   - Azure SAS `se` and `sp` along with `sig`.
+ *   - Any parameter value or path segment that has the shape of a credential
+ *     whatever it is called: a JWT, an AWS access key id, GitHub, Slack,
+ *     Stripe and Anthropic key prefixes.
+ *
+ * Parameters that are not redacted keep their original bytes: the query is
+ * edited in place, not re-serialised.
+ *
+ * Runs in Node only. Code that runs inside the page (`page.evaluate`) cannot
+ * import it; such code returns raw URLs and the Node side redacts them.
+ */
+
+export const REDACTED = "[redacted]";
+
+/** Parameter names whose value is always a credential (compared lower-cased). */
+export const SENSITIVE_PARAM_NAMES: ReadonlySet<string> = new Set([
+  "token",
+  "access_token",
+  "id_token",
+  "refresh_token",
+  "auth",
+  "authorization",
+  "key",
+  "api_key",
+  "apikey",
+  "secret",
+  "client_secret",
+  "password",
+  "passwd",
+  "pwd",
+  "session",
+  "sessionid",
+  "sid",
+  "jwt",
+  "ticket",
+  "otp",
+  "sig",
+  "signature",
+  "state",
+  "nonce",
+]);
+
+/** A parameter name containing any of these (lower-cased) is a credential. */
+export const SENSITIVE_PARAM_PARTS: readonly string[] = [
+  "token",
+  "secret",
+  "passw",
+  "signature",
+  "credential",
+  "x-amz-",
+  "x-goog-",
+  "csrf",
+  "xsrf",
+  "bearer",
+];
+
+/**
+ * Values that are credentials by their shape, whatever the parameter is
+ * called. Each is matched anywhere in the decoded value.
+ */
+const SECRET_VALUE_SHAPES: readonly RegExp[] = [
+  // JWT: base64url header starting {"  ->  eyJ, then two more dot-separated parts.
+  /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/,
+  // AWS access key id.
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
+  // GitHub tokens.
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/,
+  // Slack tokens.
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
+  // Stripe live secret and restricted keys.
+  /\b(?:sk|rk)_live_[A-Za-z0-9]{10,}/,
+  // Anthropic keys.
+  /\bsk-ant-[A-Za-z0-9_-]{10,}/,
+];
+
+/** True when a parameter name marks its value as a credential. */
+export function isSensitiveParamName(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (SENSITIVE_PARAM_NAMES.has(lower)) return true;
+  return SENSITIVE_PARAM_PARTS.some((part) => lower.includes(part));
+}
+
+/** True when a value looks like a credential by its shape alone. */
+export function looksLikeSecretValue(value: string): boolean {
+  return SECRET_VALUE_SHAPES.some((shape) => shape.test(value));
+}
+
+function decodeComponent(raw: string): string {
+  try {
+    return decodeURIComponent(raw.replace(/\+/g, " "));
+  } catch {
+    return raw;
+  }
+}
+
+interface ParamPart {
+  raw: string;
+  name: string;
+  hasValue: boolean;
+  value: string;
+}
+
+function splitParams(raw: string): ParamPart[] {
+  return raw.split("&").map((part) => {
+    const eq = part.indexOf("=");
+    if (eq === -1) {
+      return { raw: part, name: decodeComponent(part), hasValue: false, value: "" };
+    }
+    return {
+      raw: part,
+      name: decodeComponent(part.slice(0, eq)),
+      hasValue: true,
+      value: decodeComponent(part.slice(eq + 1)),
+    };
+  });
+}
+
+/**
+ * Redact a `k=v&k2=v2` string (a query without its `?`, or a fragment
+ * without its `#`). `oauthPath` says whether the URL's path looks like an
+ * OAuth endpoint, which makes `code` sensitive.
+ */
+function redactParamString(raw: string, oauthPath: boolean, siblingNames: Set<string>): string {
+  const parts = splitParams(raw);
+  const names = new Set([...siblingNames, ...parts.map((p) => p.name.toLowerCase())]);
+  const codeIsSecret = oauthPath || names.has("state");
+  const azureSas = names.has("sig");
+  return parts
+    .map((p) => {
+      if (!p.hasValue || p.value === "") return p.raw;
+      const lower = p.name.toLowerCase();
+      const sensitive =
+        isSensitiveParamName(p.name) ||
+        (lower === "code" && codeIsSecret) ||
+        (azureSas && (lower === "se" || lower === "sp")) ||
+        looksLikeSecretValue(p.value);
+      if (!sensitive) return p.raw;
+      const eq = p.raw.indexOf("=");
+      return `${p.raw.slice(0, eq)}=${REDACTED}`;
+    })
+    .join("&");
+}
+
+/** Redact a fragment (without `#`): parameters if it has any, else its shape. */
+function redactFragment(raw: string, oauthPath: boolean, queryNames: Set<string>): string {
+  if (raw === "") return raw;
+  if (raw.includes("=")) {
+    // `#/route?x=1` (hash routers) keeps its route; only the part after `?`
+    // is a parameter list.
+    const q = raw.indexOf("?");
+    if (q !== -1 && !raw.slice(0, q).includes("=")) {
+      return raw.slice(0, q + 1) + redactParamString(raw.slice(q + 1), oauthPath, queryNames);
+    }
+    return redactParamString(raw, oauthPath, queryNames);
+  }
+  return looksLikeSecretValue(decodeComponent(raw)) ? REDACTED : raw;
+}
+
+function queryNamesOf(search: string): Set<string> {
+  if (!search) return new Set();
+  return new Set(splitParams(search).map((p) => p.name.toLowerCase()));
+}
+
+/**
+ * Return `input` with credentials removed. A string that does not parse as
+ * an absolute URL gets only the value-shape check, applied to the whole
+ * string. Never throws.
+ */
+export function redactUrl(input: string): string {
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return redactShapes(input);
+  }
+
+  // Removed only where the scheme has an authority; a no-op elsewhere.
+  url.username = "";
+  url.password = "";
+
+  // `https://host/path` and `myapp://callback` have an authority and a
+  // path of segments; `mailto:`, `javascript:` and `about:blank` do not.
+  const hierarchical = url.href.startsWith(`${url.protocol}//`);
+  const oauthPath = /callback|oauth|authorize/i.test(hierarchical ? url.pathname : "");
+  const rawQuery = url.search.startsWith("?") ? url.search.slice(1) : "";
+  const rawFragment = url.hash.startsWith("#") ? url.hash.slice(1) : "";
+  const queryNames = queryNamesOf(rawQuery);
+
+  const head = hierarchical ? `${url.protocol}//${url.host}` : url.protocol;
+  const path = hierarchical
+    ? url.pathname
+        .split("/")
+        .map((segment) => (segment && looksLikeSecretValue(decodeComponent(segment)) ? REDACTED : segment))
+        .join("/")
+    : redactShapes(url.pathname);
+  const query = rawQuery ? redactParamString(rawQuery, oauthPath, new Set()) : "";
+  const fragment = redactFragment(rawFragment, oauthPath, queryNames);
+
+  // Rebuilt by hand: assigning `url.search` would re-encode the brackets of
+  // the marker and normalise the parameters that were left alone.
+  return head + path + (url.search ? `?${query}` : "") + (url.hash ? `#${fragment}` : "");
+}
+
+/** Replace every credential-shaped run in free text. */
+function redactShapes(text: string): string {
+  let out = text;
+  for (const shape of SECRET_VALUE_SHAPES) {
+    out = out.replace(new RegExp(shape.source, "g"), REDACTED);
+  }
+  return out;
+}
