@@ -53,7 +53,7 @@
     "prepublishOnly": "npm run build && npm test",
     "typecheck": "tsc --noEmit",
     "audit": "tsx src/cli.ts",
-    "test": "npm run lint:no-console && npm run lint:english-only && npm run lint:no-internal-refs && npm run typecheck:scripts && vitest run",
+    "test": "npm run lint:no-console && npm run lint:english-only && npm run lint:no-internal-refs && npm run typecheck:scripts && npm run typecheck:tests && vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:coverage:check": "vitest run --coverage --coverage.thresholdAutoUpdate=false",
@@ -82,7 +82,8 @@
     "lint:report-a11y": "tsx scripts/check-report-a11y.ts",
     "measure:injection": "tsx scripts/measure-injection-asr.ts",
     "compare:critics": "tsx scripts/compare-critic-models.ts",
-    "typecheck:scripts": "tsc --noEmit -p tsconfig.scripts.json"
+    "typecheck:scripts": "tsc --noEmit -p tsconfig.scripts.json",
+    "typecheck:tests": "tsx scripts/check-test-types.ts"
   },
   "keywords": [
     "mcp",
