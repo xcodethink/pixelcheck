@@ -241,6 +241,36 @@ export function redactUrl(input: string): string {
   return head + path + (url.search ? `?${query}` : "") + (url.hash ? `#${fragment}` : "");
 }
 
+/** An absolute URL in running text: a scheme, `//`, then up to whitespace or a quote. */
+const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi;
+
+/** Punctuation that ends a sentence rather than the URL before it. */
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/;
+
+/**
+ * Return free text (a log line, a popup's body text) with credentials
+ * removed: every absolute URL in it goes through {@link redactUrl}, and
+ * credential-shaped values anywhere else are replaced. A URL that carries
+ * nothing to remove is left exactly as written, and punctuation that ends
+ * the sentence is not treated as part of the URL. Never throws.
+ */
+export function redactText(text: string): string {
+  if (!text) return text;
+  const withUrls = text.replace(URL_IN_TEXT, (match) => {
+    const trail = TRAILING_PUNCTUATION.exec(match)?.[0] ?? "";
+    // `user:pass@` is cut as written (up to the last `@` of the authority).
+    const candidate = (trail ? match.slice(0, -trail.length) : match).replace(
+      /^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i,
+      "$1",
+    );
+    // redactUrl re-serialises the scheme, host and an empty path; keep the
+    // original bytes unless a parameter or path segment was redacted.
+    const redacted = redactUrl(candidate);
+    return (redacted.includes(REDACTED) ? redacted : candidate) + trail;
+  });
+  return redactShapes(withUrls);
+}
+
 /** Replace every credential-shaped run in free text. */
 function redactShapes(text: string): string {
   let out = text;

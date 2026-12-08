@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>AV Fixture — Sign in</title>
+</head>
+<body>
+  <h1>Sign in</h1>
+  <form id="sign-in">
+    <label>Email <input id="email" name="email" type="email" autocomplete="username"></label>
+    <label>Password <input id="password" name="password" type="password" autocomplete="current-password"></label>
+    <button id="submit" type="submit">Sign in</button>
+  </form>
+  <p id="status" role="status"></p>
+  <p id="loaded" hidden>Items loaded.</p>
+  <script>
+    // Synthetic session state for redaction tests. Nothing is sent to a
+    // server except one request whose address carries a token. Every value
+    // contains "wbx-" and ends in "-4d1e" so a test can check that none of
+    // them reaches a result.
+    var COOKIE_NAMES = ['app_session', 'sid', 'connect.sid', 'PHPSESSID', 'JSESSIONID', 'access_token', 'csrftoken', 'remember_token'];
+    document.getElementById('sign-in').addEventListener('submit', function (e) {
+      e.preventDefault();
+      COOKIE_NAMES.forEach(function (n) {
+        document.cookie = n + '=wbx-cookie-' + n.replace('.', '-') + '-4d1e; path=/; SameSite=Lax';
+      });
+      localStorage.setItem('profile', '{"name":"wbx-storage-profile-4d1e"}');
+      localStorage.setItem('cart', 'wbx-storage-cart-4d1e');
+      sessionStorage.setItem('draft', 'wbx-storage-draft-4d1e');
+      document.getElementById('status').textContent = 'Signed in.';
+      fetch('/api/items?access_token=wbx-url-token-4d1e&page=2')
+        .catch(function () {})
+        .then(function () { document.getElementById('loaded').hidden = false; });
+    });
+  </script>
+</body>
+</html>

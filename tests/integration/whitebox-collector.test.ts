@@ -17,6 +17,7 @@ import {
   POPUP_CAP,
   NETWORK_REQUEST_CAP,
   STORAGE_VALUE_MAX_BYTES,
+  WHITEBOX_RAW_VALUES_ENV,
 } from "../../src/core/whitebox-collector.js";
 
 let browser: Browser;
@@ -186,60 +187,69 @@ describe("WhiteboxCollector — network", () => {
   });
 });
 
-describe("WhiteboxCollector — cookies + redaction", () => {
-  it("collects cookies and redacts sensitive-named ones", async () => {
+describe("WhiteboxCollector — cookies", () => {
+  const seeded = [
+    { name: "user_id", value: "alice-12345", httpOnly: false, secure: false, sameSite: "Lax" as const },
+    { name: "session", value: "secret-session-token-do-not-leak", httpOnly: true, secure: true, sameSite: "Strict" as const },
+    { name: "api_key", value: "sk-test-VERY-PRIVATE", httpOnly: true, secure: true, sameSite: "Strict" as const },
+    // A session cookie whose name gives nothing away.
+    { name: "sid", value: "s%3Aopaque-session-id-77", httpOnly: true, secure: false, sameSite: "Lax" as const },
+  ];
+
+  async function seed(context: BrowserContext): Promise<void> {
+    await context.addCookies(
+      seeded.map((c) => ({ ...c, domain: "example.com", path: "/", expires: -1 })),
+    );
+  }
+
+  it("reports every cookie's name, domain and flags but none of the values", async () => {
     const { context, page, collector } = await newSession();
     try {
-      // Pre-seed cookies via context.addCookies so they're observable.
-      await context.addCookies([
-        {
-          name: "user_id",
-          value: "alice-12345",
-          domain: "example.com",
-          path: "/",
-          expires: -1,
-          httpOnly: false,
-          secure: false,
-          sameSite: "Lax",
-        },
-        {
-          name: "session",
-          value: "secret-session-token-do-not-leak",
-          domain: "example.com",
-          path: "/",
-          expires: -1,
-          httpOnly: true,
-          secure: true,
-          sameSite: "Strict",
-        },
-        {
-          name: "api_key",
-          value: "sk-test-VERY-PRIVATE",
-          domain: "example.com",
-          path: "/",
-          expires: -1,
-          httpOnly: true,
-          secure: true,
-          sameSite: "Strict",
-        },
-      ]);
+      await seed(context);
       await page.goto("https://example.com/");
 
       const data = await collector.collect();
-      const userId = data.cookies.find((c) => c.name === "user_id");
-      const session = data.cookies.find((c) => c.name === "session");
-      const apiKey = data.cookies.find((c) => c.name === "api_key");
-      expect(userId?.value).toBe("alice-12345"); // not sensitive — kept
-      expect(session?.value).toBe("[REDACTED]"); // sensitive name
-      expect(apiKey?.value).toBe("[REDACTED]"); // sensitive name
+      expect(data.cookies).toHaveLength(seeded.length);
+      for (const c of seeded) {
+        const got = data.cookies.find((x) => x.name === c.name);
+        expect(got, c.name).toBeDefined();
+        expect(got!.value).toBe("[REDACTED]");
+        expect(got!.domain).toBe("example.com");
+        expect(got!.http_only).toBe(c.httpOnly);
+        expect(got!.secure).toBe(c.secure);
+        expect(got!.same_site).toBe(c.sameSite);
+      }
+      const json = JSON.stringify(data);
+      for (const c of seeded) expect(json).not.toContain(c.value);
     } finally {
       await context.close();
     }
   }, 30_000);
+
+  it(`returns values when ${WHITEBOX_RAW_VALUES_ENV}=1, still hiding sensitive names`, async () => {
+    const prev = process.env[WHITEBOX_RAW_VALUES_ENV];
+    process.env[WHITEBOX_RAW_VALUES_ENV] = "1";
+    try {
+      const { context, page, collector } = await newSession();
+      try {
+        await seed(context);
+        await page.goto("https://example.com/");
+        const data = await collector.collect();
+        expect(data.cookies.find((c) => c.name === "user_id")?.value).toBe("alice-12345");
+        expect(data.cookies.find((c) => c.name === "session")?.value).toBe("[REDACTED]");
+        expect(data.cookies.find((c) => c.name === "api_key")?.value).toBe("[REDACTED]");
+      } finally {
+        await context.close();
+      }
+    } finally {
+      if (prev === undefined) delete process.env[WHITEBOX_RAW_VALUES_ENV];
+      else process.env[WHITEBOX_RAW_VALUES_ENV] = prev;
+    }
+  }, 30_000);
 });
 
-describe("WhiteboxCollector — storage + redaction + truncation", () => {
-  it("collects localStorage + sessionStorage with key-based redaction", async () => {
+describe("WhiteboxCollector — storage", () => {
+  it("reports each key with the length of its value instead of the value", async () => {
     const { context, page, collector } = await newSession();
     try {
       await page.goto("https://example.com/");
@@ -253,29 +263,111 @@ describe("WhiteboxCollector — storage + redaction + truncation", () => {
       const data = await collector.collect();
       expect(data.storage.local_storage_keys).toBe(2);
       expect(data.storage.session_storage_keys).toBe(2);
-      expect(data.storage.local_storage["display_name"]).toBe("Alice");
-      expect(data.storage.local_storage["auth_token"]).toBe("[REDACTED]");
-      expect(data.storage.session_storage["theme"]).toBe("dark");
-      expect(data.storage.session_storage["password"]).toBe("[REDACTED]");
+      expect(data.storage.local_storage).toEqual({
+        display_name: "[REDACTED:5]",
+        auth_token: "[REDACTED:22]",
+      });
+      expect(data.storage.session_storage).toEqual({
+        theme: "[REDACTED:4]",
+        password: "[REDACTED:9]",
+      });
     } finally {
       await context.close();
     }
   }, 30_000);
 
-  it("truncates per-value bytes past STORAGE_VALUE_MAX_BYTES", async () => {
+  it("gives the full length of a value past STORAGE_VALUE_MAX_BYTES", async () => {
     const { context, page, collector } = await newSession();
     try {
       await page.goto("https://example.com/");
       await page.evaluate((cap: number) => {
-        const huge = "x".repeat(cap + 500);
-        localStorage.setItem("blob", huge);
+        localStorage.setItem("blob", "x".repeat(cap + 500));
       }, STORAGE_VALUE_MAX_BYTES);
 
       const data = await collector.collect();
-      const stored = data.storage.local_storage["blob"];
-      expect(stored).toBeDefined();
-      expect(stored.length).toBeLessThanOrEqual(STORAGE_VALUE_MAX_BYTES + 100);
-      expect(stored).toContain("[…truncated");
+      expect(data.storage.local_storage["blob"]).toBe(`[REDACTED:${STORAGE_VALUE_MAX_BYTES + 500}]`);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  it(`with ${WHITEBOX_RAW_VALUES_ENV}=1, returns values, truncated past STORAGE_VALUE_MAX_BYTES`, async () => {
+    const prev = process.env[WHITEBOX_RAW_VALUES_ENV];
+    process.env[WHITEBOX_RAW_VALUES_ENV] = "1";
+    try {
+      const { context, page, collector } = await newSession();
+      try {
+        await page.goto("https://example.com/");
+        await page.evaluate((cap: number) => {
+          localStorage.setItem("display_name", "Alice");
+          localStorage.setItem("auth_token", "Bearer-very-secret-jwt");
+          localStorage.setItem("blob", "x".repeat(cap + 500));
+        }, STORAGE_VALUE_MAX_BYTES);
+
+        const data = await collector.collect();
+        expect(data.storage.local_storage["display_name"]).toBe("Alice");
+        expect(data.storage.local_storage["auth_token"]).toBe("[REDACTED]");
+        const stored = data.storage.local_storage["blob"];
+        expect(stored.length).toBeLessThanOrEqual(STORAGE_VALUE_MAX_BYTES + 100);
+        expect(stored).toContain("[…truncated");
+      } finally {
+        await context.close();
+      }
+    } finally {
+      if (prev === undefined) delete process.env[WHITEBOX_RAW_VALUES_ENV];
+      else process.env[WHITEBOX_RAW_VALUES_ENV] = prev;
+    }
+  }, 30_000);
+});
+
+describe("WhiteboxCollector — addresses and popup text", () => {
+  it("redacts credentials in the network log's URLs", async () => {
+    const { context, page, collector } = await newSession();
+    try {
+      await page.goto("https://example.com/start?token=net-secret-start-1&lang=en");
+      await page.evaluate(() =>
+        fetch("https://example.com/api?access_token=net-secret-fetch-2&page=3").then((r) => r.text()),
+      );
+
+      const data = await collector.collect();
+      const urls = data.network.requests.map((r) => r.url);
+      expect(urls).toContain("https://example.com/start?token=[redacted]&lang=en");
+      expect(urls).toContain("https://example.com/api?access_token=[redacted]&page=3");
+      const json = JSON.stringify(data);
+      expect(json).not.toContain("net-secret-start-1");
+      expect(json).not.toContain("net-secret-fetch-2");
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  it("redacts credentials in a popup's address and body text", async () => {
+    const { context, page, collector } = await newSession();
+    // Built at runtime so no credential-shaped literal sits in the source.
+    const jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiJwb3B1cCJ9", "cG9wdXAtc2lnbmF0dXJl"].join(".");
+    try {
+      await context.route(/https:\/\/example\.net\/welcome/, (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: `<html><head><title>Welcome</title></head><body><p>Your key: ${jwt}</p><p>Continue at https://example.net/next?sig=popup-sig-4</p></body></html>`,
+        }),
+      );
+      await page.setContent(
+        `<button id="open" onclick="window.open('https://example.net/welcome?access_token=popup-secret-3','_blank')">open</button>`,
+      );
+      await page.click("#open");
+      await expect.poll(() => context.pages().length, { timeout: 10_000 }).toBeGreaterThan(1);
+      const popup = context.pages().find((p) => p !== page)!;
+      await popup.waitForLoadState("load");
+
+      const data = await collector.collect();
+      expect(data.popups).toHaveLength(1);
+      expect(data.popups[0].url).toBe("https://example.net/welcome?access_token=[redacted]");
+      expect(data.popups[0].body_text).toContain("Your key: [redacted]");
+      expect(data.popups[0].body_text).toContain("https://example.net/next?sig=[redacted]");
+      const json = JSON.stringify(data);
+      for (const secret of [jwt, "popup-secret-3", "popup-sig-4"]) expect(json).not.toContain(secret);
     } finally {
       await context.close();
     }

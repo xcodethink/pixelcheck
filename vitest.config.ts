@@ -55,6 +55,7 @@ export default defineConfig({
       "tests/integration/agent-loop-e2e.test.ts",
       "tests/integration/signals-e2e.test.ts",
       "tests/integration/whitebox-collector.test.ts",
+      "tests/integration/whitebox-act-redaction.test.ts",
       "tests/integration/performance-collector-integration.test.ts",
       "tests/integration/report-xss.test.ts",
       "tests/integration/input-redaction.test.ts",

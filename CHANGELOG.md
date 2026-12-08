@@ -70,6 +70,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the controls, and `dom.text_excerpt` holds the visible text. The text
   used to appear in both.
 
+### Security
+
+- **Tool results no longer carry the session a page set up.** In the
+  diagnostics of `see`, `act`, `extract` and `diagnose`, every cookie value
+  is `[REDACTED]` (name, domain, path, expiry and flags are kept) and every
+  `localStorage` / `sessionStorage` value is `[REDACTED:<length>]`, read
+  without taking the value out of the page. Values used to be returned
+  unless the name contained a word such as `session` or `token`, so `sid`,
+  `connect.sid` and `PHPSESSID` reached the model as they were. For
+  debugging, `AUDIT_WHITEBOX_RAW_VALUES=1` returns values as before.
+- **Addresses in diagnostics and log lines are redacted.** Network request
+  and popup addresses lose `user:pass@` and the values of token, signature,
+  session and similar parameters, and popup text and every log line have
+  credential-shaped values (JWTs, cloud and API keys) replaced, by the same
+  rules as the page summary. Log lines needed no registered secret for this.
+
 ## [3.0.0] - 2026-12-08 — zod 4 and result contract 2.0.0; releases reach `latest` only after a check
 
 ### Upgrading from 2.x

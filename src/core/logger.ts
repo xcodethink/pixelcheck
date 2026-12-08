@@ -1,4 +1,5 @@
 import pino, { type Logger, type LoggerOptions } from "pino";
+import { redactText } from "./url-redaction.js";
 
 /**
  * Structured logger built on pino.
@@ -98,37 +99,59 @@ const REDACT_PATHS: string[] = [
 const registeredSecrets = new Set<string>();
 
 /**
- * Replace every registered secret string occurrence in `value` with [REDACTED].
- * No-op if the registry is empty.
+ * Remove secrets from one logged string: every registered secret value is
+ * replaced with [REDACTED], then credentials in URLs (token and signature
+ * parameters, `user:pass@`) and credential-shaped values are removed, so a
+ * page address with a reset token in it does not reach a log file.
  */
 function redactValueString(input: string): string {
-  if (registeredSecrets.size === 0) return input;
   let out = input;
   for (const s of registeredSecrets) {
     if (!s) continue;
     if (out.includes(s)) out = out.split(s).join(CENSOR);
   }
-  return out;
+  return redactText(out);
 }
 
 /**
- * Walk a JSON-ish payload and substring-redact every string against the
- * registered-secret list. Cheap when the list is empty.
+ * Walk a JSON-ish payload and redact every string in it. Only arrays and
+ * plain objects are walked; an Error is copied with its message, stack and
+ * other own properties redacted, so pino still serialises it as an error.
+ * Anything else (a Date, a Buffer) is passed through.
  */
 function redactValuesDeep(value: unknown, depth = 0): unknown {
-  if (registeredSecrets.size === 0) return value;
   if (depth > 8) return value; // hard cap on recursion
   if (value === null || value === undefined) return value;
   if (typeof value === "string") return redactValueString(value);
+  if (typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map((v) => redactValuesDeep(v, depth + 1));
-  if (typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      out[k] = redactValuesDeep(v, depth + 1);
-    }
-    return out;
+  if (value instanceof Error) return redactError(value, depth);
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    out[k] = redactValuesDeep(v, depth + 1);
   }
-  return value;
+  return out;
+}
+
+function redactError(err: Error, depth: number): Error {
+  const copy = Object.create(Object.getPrototypeOf(err)) as Error;
+  for (const key of Object.getOwnPropertyNames(err)) {
+    let v: unknown;
+    try {
+      v = (err as unknown as Record<string, unknown>)[key];
+    } catch {
+      continue;
+    }
+    Object.defineProperty(copy, key, {
+      value: redactValuesDeep(v, depth + 1),
+      writable: true,
+      configurable: true,
+      enumerable: Object.getOwnPropertyDescriptor(err, key)?.enumerable ?? false,
+    });
+  }
+  return copy;
 }
 
 /**
@@ -169,16 +192,14 @@ function buildOptions(): LoggerOptions {
       level: (label) => ({ level: label }),
     },
     hooks: {
-      // Intercept every log call and substring-redact registered secrets
-      // across all args (both payload objects and message strings). pino's
+      // Intercept every log call and redact registered secrets and URL
+      // credentials across all args (both payload objects and message
+      // strings). pino's
       // built-in `redact` only handles paths, not value substrings — and
       // pino's formatters.log can't see the message string. logMethod is
       // the only hook that sees both, so it's the only place that catches
       // a secret accidentally interpolated into the message.
       logMethod(inputArgs, method) {
-        if (registeredSecrets.size === 0) {
-          return method.apply(this, inputArgs);
-        }
         const safe = inputArgs.map((arg) => {
           if (typeof arg === "string") return redactValueString(arg);
           if (arg && typeof arg === "object") return redactValuesDeep(arg);
