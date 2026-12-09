@@ -1,0 +1,182 @@
+/**
+ * Turn a failure into text a model can act on.
+ *
+ * Browser errors arrive as Playwright wrote them for a person at a
+ * terminal: a short first line, then a "Call log:" of every retry, dimmed
+ * with terminal colour codes. An overlay that blocks a click produced a
+ * reply of several thousand characters that repeated the same lines and
+ * never said what to do. A model reads the first line, so the first line
+ * says what happened, whether retrying can help, and what to do next.
+ *
+ * `describeError` returns:
+ *   - line 1: that summary, at most {@link ERROR_LINE_MAX} characters;
+ *   - line 2, when the error was recognised: `Detail:` and Playwright's own
+ *     first line, so nothing it said is lost;
+ *   - for an unrecognised error: its own lines, with the call log, the
+ *     install banner and the colour codes removed.
+ */
+
+export const ERROR_LINE_MAX = 200;
+
+/** What the failing call was doing, when the caller knows. */
+export interface ErrorContext {
+  /** The address being opened. */
+  url?: string;
+  /** The action that failed, such as "click" or "fill". */
+  action?: string;
+  /** The selector the action targeted. */
+  selector?: string;
+}
+
+// eslint-disable-next-line no-control-regex
+const ANSI_PATTERN = /\u001b\[[0-9;]*[A-Za-z]/g;
+
+/** Cut `text` to `max` characters, marking the cut. */
+export function clipText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
+/** Cut only the first line of `text` to `max` characters; later lines stay. */
+export function clipFirstLine(text: string, max: number = ERROR_LINE_MAX): string {
+  const nl = text.indexOf("\n");
+  if (nl === -1) return clipText(text, max);
+  return clipText(text.slice(0, nl), max) + text.slice(nl);
+}
+
+/**
+ * The message without colour codes, Playwright's call log, or the boxed
+ * "Looks like Playwright was just installed" banner (whose advice,
+ * `npx playwright install`, can fetch a browser build that does not match
+ * the one PixelCheck launches).
+ */
+function cleanMessage(message: string): string {
+  const lines = message.replace(ANSI_PATTERN, "").split(/\r?\n/);
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (/^\s*Call log:\s*$/.test(line)) break;
+    if (/^\s*[╔║╚]/.test(line)) continue;
+    kept.push(line.trimEnd());
+  }
+  return kept.join("\n").trim();
+}
+
+/** The call log lines, without colour codes, for facts the first line lacks. */
+function callLog(message: string): string {
+  const plain = message.replace(ANSI_PATTERN, "");
+  const at = plain.search(/^\s*Call log:\s*$/m);
+  return at === -1 ? "" : plain.slice(at);
+}
+
+function firstLine(text: string): string {
+  return (
+    text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0) ?? ""
+  );
+}
+
+const NET_REASONS: Array<[RegExp, string]> = [
+  [/^NAME_NOT_RESOLVED$|^NAME_RESOLUTION_FAILED$/, "the host name does not resolve. Retrying will not help; check the address for a typo."],
+  [/^CONNECTION_REFUSED$/, "nothing accepted the connection. Start the server or check the port, then retry."],
+  [/^UNSAFE_PORT$/, "the browser refuses to open that port. Serve the page on another port, such as 8000 or 8080."],
+  [/^(CONNECTION_)?TIMED_OUT$/, "the connection timed out. Retry once; if it fails again, check the address and the network."],
+  [/^(CERT_|SSL_)/, "the site's certificate is not trusted. Retrying will not help; use a valid certificate, or http for a local server."],
+  [/^(INTERNET_DISCONNECTED|NETWORK_CHANGED|ADDRESS_UNREACHABLE|NETWORK_ACCESS_DENIED)$/, "the network is not reachable. Retry when the machine is online."],
+  [/^TOO_MANY_REDIRECTS$/, "the page redirects in a loop. Retrying will not help; check the address."],
+  [/^ABORTED$/, "the page started another navigation or a download. Retry once."],
+  [/^(EMPTY_RESPONSE|CONNECTION_RESET|CONNECTION_CLOSED)$/, "the server closed the connection without a page. Retry once; if it fails again, check the server."],
+];
+
+function netReason(code: string): string {
+  for (const [pattern, reason] of NET_REASONS) if (pattern.test(code)) return reason;
+  return `the browser could not load it (net::ERR_${code}). Retry once; if it fails again, check the address.`;
+}
+
+/** "click" → "Click", for the start of a sentence. */
+function capitalized(word: string): string {
+  return word.length === 0 ? word : word[0]!.toUpperCase() + word.slice(1);
+}
+
+function summarize(message: string, log: string, ctx: ErrorContext): string | null {
+  const url = ctx.url ? clipText(ctx.url, 80) : undefined;
+
+  const missing = /Executable doesn't exist at ([^\n]+)/.exec(message);
+  if (missing) {
+    const headless = /headless[_-]shell/i.test(missing[1]!);
+    return headless
+      ? "The browser is not installed. Call the doctor tool with fix: true (or run `pixelcheck install` in a terminal), then retry."
+      : "The visible browser (full Chromium) is not installed. Ask the user to run `pixelcheck install --headed` in a terminal, or retry with headless: true.";
+  }
+
+  const net = /net::ERR_([A-Z_]+)(?: at (\S+))?/.exec(message);
+  if (net) {
+    const where = url ?? (net[2] ? clipText(net[2], 80) : "the page");
+    return `Could not open ${where}: ${netReason(net[1]!)}`;
+  }
+
+  if (/Emulation\.setDeviceMetricsOverride|width and height values must be positive/i.test(message)) {
+    return "The viewport is invalid: width and height must be positive whole numbers. Fix the arguments; sending them again unchanged fails the same way.";
+  }
+
+  if (/Target (page, context or browser )?(has been )?closed|Browser has been closed|browser has disconnected/i.test(message)) {
+    return "The browser closed during the call. Retry once; if it happens again, call the doctor tool.";
+  }
+
+  const strict = /strict mode violation: (\S.*?) resolved to (\d+) elements/.exec(message);
+  if (strict) {
+    const sel = clipText(ctx.selector ?? strict[1]!, 50);
+    return `${sel} matches ${strict[2]} elements, so the action is ambiguous. Make the selector match one element (an id, its text, or :nth-match), then retry.`;
+  }
+
+  const timeout = /^(\w+)\.(\w+): Timeout (\d+)ms exceeded/.exec(firstLine(message));
+  if (timeout) {
+    const [, , method, ms] = timeout as unknown as [string, string, string, string];
+    if (method === "goto" || /navigating to/.test(log)) {
+      const where = url ?? clipText(/navigating to "([^"]+)"/.exec(log)?.[1] ?? "the page", 80);
+      return `Opening ${where} timed out after ${ms} ms. Retry with a larger timeout_ms; if the page keeps loading in the background, set wait_for to "domcontentloaded".`;
+    }
+    const action = ctx.action ?? method;
+    const sel = clipText(ctx.selector ?? /waiting for (locator\(.*?\)|getBy\w+\(.*?\))/.exec(log)?.[1] ?? "the target", 50);
+    const blocker = /- (<.+?>) intercepts pointer events/.exec(log)?.[1];
+    if (blocker) {
+      return `${capitalized(action)} on ${sel} did not happen: ${clipText(blocker, 50)} is covering it. Dismiss that first (its close or accept button, or Escape), then retry.`;
+    }
+    if (/element is not visible/.test(log)) {
+      return `${sel} is on the page but hidden. Open or scroll to the part of the page that shows it, then retry.`;
+    }
+    if (/element is not enabled/.test(log)) {
+      return `${sel} is disabled. Do what enables it first, such as filling the required fields, then retry.`;
+    }
+    if (/element is not editable/.test(log)) {
+      return `${sel} cannot be typed into. Target an input, a textarea or an editable element instead.`;
+    }
+    if (!/locator resolved to/.test(log) && /waiting for/.test(log)) {
+      return `No element matches ${sel} after ${ms} ms. Check the selector against dom.summary; if the element appears later, add a wait_for step first.`;
+    }
+    return `${capitalized(action)} on ${sel} timed out after ${ms} ms. Retry once; if it fails again, check the selector against dom.summary.`;
+  }
+
+  return null;
+}
+
+/**
+ * Describe a failure so its first line says what happened, whether a retry
+ * can help, and what to do next. See the module comment for the layout.
+ */
+export function describeError(err: unknown, ctx: ErrorContext = {}): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const cleaned = cleanMessage(raw);
+  // Already described (here, or by the browser launcher, which writes the
+  // same layout): keep it, so describing twice changes nothing.
+  if (/^Detail: /m.test(cleaned)) return clipFirstLine(cleaned);
+  const summary = summarize(raw.replace(ANSI_PATTERN, ""), callLog(raw), ctx);
+  if (summary) {
+    const detail = firstLine(cleaned);
+    const head = clipText(summary, ERROR_LINE_MAX);
+    return detail ? `${head}\nDetail: ${clipText(detail, 300)}` : head;
+  }
+  const [head = "", ...rest] = cleaned.split("\n").filter((l) => l.trim().length > 0);
+  return [clipText(head.trim(), ERROR_LINE_MAX), ...rest].join("\n");
+}

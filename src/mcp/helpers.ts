@@ -7,11 +7,27 @@
 
 import type { Persona } from "../core/types.js";
 
+/** How a wrong argument looks, for "must be a string, not …". */
+function describeArgType(val: unknown): string {
+  if (Array.isArray(val)) return "a list";
+  if (typeof val === "object") return "an object";
+  return `a ${typeof val}`;
+}
+
+/**
+ * Read a required, non-empty string argument. The error says which of the
+ * three went wrong (missing, wrong type, empty) and that the call must be
+ * fixed: sending it again unchanged fails the same way.
+ */
 export function requireString(val: unknown, name: string): string {
-  if (typeof val !== "string" || val.length === 0) {
-    throw new Error(`missing required string argument: ${name}`);
-  }
-  return val;
+  if (typeof val === "string" && val.length > 0) return val;
+  const problem =
+    val === undefined || val === null
+      ? `\`${name}\` is required (a string)`
+      : typeof val !== "string"
+        ? `\`${name}\` must be a string, not ${describeArgType(val)}`
+        : `\`${name}\` must not be empty`;
+  throw new Error(`Invalid arguments: ${problem}. Fix the call; sending it again unchanged fails the same way.`);
 }
 
 /**

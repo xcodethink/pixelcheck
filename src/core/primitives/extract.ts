@@ -61,6 +61,7 @@ import { type BrowserContext, type Page } from "playwright";
 import { z } from "zod";
 
 import { getLogger } from "../logger.js";
+import { describeError } from "../error-text.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { estimateCost } from "../llm.js";
@@ -613,7 +614,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
         });
       } catch (err) {
         status = "error";
-        errorMsg = err instanceof Error ? err.message : String(err);
+        errorMsg = describeError(err);
         log.warn(
           { err: errorMsg, url: opts.url, runDir },
           "extract: page.extract() failed",
@@ -760,7 +761,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
     }
   } catch (err) {
     status = "error";
-    errorMsg = err instanceof Error ? err.message : String(err);
+    errorMsg = describeError(err, { url: opts.url });
     log.warn({ err: errorMsg, url: opts.url, runDir }, "extract: open/navigate failed");
   }
 

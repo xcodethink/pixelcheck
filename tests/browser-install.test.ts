@@ -16,6 +16,7 @@ import {
   launchWithBrowserAutoInstall,
   assertTrustedDownloadUrl,
   _setEnsureHeadlessShellForTests,
+  MISSING_HEADED_BROWSER,
 } from "../src/core/browser-install.js";
 
 describe("assertTrustedDownloadUrl (— supply chain)", () => {
@@ -119,6 +120,20 @@ describe("isMissingBrowserBinaryError", () => {
   });
 });
 
+/** Playwright's real messages for a missing browser (trimmed paths, same banner). */
+const BANNER = [
+  "╔════════════════════════════════════════════════════════════╗",
+  "║ Looks like Playwright was just installed or updated.       ║",
+  "║ Please run the following command to download new browsers: ║",
+  "║                                                            ║",
+  "║     npx playwright install                                 ║",
+  "╚════════════════════════════════════════════════════════════╝",
+].join("\n");
+const PLAYWRIGHT_HEADLESS_MISSING =
+  "browserType.launch: Executable doesn't exist at /b/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell\n" + BANNER;
+const PLAYWRIGHT_FULL_MISSING =
+  "browserType.launch: Executable doesn't exist at /b/chromium-1255/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing\n" + BANNER;
+
 describe("launchWithBrowserAutoInstall", () => {
   afterEach(() => _setEnsureHeadlessShellForTests(null));
 
@@ -159,17 +174,45 @@ describe("launchWithBrowserAutoInstall", () => {
   });
 
   it("surfaces an actionable error when the heal itself fails", async () => {
-    const heal = vi
-      .fn()
-      .mockResolvedValue({ status: "error", message: "download failed" });
+    const heal = vi.fn().mockResolvedValue({
+      status: "error",
+      message: "self-heal failed: download failed. Fallback: `npx playwright install chromium-headless-shell`.",
+    });
     _setEnsureHeadlessShellForTests(heal as never);
-    const launch = vi
-      .fn()
-      .mockRejectedValue(new Error("Executable doesn't exist at /x"));
-    await expect(launchWithBrowserAutoInstall(launch)).rejects.toThrow(
-      /auto-install error: download failed[\s\S]*Original launch error/,
+    const original = new Error(PLAYWRIGHT_HEADLESS_MISSING);
+    const launch = vi.fn().mockRejectedValue(original);
+    const err = (await launchWithBrowserAutoInstall(launch).catch((e: unknown) => e)) as Error;
+    const [first, install, detail, ...more] = err.message.split("\n");
+    expect(first).toBe(
+      "The browser is not installed and installing it failed. Call the doctor tool with fix: true, or run `pixelcheck install` in a terminal, then retry.",
     );
+    expect(install).toBe("Install error: self-heal failed: download failed");
+    expect(detail).toMatch(/^Detail: browserType\.launch: Executable doesn't exist at /);
+    expect(more).toEqual([]);
+    // Neither the heal's nor Playwright's `npx playwright install` advice is repeated.
+    expect(err.message).not.toMatch(/npx playwright install/);
+    expect(err.cause).toBe(original);
     // Only the first launch ran; we did not blindly retry after a failed heal.
     expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not heal a headed launch: it says to install the visible browser", async () => {
+    const heal = vi.fn();
+    _setEnsureHeadlessShellForTests(heal as never);
+    const launch = vi.fn().mockRejectedValue(new Error(PLAYWRIGHT_HEADLESS_MISSING));
+    const err = (await launchWithBrowserAutoInstall(launch, { headless: false }).catch((e: unknown) => e)) as Error;
+    expect(err.message.split("\n")[0]).toBe(MISSING_HEADED_BROWSER);
+    expect(err.message).toMatch(/pixelcheck install --headed/);
+    expect(err.message).not.toMatch(/npx playwright install/);
+    expect(heal).not.toHaveBeenCalled();
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it("recognises a missing full Chromium from the path when headless is not given", async () => {
+    const heal = vi.fn();
+    _setEnsureHeadlessShellForTests(heal as never);
+    const launch = vi.fn().mockRejectedValue(new Error(PLAYWRIGHT_FULL_MISSING));
+    await expect(launchWithBrowserAutoInstall(launch)).rejects.toThrow(MISSING_HEADED_BROWSER);
+    expect(heal).not.toHaveBeenCalled();
   });
 });
