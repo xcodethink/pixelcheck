@@ -37,6 +37,8 @@ import * as path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
+import { launchWithBrowserAutoInstall } from "../browser-install.js";
+import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
@@ -387,7 +389,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       if (stepResults.some((s) => s.status === "error")) {
         status = "error";
         const firstErr = stepResults.find((s) => s.status === "error")!;
-        errorMsg = `step ${firstErr.index} (${firstErr.type}): ${firstErr.error ?? "unknown"}`;
+        errorMsg = clipFirstLine(`step ${firstErr.index} (${firstErr.type}): ${firstErr.error ?? "unknown"}`);
       }
 
       // ADR-034 Phase 0: collect diagnostics before context.close().
@@ -458,7 +460,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     }
   } catch (err) {
     status = "error";
-    errorMsg = err instanceof Error ? err.message : String(err);
+    errorMsg = describeError(err, { url: opts.url });
     log.warn({ err: errorMsg, url: opts.url, runDir }, "act: navigation failed");
   }
 
@@ -663,7 +665,10 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       ...base,
       status: "error",
       duration_ms: Date.now() - t0,
-      error: err instanceof Error ? err.message : String(err),
+      error: describeError(err, {
+        action: ctx.step.type,
+        selector: (ctx.step as { selector?: string }).selector,
+      }),
     };
   }
 }
@@ -690,7 +695,10 @@ async function openSession(
 }
 
 const defaultOpenPlaywright: PlaywrightOpenFn = async (cfg) => {
-  const browser = await chromium.launch({ headless: cfg.headless });
+  const browser = await launchWithBrowserAutoInstall(
+    () => chromium.launch({ headless: cfg.headless }),
+    { headless: cfg.headless },
+  );
   // The caller only gets `close()` once this returns; if navigation times
   // out (or any other post-launch step throws) Chromium would otherwise
   // outlive the call inside the long-lived MCP server. Close, then re-throw.

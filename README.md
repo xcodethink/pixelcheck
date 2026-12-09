@@ -433,6 +433,13 @@ browser revision it launches (a bare install can pull a mismatched revision).
 A missing browser also self-heals on the first `run`/`explore`, and
 `pixelcheck doctor --fix` downloads it directly.
 
+The MCP tools self-heal the same way, but the download can take longer than
+a client lets one tool call run (Codex stops a call after 60 seconds unless
+`tool_timeout_sec` is raised). On a new machine, run `npx pixelcheck install`
+in a terminal before the first MCP call. If the browser is still missing and
+the automatic install fails, the tool's reply says so on its first line and
+names the next step.
+
 > For corporate proxy / Alpine Linux / Docker / air-gapped environments,
 > see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 

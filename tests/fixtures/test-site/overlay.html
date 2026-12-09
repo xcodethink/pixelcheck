@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>AV Fixture — Overlay</title>
+  <style>
+    body { margin: 0; font-family: system-ui; padding: 24px; }
+    .cookie-banner { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); color: #fff; display: flex; align-items: flex-end; padding: 24px; }
+  </style>
+</head>
+<body>
+  <h1>A button under a cookie banner</h1>
+  <button id="go">Continue</button>
+  <!-- Covers the whole page, so a click on #go lands on the banner. -->
+  <div class="cookie-banner">We use cookies <button id="accept">Accept</button></div>
+</body>
+</html>

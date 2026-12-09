@@ -47,9 +47,16 @@ const METADATA_HOSTNAMES = new Set([
 /** AWS IMDS over IPv6, fd00:ec2::254, as eight 16-bit groups. */
 const METADATA_IPV6_AWS = [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
 
+/**
+ * A blocked address. The first line names the address (cut to 50
+ * characters) and says why and whether a retry can help, in at most 200
+ * characters; `detail`, when given, follows on the next line with the steps
+ * to get past the block.
+ */
 export class UnsafeUrlError extends Error {
-  constructor(url: string, reason: string) {
-    super(`Unsafe URL blocked: ${url} — ${reason}`);
+  constructor(url: string, reason: string, detail?: string) {
+    const shown = url.length > 50 ? `${url.slice(0, 49)}…` : url;
+    super(`Unsafe URL blocked: ${shown} — ${reason}${detail ? `\n${detail}` : ""}`);
     this.name = "UnsafeUrlError";
   }
 }
@@ -195,17 +202,33 @@ export function classifyHost(hostname: string): HostClass | null {
  * relay the setting to its user, or switch to a URL that needs none.
  */
 const ALLOW_PRIVATE_HINT =
-  "To allow it, set PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment and restart the server; this allows localhost and every private network. Otherwise use a public URL for the page, such as a deployed preview.";
+  "To allow it, set PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment, then restart the MCP client (or the server) so the setting takes effect; this allows localhost and every private network. Otherwise use a public URL for the page, such as a deployed preview.";
 
+/** The reasons a setting can lift end by pointing at the steps on the next line. */
 const REASONS: Record<HostClass, string> = {
   metadata:
-    "cloud metadata endpoint is not allowed. It hands out credentials for the machine's cloud account, and no setting allows it.",
-  loopback: `localhost is not allowed by default. ${ALLOW_PRIVATE_HINT}`,
-  unspecified: `localhost is not allowed by default (this address reaches the local machine). ${ALLOW_PRIVATE_HINT}`,
-  private: `private/internal network address is not allowed by default. ${ALLOW_PRIVATE_HINT}`,
-  "link-local": `private/internal network address is not allowed by default (link-local). ${ALLOW_PRIVATE_HINT}`,
-  shared: `private/internal network address is not allowed by default (carrier-grade NAT or VPN range). ${ALLOW_PRIVATE_HINT}`,
+    "cloud metadata endpoints hand out the machine's cloud credentials, and no setting allows it.",
+  loopback: "localhost is blocked by default; a retry fails until it is allowed (next line).",
+  unspecified: "an address of this machine is blocked by default; a retry fails until it is allowed (next line).",
+  private: "private network addresses are blocked by default; a retry fails until allowed (next line).",
+  "link-local": "link-local addresses are blocked by default; a retry fails until allowed (next line).",
+  shared: "carrier-grade NAT and VPN addresses are blocked by default; a retry fails until allowed (next line).",
 };
+
+/**
+ * How to look at a local file without `file://`: serve its folder on the
+ * loopback interface only, and allow localhost. The setting is read when the
+ * server starts, so the client has to restart it.
+ */
+function localFileSteps(parsed: URL): string {
+  const name = parsed.pathname.split("/").pop() ?? "";
+  return (
+    "In the file's folder run `python3 -m http.server 8000 --bind 127.0.0.1`, " +
+    `then open http://127.0.0.1:8000/${name}. That address needs ` +
+    "PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment; " +
+    "restart the MCP client after setting it."
+  );
+}
 
 /**
  * Validate that a URL is safe for browser navigation.
@@ -223,21 +246,23 @@ export function assertSafeUrl(
   try {
     parsed = new URL(raw);
   } catch {
-    throw new UnsafeUrlError(
-      raw,
-      "invalid URL. Pass an absolute http(s) URL, such as https://example.com/.",
-    );
+    throw new UnsafeUrlError(raw, "not an absolute URL. Pass one such as https://example.com/.");
   }
 
-  if (!ALLOWED_SCHEMES.has(parsed.protocol)) {
+  if (parsed.protocol === "file:") {
     throw new UnsafeUrlError(
       raw,
-      `scheme "${parsed.protocol}" is not allowed (only http/https). To check a local file, serve it over http on localhost (which needs PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment) or use a public URL.`,
+      "local files are not opened; a retry fails the same way. Serve the folder over http (next line).",
+      localFileSteps(parsed),
     );
+  }
+  if (!ALLOWED_SCHEMES.has(parsed.protocol)) {
+    const scheme = parsed.protocol.length > 20 ? `${parsed.protocol.slice(0, 19)}…` : parsed.protocol;
+    throw new UnsafeUrlError(raw, `only http and https addresses are opened, not "${scheme}". Pass an http(s) URL.`);
   }
 
   const cls = classifyHost(parsed.hostname);
   if (cls === null) return;
   if (cls !== "metadata" && opts.allowPrivate) return;
-  throw new UnsafeUrlError(raw, REASONS[cls]);
+  throw new UnsafeUrlError(raw, REASONS[cls], cls === "metadata" ? undefined : ALLOW_PRIVATE_HINT);
 }

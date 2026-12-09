@@ -32,6 +32,8 @@ import * as os from "node:os";
 import { chromium, type Browser, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
+import { launchWithBrowserAutoInstall } from "../browser-install.js";
+import { describeError } from "../error-text.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { callVision, isMissingApiKeyError, type VisionResponse } from "../llm.js";
@@ -510,7 +512,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
     }
   } catch (err) {
     status = "error";
-    errorMsg = err instanceof Error ? err.message : String(err);
+    errorMsg = describeError(err, { url: opts.url });
     log.warn(
       { err: errorMsg, url: opts.url, runDir },
       "see: navigation failed",
@@ -657,7 +659,10 @@ Rules:
 }
 
 const defaultOpen: OpenFn = async (cfg) => {
-  const browser = await chromium.launch({ headless: cfg.headless });
+  const browser = await launchWithBrowserAutoInstall(
+    () => chromium.launch({ headless: cfg.headless }),
+    { headless: cfg.headless },
+  );
   // Everything after launch can fail (most often `page.goto` timing out on a
   // slow or unreachable page). The caller only gets `close()` when this
   // function returns, so a throw here would leave Chromium running for the

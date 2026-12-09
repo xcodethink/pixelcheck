@@ -1,0 +1,236 @@
+/**
+ * describeError on the messages Playwright really produces (captured from
+ * Chromium, colour codes included): the first line says what happened,
+ * whether retrying can help and what to do next, in at most 200
+ * characters, and the call log and install banner are gone.
+ */
+import { describe, it, expect } from "vitest";
+
+import { clipFirstLine, describeError, ERROR_LINE_MAX } from "../src/core/error-text.js";
+
+const DIM = (s: string) => `\u001b[2m${s}\u001b[22m`;
+
+/** Playwright's layout: first line, "Call log:", dimmed log lines. */
+function pw(first: string, ...log: string[]): Error {
+  return new Error([first, "Call log:", ...log.map(DIM)].join("\n"));
+}
+
+const BANNER = [
+  "╔════════════════════════════════════════════════════════════╗",
+  "║ Looks like Playwright was just installed or updated.       ║",
+  "║ Please run the following command to download new browsers: ║",
+  "║                                                            ║",
+  "║     npx playwright install                                 ║",
+  "╚════════════════════════════════════════════════════════════╝",
+].join("\n");
+
+const OVERLAY_LOG = [
+  "  - waiting for locator('#go')",
+  '    - locator resolved to <button id="go">Go</button>',
+  "  - attempting click action",
+  "    2 × waiting for element to be visible, enabled and stable",
+  "      - element is visible, enabled and stable",
+  "      - scrolling into view if needed",
+  "      - done scrolling",
+  '      - <div class="overlay">Cookie banner</div> intercepts pointer events',
+  "    - retrying click action",
+];
+
+/** Every description must meet these, whatever the error. */
+function expectWellFormed(text: string): string {
+  const [first = ""] = text.split("\n");
+  expect(first.length).toBeGreaterThan(0);
+  expect(first.length).toBeLessThanOrEqual(ERROR_LINE_MAX);
+  expect(text).not.toMatch(/\u001b\[/);
+  expect(text).not.toMatch(/Call log:/);
+  expect(text).not.toMatch(/npx playwright install/);
+  return first;
+}
+
+describe("describeError: actions on elements", () => {
+  it("names what covers the element and says to dismiss it (the overlay case)", () => {
+    // The real overlay error repeats its retry block many times; repeat it to size.
+    const log = [...OVERLAY_LOG, ...Array(20).fill(OVERLAY_LOG.slice(3)).flat()];
+    const raw = pw("page.click: Timeout 1500ms exceeded.", ...log);
+    expect(raw.message.length).toBeGreaterThan(3000);
+    const text = describeError(raw, { action: "click", selector: "#go" });
+    const first = expectWellFormed(text);
+    expect(first).toBe(
+      'Click on #go did not happen: <div class="overlay">Cookie banner</div> is covering it. Dismiss that first (its close or accept button, or Escape), then retry.',
+    );
+    expect(text.split("\n")[1]).toBe("Detail: page.click: Timeout 1500ms exceeded.");
+    expect(text.length).toBeLessThan(300);
+  });
+
+  it("takes the selector from the call log when the caller did not pass one", () => {
+    const first = expectWellFormed(describeError(pw("page.click: Timeout 1500ms exceeded.", ...OVERLAY_LOG)));
+    expect(first).toMatch(/^Click on locator\('#go'\) did not happen/);
+  });
+
+  it("says no element matches when the locator never resolved", () => {
+    const first = expectWellFormed(
+      describeError(pw("page.click: Timeout 1000ms exceeded.", "  - waiting for locator('#nope')"), {
+        action: "click",
+        selector: "#nope",
+      }),
+    );
+    expect(first).toMatch(/^No element matches #nope after 1000 ms\. Check the selector against dom\.summary/);
+  });
+
+  it("says a hidden element is hidden", () => {
+    const first = expectWellFormed(
+      describeError(
+        pw(
+          "page.click: Timeout 1000ms exceeded.",
+          "  - waiting for locator('#hid')",
+          '    - locator resolved to <a id="hid">h</a>',
+          "      - element is not visible",
+        ),
+        { action: "click", selector: "#hid" },
+      ),
+    );
+    expect(first).toMatch(/^#hid is on the page but hidden\./);
+  });
+
+  it("says a disabled element is disabled", () => {
+    const first = expectWellFormed(
+      describeError(
+        pw(
+          "page.fill: Timeout 1000ms exceeded.",
+          "  - waiting for locator('#off')",
+          '    - locator resolved to <button id="off" disabled>off</button>',
+          "      - element is not enabled",
+        ),
+        { action: "fill", selector: "#off" },
+      ),
+    );
+    expect(first).toMatch(/^#off is disabled\./);
+  });
+
+  it("says an ambiguous selector matches several elements", () => {
+    const raw = new Error(
+      [
+        "locator.click: Error: strict mode violation: locator('.x') resolved to 2 elements:",
+        "    1) <li class=\"x\">1</li> aka getByText('1')",
+        "    2) <li class=\"x\">2</li> aka getByText('2')",
+        "",
+        "Call log:",
+        DIM("  - waiting for locator('.x')"),
+      ].join("\n"),
+    );
+    const first = expectWellFormed(describeError(raw));
+    expect(first).toMatch(/^locator\('\.x'\) matches 2 elements, so the action is ambiguous\./);
+  });
+});
+
+describe("describeError: opening a page", () => {
+  it.each([
+    ["NAME_NOT_RESOLVED", "https://nope.invalid/", /the host name does not resolve\. Retrying will not help/],
+    ["CONNECTION_REFUSED", "http://127.0.0.1:4999/", /nothing accepted the connection\. Start the server or check the port/],
+    ["UNSAFE_PORT", "http://127.0.0.1:9/", /refuses to open that port/],
+    ["CERT_AUTHORITY_INVALID", "https://self-signed.example/", /certificate is not trusted/],
+    ["INTERNET_DISCONNECTED", "https://example.com/", /network is not reachable\. Retry when the machine is online/],
+    ["BLOCKED_BY_CLIENT", "https://example.com/", /could not load it \(net::ERR_BLOCKED_BY_CLIENT\)\. Retry once/],
+  ])("net::ERR_%s", (code, url, expected) => {
+    const raw = pw(`page.goto: net::ERR_${code} at ${url}`, `  - navigating to "${url}", waiting until "load"`);
+    const first = expectWellFormed(describeError(raw, { url }));
+    expect(first.startsWith(`Could not open ${url}: `)).toBe(true);
+    expect(first).toMatch(expected);
+  });
+
+  it.each(["HTTP2_PROTOCOL_ERROR", "HTTP_1_1_REQUIRED", "QUIC_PROTOCOL_ERROR"])(
+    "keeps the whole code and the address when the code has digits: net::ERR_%s",
+    (code) => {
+      const url = "https://example.com/app";
+      // No `url` in the context: the address must come from the message.
+      const first = expectWellFormed(describeError(pw(`page.goto: net::ERR_${code} at ${url}`)));
+      expect(first).toBe(
+        `Could not open ${url}: the browser could not load it (net::ERR_${code}). Retry once; if it fails again, check the address.`,
+      );
+    },
+  );
+
+  it("says a navigation timeout can be retried with more time", () => {
+    const raw = pw("page.goto: Timeout 1500ms exceeded.", '  - navigating to "http://127.0.0.1:57227/", waiting until "load"');
+    const first = expectWellFormed(describeError(raw));
+    expect(first).toMatch(/^Opening http:\/\/127\.0\.0\.1:57227\/ timed out after 1500 ms\. Retry with a larger timeout_ms/);
+  });
+
+  it("cuts a long address so the first line stays within the limit", () => {
+    const url = `https://example.com/${"a".repeat(400)}`;
+    const raw = pw(`page.goto: net::ERR_NAME_NOT_RESOLVED at ${url}`);
+    const first = expectWellFormed(describeError(raw, { url }));
+    expect(first).toMatch(/a…: the host name does not resolve/);
+  });
+
+  it("says an invalid viewport must be positive whole numbers", () => {
+    const raw = new Error(
+      "browserContext.newPage: Protocol error (Emulation.setDeviceMetricsOverride): Screen width and height values must be positive, not greater than 10000000",
+    );
+    expect(expectWellFormed(describeError(raw))).toMatch(/^The viewport is invalid: width and height must be positive whole numbers\./);
+  });
+
+  it("says a closed browser can be retried once", () => {
+    const raw = new Error("page.goto: Target page, context or browser has been closed");
+    expect(expectWellFormed(describeError(raw))).toMatch(/^The browser closed during the call\. Retry once/);
+  });
+});
+
+describe("describeError: a missing browser", () => {
+  it("headless shell: call doctor with fix", () => {
+    const raw = new Error(
+      `browserType.launch: Executable doesn't exist at /b/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell\n${BANNER}`,
+    );
+    const text = describeError(raw);
+    expect(expectWellFormed(text)).toMatch(/^The browser is not installed\. Call the doctor tool with fix: true/);
+    expect(text).toMatch(/\nDetail: browserType\.launch: Executable doesn't exist at /);
+  });
+
+  it("full Chromium: ask for pixelcheck install --headed", () => {
+    const raw = new Error(
+      `browserType.launch: Executable doesn't exist at /b/chromium-1255/chrome-mac-arm64/Chromium\n${BANNER}`,
+    );
+    expect(expectWellFormed(describeError(raw))).toMatch(/pixelcheck install --headed/);
+  });
+});
+
+describe("describeError: already described", () => {
+  it("returns a described error unchanged, so describing twice changes nothing", () => {
+    const once = describeError(pw("page.goto: net::ERR_NAME_NOT_RESOLVED at https://nope.invalid/"));
+    expect(describeError(new Error(once))).toBe(once);
+  });
+
+  it("keeps the browser launcher's own description, reason included", () => {
+    const launcher =
+      "The browser is not installed and installing it failed. Call the doctor tool with fix: true, then retry.\n" +
+      "Install error: offline\n" +
+      "Detail: browserType.launch: Executable doesn't exist at /b/chromium_headless_shell-1255/x";
+    expect(describeError(new Error(launcher))).toBe(launcher);
+  });
+});
+
+describe("describeError: anything else", () => {
+  it("keeps an unrecognised error's own lines, without colour codes or call log", () => {
+    const raw = new Error(`\u001b[31mSomething odd happened\u001b[39m\nsecond line\nCall log:\n${DIM("  - noise")}`);
+    expect(describeError(raw)).toBe("Something odd happened\nsecond line");
+  });
+
+  it("cuts an unrecognised first line to the limit and keeps the rest", () => {
+    const text = describeError(new Error(`${"x".repeat(500)}\nnext`));
+    const [first, second] = text.split("\n");
+    expect(first).toHaveLength(ERROR_LINE_MAX);
+    expect(first!.endsWith("…")).toBe(true);
+    expect(second).toBe("next");
+  });
+
+  it("accepts a non-Error value", () => {
+    expect(describeError("plain text")).toBe("plain text");
+  });
+});
+
+describe("clipFirstLine", () => {
+  it("cuts only the first line", () => {
+    expect(clipFirstLine(`${"y".repeat(250)}\nkeep this whole line`)).toBe(`${"y".repeat(199)}…\nkeep this whole line`);
+    expect(clipFirstLine("short")).toBe("short");
+  });
+});

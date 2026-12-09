@@ -475,17 +475,24 @@ export function _setEnsureHeadlessShellForTests(
  * having to discover `pixelcheck doctor --fix`.
  *
  * Headed launches (full Chromium) are NOT auto-healed here — that binary is
- * only needed for `--headed` runs; the retry will surface Playwright's own
- * "install chromium" message, and `pixelcheck install --headed` installs it.
+ * only needed for `--headed` runs. Pass `headless: false` (or let the
+ * missing path show it) and the error says to run
+ * `pixelcheck install --headed` instead of repeating Playwright's banner,
+ * whose `npx playwright install` can fetch a build that does not match.
  */
 export async function launchWithBrowserAutoInstall<T>(
   launch: () => Promise<T>,
-  opts: { onProgress?: (line: string) => void } = {},
+  opts: { onProgress?: (line: string) => void; headless?: boolean } = {},
 ): Promise<T> {
   try {
     return await launch();
   } catch (err) {
     if (!isMissingBrowserBinaryError(err)) throw err;
+    // A headed launch needs full Chromium, which the headless-shell heal
+    // does not provide. Say how to get it instead of healing the wrong one.
+    if (opts.headless === false || isMissingFullChromium(err)) {
+      throw new Error(`${MISSING_HEADED_BROWSER}\n${launchDetail(err)}`, { cause: err });
+    }
     const progress =
       opts.onProgress ??
       ((line: string) => log.info({}, `browser-install: ${line}`));
@@ -496,18 +503,59 @@ export async function launchWithBrowserAutoInstall<T>(
       onProgress: progress,
     });
     if (heal.status !== "installed" && heal.status !== "already-present") {
-      // Self-heal could not help (unsupported platform / download failure /
-      // or the missing binary was full Chromium for a headed run). Re-throw
-      // with both the heal outcome and the original launch error so the user
-      // sees an actionable message instead of a bare Playwright stack.
+      // Self-heal could not help (unsupported platform, download failure).
+      // The original error stays as `cause`; its text is not repeated,
+      // because Playwright's banner recommends `npx playwright install`,
+      // which can fetch a build that does not match this package.
+      // The first line stays short and says what to do; the install error
+      // and the launch error follow on their own lines.
       throw new Error(
-        `Browser auto-install ${heal.status}: ${heal.message}\n` +
-          `Original launch error: ${err instanceof Error ? err.message : String(err)}`,
+        `${MISSING_BROWSER_HEAL_FAILED}\nInstall error: ${clip(healReason(heal), 300)}\n` +
+          launchDetail(err),
         { cause: err },
       );
     }
     return await launch();
   }
+}
+
+/** The first line when the browser is missing and installing it failed. */
+export const MISSING_BROWSER_HEAL_FAILED =
+  "The browser is not installed and installing it failed. Call the doctor tool " +
+  "with fix: true, or run `pixelcheck install` in a terminal, then retry.";
+
+/** The reply when a headed launch finds no full Chromium. */
+export const MISSING_HEADED_BROWSER =
+  "The visible browser (full Chromium) is not installed. Ask the user to run " +
+  "`pixelcheck install --headed` in a terminal, or retry with headless: true.";
+
+/** True when the missing executable is Playwright's full Chromium build
+ *  (`…/chromium-1234/…`), not the headless shell (`…/chromium_headless_shell-1234/…`). */
+function isMissingFullChromium(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const at = /Executable doesn't exist at ([^\n]+)/.exec(msg)?.[1];
+  return at !== undefined && /[\\/]chromium-\d+[\\/]/.test(at);
+}
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** The launch error's first line, for a `Detail:` line. */
+function launchDetail(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  // eslint-disable-next-line no-control-regex
+  const first = msg.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "").split(/\r?\n/)[0]!.trim();
+  return `Detail: ${clip(first, 300)}`;
+}
+
+/** A heal message without its "run `npx playwright install …`" advice. */
+function healReason(heal: HealResult): string {
+  const reason = heal.message
+    .replace(/\s*(?:[—-]\s*)?(?:Fallback:|Run|run)\s*`npx playwright[^`]*`(?:\s*(?:manually|instead))?\.?/g, "")
+    .trim()
+    .replace(/[.\s]+$/, "");
+  return reason || heal.status;
 }
 
 /**

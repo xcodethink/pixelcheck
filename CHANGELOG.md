@@ -83,6 +83,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows what a visitor sees before scrolling sideways, because a full-page
   capture of such a page is stretched to the whole width. `full_page` still
   defaults to true.
+- **Browser errors say what went wrong and what to do next.** When `see`,
+  `act` or `extract` cannot open a page or carry out a step, the error's
+  first line, at most 200 characters, names the cause and the next step: a
+  host that does not resolve, a port with nothing listening, a page that
+  does not finish loading in time, a negative viewport, a click that another
+  element covers (the covering element is named), or a selector that matches
+  nothing. A `Detail:` line with the browser's own first line follows. Colour
+  codes, Playwright's call log and its install banner are no longer passed
+  on. An error that is not recognised keeps its own text, without colour
+  codes or call log. A tool that throws replies `<tool> failed: <reason>`
+  the same way.
+- **A missing browser is reported with the fix.** A headless launch tries
+  the automatic install once; if it fails, the first line says to call the
+  `doctor` tool with `fix: true` or run `pixelcheck install`, followed by
+  `Install error:` and `Detail:` lines. A headed launch is not healed with
+  the headless build, which does not help it; the reply says to run
+  `pixelcheck install --headed` or retry with `headless: true`. No reply
+  recommends `npx playwright install` any more, which can fetch a build
+  that does not match this package.
+- **Rejected arguments and blocked addresses say whether a retry can work.**
+  `Invalid arguments:` tells a missing, a mistyped and an empty argument
+  apart. A blocked address names it (up to 50 characters) and the reason on
+  the first line; the steps to allow it follow on the next line. For
+  localhost and private networks that is the setting and a reminder that the
+  MCP client must restart for it to take effect; for `file://` it is a
+  command that serves the folder on 127.0.0.1 and the address to open.
 
 ### Security
 

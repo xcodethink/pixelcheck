@@ -56,6 +56,17 @@ import { getLogger, registerSecret } from "../core/logger.js";
 import { buildRedactPatterns } from "../core/secrets.js";
 import { withCostRun } from "../core/cost-guard.js";
 import { errorResult, type ToolResult } from "./result.js";
+import { clipFirstLine, describeError } from "../core/error-text.js";
+
+/**
+ * The reply when a tool handler throws (a bad argument, a blocked address,
+ * an unexpected fault). Its first line says what failed and what to do
+ * next, without colour codes or Playwright's call log, in at most 200
+ * characters; detail lines follow.
+ */
+export function thrownToolError(name: string, err: unknown): ToolResult {
+  return errorResult(clipFirstLine(`${name} failed: ${describeError(err)}`));
+}
 import { getPackageVersion } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
 import { ToolRegistry, type ToolDefinition } from "./registry.js";
@@ -196,8 +207,7 @@ export async function runMcpServer(): Promise<void> {
           ? await tool.handler(args)
           : errorResult(`unknown tool: ${name}`);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        result = errorResult(`tool ${name} failed: ${msg}`);
+        result = thrownToolError(name, err);
       }
       return result as unknown as Record<string, unknown>;
     }) as unknown as Promise<Record<string, unknown>>;
