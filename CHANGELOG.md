@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   option says `false` needs `pixelcheck install --headed` first.
 - **A one-time note on where page content goes.** The first successful
   reply from an MCP tool call that used the model ends with a note that
-  content from the page went to the Anthropic API, so the model can tell
+  page content went to the Anthropic API, so the model can tell
   the user. A marker in `~/.pixelcheck/notices/` keeps it to once; it is
   not a record of consent.
 - **A server left running after an upgrade says so.** When the installed
@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **`list_capabilities` replies in under 10,000 characters** instead of
-  about 47,000. Each tool row now holds `name`, `kind`, `requires`,
+  about 50,000. Each tool row now holds `name`, `kind`, `requires`,
   `result_schema` and the cost band (`typical`, `min`, `max`, `unit`);
   the description and input schema, which `tools/list` already sends, and
   `cacheable`, `side_effects` and the cost notes are left out. The reply

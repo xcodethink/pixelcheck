@@ -20,14 +20,16 @@ import {
   DATA_NOTICE,
   dataNoticeMarkerPath,
   makeDataNotice,
+  modelToolNames,
   replyBilledModel,
 } from "../src/mcp/data-notice.js";
-import { buildDefaultRegistry, finishReply } from "../src/mcp/server.js";
+import { ALL_TOOLS, buildDefaultRegistry, finishReply } from "../src/mcp/server.js";
 import { errorResult, textResult, type ToolResult } from "../src/mcp/result.js";
 
 const billed = (extra: Record<string, unknown> = {}): ToolResult =>
   textResult(JSON.stringify({ status: "ok", cost_usd: 0.012, ...extra }));
 const free = (): ToolResult => textResult(JSON.stringify({ status: "ok", cost_usd: 0 }));
+const MODEL = modelToolNames(ALL_TOOLS);
 
 describe("tool descriptions state the limits", () => {
   const registry = buildDefaultRegistry();
@@ -77,21 +79,50 @@ describe("tool descriptions state the limits", () => {
   });
 });
 
+describe("modelToolNames", () => {
+  it("is every tool that declares ANTHROPIC_API_KEY, and no other", () => {
+    expect([...MODEL].sort()).toEqual(
+      ALL_TOOLS.filter((t) => t.requires.apiKeys.includes("ANTHROPIC_API_KEY"))
+        .map((t) => t.name)
+        .sort(),
+    );
+    for (const name of ["see", "act", "extract", "judge", "compare", "diagnose", "audit_url", "explore_url", "calibrate_critic"]) {
+      expect(MODEL.has(name), name).toBe(true);
+    }
+    for (const name of ["get_last_report", "list_personas", "list_scenarios", "list_capabilities", "doctor"]) {
+      expect(MODEL.has(name), name).toBe(false);
+    }
+  });
+});
+
 describe("replyBilledModel", () => {
   it("is true for a successful model-backed reply with spend", () => {
-    expect(replyBilledModel("see", billed())).toBe(true);
-    expect(replyBilledModel("extract", billed())).toBe(true);
+    expect(replyBilledModel("see", billed(), MODEL)).toBe(true);
+    expect(replyBilledModel("extract", billed(), MODEL)).toBe(true);
     expect(
-      replyBilledModel("audit_url", textResult(JSON.stringify({ status: "pass", total_cost_usd: 0.4 }))),
+      replyBilledModel("audit_url", textResult(JSON.stringify({ status: "pass", total_cost_usd: 0.4 })), MODEL),
+    ).toBe(true);
+    expect(
+      replyBilledModel(
+        "calibrate_critic",
+        textResult(JSON.stringify({ passed: true, total_cost_usd: 0.2 })),
+        MODEL,
+      ),
     ).toBe(true);
   });
 
+  it("is false for a tool that only reports a past audit's cost", () => {
+    expect(
+      replyBilledModel("get_last_report", textResult(JSON.stringify({ total_cost_usd: 0.4 })), MODEL),
+    ).toBe(false);
+  });
+
   it("is false when nothing was billed, the call failed, or the tool sends nothing", () => {
-    expect(replyBilledModel("see", free())).toBe(false);
-    expect(replyBilledModel("see", { ...billed(), isError: true })).toBe(false);
-    expect(replyBilledModel("see", errorResult("see failed: no browser"))).toBe(false);
-    expect(replyBilledModel("list_personas", billed())).toBe(false);
-    expect(replyBilledModel("see", textResult("not json"))).toBe(false);
+    expect(replyBilledModel("see", free(), MODEL)).toBe(false);
+    expect(replyBilledModel("see", { ...billed(), isError: true }, MODEL)).toBe(false);
+    expect(replyBilledModel("see", errorResult("see failed: no browser"), MODEL)).toBe(false);
+    expect(replyBilledModel("list_personas", billed(), MODEL)).toBe(false);
+    expect(replyBilledModel("see", textResult("not json"), MODEL)).toBe(false);
   });
 });
 
@@ -125,7 +156,7 @@ describe("the one-time data notice", () => {
   });
 
   it("comes with the first billed reply, then not again", () => {
-    const notice = makeDataNotice(marker);
+    const notice = makeDataNotice(MODEL, marker);
     expect(notice("see", billed())).toBe(DATA_NOTICE);
     expect(fs.existsSync(marker)).toBe(true);
     expect(notice("see", billed())).toBeNull();
@@ -133,19 +164,19 @@ describe("the one-time data notice", () => {
   });
 
   it("is not shown again by a later server process", () => {
-    expect(makeDataNotice(marker)("see", billed())).toBe(DATA_NOTICE);
-    expect(makeDataNotice(marker)("judge", billed())).toBeNull();
+    expect(makeDataNotice(MODEL, marker)("see", billed())).toBe(DATA_NOTICE);
+    expect(makeDataNotice(MODEL, marker)("judge", billed())).toBeNull();
   });
 
   it("is shown by one of two servers finishing at the same time", () => {
-    const a = makeDataNotice(marker);
-    const b = makeDataNotice(marker);
+    const a = makeDataNotice(MODEL, marker);
+    const b = makeDataNotice(MODEL, marker);
     const shown = [a("see", billed()), b("extract", billed())].filter((n) => n !== null);
     expect(shown).toEqual([DATA_NOTICE]);
   });
 
   it("waits for a billed reply, and leaves the marker alone until then", () => {
-    const notice = makeDataNotice(marker);
+    const notice = makeDataNotice(MODEL, marker);
     expect(notice("see", free())).toBeNull();
     expect(notice("see", { ...billed(), isError: true })).toBeNull();
     expect(notice("list_personas", billed())).toBeNull();
@@ -154,7 +185,7 @@ describe("the one-time data notice", () => {
   });
 
   it("records the time it was shown and nothing that reads as consent", () => {
-    makeDataNotice(marker)("see", billed());
+    makeDataNotice(MODEL, marker)("see", billed());
     const record = JSON.parse(fs.readFileSync(marker, "utf8")) as Record<string, unknown>;
     expect(Object.keys(record)).toEqual(["shown_at"]);
     expect(Number.isNaN(Date.parse(String(record.shown_at)))).toBe(false);
@@ -172,7 +203,7 @@ describe("the one-time data notice", () => {
       writeSync: fs.writeSync,
       closeSync: fs.closeSync,
     };
-    const notice = makeDataNotice(marker, readOnly);
+    const notice = makeDataNotice(MODEL, marker, readOnly);
     expect(notice("see", billed())).toBe(DATA_NOTICE);
     expect(notice("see", billed())).toBeNull();
   });
@@ -192,7 +223,7 @@ describe("finishReply", () => {
   it("passes the tool name and reply to the data notice", () => {
     const seen: string[] = [];
     finishReply("extract", billed(), (name, result) => {
-      seen.push(`${name}:${replyBilledModel(name, result)}`);
+      seen.push(`${name}:${replyBilledModel(name, result, MODEL)}`);
       return null;
     }, () => null);
     expect(seen).toEqual(["extract:true"]);

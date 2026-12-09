@@ -9,7 +9,7 @@
  * The reply is compact JSON and leaves out what `tools/list` already
  * sends (each tool's description and input schema), so it stays under
  * 10,000 characters; a test holds it to that. It used to repeat them,
- * at about 47,000 characters.
+ * at about 50,000 characters.
  *
  * Pure introspection. No LLM. No browser. No runtime probe of
  * secrets — secret env vars are NAMED but never valued. Cache file

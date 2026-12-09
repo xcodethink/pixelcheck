@@ -86,7 +86,7 @@ import { getLastReportTool } from "./tools/get-last-report.js";
 import { doctorTool } from "./tools/doctor.js";
 import { toMcpTool } from "./annotations.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
-import { makeDataNotice } from "./data-notice.js";
+import { makeDataNotice, modelToolNames } from "./data-notice.js";
 import {
   makeInstalledVersionCheck,
   parseServerArgs,
@@ -203,7 +203,7 @@ export async function runMcpServer(): Promise<void> {
     process.stderr.write(`${line}\n`);
   }
   const installedVersionNotice = makeInstalledVersionCheck(PACKAGE_JSON_PATH, version);
-  const dataNotice = makeDataNotice();
+  const dataNotice = makeDataNotice(modelToolNames(ALL_TOOLS));
 
   const server = new Server(
     { name: "pixelcheck", version },

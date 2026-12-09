@@ -329,8 +329,9 @@ policy permits it.**
 
 The MCP server cannot ask: a model reads its replies, not you. Instead,
 the first successful reply from a tool call that used the model ends with
-a one-time note, for the model to pass on, saying that content from the
-page went to the Anthropic API with the server's `ANTHROPIC_API_KEY`.
+a one-time note, for the model to pass on, saying that page content
+(screenshots, page text, or both) went to the Anthropic API with the
+server's `ANTHROPIC_API_KEY`.
 The server records that it showed the note in
 `~/.pixelcheck/notices/page-content-sent-to-model`, so it appears once.
 That file is not a record of consent. `see` without a vision step and
