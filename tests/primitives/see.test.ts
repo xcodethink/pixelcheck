@@ -90,6 +90,22 @@ function fakeOpen(args: {
   };
 }
 
+/**
+ * Wrap an opener so a test can check the viewport it was asked for: the
+ * viewport reaches the browser through the opener, while the reported
+ * screenshot size is the size of the image file (1x1 for these stubs).
+ */
+function recordViewports(open: OpenFn): { open: OpenFn; viewports: Array<{ width: number; height: number }> } {
+  const viewports: Array<{ width: number; height: number }> = [];
+  return {
+    open: async (cfg) => {
+      viewports.push(cfg.viewport);
+      return open(cfg);
+    },
+    viewports,
+  };
+}
+
 /** Smallest valid 1x1 PNG, ~70 bytes. */
 function makeTinyPng(): Buffer {
   // 1x1 transparent PNG (precomputed).
@@ -173,6 +189,7 @@ describe("see — schema field plumbing", () => {
   });
 
   it("uses persona viewport / locale / timezone / id when provided", async () => {
+    const opener = recordViewports(fakeOpen({}));
     const r = await see({
       url: "https://x/",
       artifactsRoot: workspace,
@@ -182,33 +199,38 @@ describe("see — schema field plumbing", () => {
         locale: "en-GB",
         timezone: "Europe/London",
       },
-      _open: fakeOpen({}),
+      _open: opener.open,
     });
     expect(r.persona_id).toBe("uk-english-power-desktop");
-    expect(r.screenshot!.width).toBe(1920);
-    expect(r.screenshot!.height).toBe(1080);
+    expect(opener.viewports).toEqual([{ width: 1920, height: 1080 }]);
+    expect(r.screenshot!.width).toBe(1);
+    expect(r.screenshot!.height).toBe(1);
   });
 
   it("falls back to default viewport when neither persona nor opts.viewport is set", async () => {
+    const opener = recordViewports(fakeOpen({}));
     const r = await see({
       url: "https://x/",
       artifactsRoot: workspace,
-      _open: fakeOpen({}),
+      _open: opener.open,
     });
-    expect(r.screenshot!.width).toBe(DEFAULT_VIEWPORT.width);
-    expect(r.screenshot!.height).toBe(DEFAULT_VIEWPORT.height);
+    expect(opener.viewports).toEqual([{ width: DEFAULT_VIEWPORT.width, height: DEFAULT_VIEWPORT.height }]);
+    expect(r.screenshot!.width).toBe(1);
+    expect(r.screenshot!.height).toBe(1);
   });
 
   it("opts.viewport overrides persona viewport", async () => {
+    const opener = recordViewports(fakeOpen({}));
     const r = await see({
       url: "https://x/",
       artifactsRoot: workspace,
       persona: { id: "p", viewport: { width: 1920, height: 1080 } },
       viewport: { width: 800, height: 600 },
-      _open: fakeOpen({}),
+      _open: opener.open,
     });
-    expect(r.screenshot!.width).toBe(800);
-    expect(r.screenshot!.height).toBe(600);
+    expect(opener.viewports).toEqual([{ width: 800, height: 600 }]);
+    expect(r.screenshot!.width).toBe(1);
+    expect(r.screenshot!.height).toBe(1);
   });
 });
 

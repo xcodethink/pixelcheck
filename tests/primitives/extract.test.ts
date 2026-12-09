@@ -478,6 +478,7 @@ describe("extract — schema field plumbing", () => {
 
   it("uses persona viewport / locale / timezone / id when provided", async () => {
     const { open } = fakeOpenStagehand({});
+    const viewports: Array<{ width: number; height: number }> = [];
     const r = await extract({
       url: "https://x/",
       schema: { type: "object", properties: { x: { type: "string" } } },
@@ -488,11 +489,17 @@ describe("extract — schema field plumbing", () => {
         locale: "en-GB",
         timezone: "Europe/London",
       },
-      _openStagehand: open,
+      _openStagehand: async (cfg) => {
+        viewports.push(cfg.viewport);
+        return open(cfg);
+      },
     });
     expect(r.persona_id).toBe("uk-power");
-    expect(r.screenshot!.width).toBe(1920);
-    expect(r.screenshot!.height).toBe(1080);
+    // The viewport reaches the browser; the screenshot reports the size of
+    // the image file it wrote (the stub returns a 1x1 PNG).
+    expect(viewports).toEqual([{ width: 1920, height: 1080 }]);
+    expect(r.screenshot!.width).toBe(1);
+    expect(r.screenshot!.height).toBe(1);
   });
 
   it("nullifies dom and console when toggles off; still always takes final screenshot", async () => {

@@ -62,6 +62,7 @@ import { z } from "zod";
 
 import { getLogger } from "../logger.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
+import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { estimateCost } from "../llm.js";
 import {
   getCostGuard,
@@ -205,6 +206,8 @@ export interface ExtractResult {
     width?: number;
     height?: number;
   } | null;
+  /** Page width against the viewport; absent when the page could not be measured. */
+  layout?: PageLayout;
   persona_id: string;
   artifacts_dir: string;
   cost_usd: number;
@@ -573,6 +576,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
   let dom: ExtractResult["dom"] = null;
   let consoleSection: ExtractResult["console"] = null;
   let screenshot: ExtractResult["screenshot"] = null;
+  let layout: PageLayout | undefined;
   let data: unknown = null;
   let costUsd = 0;
   let status: ExtractResult["status"] = "ok";
@@ -643,17 +647,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
 
       try {
         const buf = await page.screenshot({ fullPage, type: "png" });
-        const sha = crypto.createHash("sha256").update(buf).digest("hex");
-        const finalPath = path.join(runDir, "screenshot.png");
-        fs.writeFileSync(finalPath, buf);
-        fs.writeFileSync(`${finalPath}.sha256`, sha + "\n");
-        screenshot = {
-          path: finalPath,
-          sha256: sha,
-          bytes: buf.length,
-          width: viewport.width,
-          height: viewport.height,
-        };
+        screenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
       } catch (err) {
         log.warn(
           { err: err instanceof Error ? err.message : String(err) },
@@ -678,6 +672,10 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
           );
         }
       }
+
+      // Measured after the DOM summary so the summary's page calls keep
+      // their order; a measuring failure leaves `layout` absent.
+      layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();
@@ -782,6 +780,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
     dom,
     console: consoleSection,
     screenshot,
+    ...(layout ? { layout } : {}),
     persona_id: personaId,
     artifacts_dir: runDir,
     cost_usd: costUsd,

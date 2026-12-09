@@ -33,6 +33,7 @@ import { chromium, type Browser, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
+import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { callVision, isMissingApiKeyError, type VisionResponse } from "../llm.js";
 import {
   compressForVision,
@@ -164,6 +165,8 @@ export interface SeeResult {
     width?: number;
     height?: number;
   } | null;
+  /** Page width against the viewport; absent when the page could not be measured. */
+  layout?: PageLayout;
   note: string | null;
   /** Visual state detected from screenshot (loading / ready / error / empty / partial). */
   visual_state?: "loading" | "ready" | "error" | "empty" | "partial";
@@ -332,6 +335,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
   let consoleSection: SeeResult["console"] = null;
   let screenshot: SeeResult["screenshot"] = null;
   let note: string | null = null;
+  let layout: PageLayout | undefined;
   let visualState: SeeResult["visual_state"] = undefined;
   let keyElements: SeeResult["key_elements"] = undefined;
   let costUsd = 0;
@@ -360,17 +364,8 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       title = await page.title().catch(() => "");
 
       const buf = await page.screenshot({ fullPage, type: "png" });
-      const shaHex = crypto.createHash("sha256").update(buf).digest("hex");
       const screenshotPath = path.join(runDir, "screenshot.png");
-      fs.writeFileSync(screenshotPath, buf);
-      fs.writeFileSync(`${screenshotPath}.sha256`, shaHex + "\n");
-      screenshot = {
-        path: screenshotPath,
-        sha256: shaHex,
-        bytes: buf.length,
-        width: viewport.width,
-        height: viewport.height,
-      };
+      screenshot = saveCapture(buf, screenshotPath);
 
       if (includeDom) {
         try {
@@ -389,6 +384,10 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
           );
         }
       }
+
+      // Measured after the DOM summary so the summary's page calls keep
+      // their order; a measuring failure leaves `layout` absent.
+      layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();
@@ -530,6 +529,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
     dom,
     console: consoleSection,
     screenshot,
+    ...(layout ? { layout } : {}),
     note,
     ...(visualState ? { visual_state: visualState } : {}),
     ...(keyElements?.length ? { key_elements: keyElements } : {}),

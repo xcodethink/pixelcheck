@@ -39,6 +39,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { getLogger } from "../logger.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
+import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
 import { RESULT_SCHEMA_VERSION } from "../result-schema.js";
@@ -165,6 +166,8 @@ export interface ActResult {
   } | null;
   console: { errors_count: number; errors: ConsoleError[] } | null;
   screenshot: { path: string; sha256: string; bytes?: number; width?: number; height?: number } | null;
+  /** Page width against the viewport at the end; absent when it could not be measured. */
+  layout?: PageLayout;
   persona_id: string;
   artifacts_dir: string;
   cost_usd: number;
@@ -285,6 +288,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   let dom: ActResult["dom"] = null;
   let consoleSection: ActResult["console"] = null;
   let finalScreenshot: ActResult["screenshot"] = null;
+  let layout: PageLayout | undefined;
   let costUsd = 0;
   let status: ActResult["status"] = "ok";
   let errorMsg: string | undefined;
@@ -345,17 +349,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
 
       try {
         const buf = await page.screenshot({ fullPage, type: "png" });
-        const sha = crypto.createHash("sha256").update(buf).digest("hex");
-        const finalPath = path.join(runDir, "screenshot.png");
-        fs.writeFileSync(finalPath, buf);
-        fs.writeFileSync(`${finalPath}.sha256`, sha + "\n");
-        finalScreenshot = {
-          path: finalPath,
-          sha256: sha,
-          bytes: buf.length,
-          width: viewport.width,
-          height: viewport.height,
-        };
+        finalScreenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
       } catch (err) {
         log.warn(
           { err: err instanceof Error ? err.message : String(err) },
@@ -380,6 +374,10 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           );
         }
       }
+
+      // Measured after the DOM summary so the summary's page calls keep
+      // their order; a measuring failure leaves `layout` absent.
+      layout = await captureLayout({ page, runDir, fullPage, mainCapture: finalScreenshot });
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();
@@ -479,6 +477,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     dom,
     console: consoleSection,
     screenshot: finalScreenshot,
+    ...(layout ? { layout } : {}),
     persona_id: personaId,
     artifacts_dir: runDir,
     cost_usd: costUsd,
@@ -597,16 +596,13 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
           fullPage: ctx.step.full_page ?? true,
           type: "png",
         });
-        const sha = crypto.createHash("sha256").update(buf).digest("hex");
         const safeLabel =
           (ctx.step.label ?? `step-${ctx.index}`).replace(/[^a-zA-Z0-9._-]/g, "-") || `step-${ctx.index}`;
         const filePath = path.join(ctx.runDir, `${safeLabel}.png`);
-        fs.writeFileSync(filePath, buf);
-        fs.writeFileSync(`${filePath}.sha256`, sha + "\n");
         return {
           ...base,
           duration_ms: Date.now() - t0,
-          screenshot: { path: filePath, sha256: sha, bytes: buf.length },
+          screenshot: saveCapture(buf, filePath),
         };
       }
       case "act": {

@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Corpus: wide table in a scroll box</title>
+<style>body{margin:0;font-family:system-ui;padding:16px}.box{overflow-x:auto;max-width:100%;border:1px solid #ccc}table{border-collapse:collapse;min-width:1400px}td,th{border:1px solid #ddd;padding:6px 10px;white-space:nowrap}</style></head>
+<body><!-- The wide table scrolls inside its own box; the PAGE does not overflow.
+     The overflow signal must be false here (guards against false alarms). -->
+<h1>Wide table inside a scroll container</h1>
+<div class="box"><table><tr><th>Col 1</th><th>Col 2</th><th>Col 3</th><th>Col 4</th><th>Col 5</th><th>Col 6</th><th>Col 7</th><th>Col 8</th><th>Col 9</th><th>Col 10</th><th>Col 11</th><th>Col 12</th></tr>
+<tr><td>a1</td><td>a2</td><td>a3</td><td>a4</td><td>a5</td><td>a6</td><td>a7</td><td>a8</td><td>a9</td><td>a10</td><td>a11</td><td>a12</td></tr></table></div>
+</body></html>
