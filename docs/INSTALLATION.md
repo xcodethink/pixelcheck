@@ -441,10 +441,8 @@ The answer should be "Example Domain".
 To check audits and the tools that call a model, set `ANTHROPIC_API_KEY` and
 run `npx pixelcheck doctor` without `--for mcp`; the "Audits and model calls"
 part then checks the key with Anthropic (listing models, which costs
-nothing). The README's Quick Start walks through a first audit.
-
-If all three succeed, you're ready to set `ANTHROPIC_API_KEY` and run a
-full AI-driven audit. See the [Quick Start in README](../README.md#quick-start).
+nothing). The [Quick Start in the README](../README.md#quick-start) walks
+through a first audit.
 
 ---
 
