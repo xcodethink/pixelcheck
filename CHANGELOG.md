@@ -100,6 +100,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same trusted-host and size checks as the browser). The postinstall
   step fetches it even when the browser is already installed, so an upgrade
   adds it. `pixelcheck doctor` reports it as `ffmpeg (audit video)`.
+- **A persona id that does not exist is no longer silent.** `see`, `act`,
+  `extract`, `judge`, `compare` and `diagnose` ran such a call with the
+  default viewport (1280x800), locale (en-US) and timezone (UTC), while
+  their reply named the persona as if it had been applied. `audit_url` and
+  `explore_url` ran with another persona without saying so. The calls
+  still run the same way. The reply now ends with a text block that says
+  what was used and lists the ids that exist (for `compare`, per side).
+  The six tools now share one persona lookup instead of a copy each. The
+  `audit_url` persona description gave two ids that do not exist; it now
+  gives real ones. The other descriptions pointed to `./personas/`, a
+  folder those tools never read; they now point to `list_personas`.
+- **`calibrate_critic` says what it needs when its samples folder is
+  missing.** Its default folder, `./tests/fixtures/critic-calibration`, is
+  part of the repository and not of the npm package, so an installed
+  PixelCheck called without `fixtures_dir` failed with a bare `ENOENT`.
+  It now stops before any model call. The error says the folder is
+  missing, empty or not a folder, what each sample needs (a PNG and a JSON
+  label file), and where the five example samples are.
 - **A finished page is no longer taken for one that is still loading.** The
   check for loading indicators, used by the default page wait above, by
   scenario steps before they act and by `audit_url` on its start page,

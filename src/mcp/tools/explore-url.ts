@@ -14,7 +14,8 @@ import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { ExploreUrlResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { presetFailureFields } from "../preset-failure.js";
-import { requireString, resolvePersona } from "../helpers.js";
+import { requireString, resolvePersonaWithNotice } from "../helpers.js";
+import { withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
@@ -28,7 +29,7 @@ const inputSchema = {
       description:
         "One or more human-language success criteria the agent must satisfy.",
     },
-    persona: { type: "string", description: "Persona id. Optional." },
+    persona: { type: "string", description: "Persona id from list_personas. Optional." },
     budget_usd: { type: "number", description: "Max USD. Default: 2.0." },
     max_actions: {
       type: "number",
@@ -57,7 +58,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const { writeSpaReport } = await import("../../core/reporter-spa.js");
   const { writeJsonReport } = await import("../../core/reporter.js");
   const personas = await loadPersonas(resolvePersonasDir());
-  const persona = resolvePersona(personas, personaId);
+  const { persona, notice: personaNotice } = resolvePersonaWithNotice(personas, personaId);
 
   const successCriteria =
     criteriaInput.length > 0
@@ -105,17 +106,20 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const jsonPath = writeJsonReport(audit, runDir);
   const spaPath = writeSpaReport(audit, runDir, { warnings });
   const r = audit.results[0];
-  return stampedTextResult("ExploreUrlResult", ExploreUrlResultSchema, {
-    status: r?.status,
-    convergence: r?.agent_summary?.convergence_reason,
-    criteria_met: r?.agent_summary?.criteria_met,
-    criteria_missed: r?.agent_summary?.criteria_missed,
-    total_actions: r?.agent_summary?.total_actions,
-    cost_usd: audit.summary.total_cost_usd,
-    report_json: jsonPath,
-    report_html: spaPath,
-    ...presetFailureFields({ label: "exploration", url, audit, executionFailures }),
-  });
+  return withNotice(
+    stampedTextResult("ExploreUrlResult", ExploreUrlResultSchema, {
+      status: r?.status,
+      convergence: r?.agent_summary?.convergence_reason,
+      criteria_met: r?.agent_summary?.criteria_met,
+      criteria_missed: r?.agent_summary?.criteria_missed,
+      total_actions: r?.agent_summary?.total_actions,
+      cost_usd: audit.summary.total_cost_usd,
+      report_json: jsonPath,
+      report_html: spaPath,
+      ...presetFailureFields({ label: "exploration", url, audit, executionFailures }),
+    }),
+    personaNotice ?? null,
+  );
 }
 
 export const exploreUrlTool: ToolDefinition = {

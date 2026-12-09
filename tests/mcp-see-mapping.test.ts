@@ -114,9 +114,12 @@ describe("MCP see — arg mapping + persona resolution", () => {
     });
   });
 
-  it("falls back to a bare {id} hint when the persona id is unknown", async () => {
+  it("falls back to a bare {id} hint when the persona id is unknown, and says so", async () => {
     mockLoadPersonas.mockResolvedValue(new Map());
-    await seeTool.handler({ url: "https://example.com", persona: "ghost" });
+    const res = await seeTool.handler({ url: "https://example.com", persona: "ghost" });
     expect(lastOpts().persona).toEqual({ id: "ghost" });
+    // The call still runs; the reply's last block says the persona was not applied.
+    expect(res.content).toHaveLength(2);
+    expect(res.content[1]!.text).toMatch(/^Persona "ghost" was not found, so this call used no persona/);
   });
 });
