@@ -70,6 +70,7 @@ Three locations, all on your local filesystem:
 | `~/.pixelcheck/plan-cache.db` | Cached autonomous plans by site host + DOM hash | `0600` | TTL 7d, auto-pruned |
 | `~/.pixelcheck/memory.db` | Per-site facts learned across runs | `0600` | TTL 30d, auto-pruned |
 | `~/.pixelcheck/consent.json` | Records that you acknowledged the first-run consent prompt | `0600` | Forever (delete to re-prompt) |
+| `~/.pixelcheck/notices/page-content-sent-to-model` | Records when the MCP server showed its one-time note on where page content goes; not a record of consent | `0600` | Forever (delete to see the note again) |
 
 `~/.pixelcheck/` itself and its per-call folders (`sees/`, `acts/`,
 `extracts/`, `judges/`, `compares/`, `diagnoses/`) are `0700`. Versions
@@ -325,6 +326,15 @@ ai-audit run --auto-consent              # CLI flag
 interactive runs also don't re-prompt. **Do NOT use auto-consent in CI
 without first reading this document and ensuring your organization
 policy permits it.**
+
+The MCP server cannot ask: a model reads its replies, not you. Instead,
+the first successful reply from a tool call that used the model ends with
+a one-time note, for the model to pass on, saying that content from the
+page went to the Anthropic API with the server's `ANTHROPIC_API_KEY`.
+The server records that it showed the note in
+`~/.pixelcheck/notices/page-content-sent-to-model`, so it appears once.
+That file is not a record of consent. `see` without a vision step and
+`act` with fixed steps only send nothing and do not trigger the note.
 
 To revoke + re-consent:
 

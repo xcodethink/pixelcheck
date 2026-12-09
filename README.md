@@ -1130,6 +1130,10 @@ Privacy-first defaults:
   Anthropic. Persisted in `~/.pixelcheck/consent.json` so subsequent
   runs don't re-prompt. Bypass for CI / non-TTY:
   `AUDIT_AUTO_CONSENT=1` env or `--auto-consent` flag (read [PRIVACY.md](PRIVACY.md) first).
+- **MCP server: a one-time note instead of a prompt.** A model, not you,
+  reads the server's replies, so it cannot ask. The first reply from a
+  tool call that used the model ends with a note on where the page
+  content went, for the model to pass on; it is shown once.
 - **Per-run reports stored at mode 0700** (owner-only) under
   `<projectDir>/reports/`
 

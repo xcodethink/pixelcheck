@@ -21,6 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stderr, and in a terminal adds that an MCP client starts it.
   `pixelcheck-mcp --version` and `--help` print and exit; they used to start
   the server.
+- **Tool descriptions state their limits.** `see` and `act` say each call
+  opens a new browser, so a login and the steps that need it go in one
+  `act` call. `see`, `act`, `extract`, `judge`, `compare` and `diagnose`
+  say which of their calls need `ANTHROPIC_API_KEY`, and their `headless`
+  option says `false` needs `pixelcheck install --headed` first.
+- **A one-time note on where page content goes.** The first successful
+  reply from an MCP tool call that used the model ends with a note that
+  content from the page went to the Anthropic API, so the model can tell
+  the user. A marker in `~/.pixelcheck/notices/` keeps it to once; it is
+  not a record of consent.
 - **A server left running after an upgrade says so.** When the installed
   package names another version than the running server, each tool reply
   ends with a line naming both and how to reconnect.
