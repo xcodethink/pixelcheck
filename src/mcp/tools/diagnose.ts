@@ -46,8 +46,8 @@ const inputSchema = {
       description:
         "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for the upstream capture. If omitted, diagnose uses 1280x800 / en-US / UTC.",
     },
-    viewport_width: { type: "number" },
-    viewport_height: { type: "number" },
+    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
+    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
     timeout_ms: {
       type: "number",
       description: "Per-navigation timeout. Default 30000.",

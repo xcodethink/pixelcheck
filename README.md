@@ -37,6 +37,13 @@
 
 ---
 
+**Two ways to use it:**
+
+- **Give your AI agent a browser (MCP).** `npm install -g pixelcheck`, register `pixelcheck-mcp` with your client, then ask the agent to look at a page. → [MCP Server](#mcp-server)
+- **Run persona audits yourself (CLI).** `pixelcheck init`, then `pixelcheck run`: personas walk your product and score it. → [Quick Start](#quick-start)
+
+---
+
 > **If PixelCheck helps you, [give it a star](https://github.com/xcodethink/pixelcheck/stargazers) — it helps others discover the project.**
 
 ---
@@ -60,38 +67,26 @@ You become the bridge. The agent has thoughts. You have a browser. **The two nev
 A single MCP server. Five primitives. Drop it in once — your agent has eyes and hands.
 
 ```
-see(url, opts)              snapshot a page (DOM + screenshot + console + network)
+see(url, opts)              snapshot a page (DOM summary, screenshot, console errors, diagnostics)
 act(url, steps)             execute an action sequence (semantic + selector + Computer Use)
 extract(url, schema)        pull structured data matching a Zod / JSON schema
 judge(url, rubric)          score a page against a rubric ("is this dark-pattern free?")
 compare(a, b, criteria)     A/B comparison of two URLs (incl. blind mode)
 ```
 
-Now your agent navigates. Sees rendered HTML. Reads console errors. Clicks. Fills. Judges. Compares. **Without ever leaving its workflow** — drop into Claude Desktop, Cursor, Cline, Continue, Zed, or Claude Code via four lines in `~/.mcp.json`.
+Now your agent navigates. Sees rendered HTML. Reads console errors. Clicks. Fills. Judges. Compares. **Without ever leaving its workflow** — register it once in Claude Code, Cursor, Codex, Claude Desktop or any other MCP client.
 
 ```bash
-npm install -g pixelcheck        # browser binary auto-installs on install
-pixelcheck doctor                # verify environment (--fix self-heals)
-pixelcheck-mcp                   # MCP server (stdio transport)
+npm install -g pixelcheck                                  # also fetches the browser it drives
+pixelcheck doctor --for mcp                                # launches it once and checks the MCP server
+claude mcp add --scope user pixelcheck -- pixelcheck-mcp   # Claude Code
 ```
 
-```jsonc
-// ~/.mcp.json
-{
-  "mcpServers": {
-    "pixelcheck": {
-      "command": "pixelcheck-mcp",
-      "env": { "ANTHROPIC_API_KEY": "sk-ant-..." }
-    }
-  }
-}
-```
-
-Restart your client. Your agent has eyes.
+Cursor, Codex and Claude Desktop: see [Register with your client](#register-with-your-client). `see` and `act` with fixed steps need no API key; the tools that call a model say so in their descriptions. Then ask your agent to look at a page. Your agent has eyes.
 
 ## Three promises that aren't going anywhere.
 
-**Local-first.** PixelCheck runs entirely on your machine. The only outbound network destination is the LLM provider your agent already uses. Screenshots, DOMs, business flows, OAuth tokens, customer URLs — they stay yours. Zero telemetry. Zero remote storage. Zero SaaS sign-up. The audit data hits Anthropic only when the vision critic actively scores a screenshot, and you opt in once on first run.
+**Local-first.** PixelCheck runs entirely on your machine. The only outbound network destination is the LLM provider your agent already uses. Screenshots, DOMs, business flows, OAuth tokens, customer URLs — they stay yours. Zero telemetry. Zero remote storage. Zero SaaS sign-up. Page content (screenshots, page text) goes to Anthropic only when a tool or an audit calls the model. The CLI asks once, on its first run in a terminal; in an MCP client, the first reply that used the model ends with a one-time note saying so.
 
 **Vendor-agnostic.** Works with Claude today; multi-provider abstraction (OpenAI, Gemini, Ollama-local) is on the v1.x roadmap and your agent will switch with one config flag. The reason is simple: AI tools that lock you to a single LLM provider die in 2026. PixelCheck is the antidote.
 
@@ -412,6 +407,8 @@ pixelcheck run --project projects/my-app --min-score 7.5
 
 ## Quick Start
 
+This walks through CLI audits. To give your AI agent a browser instead, see [MCP Server](#mcp-server): it uses a global install (`npm install -g pixelcheck`) so your client can find `pixelcheck-mcp`.
+
 ### 1. Install
 
 ```bash
@@ -433,7 +430,9 @@ browser revision it launches (a bare install can pull a mismatched revision).
 A missing browser also self-heals on the first `run`/`explore`, and
 `pixelcheck doctor --fix` downloads it directly. Without ffmpeg, audits still
 run but record no video; the report, the CLI and the `audit_url` reply say
-so, and `pixelcheck install` adds it.
+so, and `pixelcheck install` adds it. npm 7 and later hide what install
+scripts print, so you will not see the downloads happen; step 2 confirms
+them.
 
 The MCP tools self-heal the same way, but the download can take longer than
 a client lets one tool call run (Codex stops a call after 60 seconds unless
@@ -485,12 +484,12 @@ npx pixelcheck init
 **Non-interactive** (CI / scripted):
 
 ```bash
-npx pixelcheck init my-project --name acme-shop --url https://acme.example.com
+npx pixelcheck init projects/my-app --name "My App" --url https://myapp.com
 ```
 
 Either path scaffolds:
 - `config.yaml` (project name + base URL + model defaults + budget)
-- `scenarios/00-smoke.yaml` (starter visual + a11y check)
+- a starter scenario in `scenarios/` (`00-smoke.yaml`; the wizard writes `homepage-smoke.yaml`)
 
 ### 4. Set your API key
 
@@ -502,13 +501,9 @@ Get a key at [console.anthropic.com](https://console.anthropic.com).
 The wizard above tells you when this is missing; `pixelcheck doctor`
 re-checks it any time.
 
-### 5. Create your first audit
+### 5. Edit your first scenario
 
-```bash
-npx pixelcheck init projects/my-app --name "My App" --url "https://myapp.com"
-```
-
-This generates a project directory with a config file and a starter scenario. Edit the scenario to match your app's flows.
+Step 3 created a starter scenario in your project's `scenarios/` folder. Edit it to match your app's flows; [Scenarios Are Declarative YAML](#scenarios-are-declarative-yaml) shows the format.
 
 ### 6. Run
 
@@ -620,23 +615,117 @@ Notifications: Slack webhook and Telegram bot on completion.
 
 ## MCP Server
 
-PixelCheck ships an MCP server that lets any Model Context Protocol client (Claude Code, Cursor, Cline, Continue, Zed agent) drive audits without leaving its workflow.
+PixelCheck ships an MCP server, `pixelcheck-mcp`, that gives any Model Context Protocol client (Claude Code, Cursor, Codex, Claude Desktop and others) a real browser without leaving the conversation.
 
-### Register with Claude Code
+### Install
 
-Add to `~/.mcp.json` (or your client's equivalent):
+```bash
+npm install -g pixelcheck
+pixelcheck doctor --for mcp      # exit code 0: the page tools are ready
+```
+
+Install it globally. Clients start `pixelcheck-mcp` by name, and a project-local install puts it in `node_modules/.bin`, which is not on the client's PATH. If a client still cannot find it, use the full path that `which pixelcheck-mcp` (Windows: `where pixelcheck-mcp`) prints as the command.
+
+`see`, `act` with fixed steps, `doctor` and the list tools need no API key. `audit_url`, `explore_url`, `judge`, `compare`, `extract`, `diagnose`, `calibrate_critic`, `see` with a `goal`, and the `act` and `note` steps of `act` need `ANTHROPIC_API_KEY` in the server's environment; each client section below shows where it goes.
+
+### Register with your client
+
+Checked against each client's documentation on 2026-12-09 (Cursor on 2026-12-08).
+
+#### Claude Code
+
+```bash
+claude mcp add --scope user pixelcheck -- pixelcheck-mcp
+# with an API key:
+claude mcp add --scope user --transport stdio --env ANTHROPIC_API_KEY=sk-ant-... pixelcheck -- pixelcheck-mcp
+```
+
+`--scope user` makes it available in every project. `claude mcp list` (or `/mcp` in a session) should show `✔ Connected`. A `.mcp.json` file in a project's root also works, for that project only, after you approve it. To stop the permission prompt for the tools that only read local data, add them to `permissions.allow` in `~/.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__pixelcheck__list_personas",
+      "mcp__pixelcheck__list_scenarios",
+      "mcp__pixelcheck__list_capabilities",
+      "mcp__pixelcheck__get_last_report"
+    ]
+  }
+}
+```
+
+Add `mcp__pixelcheck__see` too if you are happy for the agent to open any public page without asking.
+
+#### Codex
+
+```bash
+codex mcp add pixelcheck -- pixelcheck-mcp
+# with an API key:
+codex mcp add pixelcheck --env ANTHROPIC_API_KEY=sk-ant-... -- pixelcheck-mcp
+```
+
+Or in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.pixelcheck]
+command = "pixelcheck-mcp"
+startup_timeout_sec = 60                 # default 10
+default_tools_approval_mode = "writes"   # ask only before tools that are not read-only
+
+# [mcp_servers.pixelcheck.env]
+# ANTHROPIC_API_KEY = "sk-ant-..."
+```
+
+`startup_timeout_sec` matters if you start the server with `npx -p pixelcheck pixelcheck-mcp`: its first start downloads the package and the browser, which takes longer than Codex's default 10 seconds. Codex also stops a tool call after 60 seconds (`tool_timeout_sec`); raise it if you use `audit_url` or `explore_url`, which can run for minutes.
+
+#### Cursor
+
+`~/.cursor/mcp.json` (every project) or `.cursor/mcp.json` (one project):
+
+```json
+{
+  "mcpServers": {
+    "pixelcheck": {
+      "type": "stdio",
+      "command": "pixelcheck-mcp",
+      "env": { "ANTHROPIC_API_KEY": "sk-ant-..." }
+    }
+  }
+}
+```
+
+Leave out `env` if you only use the tools that need no key. Cursor asks before each MCP tool call unless the tool is on its allowlist. Its logs are in the Output panel under "MCP Logs".
+
+#### Claude Desktop
+
+Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows):
 
 ```json
 {
   "mcpServers": {
     "pixelcheck": {
       "command": "pixelcheck-mcp",
-      "env": {
-        "ANTHROPIC_API_KEY": "sk-ant-..."
-      }
+      "env": { "ANTHROPIC_API_KEY": "sk-ant-..." }
     }
   }
 }
+```
+
+Quit Claude Desktop completely and start it again. If the tools do not appear, read `mcp-server-pixelcheck.log` in `~/Library/Logs/Claude` (Windows: `%APPDATA%\Claude\logs`); it holds the server's stderr. If it says the command was not found, use the full path from `which pixelcheck-mcp` as `command`.
+
+#### Other clients
+
+Most clients read the same `mcpServers` JSON. The command is `pixelcheck-mcp`, with no arguments.
+
+### Tell your agent when to use it
+
+Paste these lines into `CLAUDE.md`, `AGENTS.md` or your client's rules file:
+
+```markdown
+- When a task needs a real browser (look at a page, check a deploy preview or a local dev page, try a flow), use the pixelcheck MCP tools.
+- If the pixelcheck tools are not available, run `pixelcheck doctor --for mcp` and register the server as the PixelCheck README describes.
+- Do not write a one-off Playwright script for this.
 ```
 
 ### Check that it runs
@@ -651,16 +740,18 @@ When it connects, the server sends the client a short set of instructions (what 
 |---|---|---|
 | `audit_url` | preset | You want the full audit pipeline against one URL — agent loop, scoring, JSON + HTML report. |
 | `explore_url` | preset | You want a quick autonomous run with a free-form goal; no scenario YAML needed. |
-| `see` | primitive | You want to look at a URL once and get back DOM summary + screenshot + console errors + an optional natural-language note. 0 LLM cost when `goal` is omitted. |
+| `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional natural-language note. 0 LLM cost when `goal` is omitted. |
 | `act` | primitive | You want to drive an action sequence (click / fill / scroll / screenshot / natural-language `act` / vision `note`) and get back per-step status + final DOM + screenshot. |
 | `extract` | primitive | You want a typed payload back from a URL — pricing tiers, feature lists, FAQ entries — shaped exactly the way you asked for. Hand the tool a JSON Schema; get back `data` matching it plus DOM / console / screenshot. |
 | `judge` | primitive | You want a rubric-driven critique of one URL — aesthetic polish, dark-pattern risk, or any custom rubric. Returns per-criterion scores (0..10) + severity-graded findings with on-screen locations. 1 vision call. |
 | `compare` | primitive | You want an A/B comparison of two URLs against the same rubric. Default `double_blind` mode judges each side independently then synthesises a comparison (3 vision calls, free of anchoring bias). `fast` mode is 1 call (cheaper, anchored). |
-| `list_personas` | meta | Discover which personas are installed in a project. |
+| `diagnose` | preset | You want a page-health report on one URL: performance, network, pop-ups, cookies, storage and visual findings, each with a severity and the evidence it cites. Needs `ANTHROPIC_API_KEY`. |
+| `list_personas` | meta | Discover the personas (a project's `personas/` folder, or the bundled ones): id, country, language, device, locale and viewport. |
 | `list_scenarios` | meta | Discover which scenarios are installed in a project. |
 | `list_capabilities` | meta | Every tool's kind, what it needs (API keys, a browser, project folders), result schema and cost band, plus the environment variables PixelCheck reads and the result-cache state, in under 10,000 characters. Call it to find out which tools need an API key, what a call may cost, or which environment variables apply. |
 | `calibrate_critic` | meta | Run the critic calibration gate against labeled fixtures (returns pass/fail + agreement metrics). |
 | `get_last_report` | meta | Read the most recent audit's summary JSON from the local history DB. |
+| `doctor` | meta | You want to know whether PixelCheck is ready: Node, the browser (a real launch), the MCP page tools, the API key. `fix: true` downloads a missing browser. |
 
 #### `see` — one-shot navigation snapshot
 
@@ -671,8 +762,8 @@ The lightest tool in the kit. Call it when you want to ask "what's on this page 
 {
   "url": "https://stripe.com/pricing",
   "goal": "Is there a free tier?",      // optional — runs one vision call, ~$0.005
-  "wait_for": "networkidle",            // or "load", "domcontentloaded", or a CSS selector
-  "viewport_width": 1280,
+  "wait_for": "load",                   // the default; or "networkidle", "domcontentloaded", or a CSS selector
+  "viewport_width": 1280,               // width and height together; one alone is ignored
   "viewport_height": 800,
   "include_dom": true,
   "include_console": true,
@@ -681,7 +772,7 @@ The lightest tool in the kit. Call it when you want to ask "what's on this page 
 }
 ```
 
-Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (post-redirect), `title`, `dom` (interactive count + headings + summary), `console.errors`, `screenshot` (path + sha256), and `note` (the goal answer when set). Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
+Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (post-redirect), `title`, `dom` (interactive count + headings + summary), `console.errors`, `screenshot` (path, sha256, width and height), `diagnostics` (network, cookies, storage, performance, pop-ups), and `note` (the goal answer when set). Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
 
 #### `act` — execute an action sequence
 
@@ -772,7 +863,7 @@ Score one URL against a rubric — aesthetic polish, dark-pattern risk, or any c
   "custom_criteria": [                                // optional one-off rubric
     { "id": "pricing_clarity", "label": "Pricing clarity", "description": "Is total cost visible without scrolling?" }
   ],
-  "persona": "us-power-user-desktop",                  // optional — drives viewport/locale via personas/
+  "persona": "uk-english-power-desktop",               // optional — an id from list_personas; sets viewport and locale
   "wait_for": "networkidle"
 }
 ```
@@ -822,9 +913,9 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
 
 ```jsonc
 {
-  "schema_version": "1.2.0",
-  "server": { "name": "pixelcheck", "version": "0.3.0" },
-  "result_schema_version": "1.2.0",
+  "schema_version": "2.0.0",
+  "server": { "name": "pixelcheck", "version": "3.0.0" },
+  "result_schema_version": "2.0.0",
   "tools": [
     {
       "name": "judge",
@@ -836,8 +927,8 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
     /* …one row per tool */
   ],
   "env": [
-    { "name": "ANTHROPIC_API_KEY", "scope": "auth", "default": "", "required": true, "description": "..." }
-    /* …more rows across auth / network / browser / cache / cost_guard / artifacts / logging / memory / reports */
+    { "name": "ANTHROPIC_API_KEY", "description": "...", "scope": "auth", "default": "", "required": true }
+    /* …25 rows across auth / network / browser / artifacts / cache / cost_guard / reports / memory / logging */
   ],
   "cache": { "enabled": true, "ttl_ms_default": 86400000, "path": "~/.pixelcheck/result-cache.db" }
 }
@@ -875,6 +966,24 @@ pixelcheck/
 - **Credential redaction** — OAuth tokens, passwords, API keys, and webhook URLs are never written to reports OR to logs (two layers: well-known field names like `apiKey` / `password` / `token` / `cookie` are always censored, and concrete env-derived secret values are substring-replaced anywhere they appear, including inside log messages)
 - **Computer Use guardrails** — Anthropic's prompt-injection classifier enabled by default
 - **Budget cap** — stops spawning new audit units when cumulative API cost exceeds your threshold
+- **Private addresses refused** — `localhost`, private networks and cloud metadata endpoints are blocked by default. Set `PIXELCHECK_ALLOW_PRIVATE=1` in the MCP server's environment and restart it to open local and private pages; metadata endpoints stay blocked.
+
+## Environment variables
+
+The ones you are most likely to set. Logging, the cost guard, the result cache and artifact retention have their own tables below.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | unset | Key for the tools and audits that call a model. `see`, `act` with fixed steps, `doctor` and the list tools work without it. |
+| `PIXELCHECK_HOME` | `~/.pixelcheck` | Folder for PixelCheck's own files: caches, the cost ledger, per-call artifacts and notices. |
+| `PIXELCHECK_ALLOW_PRIVATE` | unset | `1` lets the tools open localhost and private network addresses. Restart the MCP server after changing it. |
+| `PIXELCHECK_SKIP_BROWSER_DOWNLOAD` | unset | `1` skips the browser download at install time (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` works too); `pixelcheck install` fetches it later. |
+| `PIXELCHECK_LLM_TIMEOUT_MS` | `120000` | Time limit for one model request. |
+| `PIXELCHECK_STAGEHAND_INIT_TIMEOUT_MS` | `60000` | Time limit for starting the browser agent that `act` steps, `extract` and audits use. |
+| `PIXELCHECK_UNIT_DEADLINE_MS` | `600000` | Time limit for one persona × scenario unit of an audit. |
+| `PIXELCHECK_MAX_RETRIES` | each step's `retry` | Retries for every audit scenario step, overriding the step's own `retry`. |
+| `PIXELCHECK_VERBOSITY` | `normal` | CLI output: `quiet`, `normal` or `verbose`. |
+| `PIXELCHECK_DEBUG_LOG` | unset | `1` writes a detailed NDJSON debug log next to each audit run (same as `--debug-log`). |
 
 ## Logging
 
@@ -943,7 +1052,7 @@ PixelCheck uses four local SQLite files (`history.db` / `memory.db` / `plan-cach
 
 ## Result Cache
 
-A persistent local cache memoises results from the deterministic primitives so repeated identical calls return instantly with `cost_usd = 0`. AI agents can plan more aggressively without burning fresh vision tokens on every tool call.
+A persistent local cache memoises successful results so repeated identical calls return instantly with `cost_usd = 0`. Only results with `status: "ok"` are stored; a failure such as a missing API key is never cached. AI agents can plan more aggressively without burning fresh vision tokens on every tool call.
 
 **Cached primitives:**
 
@@ -954,6 +1063,7 @@ A persistent local cache memoises results from the deterministic primitives so r
 | `see`     | ✅ when `goal` is set | Without a goal there is no LLM cost — caching a snapshot would risk staleness. |
 | `act`     | ❌ | State-changing semantics; always runs fresh. |
 | `compare` | Transparent | Its two per-side `judge` calls hit cache automatically; the synthesis call is not separately cached. |
+| `diagnose` | ✅ | Same URL + wait + persona/viewport + models + visual rubrics → same diagnosis. |
 
 **Hit/miss semantics:** every cache-aware result carries an optional `cache?: { hit, age_ms, key, cost_saved_usd? }` field. On hit the result's own `cost_usd` is **zeroed** and the original cost moves to `cache.cost_saved_usd` — so callers summing nested costs (e.g. `compare`) do not double-count cached work.
 
@@ -967,11 +1077,11 @@ A persistent local cache memoises results from the deterministic primitives so r
 | `AUDIT_RESULT_CACHE_MAX_ROWS` | `10000` | LRU cap; oldest `last_used_at` rows evicted past this. `0` disables. |
 | `AUDIT_RESULT_CACHE_MAX_DISK_MB` | `500` | LRU cap by DB size; same eviction order. `0` disables. |
 
-**Per-call overrides** (also exposed on each MCP tool as `cache` / `cache_bust` / `cache_ttl_ms`):
+**Per-call overrides.** The MCP arguments on `see`, `extract`, `judge` and `diagnose` are snake_case; `act` and `compare` have none. In library calls the same options are `cache`, `cacheBust` and `cacheTtlMs`.
 
 - `cache: false` — skip read and write for this one call.
-- `cacheBust: true` — skip read but persist the new result so subsequent identical calls hit cache.
-- `cacheTtlMs: number` — override the TTL for this call.
+- `cache_bust: true` — skip read but persist the new result so subsequent identical calls hit cache.
+- `cache_ttl_ms: number` — override the TTL for this call.
 
 **Schema-version invalidation:** entries written under a different `RESULT_SCHEMA_VERSION` are treated as misses and removed at the next prune. The cache survives additive minor bumps automatically; major bumps invalidate everything.
 
@@ -980,6 +1090,8 @@ See [ADR-015](docs/decisions/ADR-015-result-cache.md) for design.
 ## Artifact retention
 
 Each MCP primitive call (`see` / `act` / `extract` / `judge` / `compare`) writes a per-call subdirectory under `~/.pixelcheck/<kind>/` containing screenshots, DOM dumps, payload JSON, and the LLM response. Long-running MCP servers can accumulate gigabytes over a month. PixelCheck enforces a 30-day retention window by default and prunes lazily.
+
+`diagnose` writes to `~/.pixelcheck/diagnoses/` (`$AUDIT_DIAGNOSE_DIR`), which is not pruned yet. `audit_url` and `explore_url` write their reports to `./reports/mcp/` and `./reports/mcp-explore/` in the server's working directory, like a CLI run.
 
 ```bash
 pixelcheck prune          # explicit cleanup; prints summary, exit 1 on errors
