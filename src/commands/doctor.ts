@@ -16,6 +16,14 @@
  * Each check returns one of: ok / warn / fail / skip. Doctor exits 0 if
  * no `fail` checks (warnings allowed); 1 if any `fail`.
  *
+ * Every check belongs to one of two sections (doctor-sections.ts): what
+ * the MCP page tools need (no API key), and what audits and model calls
+ * also need. `pixelcheck doctor --for mcp` exits on the first section
+ * alone, so a machine without a key can pass. The CLI and the MCP tool
+ * also run three live probes the library leaves off by default: launch the
+ * browser and open a page, start this package's MCP server and complete a
+ * handshake (CLI only), and ask the Models API whether the key is accepted.
+ *
  * Verbose mode (--verbose) adds detailed diagnostic context (full env
  * var values via secrets.ts redaction, full path resolution, etc).
  */
@@ -24,8 +32,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createRequire } from "node:module";
 import { request } from "node:https";
-import { URL } from "node:url";
+import { URL, fileURLToPath } from "node:url";
 import { pixelcheckHome } from "../core/home-dir.js";
+import { SECTION_TITLES, sectionFailures, type DoctorSection } from "./doctor-sections.js";
 import {
   browsersRoot,
   cftPlatformToken,
@@ -41,6 +50,8 @@ export interface DoctorCheck {
   name: string;
   status: CheckStatus;
   message: string;
+  /** Which readiness section the check belongs to; runDoctor sets it. */
+  section?: DoctorSection;
   /** Verbose diagnostic detail (printed only with --verbose). */
   detail?: string;
   /** What to do if status is `fail` or `warn`. */
@@ -71,6 +82,30 @@ export interface DoctorOptions {
   fix?: boolean;
   /** Sink for self-heal progress lines (defaults to no-op). */
   onFixProgress?: (line: string) => void;
+  /** Launch the headless browser once and open a page. Off by default;
+   *  the CLI and the MCP tool turn it on. Skipped with `skipBrowser`. */
+  launchBrowser?: boolean;
+  /** Start this package's MCP server and complete a handshake. Off by
+   *  default; the CLI turns it on. Skipped with `skipBrowser`. */
+  mcpHandshake?: boolean;
+  /** With a key set, ask the Models API whether it is accepted (free, 5 s
+   *  timeout). Off by default; skipped with `skipNetwork`. */
+  verifyKey?: boolean;
+  /** Replacements for the live probes, for tests. */
+  probes?: Partial<DoctorProbes>;
+}
+
+/** What the Models API said about a key. */
+export type KeyVerdict =
+  | { kind: "accepted" }
+  | { kind: "rejected"; status: 401 | 403 }
+  | { kind: "unknown"; reason: string };
+
+/** The live probes behind `launchBrowser`, `mcpHandshake` and `verifyKey`. */
+export interface DoctorProbes {
+  launchBrowser: () => Promise<void>;
+  mcpHandshake: () => Promise<{ version: string; tools: number }>;
+  verifyKey: (key: string) => Promise<KeyVerdict>;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -137,6 +172,21 @@ function checkPlatform(): DoctorCheck {
   };
 }
 
+/**
+ * True for values copied from an example instead of a real key:
+ * `sk-ant-...`, `sk-ant-xxxx`, `<your key>`, `your-api-key-here`.
+ */
+export function looksLikePlaceholder(key: string): boolean {
+  const k = key.trim();
+  return (
+    k.includes("...") ||
+    k.includes("…") ||
+    /^sk-ant-(x+|\*+)?$/i.test(k) ||
+    /[<>]/.test(k) ||
+    /your[-_ ]?(api[-_ ]?)?key|placeholder|changeme|replace[-_ ]?me/i.test(k)
+  );
+}
+
 function checkApiKey(): DoctorCheck {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) {
@@ -147,6 +197,15 @@ function checkApiKey(): DoctorCheck {
       remedy:
         "Get a key at https://console.anthropic.com → Set " +
         "ANTHROPIC_API_KEY=sk-ant-... in your shell or .env file.",
+    };
+  }
+  if (looksLikePlaceholder(key)) {
+    return {
+      name: "ANTHROPIC_API_KEY",
+      status: "warn",
+      message: "set to a placeholder, not a real key",
+      remedy:
+        "Replace it with a key from https://console.anthropic.com/settings/keys.",
     };
   }
   if (!key.startsWith("sk-ant-")) {
@@ -300,6 +359,180 @@ async function checkAnthropicReachable(): Promise<DoctorCheck> {
     });
     req.end();
   });
+}
+
+// ─────────────────────────────────────────────────────────────
+// Live probes (off by default; the CLI and the MCP tool turn them on)
+// ─────────────────────────────────────────────────────────────
+
+/** First line of an error, short enough for one report line. */
+function firstLine(err: unknown, max = 200): string {
+  const text = err instanceof Error ? err.message : String(err);
+  const line = text.split(/\r?\n/).find((l) => l.trim().length > 0)?.trim() ?? "unknown error";
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/** Launch the headless browser the page tools use and open a page. */
+async function launchBrowserProbe(): Promise<void> {
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ headless: true, timeout: 20_000 });
+  try {
+    const page = await browser.newPage();
+    await page.goto("data:text/html,<title>pixelcheck doctor</title><p>ok</p>", {
+      timeout: 10_000,
+    });
+    const title = await page.title();
+    if (title !== "pixelcheck doctor") throw new Error(`the test page loaded with title "${title}"`);
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+/** The built MCP server next to this module (dist/commands → dist/mcp). */
+export const MCP_SERVER_ENTRY = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../mcp/server.js",
+);
+
+/** Start the MCP server, complete a handshake, list its tools, stop it. */
+export async function mcpHandshakeProbe(
+  entry: string = MCP_SERVER_ENTRY,
+  timeoutMs = 15_000,
+): Promise<{ version: string; tools: number }> {
+  if (!fs.existsSync(entry)) throw new Error(`the server file is missing: ${entry}`);
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [entry],
+    env: { ...(process.env as Record<string, string>) },
+    stderr: "ignore",
+  });
+  const client = new Client({ name: "pixelcheck-doctor", version: "1.0.0" });
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`no handshake within ${timeoutMs / 1000} s`)),
+      timeoutMs,
+    );
+  });
+  try {
+    return await Promise.race([
+      (async () => {
+        await client.connect(transport);
+        const { tools } = await client.listTools();
+        return { version: client.getServerVersion()?.version ?? "unknown", tools: tools.length };
+      })(),
+      deadline,
+    ]);
+  } finally {
+    clearTimeout(timer);
+    await client.close().catch(() => {});
+    await transport.close().catch(() => {});
+  }
+}
+
+/**
+ * Ask the Models API whether `key` is accepted. Listing models costs
+ * nothing. The error text the SDK raises carries no request headers, so
+ * the key does not reach the report.
+ */
+async function verifyKeyProbe(key: string): Promise<KeyVerdict> {
+  const { default: Anthropic } = await import("@anthropic-ai/sdk");
+  const client = new Anthropic({ apiKey: key, maxRetries: 0, timeout: 5_000 });
+  try {
+    await client.models.list({ limit: 1 });
+    return { kind: "accepted" };
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError) return { kind: "rejected", status: 401 };
+    if (err instanceof Anthropic.PermissionDeniedError) return { kind: "rejected", status: 403 };
+    if (err instanceof Anthropic.APIConnectionTimeoutError) {
+      return { kind: "unknown", reason: "timed out after 5 s" };
+    }
+    if (err instanceof Anthropic.APIConnectionError) {
+      return { kind: "unknown", reason: "could not connect to the Anthropic API" };
+    }
+    if (err instanceof Anthropic.APIError) {
+      return { kind: "unknown", reason: `the Anthropic API answered HTTP ${err.status ?? "?"}` };
+    }
+    return { kind: "unknown", reason: firstLine(err) };
+  }
+}
+
+const DEFAULT_PROBES: DoctorProbes = {
+  launchBrowser: launchBrowserProbe,
+  mcpHandshake: () => mcpHandshakeProbe(),
+  verifyKey: verifyKeyProbe,
+};
+
+async function checkBrowserLaunch(probe: DoctorProbes["launchBrowser"]): Promise<DoctorCheck> {
+  const started = Date.now();
+  try {
+    await probe();
+    return {
+      name: "Browser launch",
+      status: "ok",
+      message: `opened a page in ${Date.now() - started} ms`,
+    };
+  } catch (err) {
+    return {
+      name: "Browser launch",
+      status: "fail",
+      message: `failed: ${firstLine(err)}`,
+      remedy: "Run `pixelcheck doctor --fix` or `pixelcheck install`, then retry.",
+    };
+  }
+}
+
+async function checkMcpHandshake(probe: DoctorProbes["mcpHandshake"]): Promise<DoctorCheck> {
+  try {
+    const { version, tools } = await probe();
+    return {
+      name: "MCP server handshake",
+      status: "ok",
+      message: `pixelcheck-mcp ${version} answered with ${tools} tools`,
+    };
+  } catch (err) {
+    return {
+      name: "MCP server handshake",
+      status: "fail",
+      message: `failed: ${firstLine(err)}`,
+      remedy:
+        "Run `pixelcheck-mcp --version` to see whether it starts; if not, reinstall with `npm install -g pixelcheck`.",
+    };
+  }
+}
+
+async function checkKeyAccepted(
+  key: string,
+  probe: DoctorProbes["verifyKey"],
+): Promise<DoctorCheck> {
+  const verdict = await probe(key);
+  if (verdict.kind === "accepted") {
+    return {
+      name: "ANTHROPIC_API_KEY accepted",
+      status: "ok",
+      message: "the Anthropic API accepted the key",
+    };
+  }
+  if (verdict.kind === "rejected") {
+    return {
+      name: "ANTHROPIC_API_KEY accepted",
+      status: "fail",
+      message:
+        verdict.status === 401
+          ? "rejected by the Anthropic API (HTTP 401: the key is invalid or revoked)"
+          : "rejected by the Anthropic API (HTTP 403: the key lacks permission)",
+      remedy:
+        "Create a key at https://console.anthropic.com/settings/keys and set ANTHROPIC_API_KEY to it.",
+    };
+  }
+  return {
+    name: "ANTHROPIC_API_KEY accepted",
+    status: "warn",
+    message: `could not verify: ${verdict.reason}`,
+    remedy: "Check the network or proxy, or skip this check with --skip-network.",
+  };
 }
 
 function checkDataDirWritable(): DoctorCheck {
@@ -613,22 +846,29 @@ export async function runDoctor(
   opts: DoctorOptions = {},
 ): Promise<DoctorReport> {
   const projectDir = opts.projectDir ?? process.cwd();
+  const probes: DoctorProbes = { ...DEFAULT_PROBES, ...opts.probes };
   const checks: DoctorCheck[] = [];
+  const mcp = (c: DoctorCheck) => checks.push({ ...c, section: "mcp" });
+  const audit = (c: DoctorCheck) => checks.push({ ...c, section: "audit" });
 
-  // Synchronous checks
-  checks.push(checkNodeVersion());
-  checks.push(checkPlatform());
-  checks.push(checkApiKey());
-  checks.push(checkConfigYaml(projectDir));
-  checks.push(checkScenariosDir(projectDir));
-  checks.push(checkPersonasDir(projectDir));
+  // What the MCP page tools need.
+  mcp(checkNodeVersion());
+  mcp(checkPlatform());
+  mcp(checkProxyConfig());
+  mcp(checkDataDirWritable());
+  mcp(checkDiskSpace());
+
+  // What audits and model calls also need.
+  const keyCheck = checkApiKey();
+  audit(keyCheck);
+  audit(checkConfigYaml(projectDir));
+  audit(checkScenariosDir(projectDir));
+  audit(checkPersonasDir(projectDir));
   const profiles = checkBrowserProfilesInReports(projectDir);
-  if (profiles) checks.push(profiles);
-  checks.push(checkProxyConfig());
-  checks.push(checkDataDirWritable());
-  checks.push(checkDiskSpace());
+  if (profiles) audit(profiles);
+
   if (!opts.skipBrowser) {
-    checks.push(checkChromiumBinary());
+    mcp(checkChromiumBinary());
     let headlessCheck = checkHeadlessShellBinary();
     // Self-heal: if --fix is set and the headless-shell binary is missing
     // (now a `fail`), download it directly (bypassing Playwright's extractor)
@@ -647,29 +887,48 @@ export async function runDoctor(
         };
       }
     }
-    checks.push(headlessCheck);
+    mcp(headlessCheck);
+    if (opts.launchBrowser) {
+      if (headlessCheck.status === "fail") {
+        mcp({
+          name: "Browser launch",
+          status: "skip",
+          message: "skipped: the headless-shell binary is missing",
+        });
+      } else {
+        mcp(await checkBrowserLaunch(probes.launchBrowser));
+      }
+    }
+    if (opts.mcpHandshake) {
+      mcp(await checkMcpHandshake(probes.mcpHandshake));
+    }
   } else {
-    checks.push({
+    mcp({
       name: "Chromium binary",
       status: "skip",
       message: "skipped (--skip-browser)",
     });
-    checks.push({
+    mcp({
       name: "Headless-shell binary",
       status: "skip",
       message: "skipped (--skip-browser)",
     });
   }
 
-  // Network check (skipped offline / when explicitly disabled)
-  if (!opts.skipNetwork) {
-    checks.push(await checkAnthropicReachable());
-  } else {
-    checks.push({
-      name: "api.anthropic.com reachable",
+  // Network. With a usable key, asking the Models API whether it is
+  // accepted also proves the API is reachable; otherwise check reachability.
+  const key = process.env.ANTHROPIC_API_KEY;
+  const keyUsable = keyCheck.status === "ok" || (keyCheck.status === "warn" && key !== undefined && !looksLikePlaceholder(key));
+  if (opts.skipNetwork) {
+    audit({
+      name: opts.verifyKey && keyUsable ? "ANTHROPIC_API_KEY accepted" : "api.anthropic.com reachable",
       status: "skip",
       message: "skipped (--skip-network)",
     });
+  } else if (opts.verifyKey && keyUsable && key) {
+    audit(await checkKeyAccepted(key, probes.verifyKey));
+  } else {
+    audit(await checkAnthropicReachable());
   }
 
   const exitCode: 0 | 1 = checks.some((c) => c.status === "fail") ? 1 : 0;
@@ -693,7 +952,7 @@ export function renderDoctorReport(
   opts: { verbose?: boolean } = {},
 ): string[] {
   const lines: string[] = [];
-  for (const c of report.checks) {
+  const renderCheck = (c: DoctorCheck) => {
     lines.push(`${STATUS_GLYPH[c.status]}${c.name}: ${c.message}`);
     if (opts.verbose && c.detail) {
       lines.push(`         ${c.detail}`);
@@ -703,6 +962,17 @@ export function renderDoctorReport(
         lines.push(`         → ${c.remedy}`);
       }
     }
+  };
+  // Checks without a section (a report built by hand) come first, as before.
+  for (const c of report.checks) if (!c.section) renderCheck(c);
+  for (const section of ["mcp", "audit"] as const) {
+    const inSection = report.checks.filter((c) => c.section === section);
+    if (inSection.length === 0) continue;
+    if (lines.length > 0) lines.push("");
+    lines.push(SECTION_TITLES[section]);
+    for (const c of inSection) renderCheck(c);
+    const failures = sectionFailures(inSection, section);
+    lines.push(failures === 0 ? "  Ready." : `  Not ready: ${failures} blocking failure(s).`);
   }
 
   const failCount = report.checks.filter((c) => c.status === "fail").length;

@@ -51,6 +51,7 @@ import {
 import { normaliseLocale, type Locale } from "./core/i18n.js";
 import { registerSecret } from "./core/logger.js";
 import { runDoctor, renderDoctorReport } from "./commands/doctor.js";
+import { exitCodeFor } from "./commands/doctor-sections.js";
 import {
   ensureHeadlessShell,
   installFullChromium,
@@ -774,27 +775,43 @@ program
 program
   .command("doctor")
   .description(
-    "Diagnose Node / API key / config / scenarios / network. Exits 0 if ready, 1 if any check fails.",
+    "Check what PixelCheck needs, in two parts: the MCP page tools (no API key) and audits and model calls. " +
+      "Exits 0 if ready, 1 if any check fails; with --for mcp, only the MCP part decides.",
   )
   .option("--verbose", "Show diagnostic details (env values via redaction)")
-  .option("--skip-network", "Skip api.anthropic.com reachability check")
-  .option("--skip-browser", "Skip the Playwright Chromium binary check")
+  .option(
+    "--skip-network",
+    "Skip the network checks (whether the Anthropic API accepts the key, or is reachable)",
+  )
+  .option(
+    "--skip-browser",
+    "Skip the browser checks: the binaries, a real browser launch, and the MCP server handshake",
+  )
   .option(
     "--fix",
     "Self-heal a missing headless-shell binary by downloading it directly",
   )
+  .option("--for <use>", "What to decide the exit code by: all (default) or mcp", "all")
   .action(
     async (doctorOpts: {
       verbose?: boolean;
       skipNetwork?: boolean;
       skipBrowser?: boolean;
       fix?: boolean;
+      for: string;
     }) => {
+      if (doctorOpts.for !== "all" && doctorOpts.for !== "mcp") {
+        console.error(`--for takes "all" or "mcp", not "${doctorOpts.for}".`);
+        process.exit(2);
+      }
       const report = await runDoctor({
         verbose: doctorOpts.verbose,
         skipNetwork: doctorOpts.skipNetwork,
         skipBrowser: doctorOpts.skipBrowser,
         fix: doctorOpts.fix,
+        launchBrowser: true,
+        mcpHandshake: true,
+        verifyKey: true,
         onFixProgress: (line) => console.log(chalk.gray(`  ${line}`)),
       });
       for (const line of renderDoctorReport(report, {
@@ -802,7 +819,7 @@ program
       })) {
         console.log(line);
       }
-      process.exit(report.exitCode);
+      process.exit(exitCodeFor(report.checks, doctorOpts.for));
     },
   );
 

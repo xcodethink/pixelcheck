@@ -59,6 +59,35 @@ describe("MCP meta tool: doctor", () => {
     mockRender.mockReturnValue(["[OK] Node", "[OK] API key"]);
   });
 
+  it("launches the browser and checks the key, but starts no second MCP server", async () => {
+    mockRunDoctor.mockResolvedValue({ checks: [], exitCode: 0 });
+    await doctorTool.handler({});
+    const opts = mockRunDoctor.mock.calls[0]![0]!;
+    expect(opts.launchBrowser).toBe(true);
+    expect(opts.verifyKey).toBe(true);
+    expect(opts.mcpHandshake).toBeFalsy();
+  });
+
+  it("is an error only when the page tools are not ready", async () => {
+    mockRunDoctor.mockResolvedValue({
+      checks: [{ name: "ANTHROPIC_API_KEY", status: "fail", message: "not set", section: "audit" }],
+      exitCode: 1,
+    });
+    const keyless = await doctorTool.handler({});
+    expect(keyless.isError).toBeUndefined();
+    expect(keyless.content[0]!.text).toContain(
+      "Page tools ready: yes. Audits and model calls ready: no.",
+    );
+
+    mockRunDoctor.mockResolvedValue({
+      checks: [{ name: "Browser launch", status: "fail", message: "failed", section: "mcp" }],
+      exitCode: 1,
+    });
+    const broken = await doctorTool.handler({});
+    expect(broken.isError).toBe(true);
+    expect(broken.content[0]!.text).toContain("Page tools ready: no.");
+  });
+
   it("passes fix/skip_network flags through to runDoctor", async () => {
     mockRunDoctor.mockResolvedValue({ checks: [], exitCode: 0 });
     await doctorTool.handler({ fix: true, skip_network: true });
