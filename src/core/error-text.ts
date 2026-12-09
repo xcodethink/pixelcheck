@@ -110,7 +110,7 @@ function summarize(message: string, log: string, ctx: ErrorContext): string | nu
       : "The visible browser (full Chromium) is not installed. Ask the user to run `pixelcheck install --headed` in a terminal, or retry with headless: true.";
   }
 
-  const net = /net::ERR_([A-Z_]+)(?: at (\S+))?/.exec(message);
+  const net = /net::ERR_([A-Z0-9_]+)(?: at (\S+))?/.exec(message);
   if (net) {
     const where = url ?? (net[2] ? clipText(net[2], 80) : "the page");
     return `Could not open ${where}: ${netReason(net[1]!)}`;

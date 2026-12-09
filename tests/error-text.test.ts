@@ -138,6 +138,18 @@ describe("describeError: opening a page", () => {
     expect(first).toMatch(expected);
   });
 
+  it.each(["HTTP2_PROTOCOL_ERROR", "HTTP_1_1_REQUIRED", "QUIC_PROTOCOL_ERROR"])(
+    "keeps the whole code and the address when the code has digits: net::ERR_%s",
+    (code) => {
+      const url = "https://example.com/app";
+      // No `url` in the context: the address must come from the message.
+      const first = expectWellFormed(describeError(pw(`page.goto: net::ERR_${code} at ${url}`)));
+      expect(first).toBe(
+        `Could not open ${url}: the browser could not load it (net::ERR_${code}). Retry once; if it fails again, check the address.`,
+      );
+    },
+  );
+
   it("says a navigation timeout can be retried with more time", () => {
     const raw = pw("page.goto: Timeout 1500ms exceeded.", '  - navigating to "http://127.0.0.1:57227/", waiting until "load"');
     const first = expectWellFormed(describeError(raw));
