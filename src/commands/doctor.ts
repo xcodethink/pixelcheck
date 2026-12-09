@@ -815,18 +815,6 @@ function checkChromiumBinary(): DoctorCheck {
 }
 
 /**
- * Verify Playwright's *headless-shell* binary is downloaded. This is a
- * SEPARATE artifact from the full Chromium build checked above:
- * `chromium.launch({ headless: true })` — which every pixelcheck primitive
- * uses — runs `chromium_headless_shell-<rev>/.../chrome-headless-shell`, not
- * the full Chromium. Before this check, doctor could report "[OK] Chromium
- * binary" while `see`/`judge`/`act` still crashed at launch.
- *
- * The standard remedy (`npx playwright install chromium-headless-shell`) can
- * hang on some macOS hosts while extracting, so the remedy also points at
- * `pixelcheck doctor --fix`, which downloads + unpacks directly.
- */
-/**
  * Playwright's ffmpeg, which audits use to record video. Missing is a
  * warning, not a failure: audits run without video and say so.
  */
@@ -858,6 +846,18 @@ export function checkFfmpeg(): DoctorCheck {
   };
 }
 
+/**
+ * Verify Playwright's *headless-shell* binary is downloaded. This is a
+ * SEPARATE artifact from the full Chromium build checked above:
+ * `chromium.launch({ headless: true })` — which every pixelcheck primitive
+ * uses — runs `chromium_headless_shell-<rev>/.../chrome-headless-shell`, not
+ * the full Chromium. Before this check, doctor could report "[OK] Chromium
+ * binary" while `see`/`judge`/`act` still crashed at launch.
+ *
+ * The standard remedy (`npx playwright install chromium-headless-shell`) can
+ * hang on some macOS hosts while extracting, so the remedy also points at
+ * `pixelcheck doctor --fix`, which downloads + unpacks directly.
+ */
 function checkHeadlessShellBinary(): DoctorCheck {
   let info: ReturnType<typeof resolveHeadlessShell>;
   try {
