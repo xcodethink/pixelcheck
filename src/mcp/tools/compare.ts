@@ -102,7 +102,11 @@ const inputSchema = {
       description:
         "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle. An explicit value is used as is.",
     },
-    headless: { type: "boolean" },
+    headless: {
+      type: "boolean",
+      description:
+        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+    },
     model: { type: "string", description: "LLM model id used for vision calls. Default 'claude-sonnet-4-6'." },
   },
   required: ["a", "b"],
@@ -243,7 +247,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const compareTool: ToolDefinition = {
   name: "compare",
   description:
-    "A/B page comparison primitive. Each side is `{url}` or a pre-captured `{capture}`. Default mode `double_blind` judges each side independently with the same rubric (parallel) then runs ONE synthesis vision call seeing both screenshots — 3 vision calls total, free of anchoring bias (commercial UX-review practice). `fast` mode collapses to 1 side-by-side vision call (cheaper, anchored). Built-in rubrics: 'aesthetic' (8 criteria) and 'dark_pattern' (12 criteria); custom criteria also supported. Returns per-criterion winner (a/b/tie) + rationale + per-side scores + overall winner + summary, with the embedded JudgeResult for each side in double_blind mode.",
+    "A/B page comparison primitive. Each side is `{url}` or a pre-captured `{capture}`. Default mode `double_blind` judges each side independently with the same rubric (parallel) then runs ONE synthesis vision call seeing both screenshots — 3 vision calls total, free of anchoring bias (commercial UX-review practice). `fast` mode collapses to 1 side-by-side vision call (cheaper, anchored). Built-in rubrics: 'aesthetic' (8 criteria) and 'dark_pattern' (12 criteria); custom criteria also supported. Returns per-criterion winner (a/b/tie) + rationale + per-side scores + overall winner + summary, with the embedded JudgeResult for each side in double_blind mode. Needs ANTHROPIC_API_KEY.",
   kind: "primitive",
   resultSchema: "CompareResult",
   cacheable: false,

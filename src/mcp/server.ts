@@ -86,6 +86,7 @@ import { getLastReportTool } from "./tools/get-last-report.js";
 import { doctorTool } from "./tools/doctor.js";
 import { toMcpTool } from "./annotations.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
+import { makeDataNotice } from "./data-notice.js";
 import {
   makeInstalledVersionCheck,
   parseServerArgs,
@@ -177,6 +178,22 @@ export function installProcessGuards(): void {
   });
 }
 
+/**
+ * Add the server's notices to a tool reply, each as its own text block
+ * after the result: first the one-time note on where page content went
+ * (only on a reply that billed a model call), then the reconnect notice
+ * while the installed version differs from the running one.
+ */
+export function finishReply(
+  name: string,
+  result: ToolResult,
+  dataNotice: (name: string, result: ToolResult) => string | null,
+  installedVersionNotice: () => string | null,
+): ToolResult {
+  const withData = withNotice(result, dataNotice(name, result));
+  return withNotice(withData, installedVersionNotice());
+}
+
 export async function runMcpServer(): Promise<void> {
   installProcessGuards();
   const version = getPackageVersion();
@@ -186,6 +203,7 @@ export async function runMcpServer(): Promise<void> {
     process.stderr.write(`${line}\n`);
   }
   const installedVersionNotice = makeInstalledVersionCheck(PACKAGE_JSON_PATH, version);
+  const dataNotice = makeDataNotice();
 
   const server = new Server(
     { name: "pixelcheck", version },
@@ -223,7 +241,7 @@ export async function runMcpServer(): Promise<void> {
       } catch (err) {
         result = thrownToolError(name, err);
       }
-      result = withNotice(result, installedVersionNotice());
+      result = finishReply(name, result, dataNotice, installedVersionNotice);
       return result as unknown as Record<string, unknown>;
     }) as unknown as Promise<Record<string, unknown>>;
   });

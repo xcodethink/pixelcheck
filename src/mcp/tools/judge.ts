@@ -93,7 +93,11 @@ const inputSchema = {
       description:
         "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle. An explicit value is used as is.",
     },
-    headless: { type: "boolean", description: "Run headless. Default true." },
+    headless: {
+      type: "boolean",
+      description:
+        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+    },
     model: {
       type: "string",
       description:
@@ -236,7 +240,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const judgeTool: ToolDefinition = {
   name: "judge",
   description:
-    "Single-page rubric-driven critic. Captures a URL (or accepts a pre-captured snapshot) and runs one vision call against the chosen rubric(s). Built-in rubrics: 'aesthetic' (8 criteria — visual hierarchy, typography, alignment, contrast, spacing, polish, density, brand cohesion) and 'dark_pattern' (12 criteria — forced continuity, hidden costs, pre-selected options, fake urgency, confirmshaming, obstruction, misdirection, trick questions, disguised ads, bait & switch, privacy zuckering, nagging). Caller-supplied custom criteria are also supported. Returns per-criterion verdicts (0..10 score + rationale + evidence) plus severity-graded findings with on-screen locations. 1 vision call per invocation.",
+    "Single-page rubric-driven critic. Captures a URL (or accepts a pre-captured snapshot) and runs one vision call against the chosen rubric(s). Built-in rubrics: 'aesthetic' (8 criteria — visual hierarchy, typography, alignment, contrast, spacing, polish, density, brand cohesion) and 'dark_pattern' (12 criteria — forced continuity, hidden costs, pre-selected options, fake urgency, confirmshaming, obstruction, misdirection, trick questions, disguised ads, bait & switch, privacy zuckering, nagging). Caller-supplied custom criteria are also supported. Returns per-criterion verdicts (0..10 score + rationale + evidence) plus severity-graded findings with on-screen locations. 1 vision call per invocation. Needs ANTHROPIC_API_KEY.",
   kind: "primitive",
   resultSchema: "JudgeResult",
   cacheable: true,
