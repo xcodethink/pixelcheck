@@ -48,14 +48,16 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     verifyKey: true,
     onFixProgress: (line) => progress.push(line),
   });
-  const pageToolsReady = exitCodeFor(report.checks, "mcp") === 0;
+  const pageToolsCode = exitCodeFor(report.checks, "mcp");
+  const pageToolsReady = pageToolsCode === 0;
   const auditsReady = sectionFailures(report.checks, "audit") === 0;
   const body = [
     ...(progress.length > 0 ? [...progress, ""] : []),
     ...renderDoctorReport(report),
     "",
     `Page tools ready: ${pageToolsReady ? "yes" : "no"}. Audits and model calls ready: ${auditsReady ? "yes" : "no"}.`,
-    `exitCode: ${report.exitCode} (0 = ready, 1 = blocking failure)`,
+    `exitCode: ${report.exitCode} for everything (\`pixelcheck doctor\`), ${pageToolsCode} for the page tools ` +
+      "alone (`pixelcheck doctor --for mcp`); 0 = ready, 1 = a blocking failure",
   ].join("\n");
   const result = textResult(body);
   return pageToolsReady ? result : { ...result, isError: true };

@@ -34,8 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`pixelcheck doctor` reports readiness in two parts.** "MCP page tools"
   (`see`, `act` with fixed steps; no API key needed) and "Audits and model
   calls" each end with `Ready.` or `Not ready: N blocking failure(s).`. The
-  page-tools part now launches the headless browser and opens a page, and
-  the CLI also starts the MCP server and lists its tools. With a key set,
+  page-tools part now launches the headless browser and opens a page
+  (within 40 seconds, closing the browser included), and the CLI also
+  starts the MCP server and lists its tools. With a key set,
   the network check asks the Anthropic API whether it accepts the key
   (listing models, which costs nothing) and reports HTTP 401 and 403
   separately; a value that looks like a placeholder is flagged and not
@@ -50,8 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The MCP `doctor` tool is flagged as an error only when the page tools
   are not ready.** A missing API key used to make every `doctor` reply an
   error, though `see` and fixed-step `act` work without one. The reply now
-  starts with "Page tools ready: yes|no. Audits and model calls ready:
-  yes|no.". Because it now opens a real browser and may call the Anthropic
+  ends with "Page tools ready: yes|no. Audits and model calls ready:
+  yes|no." and two exit codes, one for everything and one for the page
+  tools alone. Because it now opens a real browser and may call the Anthropic
   API, its annotations say `openWorldHint: true` and it declares the
   browser it needs.
 - **The MCP registry entry no longer marks `ANTHROPIC_API_KEY` as

@@ -372,19 +372,42 @@ function firstLine(err: unknown, max = 200): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
-/** Launch the headless browser the page tools use and open a page. */
-async function launchBrowserProbe(): Promise<void> {
+/**
+ * Launch the headless browser the page tools use and open a page.
+ *
+ * Playwright's own timeouts cover the launch and the navigation, not
+ * opening the page or closing the browser, so the whole probe, cleanup
+ * included, has one deadline. On the deadline it stops waiting, asks the
+ * browser to close without waiting for that either, and reports a failure.
+ */
+export async function launchBrowserProbe(deadlineMs = 40_000): Promise<void> {
   const { chromium } = await import("playwright");
-  const browser = await chromium.launch({ headless: true, timeout: 20_000 });
+  let browser: { close(): Promise<void> } | undefined;
+  const work = (async () => {
+    const launched = await chromium.launch({ headless: true, timeout: 20_000 });
+    browser = launched;
+    try {
+      const page = await launched.newPage();
+      await page.goto("data:text/html,<title>pixelcheck doctor</title><p>ok</p>", {
+        timeout: 10_000,
+      });
+      const title = await page.title();
+      if (title !== "pixelcheck doctor") throw new Error(`the test page loaded with title "${title}"`);
+    } finally {
+      await launched.close().catch(() => {});
+    }
+  })();
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      void browser?.close().catch(() => {});
+      reject(new Error(`the browser did not finish within ${deadlineMs / 1000} s`));
+    }, deadlineMs);
+  });
   try {
-    const page = await browser.newPage();
-    await page.goto("data:text/html,<title>pixelcheck doctor</title><p>ok</p>", {
-      timeout: 10_000,
-    });
-    const title = await page.title();
-    if (title !== "pixelcheck doctor") throw new Error(`the test page loaded with title "${title}"`);
+    await Promise.race([work, deadline]);
   } finally {
-    await browser.close().catch(() => {});
+    clearTimeout(timer);
   }
 }
 

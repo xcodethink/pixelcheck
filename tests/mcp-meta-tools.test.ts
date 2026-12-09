@@ -78,6 +78,10 @@ describe("MCP meta tool: doctor", () => {
     expect(keyless.content[0]!.text).toContain(
       "Page tools ready: yes. Audits and model calls ready: no.",
     );
+    // The exit-code line must not contradict "ready: yes".
+    expect(keyless.content[0]!.text).toContain(
+      "exitCode: 1 for everything (`pixelcheck doctor`), 0 for the page tools alone",
+    );
 
     mockRunDoctor.mockResolvedValue({
       checks: [{ name: "Browser launch", status: "fail", message: "failed", section: "mcp" }],
@@ -110,7 +114,9 @@ describe("MCP meta tool: doctor", () => {
     mockRunDoctor.mockResolvedValue({ checks: [], exitCode: 0 });
     const res = await doctorTool.handler({});
     expect(res.content[0]!.text).toContain("[OK] Node");
-    expect(res.content[0]!.text).toContain("exitCode: 0 (0 = ready, 1 = blocking failure)");
+    expect(res.content[0]!.text).toContain(
+      "exitCode: 0 for everything (`pixelcheck doctor`), 0 for the page tools alone (`pixelcheck doctor --for mcp`); 0 = ready, 1 = a blocking failure",
+    );
   });
 
   it("surfaces fix progress lines emitted via onFixProgress, ahead of the report", async () => {
