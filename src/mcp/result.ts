@@ -275,16 +275,20 @@ export function formatFailureReply<T>(schema: z.ZodType<T>, stamped: Json): stri
  *
  * When the result reports an execution failure (see `isExecutionFailure`),
  * the reply is flagged `isError: true` and rendered by `formatFailureReply`.
+ *
+ * `compact: true` writes the JSON without indentation, for replies whose
+ * size matters more than how they read in a log.
  */
 export function stampedTextResult<T>(
   resultName: string,
   schema: z.ZodType<T>,
   value: T,
+  opts: { compact?: boolean } = {},
 ): ToolResult {
   const stamped = attachSchemaVersion(value);
   validateResult(resultName, schema, stamped);
   if (isExecutionFailure(resultName, stamped)) {
     return errorResult(formatFailureReply(schema, stamped as Json));
   }
-  return textResult(JSON.stringify(stamped, null, 2));
+  return textResult(opts.compact ? JSON.stringify(stamped) : JSON.stringify(stamped, null, 2));
 }
