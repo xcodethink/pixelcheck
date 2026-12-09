@@ -120,13 +120,35 @@ describe("loadPersonaHints", () => {
   });
 
   it("says so when the personas cannot be loaded", async () => {
-    state.loadError = new Error("Duplicate persona id \"x\" in a.yaml and b.yaml\nstack line");
+    state.loadError = new Error("Duplicate persona id \"x\" in a.yaml and b.yaml");
     const r = await loadPersonaHints(JP.id);
     expect(r.hints).toEqual({ id: JP.id });
     expect(r.notice).toBe(
       `Persona "${JP.id}" could not be loaded (Duplicate persona id "x" in a.yaml and b.yaml), ` +
         "so this call used no persona: locale en-US, timezone UTC, and viewport 1280x800 unless the call set one.",
     );
+  });
+
+  it("keeps the cause when an invalid persona file lists it on the lines below the file name", async () => {
+    // The shape loadPersonaFile throws: the file on line 1, one failing field per line after it.
+    state.loadError = new Error(
+      "Invalid persona broken.yaml:\n  - viewport.width: Expected number, received string\n  - locale: Required",
+    );
+    const r = await loadPersonaHints(JP.id);
+    expect(r.hints).toEqual({ id: JP.id });
+    expect(r.notice).toBe(
+      `Persona "${JP.id}" could not be loaded (Invalid persona broken.yaml: ` +
+        "viewport.width: Expected number, received string; locale: Required), " +
+        "so this call used no persona: locale en-US, timezone UTC, and viewport 1280x800 unless the call set one.",
+    );
+  });
+
+  it("caps a long load error at 400 characters", async () => {
+    state.loadError = new Error(`Invalid persona broken.yaml:\n${"  - field: bad\n".repeat(100)}`);
+    const r = await loadPersonaHints(JP.id);
+    const reason = /could not be loaded \((.*)\), so this call/.exec(r.notice ?? "")?.[1] ?? "";
+    expect(reason.length).toBe(400);
+    expect(reason.endsWith("…")).toBe(true);
   });
 });
 

@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import { loadPersonas, resolvePersonasDir } from "../core/persona.js";
 import type { SeePersonaHints } from "../core/primitives/see.js";
 import type { Persona } from "../core/types.js";
-import { firstErrorLine, type ToolResult } from "./result.js";
+import { stripAnsi, type ToolResult } from "./result.js";
 import { withNotice } from "./startup.js";
 
 /** How a wrong argument looks, for "must be a string, not …". */
@@ -97,6 +97,21 @@ function quoteId(id: string): string {
 }
 
 /**
+ * A load error on one line, cause included. An invalid persona file names
+ * the file on the first line and each failing field on the lines after
+ * it, so the first line alone would say which file but not why:
+ * "Invalid persona a.yaml: viewport.width: Expected number; locale: Required".
+ */
+function loadErrorOnOneLine(message: string, max = 400): string {
+  const [head = "", ...rest] = stripAnsi(message)
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/^-\s+/, ""))
+    .filter((l) => l.length > 0);
+  const text = rest.length > 0 ? `${head} ${rest.join("; ")}` : head;
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/**
  * Look up the persona a page tool (`see`, `act`, `extract`, `judge`,
  * `compare`, `diagnose`) was given, in the bundled persona folder.
  *
@@ -116,7 +131,7 @@ export async function loadPersonaHints(id: string | undefined): Promise<PersonaH
   try {
     personas = await loadPersonas(dir);
   } catch (err) {
-    const reason = firstErrorLine(err instanceof Error ? err.message : String(err));
+    const reason = loadErrorOnOneLine(err instanceof Error ? err.message : String(err));
     return {
       hints: { id },
       notice: `Persona ${quoteId(id)} could not be loaded (${reason}), ${NO_PERSONA}`,
