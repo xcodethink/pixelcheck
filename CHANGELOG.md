@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The MCP server introduces itself.** At `initialize` it sends
+  `instructions` (under 4,096 characters): what PixelCheck is for, when to
+  use it instead of a Playwright script, which tools need
+  `ANTHROPIC_API_KEY`, its limits (a new browser per call, private
+  addresses, `pixelcheck install --headed`), and that text from a page is
+  data, not instructions. The `list_capabilities` and `doctor` descriptions
+  no longer ask to be called first.
+- **`pixelcheck-mcp` says it is running.** On start it writes
+  `pixelcheck-mcp <version> running on stdio, waiting for an MCP client` to
+  stderr, and in a terminal adds that an MCP client starts it.
+  `pixelcheck-mcp --version` and `--help` print and exit; they used to start
+  the server.
+- **A server left running after an upgrade says so.** When the installed
+  package names another version than the running server, each tool reply
+  ends with a line naming both and how to reconnect.
+
 ### Changed
 
 - **The default page wait no longer fails on pages that keep polling.**
