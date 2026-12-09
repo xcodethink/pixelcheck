@@ -53,7 +53,7 @@ export const doctorTool: ToolDefinition = {
   name: "doctor",
   description:
     "Diagnose the pixelcheck environment (Node, API key, browser binary, network). " +
-    "Pass { fix: true } to download a missing browser binary. Call this first if a browser tool fails to launch.",
+    "Pass { fix: true } to download a missing browser binary. Call it when a browser tool fails to launch; it is not needed before other calls.",
   kind: "meta",
   cacheable: false,
   costEstimateUsd: { typical: 0, min: 0, max: 0, unit: "per_call" },

@@ -623,6 +623,12 @@ Add to `~/.mcp.json` (or your client's equivalent):
 }
 ```
 
+### Check that it runs
+
+`pixelcheck-mcp --version` prints the installed version and `pixelcheck-mcp --help` says what the program is. Started by hand, the server writes `pixelcheck-mcp <version> running on stdio, waiting for an MCP client` to stderr and waits for a client; press Ctrl+C to stop it.
+
+When it connects, the server sends the client a short set of instructions (what PixelCheck is for, which tools need `ANTHROPIC_API_KEY`, and its limits), which clients show to the model. After you upgrade PixelCheck, reconnect the server in your client (Claude Code: `/mcp`); until you do, each tool reply ends with a line naming the installed version and the one still running.
+
 ### Tools
 
 | Tool | Kind | Use when |
@@ -636,7 +642,7 @@ Add to `~/.mcp.json` (or your client's equivalent):
 | `compare` | primitive | You want an A/B comparison of two URLs against the same rubric. Default `double_blind` mode judges each side independently then synthesises a comparison (3 vision calls, free of anchoring bias). `fast` mode is 1 call (cheaper, anchored). |
 | `list_personas` | meta | Discover which personas are installed in a project. |
 | `list_scenarios` | meta | Discover which scenarios are installed in a project. |
-| `list_capabilities` | meta | Self-describe the server: every shipped tool with kind / cacheability / static cost band / side-effects / dependency declarations, plus the public env-var table and live result-cache state. Pure introspection — call it once on first connect to plan the rest of your session. |
+| `list_capabilities` | meta | Self-describe the server: every shipped tool with kind / cacheability / static cost band / side-effects / dependency declarations, plus the public env-var table and live result-cache state. Pure introspection — call it to find out which tools need an API key, what a call may cost, or which environment variables apply. |
 | `calibrate_critic` | meta | Run the critic calibration gate against labeled fixtures (returns pass/fail + agreement metrics). |
 | `get_last_report` | meta | Read the most recent audit's summary JSON from the local history DB. |
 

@@ -19,13 +19,15 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+/** The package.json this module reads its version from. */
+export const PACKAGE_JSON_PATH = path.resolve(__dirname, "../../package.json");
+
 let cachedVersion: string | undefined;
 
 export function getPackageVersion(): string {
   if (cachedVersion !== undefined) return cachedVersion;
   try {
-    const pkgPath = path.resolve(__dirname, "../../package.json");
-    const raw = fs.readFileSync(pkgPath, "utf8");
+    const raw = fs.readFileSync(PACKAGE_JSON_PATH, "utf8");
     const pkg = JSON.parse(raw) as { name?: string; version?: string };
     if (pkg.name === "pixelcheck" && typeof pkg.version === "string") {
       cachedVersion = pkg.version;

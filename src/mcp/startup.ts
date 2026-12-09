@@ -1,0 +1,98 @@
+/**
+ * What `pixelcheck-mcp` says about itself outside the MCP protocol.
+ *
+ * - On start it writes one line to stderr, so a person who runs it by hand
+ *   (or reads a client's server log) sees that it is up and waiting. When
+ *   stdin is a terminal it adds that the program is meant to be started by
+ *   an MCP client. stdout stays reserved for the protocol.
+ * - `--version` and `--help` print and exit without starting the server.
+ * - After an upgrade, a client keeps talking to the old server process
+ *   until it reconnects. {@link makeInstalledVersionCheck} notices when the
+ *   installed package.json names another version than the running server,
+ *   and the server adds a line saying so to each tool reply.
+ */
+
+import * as fs from "node:fs";
+import type { ToolResult } from "./result.js";
+
+const SETUP_URL = "https://github.com/xcodethink/pixelcheck#mcp-server";
+
+/** The stderr lines written when the server starts. */
+export function startupLines(version: string, stdinIsTTY: boolean): string[] {
+  const lines = [`pixelcheck-mcp ${version} running on stdio, waiting for an MCP client`];
+  if (stdinIsTTY) {
+    lines.push(
+      `This program is started by an MCP client, not run by hand; setup: ${SETUP_URL}. Press Ctrl+C to exit.`,
+    );
+  }
+  return lines;
+}
+
+/** `pixelcheck-mcp --help`. */
+export function serverHelp(version: string): string {
+  return `pixelcheck-mcp ${version}: the PixelCheck MCP server.
+
+An MCP client (Claude Code, Claude Desktop, Cursor, Codex and others) starts
+this program and talks to it over stdin and stdout. It is not meant to be
+run by hand. Setup: ${SETUP_URL}
+
+Options:
+  --version   print the version and exit
+  --help      print this help and exit
+
+Environment:
+  ANTHROPIC_API_KEY           enables the tools that use a model
+  PIXELCHECK_ALLOW_PRIVATE=1  lets it open localhost and private addresses
+`;
+}
+
+/** What the command line asks for. Anything else starts the server, as before. */
+export function parseServerArgs(argv: readonly string[]): "version" | "help" | "serve" {
+  if (argv.includes("--version") || argv.includes("-v")) return "version";
+  if (argv.includes("--help") || argv.includes("-h")) return "help";
+  return "serve";
+}
+
+/**
+ * A function that returns a notice when the package.json at `pkgPath` names
+ * a different version than `runningVersion`, and null otherwise (also when
+ * the file cannot be read). The file is read again only when its
+ * modification time changes, so a call costs one `stat`.
+ */
+export function makeInstalledVersionCheck(
+  pkgPath: string,
+  runningVersion: string,
+  fsImpl: Pick<typeof fs, "statSync" | "readFileSync"> = fs,
+): () => string | null {
+  let seenMtimeMs: number | undefined;
+  let notice: string | null = null;
+  return () => {
+    let mtimeMs: number;
+    try {
+      mtimeMs = fsImpl.statSync(pkgPath).mtimeMs;
+    } catch {
+      return null;
+    }
+    if (mtimeMs === seenMtimeMs) return notice;
+    seenMtimeMs = mtimeMs;
+    notice = null;
+    try {
+      const pkg = JSON.parse(String(fsImpl.readFileSync(pkgPath, "utf8"))) as { version?: unknown };
+      if (typeof pkg.version === "string" && pkg.version !== runningVersion) {
+        notice =
+          `PixelCheck ${pkg.version} is installed, but this server is still ${runningVersion}. ` +
+          "Reconnect the server to use the installed version (Claude Code: /mcp, then reconnect pixelcheck).";
+      }
+    } catch {
+      // Unreadable or mid-write: say nothing, and look again next time.
+      seenMtimeMs = undefined;
+    }
+    return notice;
+  };
+}
+
+/** The reply with `notice` added as its last text block. */
+export function withNotice(result: ToolResult, notice: string | null): ToolResult {
+  if (!notice) return result;
+  return { ...result, content: [...result.content, { type: "text", text: notice }] };
+}
