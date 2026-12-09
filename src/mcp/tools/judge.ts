@@ -17,20 +17,19 @@
  * server process see independent per-run counters.
  */
 
-import * as fs from "node:fs";
-import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import {
   judge,
   type JudgeOptions,
   type ExistingCapture,
 } from "../../core/primitives/judge.js";
-import type { SeePersonaHints, WaitFor } from "../../core/primitives/see.js";
+import type { WaitFor } from "../../core/primitives/see.js";
 import {
   JudgeResultSchema,
   type JudgeRubricKind,
   type JudgeCriterionSpec,
 } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
@@ -80,7 +79,7 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id from ./personas/. Drives viewport / locale / timezone for the upstream `see` capture. If omitted, judge uses 1280x800 / en-US / UTC.",
+        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for the upstream `see` capture. If omitted, judge uses 1280x800 / en-US / UTC.",
     },
     viewport_width: { type: "number" },
     viewport_height: { type: "number" },
@@ -127,25 +126,6 @@ function parseWaitFor(value: unknown): WaitFor | undefined {
   if (typeof value !== "string" || value.length === 0) return undefined;
   if (KNOWN_WAIT_LITERALS.has(value)) return value as WaitFor;
   return { type: "selector", selector: value };
-}
-
-async function loadPersonaHints(id: string | undefined): Promise<SeePersonaHints | undefined> {
-  if (!id) return undefined;
-  const dir = resolvePersonasDir();
-  if (!fs.existsSync(dir)) return { id };
-  try {
-    const personas = await loadPersonas(dir);
-    const p = personas.get(id);
-    if (!p) return { id };
-    return {
-      id: p.id,
-      viewport: p.viewport,
-      locale: p.locale,
-      timezone: p.timezone,
-    };
-  } catch {
-    return { id };
-  }
 }
 
 function asString(v: unknown): string | undefined {
@@ -208,7 +188,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   }
 
   const personaId = asString(args.persona);
-  const persona = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId);
 
   const opts: JudgeOptions = {
     url,
@@ -255,5 +235,5 @@ export const judgeTool: ToolDefinition = {
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
   requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
-  handler,
+  handler: withPersonaNotice(handler),
 };

@@ -71,7 +71,7 @@ Point at a real deployed URL you control:
 
 ```bash
 export BASE_URL=https://your-staging-site.example
-pixelcheck run --scenario smoke --personas us-chatgpt-pro-macbook --budget 0.5
+pixelcheck run --scenario smoke --personas uk-english-power-desktop --budget 0.5
 ```
 
 - [ ] Browser launches, reaches target URL
