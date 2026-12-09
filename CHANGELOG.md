@@ -31,12 +31,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page content went to the Anthropic API, so the model can tell
   the user. A marker in `~/.pixelcheck/notices/` keeps it to once; it is
   not a record of consent.
+- **`pixelcheck doctor` reports readiness in two parts.** "MCP page tools"
+  (`see`, `act` with fixed steps; no API key needed) and "Audits and model
+  calls" each end with `Ready.` or `Not ready: N blocking failure(s).`. The
+  page-tools part now launches the headless browser and opens a page, and
+  the CLI also starts the MCP server and lists its tools. With a key set,
+  the network check asks the Anthropic API whether it accepts the key
+  (listing models, which costs nothing) and reports HTTP 401 and 403
+  separately; a value that looks like a placeholder is flagged and not
+  sent. `--for mcp` lets the page-tools part alone decide the exit code,
+  so a machine without a key can pass. An unknown `--for` value exits 2.
 - **A server left running after an upgrade says so.** When the installed
   package names another version than the running server, each tool reply
   ends with a line naming both and how to reconnect.
 
 ### Changed
 
+- **The MCP `doctor` tool is flagged as an error only when the page tools
+  are not ready.** A missing API key used to make every `doctor` reply an
+  error, though `see` and fixed-step `act` work without one. The reply now
+  starts with "Page tools ready: yes|no. Audits and model calls ready:
+  yes|no.". Because it now opens a real browser and may call the Anthropic
+  API, its annotations say `openWorldHint: true` and it declares the
+  browser it needs.
+- **The MCP registry entry no longer marks `ANTHROPIC_API_KEY` as
+  required.** Its description names the tools that need it; the page
+  tools, `doctor` and the list and report tools work without it.
 - **`list_capabilities` replies in under 10,000 characters** instead of
   about 50,000. Each tool row now holds `name`, `kind`, `requires`,
   `result_schema` and the cost band (`typical`, `min`, `max`, `unit`);

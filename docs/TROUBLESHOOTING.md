@@ -18,10 +18,24 @@ Before reading further, run the bundled diagnostic:
 pixelcheck doctor --verbose
 ```
 
-It checks Node version / API key / config / scenarios / personas /
-network proxy / Anthropic API reachability and tells you exactly what's
-wrong with a specific remedy. Most issues below are pre-detected by
-`doctor`.
+It reports in two parts, each ending with `Ready.` or `Not ready`:
+
+- **MCP page tools** (no API key needed): Node version, platform, proxy,
+  data directory, disk space, the browser binaries, a real headless
+  browser launch, and a handshake with the MCP server.
+- **Audits and model calls**: API key, config, scenarios, personas, and
+  whether the Anthropic API accepts the key (HTTP 401 means the key is
+  wrong or revoked; 403 means it lacks permission).
+
+Every failed or warned check comes with a remedy. Most issues below are
+pre-detected by `doctor`. If you only use the MCP page tools, run
+`pixelcheck doctor --for mcp`: it exits 0 when those are ready even
+without a key.
+
+The MCP `doctor` tool runs the same checks except the MCP handshake (the
+server answering is already proven by the call). Its reply says
+"Page tools ready: yes|no. Audits and model calls ready: yes|no." and is
+flagged as an error only when the page tools are not ready.
 
 ---
 

@@ -449,12 +449,26 @@ names the next step.
 npx pixelcheck doctor
 ```
 
-Reports Node version, API key, config / scenarios / personas, network
-proxy, and api.anthropic.com reachability. Exits 0 when ready, 1 when
-any check fails — useful in CI scripts to fail-fast before running an audit.
+The report has two parts:
+
+- **MCP page tools** (`see`, `act` with fixed steps; no API key needed):
+  Node version, platform, proxy, the data directory and disk space, the
+  browser binaries, a real headless launch that opens a page, and a
+  handshake with the MCP server.
+- **Audits and model calls**: the API key, config / scenarios / personas,
+  and whether the Anthropic API accepts the key (listing models, which
+  costs nothing). A value that looks like a placeholder is flagged
+  without being sent.
+
+Each part ends with `Ready.` or `Not ready: N blocking failure(s).`. The
+command exits 0 when ready and 1 when any check fails, so CI scripts can
+fail fast before running an audit. If you only use the MCP page tools,
+`--for mcp` lets the first part alone decide the exit code, so a missing
+key does not fail it.
 
 Add `--verbose` for diagnostic detail, `--skip-network` for offline /
-air-gapped environments.
+air-gapped environments, and `--skip-browser` to skip the browser and MCP
+server checks.
 
 ### 3. Set up a project (interactive or scripted)
 
