@@ -60,9 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     client's documentation. The old `~/.mcp.json` instructions are gone:
     none of the four reads that file as a user-wide setting. It also
     covers a global install, where `ANTHROPIC_API_KEY` goes and which tools
-    need it, how to stop the permission prompt for the tools that only read local
-    data, and
-    three lines to paste into `CLAUDE.md` or `AGENTS.md`.
+    need it, how to stop the permission prompt for the tools that only read
+    local data, and three lines to paste into `CLAUDE.md` or `AGENTS.md`.
   - The tools table lists `diagnose` and `doctor`.
   - `see` is documented with the diagnostics it returns.
   - The cache arguments are listed for the four tools that take them
