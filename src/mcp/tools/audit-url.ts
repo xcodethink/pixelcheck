@@ -13,7 +13,8 @@ import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { AuditUrlResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { presetFailureFields } from "../preset-failure.js";
-import { requireString, resolvePersona } from "../helpers.js";
+import { requireString, resolvePersonaWithNotice } from "../helpers.js";
+import { withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
@@ -23,7 +24,8 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Persona id (e.g. 'us-chatgpt-pro-macbook', 'jp-mobile'). If omitted, uses a sensible default.",
+        "Persona id from list_personas, e.g. 'us-english-free-mobile' or 'jp-japanese-pro-desktop'. " +
+          "If omitted or not found, a default persona is used; for an id that was not found, the reply says which.",
     },
     scenario: {
       type: "string",
@@ -67,7 +69,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const { writeJsonReport } = await import("../../core/reporter.js");
 
   const personas = await loadPersonas(resolvePersonasDir(personasDir));
-  const persona = resolvePersona(personas, personaId);
+  const { persona, notice: personaNotice } = resolvePersonaWithNotice(personas, personaId);
 
   // Build an ad-hoc autonomous scenario (schema fills defaults)
   const scenario = ScenarioSchema.parse({
@@ -112,16 +114,19 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const jsonPath = writeJsonReport(audit, runDir);
   const spaPath = writeSpaReport(audit, runDir);
   const r = audit.results[0];
-  return stampedTextResult("AuditUrlResult", AuditUrlResultSchema, {
-    status: r?.status,
-    overall_score: r?.overall_score,
-    cost_usd: audit.summary.total_cost_usd,
-    issues: r?.issues.length ?? 0,
-    critical_issues: audit.summary.critical_issues,
-    report_json: jsonPath,
-    report_html: spaPath,
-    ...presetFailureFields({ label: "audit", url, audit, executionFailures }),
-  });
+  return withNotice(
+    stampedTextResult("AuditUrlResult", AuditUrlResultSchema, {
+      status: r?.status,
+      overall_score: r?.overall_score,
+      cost_usd: audit.summary.total_cost_usd,
+      issues: r?.issues.length ?? 0,
+      critical_issues: audit.summary.critical_issues,
+      report_json: jsonPath,
+      report_html: spaPath,
+      ...presetFailureFields({ label: "audit", url, audit, executionFailures }),
+    }),
+    personaNotice ?? null,
+  );
 }
 
 export const auditUrlTool: ToolDefinition = {

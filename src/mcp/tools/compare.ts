@@ -15,15 +15,13 @@
  * server process see independent per-run counters.
  */
 
-import * as fs from "node:fs";
-import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import {
   compare,
   type CompareOptions,
   type CompareSideInput,
 } from "../../core/primitives/compare.js";
 import type { ExistingCapture } from "../../core/primitives/judge.js";
-import type { SeePersonaHints, WaitFor } from "../../core/primitives/see.js";
+import type { WaitFor } from "../../core/primitives/see.js";
 import {
   CompareResultSchema,
   type CompareMode,
@@ -31,6 +29,7 @@ import {
   type JudgeRubricKind,
 } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { loadPersonaHints, withPersonaNotice, personaArg } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
 const sideSchema = {
@@ -55,7 +54,7 @@ const sideSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id from ./personas/. Drives viewport / locale / timezone for THIS side's capture (judge → see).",
+        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for THIS side's capture (judge → see).",
     },
     viewport_width: { type: "number" },
     viewport_height: { type: "number" },
@@ -120,25 +119,6 @@ function parseWaitFor(value: unknown): WaitFor | undefined {
   return { type: "selector", selector: value };
 }
 
-async function loadPersonaHints(id: string | undefined): Promise<SeePersonaHints | undefined> {
-  if (!id) return undefined;
-  const dir = resolvePersonasDir();
-  if (!fs.existsSync(dir)) return { id };
-  try {
-    const personas = await loadPersonas(dir);
-    const p = personas.get(id);
-    if (!p) return { id };
-    return {
-      id: p.id,
-      viewport: p.viewport,
-      locale: p.locale,
-      timezone: p.timezone,
-    };
-  } catch {
-    return { id };
-  }
-}
-
 function asString(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
@@ -174,7 +154,7 @@ async function asSideInput(v: unknown, label: string): Promise<CompareSideInput>
     assertSafeUrl(url, { allowPrivate: process.env.PIXELCHECK_ALLOW_PRIVATE === "1" });
   }
   const personaId = asString(o.persona);
-  const persona = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId);
 
   const w = typeof o.viewport_width === "number" ? o.viewport_width : undefined;
   const h = typeof o.viewport_height === "number" ? o.viewport_height : undefined;
@@ -262,5 +242,11 @@ export const compareTool: ToolDefinition = {
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
   requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
-  handler,
+  handler: withPersonaNotice(handler, (args) =>
+    (["a", "b"] as const).map((side) => {
+      const o = args[side];
+      const id = o && typeof o === "object" && !Array.isArray(o) ? personaArg(o as Record<string, unknown>) : undefined;
+      return { label: `Side ${side}`, id };
+    }),
+  ),
 };

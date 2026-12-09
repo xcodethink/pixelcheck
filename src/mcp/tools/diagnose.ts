@@ -19,19 +19,18 @@
  * tool call in `withCostRun`, so per-run counters stay correct.
  */
 
-import * as fs from "node:fs";
-import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import {
   diagnose,
   type DiagnoseOptions,
 } from "../../core/primitives/diagnose.js";
-import type { SeePersonaHints, WaitFor } from "../../core/primitives/see.js";
+import type { WaitFor } from "../../core/primitives/see.js";
 import {
   DiagnoseResultSchema,
   type JudgeRubricKind,
   type JudgeCriterionSpec,
 } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
@@ -45,7 +44,7 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id from ./personas/. Drives viewport / locale / timezone for the upstream capture. If omitted, diagnose uses 1280x800 / en-US / UTC.",
+        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for the upstream capture. If omitted, diagnose uses 1280x800 / en-US / UTC.",
     },
     viewport_width: { type: "number" },
     viewport_height: { type: "number" },
@@ -120,27 +119,6 @@ function parseWaitFor(value: unknown): WaitFor | undefined {
   return { type: "selector", selector: value };
 }
 
-async function loadPersonaHints(
-  id: string | undefined,
-): Promise<SeePersonaHints | undefined> {
-  if (!id) return undefined;
-  const dir = resolvePersonasDir();
-  if (!fs.existsSync(dir)) return { id };
-  try {
-    const personas = await loadPersonas(dir);
-    const p = personas.get(id);
-    if (!p) return { id };
-    return {
-      id: p.id,
-      viewport: p.viewport,
-      locale: p.locale,
-      timezone: p.timezone,
-    };
-  } catch {
-    return { id };
-  }
-}
-
 function asString(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
@@ -182,7 +160,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   assertSafeUrl(url, { allowPrivate: process.env.PIXELCHECK_ALLOW_PRIVATE === "1" });
 
   const personaId = asString(args.persona);
-  const persona = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId);
 
   const opts: DiagnoseOptions = {
     url,
@@ -226,5 +204,5 @@ export const diagnoseTool: ToolDefinition = {
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
   requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
-  handler,
+  handler: withPersonaNotice(handler),
 };
