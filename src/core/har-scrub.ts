@@ -174,6 +174,27 @@ function scrubJsonBody(text: string): string {
     return text;
   }
   let changed = false;
+  // Everything under a credential-named key: every non-empty string and
+  // every number becomes the marker, at any depth, so a list of tokens or a
+  // `password: { old, new }` object is covered too. Keys, booleans and null
+  // stay, so the log still shows the shape of the request.
+  const redactAll = (value: unknown, depth: number): unknown => {
+    if (depth > 64) {
+      changed = true;
+      return REDACTED;
+    }
+    if (Array.isArray(value)) return value.map((v) => redactAll(v, depth + 1));
+    if (isObject(value)) {
+      const out: JsonObject = Object.create(null) as JsonObject;
+      for (const [key, v] of Object.entries(value)) out[key] = redactAll(v, depth + 1);
+      return out;
+    }
+    if ((typeof value === "string" && value !== "") || typeof value === "number") {
+      changed = true;
+      return REDACTED;
+    }
+    return value;
+  };
   const walk = (value: unknown, depth: number): unknown => {
     if (depth > 64) return value;
     if (Array.isArray(value)) return value.map((v) => walk(v, depth + 1));
@@ -182,13 +203,7 @@ function scrubJsonBody(text: string): string {
       // ordinary key.
       const out: JsonObject = Object.create(null) as JsonObject;
       for (const [key, v] of Object.entries(value)) {
-        const scalar = (typeof v === "string" && v !== "") || typeof v === "number";
-        if (scalar && isSensitiveParamName(key)) {
-          out[key] = REDACTED;
-          changed = true;
-        } else {
-          out[key] = walk(v, depth + 1);
-        }
+        out[key] = isSensitiveParamName(key) ? redactAll(v, depth + 1) : walk(v, depth + 1);
       }
       return out;
     }

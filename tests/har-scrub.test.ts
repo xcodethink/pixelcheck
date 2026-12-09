@@ -192,6 +192,40 @@ describe("scrubHar — request bodies", () => {
     expect(body).toEqual({ user: { email: "a@b.example", password: "[redacted]" }, otp: "[redacted]", items: [{ apiKey: "[redacted]" }] });
   });
 
+  it("redacts every value under a credential-named key that holds a list or an object", () => {
+    const out = entriesOf(
+      scrubHar(
+        har(
+          entry({
+            request: {
+              method: "POST",
+              postData: {
+                mimeType: "application/json",
+                text: JSON.stringify({
+                  password: { old: "Old-pass-1", new: "New-pass-2", confirm: "" },
+                  refresh_tokens: ["tok-one", "tok-two", 42],
+                  credentials: [{ kind: "pin", value: 1234, remember: true, hint: null }],
+                  user: "alice",
+                }),
+              },
+            },
+          }),
+        ),
+      ),
+    )[0];
+    const text = ((out.request as Json).postData as Json).text as string;
+    for (const leaked of ["Old-pass-1", "New-pass-2", "tok-one", "tok-two", "1234", "pin"]) {
+      expect(text).not.toContain(leaked);
+    }
+    // The shape stays readable: keys, empty strings, booleans and null are kept.
+    expect(JSON.parse(text)).toEqual({
+      password: { old: "[redacted]", new: "[redacted]", confirm: "" },
+      refresh_tokens: ["[redacted]", "[redacted]", "[redacted]"],
+      credentials: [{ kind: "[redacted]", value: "[redacted]", remember: true, hint: null }],
+      user: "alice",
+    });
+  });
+
   it("redacts credential fields of a JSON response, such as the token a sign-in returns", () => {
     const out = entriesOf(
       scrubHar(
