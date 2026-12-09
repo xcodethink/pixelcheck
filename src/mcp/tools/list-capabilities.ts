@@ -352,7 +352,7 @@ async function handler(_args: Record<string, unknown>): Promise<ToolResult> {
 export const listCapabilitiesTool: ToolDefinition = {
   name: "list_capabilities",
   description:
-    "Self-describe the MCP server. Returns every shipped tool with its kind, input schema, result schema title, cacheability, static cost-estimate band, side-effects, and dependency declarations; plus the public env-var table and live state of the result cache. Pure introspection — no LLM, no browser, no probe of secret presence. Call this first to plan which tools to use and budget for them.",
+    "Self-describe the MCP server. Returns every shipped tool with its kind, input schema, result schema title, cacheability, static cost-estimate band, side-effects, and dependency declarations; plus the public env-var table and live state of the result cache. Pure introspection — no LLM, no browser, no probe of secret presence. Call it to find out which tools need an API key, what a call may cost, or which environment variables apply; the tool list already describes each tool.",
   kind: "meta",
   resultSchema: "ListCapabilitiesResult",
   cacheable: false,

@@ -67,7 +67,7 @@ import { clipFirstLine, describeError } from "../core/error-text.js";
 export function thrownToolError(name: string, err: unknown): ToolResult {
   return errorResult(clipFirstLine(`${name} failed: ${describeError(err)}`));
 }
-import { getPackageVersion } from "../core/version.js";
+import { getPackageVersion, PACKAGE_JSON_PATH } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
 import { ToolRegistry, type ToolDefinition } from "./registry.js";
 import { auditUrlTool } from "./tools/audit-url.js";
@@ -85,6 +85,14 @@ import { calibrateCriticTool } from "./tools/calibrate-critic.js";
 import { getLastReportTool } from "./tools/get-last-report.js";
 import { doctorTool } from "./tools/doctor.js";
 import { toMcpTool } from "./annotations.js";
+import { SERVER_INSTRUCTIONS } from "./instructions.js";
+import {
+  makeInstalledVersionCheck,
+  parseServerArgs,
+  serverHelp,
+  startupLines,
+  withNotice,
+} from "./startup.js";
 
 const log = getLogger("mcp.server");
 
@@ -171,11 +179,17 @@ export function installProcessGuards(): void {
 
 export async function runMcpServer(): Promise<void> {
   installProcessGuards();
-
+  const version = getPackageVersion();
+  // stderr, not the logger: this line is for a person, whatever LOG_LEVEL
+  // says, and stdout belongs to the protocol.
+  for (const line of startupLines(version, Boolean(process.stdin.isTTY))) {
+    process.stderr.write(`${line}\n`);
+  }
+  const installedVersionNotice = makeInstalledVersionCheck(PACKAGE_JSON_PATH, version);
 
   const server = new Server(
-    { name: "pixelcheck", version: getPackageVersion() },
-    { capabilities: { tools: {} } },
+    { name: "pixelcheck", version },
+    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
 
   const registry = buildDefaultRegistry();
@@ -209,6 +223,7 @@ export async function runMcpServer(): Promise<void> {
       } catch (err) {
         result = thrownToolError(name, err);
       }
+      result = withNotice(result, installedVersionNotice());
       return result as unknown as Record<string, unknown>;
     }) as unknown as Promise<Record<string, unknown>>;
   });
@@ -288,7 +303,14 @@ export function isMainModule(moduleUrl: string, argv1: string | undefined): bool
   }
 }
 
-if (isMainModule(import.meta.url, process.argv[1])) {
+const mode = isMainModule(import.meta.url, process.argv[1])
+  ? parseServerArgs(process.argv.slice(2))
+  : null;
+if (mode === "version") {
+  process.stdout.write(`${getPackageVersion()}\n`);
+} else if (mode === "help") {
+  process.stdout.write(serverHelp(getPackageVersion()));
+} else if (mode === "serve") {
   runMcpServer().catch((err) => {
     log.fatal(
       {

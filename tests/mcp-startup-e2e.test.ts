@@ -1,0 +1,145 @@
+/**
+ * The real `pixelcheck-mcp` process (dist/mcp/server.js, so run
+ * `npm run build` first):
+ *
+ * - `initialize` returns the server instructions;
+ * - stderr carries the startup line;
+ * - `--version` and `--help` print and exit 0 without serving;
+ * - after the installed package.json changes version, the next tool reply
+ *   ends with a notice to reconnect. That runs on a copy of the package in
+ *   a temporary directory, so the repository's package.json is not touched.
+ */
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+import { SERVER_INSTRUCTIONS } from "../src/mcp/instructions.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
+const SERVER_ENTRY = path.join(REPO_ROOT, "dist/mcp/server.js");
+const VERSION = (JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as { version: string })
+  .version;
+
+let home: string;
+
+beforeAll(() => {
+  if (!fs.existsSync(SERVER_ENTRY)) {
+    throw new Error(`Missing ${SERVER_ENTRY}. Run \`npm run build\` before this test.`);
+  }
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-startup-home-"));
+});
+
+afterAll(() => {
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+function env(): Record<string, string> {
+  return {
+    ...(process.env as Record<string, string>),
+    PIXELCHECK_HOME: home,
+    AUDIT_COST_GUARD_DISABLED: "1",
+  };
+}
+
+/** Connect a client to `entry`, collecting the server's stderr. */
+async function connect(entry: string): Promise<{ client: Client; stderr: () => string; close: () => Promise<void> }> {
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [entry],
+    env: env(),
+    stderr: "pipe",
+  });
+  let stderr = "";
+  transport.stderr?.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString("utf8");
+  });
+  const client = new Client({ name: "mcp-startup-e2e", version: "1.0.0" });
+  await client.connect(transport);
+  return { client, stderr: () => stderr, close: () => client.close() };
+}
+
+describe("pixelcheck-mcp handshake and startup", () => {
+  it("initialize returns the instructions, and stderr says it is running", async () => {
+    const s = await connect(SERVER_ENTRY);
+    try {
+      expect(s.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+      expect(s.client.getServerVersion()?.version).toBe(VERSION);
+      expect(s.stderr()).toContain(`pixelcheck-mcp ${VERSION} running on stdio, waiting for an MCP client`);
+      // Not a terminal: no "run by hand" line.
+      expect(s.stderr()).not.toContain("not run by hand");
+    } finally {
+      await s.close();
+    }
+  }, 30_000);
+});
+
+describe("pixelcheck-mcp command line", () => {
+  it("--version prints the version and exits 0", () => {
+    const r = spawnSync(process.execPath, [SERVER_ENTRY, "--version"], { env: env(), encoding: "utf8", timeout: 20_000 });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe(`${VERSION}\n`);
+    expect(r.stderr).not.toContain("running on stdio");
+  });
+
+  it("--help prints the help and exits 0", () => {
+    const r = spawnSync(process.execPath, [SERVER_ENTRY, "--help"], { env: env(), encoding: "utf8", timeout: 20_000 });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(new RegExp(`^pixelcheck-mcp ${VERSION.replace(/\./g, "\\.")}: the PixelCheck MCP server\\.`));
+    expect(r.stdout).toMatch(/--version/);
+    expect(r.stderr).not.toContain("running on stdio");
+  });
+});
+
+describe("pixelcheck-mcp after an upgrade it has not been restarted for", () => {
+  let pkgDir: string;
+
+  beforeAll(() => {
+    // A copy of the installed package: dist/, package.json, and the
+    // repository's node_modules linked in (a junction on Windows, which
+    // needs no special rights).
+    pkgDir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-startup-pkg-"));
+    fs.cpSync(path.join(REPO_ROOT, "dist"), path.join(pkgDir, "dist"), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, "package.json"), path.join(pkgDir, "package.json"));
+    fs.symlinkSync(path.join(REPO_ROOT, "node_modules"), path.join(pkgDir, "node_modules"), "junction");
+  });
+
+  afterAll(() => {
+    fs.rmSync(pkgDir, { recursive: true, force: true });
+  });
+
+  it("adds a reconnect notice to the next reply once the installed version differs", async () => {
+    const s = await connect(path.join(pkgDir, "dist/mcp/server.js"));
+    try {
+      const before = (await s.client.callTool({ name: "list_personas", arguments: {} })) as {
+        content: Array<{ type: string; text: string }>;
+      };
+      expect(before.content.some((c) => c.text.includes("is installed, but this server is still"))).toBe(false);
+
+      const pkgPath = path.join(pkgDir, "package.json");
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version: string };
+      pkg.version = "99.0.0";
+      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+      const later = new Date(Date.now() + 5_000);
+      fs.utimesSync(pkgPath, later, later);
+
+      const after = (await s.client.callTool({ name: "list_personas", arguments: {} })) as {
+        content: Array<{ type: string; text: string }>;
+      };
+      const last = after.content[after.content.length - 1]!;
+      expect(last.text).toBe(
+        `PixelCheck 99.0.0 is installed, but this server is still ${VERSION}. Reconnect the server to use the installed version (Claude Code: /mcp, then reconnect pixelcheck).`,
+      );
+      // The tool's own reply is still there, first.
+      expect(after.content.length).toBe(before.content.length + 1);
+    } finally {
+      await s.close();
+    }
+  }, 30_000);
+});
