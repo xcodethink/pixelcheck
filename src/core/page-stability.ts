@@ -174,21 +174,59 @@ export async function waitForPageStable(
   //   - SOFT (placeholder): animate-pulse / skeleton / shimmer / placeholder are
   //     used for both real skeleton screens AND decorative pulses (e.g. a "LIVE"
   //     dot), so only a CLUSTER (>=3) reads as a genuine loading screen.
+  //
+  // What is NOT a loading indicator, so a finished page does not wait out the
+  // budget:
+  //   - An element that is not rendered: a spinner kept hidden inside a submit
+  //     button, a skeleton template behind `display: none`.
+  //   - A form control: Tailwind's `placeholder:text-gray-400` and
+  //     `placeholder-gray-400` style an input's placeholder text, and a
+  //     number input may carry a `spinner` class.
+  //   - A progress bar with `aria-valuenow`: a determinate bar ("60%
+  //     complete") is a static display. ARIA marks an indeterminate one, the
+  //     loading kind, by leaving the value out.
   if (!opts?.skipContentReady) {
     const contentBudget = opts?.contentReadyTimeout ?? 8000;
     try {
       report.contentReady = await page.evaluate((maxMs: number) => {
         return new Promise<boolean>((resolve) => {
-          const STRONG =
-            '[aria-busy="true"],[data-loading="true"],[role="progressbar"]';
+          const STRONG = '[aria-busy="true"],[data-loading="true"],[role="progressbar"]';
           const SPINNER = '.animate-spin,[class*="spinner" i]';
           const SOFT =
             '.animate-pulse,.shimmer,[class*="skeleton" i],[class*="loading" i],[class*="placeholder" i]';
+          const FORM_CONTROL = "input,textarea,select,option";
+          const rendered = (el: Element): boolean => {
+            const check = (el as Element & { checkVisibility?: (o: object) => boolean })
+              .checkVisibility;
+            if (typeof check === "function") {
+              return check.call(el, {
+                checkOpacity: true,
+                checkVisibilityCSS: true,
+                opacityProperty: true,
+                visibilityProperty: true,
+              });
+            }
+            if (el.getClientRects().length === 0) return false;
+            const style = getComputedStyle(el);
+            return style.visibility !== "hidden" && style.opacity !== "0";
+          };
+          const count = (selector: string, keep: (el: Element) => boolean): number => {
+            let n = 0;
+            for (const el of Array.from(document.querySelectorAll(selector))) {
+              if (keep(el) && rendered(el)) n++;
+            }
+            return n;
+          };
+          const strong = (el: Element): boolean =>
+            !(el.getAttribute("role") === "progressbar" && el.hasAttribute("aria-valuenow")) ||
+            el.getAttribute("aria-busy") === "true" ||
+            el.getAttribute("data-loading") === "true";
+          const notFormControl = (el: Element): boolean => !el.matches(FORM_CONTROL);
           const stillLoading = (): boolean => {
             try {
-              if (document.querySelectorAll(STRONG).length > 0) return true;
-              if (document.querySelectorAll(SPINNER).length > 0) return true;
-              return document.querySelectorAll(SOFT).length >= 3;
+              if (count(STRONG, strong) > 0) return true;
+              if (count(SPINNER, notFormControl) > 0) return true;
+              return count(SOFT, notFormControl) >= 3;
             } catch {
               return false;
             }

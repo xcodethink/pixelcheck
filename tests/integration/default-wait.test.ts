@@ -65,6 +65,21 @@ describe("see with the default wait", () => {
     expect(r.may_still_be_loading).toBe(true);
     expect(r.duration_ms).toBeLessThan(7_000);
   }, 30_000);
+
+  it("flags a skeleton screen that never clears", async () => {
+    const r = await see({ url: page("skeleton-stays.html"), artifactsRoot: workspace, timeoutMs: 8_000 });
+    expect(r.status).toBe("ok");
+    expect(r.may_still_be_loading).toBe(true);
+  }, 30_000);
+
+  it("does not flag a finished page whose markup only resembles loading indicators", async () => {
+    // Placeholder-text utilities on inputs, a number input with a spinner
+    // class, spinners and a skeleton kept hidden, a determinate progress bar.
+    const r = await see({ url: page("finished-form.html"), artifactsRoot: workspace, timeoutMs: 8_000 });
+    expect(r.status).toBe("ok");
+    expect(r.dom?.text_excerpt).toContain("We reply within one business day.");
+    expect("may_still_be_loading" in r).toBe(false);
+  }, 30_000);
 });
 
 describe("see with an explicit wait_for keeps its meaning", () => {

@@ -26,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A finished page is no longer taken for one that is still loading.** The
+  check for loading indicators, used by the default page wait above, by
+  scenario steps before they act and by `audit_url` on its start page,
+  counted elements that were not shown (a spinner kept hidden inside a
+  submit button), form controls (Tailwind's `placeholder:text-gray-400` on
+  three inputs read as a skeleton screen) and determinate progress bars
+  ("60% complete"). Such a page waited out the whole budget, up to 8
+  seconds in a scenario step. The check now counts
+  only rendered elements, leaves form controls out, and counts a progress
+  bar only when it has no `aria-valuenow` (the indeterminate, loading kind).
 - **A URL tool that could not do its job now says so with `isError: true`.**
   `see`, `act`, `extract`, `judge`, `compare` and `diagnose` set it when
   their result has `status: "error"`; `audit_url` and `explore_url` set it

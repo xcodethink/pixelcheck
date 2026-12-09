@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AV Fixture — Finished form</title>
+<style>
+  .hidden { display: none; }
+  .ghost { visibility: hidden; }
+</style>
+</head>
+<body>
+<h1>Contact us</h1>
+<!-- A finished page. Nothing here is loading, but each of these looked
+     like a loading indicator to a check that counted class names alone. -->
+<form>
+  <!-- Placeholder-text utilities on form controls. -->
+  <input name="name" class="placeholder:text-gray-400 placeholder-gray-500" placeholder="Name">
+  <input name="email" class="placeholder:text-gray-400 placeholder-gray-500" placeholder="Email">
+  <textarea name="message" class="placeholder:text-gray-400 placeholder-gray-500" placeholder="Message"></textarea>
+  <input name="count" type="number" class="spinner" value="1">
+  <!-- A spinner kept hidden until the form is submitted. -->
+  <button type="submit">Send <span class="spinner hidden"></span><span class="animate-spin ghost"></span></button>
+</form>
+<!-- A determinate progress bar is a static display. -->
+<div role="progressbar" aria-valuenow="60" aria-valuemin="0" aria-valuemax="100">Profile 60% complete</div>
+<!-- A skeleton template that is never shown. -->
+<template id="row"><div class="skeleton"></div></template>
+<div class="hidden" aria-busy="true">
+  <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
+</div>
+<p>We reply within one business day.</p>
+</body>
+</html>
