@@ -1,0 +1,14 @@
+{
+  // Type-check the test code (`npm run typecheck:tests`).
+  //
+  // vitest strips types without checking them, so nothing caught a test whose
+  // fake object no longer matched the interface it stands in for. Existing
+  // errors are held to a per-file ratchet in tests/typecheck-baseline.json;
+  // see scripts/check-test-types.ts.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "."
+  },
+  "include": ["tests/**/*.ts", "src/**/*"]
+}

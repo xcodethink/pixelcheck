@@ -73,6 +73,7 @@ real LLM calls; never in PR-trigger workflows that run on forks).
 ```bash
 npm run build                   # tsc — check types + emit dist/
 npm run typecheck               # tsc --noEmit (faster, no emit)
+npm run typecheck:tests         # type-check tests/ against tests/typecheck-baseline.json (part of npm test)
 npm test                        # full vitest unit suite (2200+ tests)
 npm run test:watch              # vitest in watch mode for active dev
 npm run test:coverage           # generate coverage HTML report
