@@ -32,7 +32,7 @@ see(opts: SeeOptions): Promise<SeeResult>
 | `url` (required) | — | Target URL |
 | `goal` | — | Natural-language question; when set, runs **one** vision call |
 | `persona` | — | Hint object (`viewport`, `locale`, `timezone`, `user_agent`); persona files are not required |
-| `waitFor` | `"networkidle"` | `'load'` / `'domcontentloaded'` / `'networkidle'` / `{ type: 'selector', selector }` |
+| `waitFor` | `"networkidle"` (since [ADR-037](ADR-037-default-wait-load-and-settle.md): `"load"`, then up to 3 s to settle) | `'load'` / `'domcontentloaded'` / `'networkidle'` / `{ type: 'selector', selector }` |
 | `viewport` | persona's, else 1280×800 | Explicit override |
 | `fullPage` | `true` | Full-page vs viewport-only screenshot |
 | `includeDom` | `true` | Toggle DOM summary |

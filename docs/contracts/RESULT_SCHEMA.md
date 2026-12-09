@@ -65,6 +65,26 @@ scrolls inside its own box does not count. When the page overflows,
 main one is full-page, or the main capture itself when it is
 viewport-only. `layout` is absent when the page could not be measured.
 
+### The default page wait and `may_still_be_loading`
+
+When a call gives no `wait_for`, `see`, `act` (its first navigation),
+`extract`, `judge`, `compare` and `diagnose` navigate until the `load`
+event, then wait up to 3 seconds for the page to settle: the DOM stops
+changing and no loading indicator (`aria-busy="true"`, `role="progressbar"`,
+a spinner, a cluster of skeleton placeholders) is showing. Network traffic
+alone does not hold the wait: a page that keeps polling is not flagged.
+
+`may_still_be_loading: true` on `SeeResult`, `ActResult`, `ExtractResult`
+and `DiagnoseResult` means the 3 seconds ran out first, so the capture may
+be missing content that was still on its way. The call still succeeds. The
+field is absent when the page settled and whenever an explicit `wait_for`
+was given; an explicit value (`load`, `domcontentloaded`, `networkidle`, a
+selector) is used exactly as before, with no settle step. To wait for a
+specific element, pass it as `wait_for`.
+
+Up to pixelcheck 3.0.0, the default was `networkidle`, and the field was
+never set.
+
 ## 2. The version
 
 ```ts
