@@ -140,14 +140,17 @@ describe("MCP stdio e2e — pure-introspection roundtrip (no LLM)", () => {
     expect(Array.isArray(envelope.tools)).toBe(true);
     expect(envelope.tools.length).toBeGreaterThanOrEqual(5);
 
-    // Each tool has the metadata shape
+    // Each tool has the compact metadata shape: what tools/list does not
+    // carry, without the fields it already sends or the long optional ones.
     for (const tool of envelope.tools) {
       expect(typeof tool.name).toBe("string");
       expect(["preset", "primitive", "meta"]).toContain(tool.kind);
-      expect(typeof tool.cacheable).toBe("boolean");
       expect(tool.cost_estimate_usd).toBeDefined();
-      expect(Array.isArray(tool.side_effects)).toBe(true);
-      expect(tool.requires).toBeDefined();
+      expect(typeof tool.requires.browser).toBe("boolean");
+      expect(Array.isArray(tool.requires.api_keys)).toBe(true);
+      expect("cacheable" in tool).toBe(false);
+      expect("side_effects" in tool).toBe(false);
+      expect("description" in tool).toBe(false);
     }
 
     // Env table: minimum entries for AUDIT_*, LOG_*, ANTHROPIC_API_KEY

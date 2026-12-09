@@ -21,11 +21,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stderr, and in a terminal adds that an MCP client starts it.
   `pixelcheck-mcp --version` and `--help` print and exit; they used to start
   the server.
+- **Tool descriptions state their limits.** `see` and `act` say each call
+  opens a new browser, so a login and the steps that need it go in one
+  `act` call. `see`, `act`, `extract`, `judge`, `compare` and `diagnose`
+  say which of their calls need `ANTHROPIC_API_KEY`, and their `headless`
+  option says `false` needs `pixelcheck install --headed` first.
+- **A one-time note on where page content goes.** The first successful
+  reply from an MCP tool call that used the model ends with a note that
+  page content went to the Anthropic API, so the model can tell
+  the user. A marker in `~/.pixelcheck/notices/` keeps it to once; it is
+  not a record of consent.
 - **A server left running after an upgrade says so.** When the installed
   package names another version than the running server, each tool reply
   ends with a line naming both and how to reconnect.
 
 ### Changed
+
+- **`list_capabilities` replies in under 10,000 characters** instead of
+  about 50,000. Each tool row now holds `name`, `kind`, `requires`,
+  `result_schema` and the cost band (`typical`, `min`, `max`, `unit`);
+  the description and input schema, which `tools/list` already sends, and
+  `cacheable`, `side_effects` and the cost notes are left out. The reply
+  is compact JSON. The environment-variable table now lists
+  `PIXELCHECK_ALLOW_PRIVATE`, `PIXELCHECK_SKIP_BROWSER_DOWNLOAD` and
+  `PIXELCHECK_HOME`. All dropped fields were optional in the 2.0.0
+  contract.
 
 - **The default page wait no longer fails on pages that keep polling.**
   When a call gives no `wait_for`, `see`, `act` (its first navigation),

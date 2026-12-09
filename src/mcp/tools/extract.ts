@@ -86,7 +86,11 @@ const inputSchema = {
       description:
         "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
     },
-    headless: { type: "boolean", description: "Run headless. Default true." },
+    headless: {
+      type: "boolean",
+      description:
+        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+    },
     model: {
       type: "string",
       description:
@@ -193,7 +197,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const extractTool: ToolDefinition = {
   name: "extract",
   description:
-    "Schema-bound structured extraction from a URL. Caller hands us a JSON Schema describing the desired payload shape; the tool runs Stagehand's extract() under the hood and returns matching `data` plus DOM summary, console errors, and a screenshot. Single LLM call per invocation. Single engine: Stagehand. When `schema` is omitted, returns Stagehand's free-form `{ extraction: string }` driven by `instruction`.",
+    "Schema-bound structured extraction from a URL. Caller hands us a JSON Schema describing the desired payload shape; the tool runs Stagehand's extract() under the hood and returns matching `data` plus DOM summary, console errors, and a screenshot. Single LLM call per invocation. Single engine: Stagehand. When `schema` is omitted, returns Stagehand's free-form `{ extraction: string }` driven by `instruction`. Needs ANTHROPIC_API_KEY.",
   kind: "primitive",
   resultSchema: "ExtractResult",
   cacheable: true,

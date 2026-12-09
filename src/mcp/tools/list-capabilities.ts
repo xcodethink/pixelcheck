@@ -1,11 +1,15 @@
 /**
  * `list_capabilities` — self-describe tool.
  *
- * Returns a richer, structured catalog than the spec-level
- * `tools/list` MCP request: every shipped tool with its kind, input
- * schema, result schema title, cacheability, static cost-estimate
- * band, side-effects, and dependency declarations; plus the public
- * env-var table and live state of the result cache.
+ * Returns what the spec-level `tools/list` does not carry: every
+ * shipped tool with its kind, what it needs (API keys, a browser,
+ * project folders), its result schema title and its static cost band;
+ * plus the public env-var table and live state of the result cache.
+ *
+ * The reply is compact JSON and leaves out what `tools/list` already
+ * sends (each tool's description and input schema), so it stays under
+ * 10,000 characters; a test holds it to that. It used to repeat them,
+ * at about 50,000 characters.
  *
  * Pure introspection. No LLM. No browser. No runtime probe of
  * secrets — secret env vars are NAMED but never valued. Cache file
@@ -76,7 +80,9 @@ function envTable(): Array<{
     | "artifacts"
     | "logging"
     | "memory"
-    | "reports";
+    | "reports"
+    | "network"
+    | "browser";
   default: string;
   required: boolean;
 }> {
@@ -89,6 +95,31 @@ function envTable(): Array<{
       scope: "auth",
       default: "",
       required: true,
+    },
+    // ── network / browser / home ─────────────────────────────────
+    {
+      name: "PIXELCHECK_ALLOW_PRIVATE",
+      description:
+        "Set to 1 to let the tools open localhost and private network addresses, which are blocked otherwise. Restart the MCP server after changing it.",
+      scope: "network",
+      default: "",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_SKIP_BROWSER_DOWNLOAD",
+      description:
+        "Set to 1 to skip the browser download when the package is installed (PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 works too). Install it later with `pixelcheck install`.",
+      scope: "browser",
+      default: "",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_HOME",
+      description:
+        "Folder for PixelCheck's own files: caches, the cost ledger, per-call screenshots and notices.",
+      scope: "artifacts",
+      default: "~/.pixelcheck",
+      required: false,
     },
     // ── cache ─────────────────────────────────────────────
     {
@@ -289,26 +320,24 @@ function snapshotCacheInfo(): {
 
 /**
  * Project a `ToolDefinition` (camelCase TS) to a `ToolCapability`
- * (snake_case JSON). `result_schema` is omitted when the source
- * `resultSchema` is unset so callers see the field consistently:
- * present means "you can fetch a published JSON Schema by this
- * title", absent means "freeform / undocumented body".
+ * (snake_case JSON): name, kind, what it needs, its result schema and
+ * its cost band. Description and input schema are left out because
+ * `tools/list` already sends them; cacheability, side effects and the
+ * cost notes are left out to keep the reply short. `result_schema` is
+ * omitted when the source `resultSchema` is unset: present means "you
+ * can fetch a published JSON Schema by this title", absent means
+ * "freeform / undocumented body".
  */
 function describeTool(def: ToolDefinition): Record<string, unknown> {
   const cap: Record<string, unknown> = {
     name: def.name,
-    description: def.description,
     kind: def.kind,
-    input_schema: def.inputSchema,
-    cacheable: def.cacheable,
     cost_estimate_usd: {
       typical: def.costEstimateUsd.typical,
       min: def.costEstimateUsd.min,
       max: def.costEstimateUsd.max,
       unit: def.costEstimateUsd.unit,
-      ...(def.costEstimateUsd.notes ? { notes: def.costEstimateUsd.notes } : {}),
     },
-    side_effects: [...def.sideEffects],
     requires: {
       api_keys: [...def.requires.apiKeys],
       browser: def.requires.browser,
@@ -346,13 +375,14 @@ async function handler(_args: Record<string, unknown>): Promise<ToolResult> {
     "ListCapabilitiesResult",
     ListCapabilitiesResultSchema,
     capabilities,
+    { compact: true },
   );
 }
 
 export const listCapabilitiesTool: ToolDefinition = {
   name: "list_capabilities",
   description:
-    "Self-describe the MCP server. Returns every shipped tool with its kind, input schema, result schema title, cacheability, static cost-estimate band, side-effects, and dependency declarations; plus the public env-var table and live state of the result cache. Pure introspection — no LLM, no browser, no probe of secret presence. Call it to find out which tools need an API key, what a call may cost, or which environment variables apply; the tool list already describes each tool.",
+    "Lists every tool with its kind, what it needs (API keys, a browser, project folders), its result schema and its cost band per call; the environment variables PixelCheck reads; and the result cache state. Compact JSON without each tool's description and arguments, which the tool list already has. No LLM, no browser, no secret values. Call it to find out which tools need an API key, what a call may cost, or which environment variables apply.",
   kind: "meta",
   resultSchema: "ListCapabilitiesResult",
   cacheable: false,

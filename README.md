@@ -642,7 +642,7 @@ When it connects, the server sends the client a short set of instructions (what 
 | `compare` | primitive | You want an A/B comparison of two URLs against the same rubric. Default `double_blind` mode judges each side independently then synthesises a comparison (3 vision calls, free of anchoring bias). `fast` mode is 1 call (cheaper, anchored). |
 | `list_personas` | meta | Discover which personas are installed in a project. |
 | `list_scenarios` | meta | Discover which scenarios are installed in a project. |
-| `list_capabilities` | meta | Self-describe the server: every shipped tool with kind / cacheability / static cost band / side-effects / dependency declarations, plus the public env-var table and live result-cache state. Pure introspection — call it to find out which tools need an API key, what a call may cost, or which environment variables apply. |
+| `list_capabilities` | meta | Every tool's kind, what it needs (API keys, a browser, project folders), result schema and cost band, plus the environment variables PixelCheck reads and the result-cache state, in under 10,000 characters. Call it to find out which tools need an API key, what a call may cost, or which environment variables apply. |
 | `calibrate_critic` | meta | Run the critic calibration gate against labeled fixtures (returns pass/fail + agreement metrics). |
 | `get_last_report` | meta | Read the most recent audit's summary JSON from the local history DB. |
 
@@ -795,7 +795,7 @@ Returns a `CompareResult` (see [docs/schemas/compare-result.schema.json](./docs/
 
 #### `list_capabilities` — self-describe
 
-Call once on first connect to get a structured map of the whole server: every tool with its kind, input schema, result schema title, **cacheability**, **static cost-estimate band**, **side-effects**, and **dependency declarations**; plus the public env-var table and live state of the result cache.
+Returns what `tools/list` does not: every tool with its kind, **what it needs** (API keys, a browser, project folders), its result schema title and its **cost band per call**; plus the environment variables PixelCheck reads and the live state of the result cache. The reply is compact JSON under 10,000 characters; each tool's description and arguments are in `tools/list` and not repeated here.
 
 ```jsonc
 // MCP tools/call arguments — none required
@@ -813,18 +813,15 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
     {
       "name": "judge",
       "kind": "primitive",
-      "result_schema": "JudgeResult",
-      "cacheable": true,
-      "cost_estimate_usd": { "typical": 0.02, "min": 0.01, "max": 0.06, "unit": "per_call", "notes": "..." },
-      "side_effects": ["navigation", "network_egress", "fs_writes_artifacts"],
-      "requires": { "api_keys": ["ANTHROPIC_API_KEY"], "browser": true }
-      /* …plus name / description / input_schema */
+      "cost_estimate_usd": { "typical": 0.02, "min": 0.01, "max": 0.06, "unit": "per_call" },
+      "requires": { "api_keys": ["ANTHROPIC_API_KEY"], "browser": true },
+      "result_schema": "JudgeResult"
     }
-    /* …11 more rows */
+    /* …one row per tool */
   ],
   "env": [
     { "name": "ANTHROPIC_API_KEY", "scope": "auth", "default": "", "required": true, "description": "..." }
-    /* …20 more rows across auth / cache / cost_guard / artifacts / logging / memory / reports */
+    /* …more rows across auth / network / browser / cache / cost_guard / artifacts / logging / memory / reports */
   ],
   "cache": { "enabled": true, "ttl_ms_default": 86400000, "path": "~/.pixelcheck/result-cache.db" }
 }
@@ -1130,6 +1127,10 @@ Privacy-first defaults:
   Anthropic. Persisted in `~/.pixelcheck/consent.json` so subsequent
   runs don't re-prompt. Bypass for CI / non-TTY:
   `AUDIT_AUTO_CONSENT=1` env or `--auto-consent` flag (read [PRIVACY.md](PRIVACY.md) first).
+- **MCP server: a one-time note instead of a prompt.** A model, not you,
+  reads the server's replies, so it cannot ask. The first reply from a
+  tool call that used the model ends with a note on where the page
+  content went, for the model to pass on; it is shown once.
 - **Per-run reports stored at mode 0700** (owner-only) under
   `<projectDir>/reports/`
 

@@ -144,7 +144,11 @@ const inputSchema = {
       description:
         "Initial-navigation wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
     },
-    headless: { type: "boolean", description: "Run headless. Default true." },
+    headless: {
+      type: "boolean",
+      description:
+        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+    },
     stop_on_error: {
       type: "boolean",
       description:
@@ -319,7 +323,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const actTool: ToolDefinition = {
   name: "act",
   description:
-    "Execute a sequence of actions on a URL: goto / click / fill / press / wait / wait_for / scroll / screenshot, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'.",
+    "Execute a sequence of actions on a URL: goto / click / fill / press / wait / wait_for / scroll / screenshot, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'. The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key. Each call opens a new browser: cookies, logins and page state are not kept between calls. Do a login and the steps that need it in one act call.",
   kind: "primitive",
   resultSchema: "ActResult",
   cacheable: false,

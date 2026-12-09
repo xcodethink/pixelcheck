@@ -58,7 +58,11 @@ const inputSchema = {
       description:
         "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
     },
-    headless: { type: "boolean", description: "Run headless. Default true." },
+    headless: {
+      type: "boolean",
+      description:
+        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+    },
     model: {
       type: "string",
       description:
@@ -207,7 +211,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const diagnoseTool: ToolDefinition = {
   name: "diagnose",
   description:
-    "Holistic page-health diagnosis (ADR-034 / Phase 0 entrypoint). Captures a URL with eager visual scoring, reads every diagnostics dimension (performance / network / popups / cookies / storage / visual), and produces a commercial-grade structured report: per-finding severity + dimension + confidence + evidence_refs (cited diagnostics paths) + standards_mapping (Core Web Vitals, WCAG, OWASP, GDPR), a 0-100 overall_health_score, per-dimension drill-down scores, and a CTO-readable executive_summary. 2 vision calls per invocation (visual scoring + diagnosis).",
+    "Holistic page-health diagnosis (ADR-034 / Phase 0 entrypoint). Captures a URL with eager visual scoring, reads every diagnostics dimension (performance / network / popups / cookies / storage / visual), and produces a commercial-grade structured report: per-finding severity + dimension + confidence + evidence_refs (cited diagnostics paths) + standards_mapping (Core Web Vitals, WCAG, OWASP, GDPR), a 0-100 overall_health_score, per-dimension drill-down scores, and a CTO-readable executive_summary. 2 vision calls per invocation (visual scoring + diagnosis). Needs ANTHROPIC_API_KEY.",
   kind: "preset",
   resultSchema: "DiagnoseResult",
   cacheable: true,

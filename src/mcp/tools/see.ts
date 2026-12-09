@@ -75,7 +75,8 @@ const inputSchema = {
     },
     headless: {
       type: "boolean",
-      description: "Run headless. Default true.",
+      description:
+        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
     },
     cache: {
       type: "boolean",
@@ -161,7 +162,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const seeTool: ToolDefinition = {
   name: "see",
   description:
-    "Look at a URL once and return DOM summary + screenshot + console errors + an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, ~1 vision call when set. Faster than audit_url / explore_url for one-shot inspection.",
+    "Look at a URL once and return DOM summary + screenshot + console errors + an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, ~1 vision call when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser: cookies, logins and page state are not kept between calls.",
   kind: "primitive",
   resultSchema: "SeeResult",
   cacheable: true,
