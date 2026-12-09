@@ -63,6 +63,17 @@ describe("doctor browser probe deadline", () => {
     await expect(launchBrowserProbe(200)).rejects.toThrow("did not finish within 0.2 s");
   });
 
+  it("closes a browser whose launch finishes after the deadline", async () => {
+    const browser = fakeBrowser();
+    let finishLaunch: (b: unknown) => void = () => {};
+    fake.launch = () => new Promise((resolve) => (finishLaunch = resolve));
+    await expect(launchBrowserProbe(100)).rejects.toThrow("did not finish within 0.1 s");
+    expect(browser.close).not.toHaveBeenCalled();
+    finishLaunch(browser);
+    await vi.waitFor(() => expect(browser.close).toHaveBeenCalledTimes(1));
+    expect(browser.newPage).not.toHaveBeenCalled();
+  });
+
   it("still reports a launch failure as itself, before the deadline", async () => {
     fake.launch = async () => {
       throw new Error("browserType.launch: Executable doesn't exist at /x");

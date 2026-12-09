@@ -23,6 +23,12 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 const CLI_ENTRY = path.join(REPO_ROOT, "dist/cli.js");
 const DOCTOR_MODULE = path.join(REPO_ROOT, "dist/commands/doctor.js");
 
+/**
+ * Each test starts the CLI, which takes a few seconds on a slow CI runner
+ * (about 3 s on macOS Intel), more than vitest's 5 s default allows for two.
+ */
+const SPAWN_TIMEOUT_MS = 30_000;
+
 let dir: string;
 let home: string;
 
@@ -61,18 +67,21 @@ describe("pixelcheck doctor, without an API key", () => {
     const [pageTools, audits] = r.stdout.split("Audits and model calls");
     expect(pageTools).toContain("  Ready.");
     expect(audits).toContain("  Not ready: 1 blocking failure(s).");
-  });
+  }, SPAWN_TIMEOUT_MS);
 
   it("without --for, the missing key fails the run", () => {
     expect(doctor().status).toBe(1);
+  }, SPAWN_TIMEOUT_MS);
+
+  it("--for all, the missing key fails the run", () => {
     expect(doctor("--for", "all").status).toBe(1);
-  });
+  }, SPAWN_TIMEOUT_MS);
 
   it("rejects an unknown --for value with exit 2", () => {
     const r = doctor("--for", "audit");
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('--for takes "all" or "mcp"');
-  });
+  }, SPAWN_TIMEOUT_MS);
 });
 
 describe("the MCP handshake check", () => {

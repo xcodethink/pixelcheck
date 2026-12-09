@@ -379,13 +379,25 @@ function firstLine(err: unknown, max = 200): string {
  * opening the page or closing the browser, so the whole probe, cleanup
  * included, has one deadline. On the deadline it stops waiting, asks the
  * browser to close without waiting for that either, and reports a failure.
+ * A browser whose launch finishes after the deadline is closed at once.
+ *
+ * Playwright offers no public way to kill a browser started with
+ * `launch()`, which is how the page tools start theirs, so a browser that
+ * ignores `close()` stays until the process exits. The CLI exits right
+ * after the report; Playwright kills its browsers when the MCP server
+ * exits.
  */
 export async function launchBrowserProbe(deadlineMs = 40_000): Promise<void> {
   const { chromium } = await import("playwright");
   let browser: { close(): Promise<void> } | undefined;
+  let timedOut = false;
   const work = (async () => {
     const launched = await chromium.launch({ headless: true, timeout: 20_000 });
     browser = launched;
+    if (timedOut) {
+      await launched.close().catch(() => {});
+      return;
+    }
     try {
       const page = await launched.newPage();
       await page.goto("data:text/html,<title>pixelcheck doctor</title><p>ok</p>", {
@@ -400,6 +412,7 @@ export async function launchBrowserProbe(deadlineMs = 40_000): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
+      timedOut = true;
       void browser?.close().catch(() => {});
       reject(new Error(`the browser did not finish within ${deadlineMs / 1000} s`));
     }, deadlineMs);
