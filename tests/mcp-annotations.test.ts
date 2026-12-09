@@ -13,12 +13,13 @@ import { toMcpTool, toolAnnotations } from "../src/mcp/annotations.js";
 
 const EXPECTED: Record<string, { readOnlyHint: boolean; destructiveHint?: boolean; openWorldHint: boolean }> = {
   // Local reads only.
-  doctor: { readOnlyHint: true, openWorldHint: false },
   list_personas: { readOnlyHint: true, openWorldHint: false },
   list_scenarios: { readOnlyHint: true, openWorldHint: false },
   list_capabilities: { readOnlyHint: true, openWorldHint: false },
   get_last_report: { readOnlyHint: true, openWorldHint: false },
-  // Open or fetch pages without acting on them.
+  // Open or fetch pages without acting on them. doctor launches the browser
+  // and checks the key with the Anthropic API.
+  doctor: { readOnlyHint: true, openWorldHint: true },
   see: { readOnlyHint: true, openWorldHint: true },
   judge: { readOnlyHint: true, openWorldHint: true },
   extract: { readOnlyHint: true, openWorldHint: true },

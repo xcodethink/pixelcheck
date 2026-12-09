@@ -59,6 +59,39 @@ describe("MCP meta tool: doctor", () => {
     mockRender.mockReturnValue(["[OK] Node", "[OK] API key"]);
   });
 
+  it("launches the browser and checks the key, but starts no second MCP server", async () => {
+    mockRunDoctor.mockResolvedValue({ checks: [], exitCode: 0 });
+    await doctorTool.handler({});
+    const opts = mockRunDoctor.mock.calls[0]![0]!;
+    expect(opts.launchBrowser).toBe(true);
+    expect(opts.verifyKey).toBe(true);
+    expect(opts.mcpHandshake).toBeFalsy();
+  });
+
+  it("is an error only when the page tools are not ready", async () => {
+    mockRunDoctor.mockResolvedValue({
+      checks: [{ name: "ANTHROPIC_API_KEY", status: "fail", message: "not set", section: "audit" }],
+      exitCode: 1,
+    });
+    const keyless = await doctorTool.handler({});
+    expect(keyless.isError).toBeUndefined();
+    expect(keyless.content[0]!.text).toContain(
+      "Page tools ready: yes. Audits and model calls ready: no.",
+    );
+    // The exit-code line must not contradict "ready: yes".
+    expect(keyless.content[0]!.text).toContain(
+      "exitCode: 1 for everything (`pixelcheck doctor`), 0 for the page tools alone",
+    );
+
+    mockRunDoctor.mockResolvedValue({
+      checks: [{ name: "Browser launch", status: "fail", message: "failed", section: "mcp" }],
+      exitCode: 1,
+    });
+    const broken = await doctorTool.handler({});
+    expect(broken.isError).toBe(true);
+    expect(broken.content[0]!.text).toContain("Page tools ready: no.");
+  });
+
   it("passes fix/skip_network flags through to runDoctor", async () => {
     mockRunDoctor.mockResolvedValue({ checks: [], exitCode: 0 });
     await doctorTool.handler({ fix: true, skip_network: true });
@@ -81,7 +114,9 @@ describe("MCP meta tool: doctor", () => {
     mockRunDoctor.mockResolvedValue({ checks: [], exitCode: 0 });
     const res = await doctorTool.handler({});
     expect(res.content[0]!.text).toContain("[OK] Node");
-    expect(res.content[0]!.text).toContain("exitCode: 0 (0 = ready, 1 = blocking failure)");
+    expect(res.content[0]!.text).toContain(
+      "exitCode: 0 for everything (`pixelcheck doctor`), 0 for the page tools alone (`pixelcheck doctor --for mcp`); 0 = ready, 1 = a blocking failure",
+    );
   });
 
   it("surfaces fix progress lines emitted via onFixProgress, ahead of the report", async () => {
