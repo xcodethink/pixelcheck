@@ -76,17 +76,35 @@ function now(): number {
   return _clockForTests ? _clockForTests() : Date.now();
 }
 
-function readHolder(lockPath: string): LockHolder | null {
+type LockRead =
+  | { kind: "held"; holder: LockHolder }
+  | { kind: "missing" }
+  | { kind: "corrupt" };
+
+/** What is at the lock path: a holder, nothing, or something unparseable. */
+function readLock(lockPath: string): LockRead {
+  let raw: string;
   try {
-    const raw = fs.readFileSync(lockPath, "utf-8");
+    raw = fs.readFileSync(lockPath, "utf-8");
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT"
+      ? { kind: "missing" }
+      : { kind: "corrupt" };
+  }
+  try {
     const parsed = JSON.parse(raw) as Partial<LockHolder>;
     if (typeof parsed.pid === "number" && typeof parsed.acquiredAt === "string") {
-      return { pid: parsed.pid, acquiredAt: parsed.acquiredAt };
+      return { kind: "held", holder: { pid: parsed.pid, acquiredAt: parsed.acquiredAt } };
     }
   } catch {
-    // missing / corrupt — treat as no holder
+    // unparseable
   }
-  return null;
+  return { kind: "corrupt" };
+}
+
+function readHolder(lockPath: string): LockHolder | null {
+  const read = readLock(lockPath);
+  return read.kind === "held" ? read.holder : null;
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -112,10 +130,14 @@ function isProcessAlive(pid: number): boolean {
  * same path. Without this check the reclaim deletes the new holder's lock and
  * lets two processes into the critical section at once.
  *
+ * A lockfile that is already gone is left alone, not treated as corrupt:
+ * the caller's existence check can pass and the holder release the lock
+ * before this read, and a new holder may link its own lockfile before the
+ * unlink. Unlinking then would delete that holder's lock.
+ *
  * The window cannot be closed entirely with unlink alone — POSIX has no
- * "remove this file only if it is still this inode" — but the dominant race,
- * where the file is simply gone, is handled by the callers and never reaches
- * here.
+ * "remove this file only if it is still this inode" — but what remains needs
+ * an unparseable lockfile, which the link-based acquire never writes.
  */
 export function _reclaimIfUnchangedForTests(
   lockPath: string,
@@ -125,15 +147,18 @@ export function _reclaimIfUnchangedForTests(
 }
 
 function reclaimIfUnchanged(lockPath: string, expected: LockHolder | null): void {
-  const current = readHolder(lockPath);
+  const current = readLock(lockPath);
+  // Already released: nothing to reclaim, and a new holder may be about to
+  // create the file.
+  if (current.kind === "missing") return;
   if (expected === null) {
     // Reclaiming an unparseable lockfile. If it parses now, a healthy holder
     // owns it — leave it alone.
-    if (current !== null) return;
+    if (current.kind !== "corrupt") return;
   } else if (
-    current === null ||
-    current.pid !== expected.pid ||
-    current.acquiredAt !== expected.acquiredAt
+    current.kind !== "held" ||
+    current.holder.pid !== expected.pid ||
+    current.holder.acquiredAt !== expected.acquiredAt
   ) {
     return;
   }

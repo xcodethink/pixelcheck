@@ -44,6 +44,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two processes can no longer hold the same file lock.** A process
+  waiting for a lock that had just been released could delete the lockfile
+  another process had created a moment later, letting a third one in while
+  the second was still writing. The lock guards the daily spend ledger, so
+  concurrent MCP servers or audits could lose a recorded charge and the
+  daily spending cap could count less than was spent. A lockfile that is
+  already gone is now left alone.
 - **A finished page is no longer taken for one that is still loading.** The
   check for loading indicators, used by the default page wait above, by
   scenario steps before they act and by `audit_url` on its start page,
