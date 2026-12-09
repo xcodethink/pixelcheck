@@ -224,6 +224,22 @@ describe("the browser and the MCP server", () => {
     expect(exitCodeFor(bad.checks, "mcp")).toBe(1);
   });
 
+  it("skips the launch when the headless-shell binary is missing", async () => {
+    const saved = process.env.PLAYWRIGHT_BROWSERS_PATH;
+    process.env.PLAYWRIGHT_BROWSERS_PATH = path.join(tmpRoot, "no-browsers");
+    try {
+      const p = probes();
+      const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, launchBrowser: true, probes: p });
+      expect(check(r, "Headless-shell binary").status).toBe("fail");
+      expect(check(r, "Browser launch").status).toBe("skip");
+      expect(check(r, "Browser launch").section).toBe("mcp");
+      expect(p.launchBrowser).not.toHaveBeenCalled();
+    } finally {
+      if (saved === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
+      else process.env.PLAYWRIGHT_BROWSERS_PATH = saved;
+    }
+  });
+
   it("a browser that fails to launch fails the page tools", async () => {
     const r = await runDoctor({
       projectDir: tmpRoot,
