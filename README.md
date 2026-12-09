@@ -418,10 +418,10 @@ pixelcheck run --project projects/my-app --min-score 7.5
 npm install pixelcheck
 ```
 
-The browser binary pixelcheck needs (Chrome Headless Shell) is fetched
-automatically by a `postinstall` step. If that was skipped — CI,
-`--ignore-scripts`, an offline box, or `PIXELCHECK_SKIP_BROWSER_DOWNLOAD=1` —
-fetch it on demand with:
+The browser pixelcheck needs (Chrome Headless Shell) and Playwright's
+ffmpeg, which records audit video, are fetched automatically by a
+`postinstall` step. If that was skipped — CI, `--ignore-scripts`, an offline
+box, or `PIXELCHECK_SKIP_BROWSER_DOWNLOAD=1` — fetch them on demand with:
 
 ```bash
 npx pixelcheck install            # headless audits (default)
@@ -431,7 +431,9 @@ npx pixelcheck install --headed   # also fetch full Chromium for --headed runs
 You never need a bare `npx playwright install` — pixelcheck installs the exact
 browser revision it launches (a bare install can pull a mismatched revision).
 A missing browser also self-heals on the first `run`/`explore`, and
-`pixelcheck doctor --fix` downloads it directly.
+`pixelcheck doctor --fix` downloads it directly. Without ffmpeg, audits still
+run but record no video; the report, the CLI and the `audit_url` reply say
+so, and `pixelcheck install` adds it.
 
 The MCP tools self-heal the same way, but the download can take longer than
 a client lets one tool call run (Codex stops a call after 60 seconds unless

@@ -89,6 +89,11 @@ export function cftPlatformToken(
 
 /** Read the chromium-headless-shell entry from Playwright's browsers.json. */
 function readHeadlessShellEntry(): BrowsersJsonEntry | null {
+  return readBrowsersJsonEntry("chromium-headless-shell");
+}
+
+/** Read one named entry from Playwright's browsers.json. */
+function readBrowsersJsonEntry(name: string): BrowsersJsonEntry | null {
   try {
     // browsers.json is not exposed via package "exports"; resolve the package
     // entry and read the sibling file directly. Stable across PW versions.
@@ -99,9 +104,7 @@ function readHeadlessShellEntry(): BrowsersJsonEntry | null {
     );
     const raw = fs.readFileSync(browsersJsonPath, "utf8");
     const parsed = JSON.parse(raw) as { browsers?: BrowsersJsonEntry[] };
-    const entry = parsed.browsers?.find(
-      (b) => b.name === "chromium-headless-shell",
-    );
+    const entry = parsed.browsers?.find((b) => b.name === name);
     return entry ?? null;
   } catch (err) {
     log.warn(
@@ -428,6 +431,177 @@ export async function ensureHeadlessShell(opts: {
       // ignore temp-file cleanup failures
     }
   }
+}
+
+// ── ffmpeg (video recording) ─────────────────────────────────────
+
+/**
+ * Playwright records video with its own ffmpeg build, a separate download
+ * from the browsers. Without it, opening a page in a context that records
+ * video fails ("Executable doesn't exist at .../ffmpeg-<rev>/ffmpeg-mac").
+ * The audit path records video, so a machine that has only the headless
+ * shell (what the install script used to fetch) could not run an audit.
+ */
+export interface FfmpegInfo {
+  /** Playwright's ffmpeg revision, e.g. "1013". */
+  revision: string;
+  /** Archive name for this platform, or null when Playwright publishes none. */
+  archive: string | null;
+  /** Directory Playwright looks in: <browsers root>/ffmpeg-<revision>. */
+  installDir: string;
+  /** The executable Playwright runs. */
+  executablePath: string;
+  /** Whether the executable is on disk. */
+  present: boolean;
+}
+
+/** Archive and executable names Playwright uses for ffmpeg, per platform. */
+export function ffmpegNames(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): { archive: string | null; executable: string } {
+  if (platform === "darwin") {
+    return { archive: arch === "arm64" ? "ffmpeg-mac-arm64.zip" : arch === "x64" ? "ffmpeg-mac.zip" : null, executable: "ffmpeg-mac" };
+  }
+  if (platform === "linux") {
+    return { archive: arch === "arm64" ? "ffmpeg-linux-arm64.zip" : arch === "x64" ? "ffmpeg-linux.zip" : null, executable: "ffmpeg-linux" };
+  }
+  if (platform === "win32") {
+    return { archive: arch === "x64" ? "ffmpeg-win64.zip" : null, executable: "ffmpeg-win64.exe" };
+  }
+  return { archive: null, executable: "ffmpeg" };
+}
+
+/**
+ * Where Playwright's ffmpeg lives and whether it is there. Null when
+ * browsers.json cannot be read, in which case callers keep recording video
+ * as before and let Playwright report what is missing.
+ */
+export function resolveFfmpeg(): FfmpegInfo | null {
+  const entry = readBrowsersJsonEntry("ffmpeg");
+  if (!entry) return null;
+  const { archive, executable } = ffmpegNames();
+  const installDir = path.join(browsersRoot(), `ffmpeg-${entry.revision}`);
+  const executablePath = path.join(installDir, executable);
+  return {
+    revision: entry.revision,
+    archive,
+    installDir,
+    executablePath,
+    present: fs.existsSync(executablePath),
+  };
+}
+
+/** Playwright's download mirrors for its own builds, in the order it tries them. */
+const PLAYWRIGHT_BUILD_MIRRORS = [
+  "https://cdn.playwright.dev/dbazure/download/playwright",
+  "https://playwright.download.prss.microsoft.com/dbazure/download/playwright",
+  "https://cdn.playwright.dev",
+] as const;
+
+/**
+ * Download Playwright's ffmpeg when it is missing. Same trust model as the
+ * headless shell: HTTPS, the pinned hosts in {@link assertTrustedDownloadUrl}
+ * on every hop, and a size check. The archive is unpacked next to the final
+ * directory and the executable is moved into place, so an interrupted run
+ * never leaves one that looks installed.
+ */
+export async function ensureFfmpeg(opts: {
+  onProgress?: (line: string) => void;
+} = {}): Promise<HealResult> {
+  const progress = opts.onProgress ?? (() => {});
+  const info = resolveFfmpeg();
+  if (!info) {
+    return {
+      status: "error",
+      message: "Could not read Playwright's browsers.json — run `npx playwright install ffmpeg` manually.",
+    };
+  }
+  if (info.present) {
+    return {
+      status: "already-present",
+      message: `ffmpeg already installed at ${info.executablePath}`,
+      executablePath: info.executablePath,
+    };
+  }
+  if (!info.archive) {
+    return {
+      status: "unsupported",
+      message:
+        `Playwright publishes no ffmpeg build for ${process.platform}/${process.arch}; ` +
+        "audits run without video.",
+    };
+  }
+
+  const tmpZip = path.join(os.tmpdir(), `pixelcheck-ffmpeg-${info.revision}-${process.pid}.zip`);
+  const staging = `${info.installDir}.partial-${process.pid}`;
+  const errors: string[] = [];
+  try {
+    progress(`Downloading ffmpeg for video recording (v${info.revision}) ...`);
+    let downloaded = false;
+    for (const mirror of PLAYWRIGHT_BUILD_MIRRORS) {
+      const url = `${mirror}/builds/ffmpeg/${info.revision}/${info.archive}`;
+      try {
+        log.info({ url, dest: tmpZip }, "browser-install: downloading ffmpeg");
+        await downloadToFile(url, tmpZip);
+        downloaded = true;
+        break;
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (!downloaded) {
+      return {
+        status: "error",
+        message: `ffmpeg download failed: ${errors.join("; ")}. Fallback: \`npx playwright install ffmpeg\`.`,
+      };
+    }
+    fs.rmSync(staging, { recursive: true, force: true });
+    extractZip(tmpZip, staging);
+    const staged = path.join(staging, path.basename(info.executablePath));
+    if (!fs.existsSync(staged)) {
+      return { status: "error", message: `the ffmpeg archive did not contain ${path.basename(info.executablePath)}` };
+    }
+    if (process.platform !== "win32") fs.chmodSync(staged, 0o755);
+    // One file, renamed within the same directory tree: it appears complete
+    // or not at all, and a directory Playwright left half-installed is fine.
+    fs.mkdirSync(info.installDir, { recursive: true });
+    fs.renameSync(staged, info.executablePath);
+    progress(`Installed: ${info.executablePath}`);
+    return {
+      status: "installed",
+      message: `ffmpeg ${info.revision} installed at ${info.executablePath}`,
+      executablePath: info.executablePath,
+    };
+  } catch (err) {
+    return {
+      status: "error",
+      message: `ffmpeg install failed: ${err instanceof Error ? err.message : String(err)}. ` +
+        "Fallback: `npx playwright install ffmpeg`.",
+    };
+  } finally {
+    fs.rmSync(tmpZip, { force: true });
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+/** The warning an audit carries when it ran without video. */
+export const NO_VIDEO_WARNING =
+  "Video was not recorded: ffmpeg is missing. Run `pixelcheck install` to add it.";
+
+/**
+ * The warning for this machine. Where Playwright publishes no ffmpeg build
+ * (`archive` is null), `pixelcheck install` downloads nothing, so the
+ * warning says so instead of pointing at it.
+ */
+export function noVideoWarning(
+  info: Pick<FfmpegInfo, "archive">,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string {
+  return info.archive
+    ? NO_VIDEO_WARNING
+    : `Video was not recorded: Playwright publishes no ffmpeg build for ${platform}/${arch}.`;
 }
 
 /**

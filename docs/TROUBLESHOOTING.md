@@ -223,6 +223,28 @@ Page took a screenshot before render finished. Two fixes:
 
 Or use `assert_a11y` / `see` which include built-in stability gates ([ADR-009](decisions/ADR-009-concurrency-safety.md)).
 
+### `Video was not recorded: ffmpeg is missing`
+
+Playwright records video with its own ffmpeg build, which it keeps next to
+the browsers (`ffmpeg-<revision>/` in the Playwright cache) and downloads
+separately from them. Older installs fetched only the browser, and a cache
+copied from another machine may lack that folder. The audit still runs,
+without video, and says so in the report, the CLI output and the
+`audit_url` reply. To add it:
+
+```bash
+npx pixelcheck install       # or: pixelcheck doctor --fix
+```
+
+`pixelcheck doctor` shows it as `ffmpeg (audit video)`. Earlier versions
+failed the audit instead, with `Executable doesn't exist at
+.../ffmpeg-<revision>/ffmpeg-...`; the same command fixes that.
+
+`Video was not recorded: Playwright publishes no ffmpeg build for
+<platform>/<arch>` means there is nothing to download for this machine
+(for example Windows on Arm). Audits there run without video;
+`pixelcheck install` cannot change that.
+
 ### `file-lock cross-process race` flake
 
 A known flake in early versions. **Fixed in v1.0** via `vitest.integration.config.ts`

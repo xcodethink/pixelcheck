@@ -31,7 +31,11 @@ interface StagehandLogLine {
   level?: number;
   auxiliary?: Record<string, { value: string; type: string }>;
 }
-import { launchWithBrowserAutoInstall } from "./browser-install.js";
+import {
+  launchWithBrowserAutoInstall,
+  resolveFfmpeg,
+  noVideoWarning,
+} from "./browser-install.js";
 import { scrubHarFile } from "./har-scrub.js";
 
 const log = getLogger("stagehand-wrapper");
@@ -98,6 +102,12 @@ export interface StagehandWrapper {
   videoDir: string;
   /** Trace dir (if enabled) */
   tracesDir?: string;
+  /**
+   * What this run could not do, one line each: today only "video not
+   * recorded" when Playwright's ffmpeg is missing. Absent or empty when
+   * nothing was left out.
+   */
+  warnings?: readonly string[];
   /** Close the wrapper and return the recorded video path if any */
   close(): Promise<string | undefined>;
 }
@@ -434,6 +444,16 @@ export async function createStagehandWrapper(
     }
   };
   const videoDir = path.join(opts.artifactsDir, "video");
+  // Recording video needs Playwright's ffmpeg, a separate download from the
+  // browser. Without it the first page fails to open and the whole run is
+  // lost, so record without video and say so. When the registry cannot be
+  // read, record as before and let Playwright name what is missing.
+  const ffmpeg = resolveFfmpeg();
+  const recordVideo = ffmpeg === null || ffmpeg.present;
+  const warnings: string[] = ffmpeg && !ffmpeg.present ? [noVideoWarning(ffmpeg)] : [];
+  if (!recordVideo) {
+    log.warn({ expected: ffmpeg?.executablePath }, "ffmpeg missing: recording without video");
+  }
   const tracesDir = opts.recordTrace
     ? path.join(opts.artifactsDir, "trace")
     : undefined;
@@ -451,7 +471,7 @@ export async function createStagehandWrapper(
     headless: opts.headless ?? true,
     proxy: proxyUrl ? { server: proxyUrl } : undefined,
     recordHarPath: rawHarPath,
-    recordVideoDir: videoDir,
+    recordVideoDir: recordVideo ? videoDir : undefined,
     tracesDir,
     userDataDir: opts.userDataDir,
   });
@@ -690,6 +710,7 @@ export async function createStagehandWrapper(
     harPath,
     videoDir,
     tracesDir,
+    warnings,
     async close(): Promise<string | undefined> {
       let videoPath: string | undefined;
       try {

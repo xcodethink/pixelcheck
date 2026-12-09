@@ -38,7 +38,9 @@ import { SECTION_TITLES, sectionFailures, type DoctorSection } from "./doctor-se
 import {
   browsersRoot,
   cftPlatformToken,
+  ensureFfmpeg,
   ensureHeadlessShell,
+  resolveFfmpeg,
   resolveHeadlessShell,
 } from "../core/browser-install.js";
 
@@ -813,6 +815,38 @@ function checkChromiumBinary(): DoctorCheck {
 }
 
 /**
+ * Playwright's ffmpeg, which audits use to record video. Missing is a
+ * warning, not a failure: audits run without video and say so.
+ */
+export function checkFfmpeg(): DoctorCheck {
+  const info = resolveFfmpeg();
+  if (!info) {
+    return {
+      name: "ffmpeg (audit video)",
+      status: "skip",
+      message: "playwright-core browsers.json not readable",
+    };
+  }
+  if (info.present) {
+    return {
+      name: "ffmpeg (audit video)",
+      status: "ok",
+      message: `ffmpeg v${info.revision} found`,
+      detail: `Path: ${info.executablePath}`,
+    };
+  }
+  return {
+    name: "ffmpeg (audit video)",
+    status: "warn",
+    message: info.archive
+      ? "missing: audits run without video"
+      : `no Playwright ffmpeg build for ${process.platform}/${process.arch}: audits run without video`,
+    ...(info.archive ? { remedy: "Run `pixelcheck install` or `pixelcheck doctor --fix`." } : {}),
+    detail: `Expected: ${info.executablePath}`,
+  };
+}
+
+/**
  * Verify Playwright's *headless-shell* binary is downloaded. This is a
  * SEPARATE artifact from the full Chromium build checked above:
  * `chromium.launch({ headless: true })` — which every pixelcheck primitive
@@ -938,6 +972,17 @@ export async function runDoctor(
     if (opts.mcpHandshake) {
       mcp(await checkMcpHandshake(probes.mcpHandshake));
     }
+    let ffmpegCheck = checkFfmpeg();
+    if (opts.fix && ffmpegCheck.status === "warn" && ffmpegCheck.remedy) {
+      const progress = opts.onFixProgress ?? (() => {});
+      progress("ffmpeg missing — installing it ...");
+      const heal = await ensureFfmpeg({ onProgress: progress });
+      ffmpegCheck =
+        heal.status === "installed" || heal.status === "already-present"
+          ? checkFfmpeg()
+          : { ...ffmpegCheck, message: `${ffmpegCheck.message} — install ${heal.status}`, remedy: heal.message };
+    }
+    audit(ffmpegCheck);
   } else {
     mcp({
       name: "Chromium binary",
@@ -946,6 +991,11 @@ export async function runDoctor(
     });
     mcp({
       name: "Headless-shell binary",
+      status: "skip",
+      message: "skipped (--skip-browser)",
+    });
+    audit({
+      name: "ffmpeg (audit video)",
       status: "skip",
       message: "skipped (--skip-browser)",
     });

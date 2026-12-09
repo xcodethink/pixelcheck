@@ -1,5 +1,6 @@
 /**
- * postinstall — fetch the browser binary pixelcheck needs, once, at install
+ * postinstall — fetch the browser binary pixelcheck needs (and Playwright's
+ * ffmpeg, which audits use to record video), once, at install
  * time, so `npm install -g pixelcheck` lands a runnable tool instead of one
  * that crashes on the first `explore`/`run` with "Executable doesn't exist".
  *
@@ -44,6 +45,22 @@ async function main() {
     // self-heal will cover it.
     log("dist not built yet — skipping browser bootstrap (dev install).");
     return;
+  }
+
+  // ffmpeg first: an upgrade usually finds the browser already installed,
+  // and returning early there meant it never got ffmpeg, which audits need
+  // to record video. Each step is best-effort on its own.
+  try {
+    if (typeof mod.ensureFfmpeg === "function") {
+      const ff = await mod.ensureFfmpeg({ onProgress: (l) => log(l) });
+      if (ff.status === "already-present") {
+        log("ffmpeg (audit video) already installed.");
+      } else if (ff.status !== "installed") {
+        log(`ffmpeg not installed (${ff.status}): audits will run without video. Run \`pixelcheck install\` later.`);
+      }
+    }
+  } catch (err) {
+    log(`ffmpeg bootstrap skipped: ${err?.message ?? err}. Run \`pixelcheck install\` later if needed.`);
   }
 
   try {

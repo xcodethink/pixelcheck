@@ -170,3 +170,36 @@ describe("the escaping helpers themselves", () => {
     expect(body).not.toMatch(/class="[^"]*'/);
   });
 });
+
+describe("run warnings in both reports", () => {
+  function renderWithWarnings(warnings?: string[]): { html: string; spa: string } {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "report-warnings-"));
+    const opts = warnings ? { warnings } : {};
+    writeHtmlReport(auditWith("w") as never, dir, undefined, opts);
+    writeSpaReport(auditWith("w") as never, dir, opts);
+    return {
+      html: fs.readFileSync(path.join(dir, "audit.html"), "utf-8"),
+      spa: fs.readFileSync(path.join(dir, "audit-explorer.html"), "utf-8"),
+    };
+  }
+
+  it("shows each warning, escaped, near the top of both reports", () => {
+    const payload = PAYLOADS[0]![1];
+    const { html, spa } = renderWithWarnings(["Video was not recorded: ffmpeg is missing.", payload]);
+    for (const page of [html, spa]) {
+      const block = page.indexOf('class="run-warnings"');
+      expect(block).toBeGreaterThan(page.indexOf("</header>"));
+      expect(page.slice(block)).toContain("ffmpeg is missing");
+      expect(page).not.toContain(payload);
+    }
+  });
+
+  it("adds nothing when the run had no warnings", () => {
+    for (const page of Object.values(renderWithWarnings())) {
+      expect(page).not.toContain('class="run-warnings"');
+    }
+    for (const page of Object.values(renderWithWarnings([]))) {
+      expect(page).not.toContain('class="run-warnings"');
+    }
+  });
+});

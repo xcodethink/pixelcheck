@@ -228,6 +228,7 @@ describe("audit_url and explore_url say which persona they used instead", () => 
         summary: { total_cost_usd: 0, critical_issues: 0 },
       },
       executionFailures: [],
+      warnings: [],
     }));
   });
 
