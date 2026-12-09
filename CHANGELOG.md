@@ -37,6 +37,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`list_capabilities` replies in under 10,000 characters** instead of
+  about 47,000. Each tool row now holds `name`, `kind`, `requires`,
+  `result_schema` and the cost band (`typical`, `min`, `max`, `unit`);
+  the description and input schema, which `tools/list` already sends, and
+  `cacheable`, `side_effects` and the cost notes are left out. The reply
+  is compact JSON. The environment-variable table now lists
+  `PIXELCHECK_ALLOW_PRIVATE`, `PIXELCHECK_SKIP_BROWSER_DOWNLOAD` and
+  `PIXELCHECK_HOME`. All dropped fields were optional in the 2.0.0
+  contract.
+
 - **The default page wait no longer fails on pages that keep polling.**
   When a call gives no `wait_for`, `see`, `act` (its first navigation),
   `extract`, `judge`, `compare` and `diagnose` used to wait for
