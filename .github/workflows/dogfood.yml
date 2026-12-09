@@ -107,6 +107,25 @@ jobs:
           echo "$OUTPUT" | grep -q "Node.js version" || (echo "::error::doctor did not run cleanly" && exit 1)
           echo "$OUTPUT" | grep -q "ANTHROPIC_API_KEY" || (echo "::error::doctor did not check API key" && exit 1)
 
+      - name: Verify pixelcheck install adds ffmpeg when the browser is already there
+        working-directory: ${{ steps.install.outputs.dogfood_dir }}
+        run: |
+          # The upgrade case: an earlier install left the headless shell and
+          # no ffmpeg, which audits need to record video. `install` must still
+          # fetch ffmpeg. An empty placeholder stands in for the browser, so
+          # this step downloads only ffmpeg (about 2.3 MB on Linux).
+          export PLAYWRIGHT_BROWSERS_PATH="$(mktemp -d)"
+          SHELL_EXE=$(node -e "import(require('node:url').pathToFileURL(process.argv[1]).href).then((m) => console.log(m.resolveHeadlessShell().executablePath))" "$PWD/node_modules/pixelcheck/dist/core/browser-install.js")
+          mkdir -p "$(dirname "$SHELL_EXE")" && touch "$SHELL_EXE" && chmod +x "$SHELL_EXE"
+          OUTPUT=$(npx pixelcheck install 2>&1)
+          echo "$OUTPUT"
+          echo "$OUTPUT" | grep -q "Chrome Headless Shell already installed" || (echo "::error::install did not see the existing browser" && exit 1)
+          FFMPEG=$(ls "$PLAYWRIGHT_BROWSERS_PATH"/ffmpeg-*/ffmpeg-linux 2>/dev/null | head -1)
+          test -x "$FFMPEG" || (echo "::error::install did not add an executable ffmpeg" && exit 1)
+          "$FFMPEG" -version | head -1
+          AGAIN=$(npx pixelcheck install 2>&1)
+          echo "$AGAIN" | grep -q "ffmpeg (audit video) already installed" || (echo "::error::a second install did not find ffmpeg" && exit 1)
+
       - name: Verify pixelcheck init scaffold
         working-directory: ${{ steps.install.outputs.dogfood_dir }}
         run: |

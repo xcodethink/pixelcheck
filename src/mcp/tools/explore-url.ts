@@ -89,7 +89,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   });
 
   const outRoot = path.resolve("./reports/mcp-explore");
-  const { audit, executionFailures } = await runAudit({
+  const { audit, executionFailures, warnings } = await runAudit({
     config,
     personas,
     scenarios: [scenario],
@@ -103,7 +103,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   // inspected the same way as an audit_url run.
   const runDir = path.join(outRoot, audit.run_id);
   const jsonPath = writeJsonReport(audit, runDir);
-  const spaPath = writeSpaReport(audit, runDir);
+  const spaPath = writeSpaReport(audit, runDir, { warnings });
   const r = audit.results[0];
   return stampedTextResult("ExploreUrlResult", ExploreUrlResultSchema, {
     status: r?.status,

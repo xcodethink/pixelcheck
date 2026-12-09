@@ -86,6 +86,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An audit no longer fails when Playwright's ffmpeg is missing.** Audits
+  record video, and Playwright records it with its own ffmpeg build, which
+  is downloaded separately from the browsers. The install step fetched only
+  the browser, so on a machine set up that way every `audit_url`, `run` and
+  `explore` failed with `Executable doesn't exist at
+  .../ffmpeg-<revision>/...`. Now the audit runs without video and says so:
+  ``Video was not recorded: ffmpeg is missing. Run `pixelcheck install` to
+  add it.`` appears in the `audit_url` reply (`warnings`), at the top of
+  `audit.html` and `audit-explorer.html`, and in the CLI output.
+  `pixelcheck install`, the postinstall step and `pixelcheck doctor --fix`
+  now download ffmpeg too (1.4 to 2.3 MB, from Playwright's own mirrors, with
+  the same trusted-host and size checks as the browser). The postinstall
+  step fetches it even when the browser is already installed, so an upgrade
+  adds it. `pixelcheck doctor` reports it as `ffmpeg (audit video)`.
 - **A finished page is no longer taken for one that is still loading.** The
   check for loading indicators, used by the default page wait above, by
   scenario steps before they act and by `audit_url` on its start page,

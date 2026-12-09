@@ -53,6 +53,7 @@ import { registerSecret } from "./core/logger.js";
 import { runDoctor, renderDoctorReport } from "./commands/doctor.js";
 import { exitCodeFor } from "./commands/doctor-sections.js";
 import {
+  ensureFfmpeg,
   ensureHeadlessShell,
   installFullChromium,
   resolveHeadlessShell,
@@ -828,8 +829,8 @@ program
 program
   .command("install")
   .description(
-    "Download the browser binary pixelcheck needs (Chrome Headless Shell). " +
-      "Usually automatic via postinstall; run this if the browser is missing.",
+    "Download what pixelcheck needs: Chrome Headless Shell, and Playwright's ffmpeg for audit video. " +
+      "Usually automatic via postinstall; run this if either is missing.",
   )
   .option(
     "--headed",
@@ -853,6 +854,20 @@ program
         console.log(chalk.red(`[FAIL] ${heal.message}`));
         failed = true;
       }
+    }
+
+    // Audits record video, which needs Playwright's ffmpeg. Without it they
+    // still run, without video.
+    const ffmpeg = await ensureFfmpeg({ onProgress: progress });
+    if (ffmpeg.status === "already-present") {
+      console.log(chalk.green("[OK] ffmpeg (audit video) already installed."));
+    } else if (ffmpeg.status === "installed") {
+      console.log(chalk.green(`[OK] ${ffmpeg.message}`));
+    } else if (ffmpeg.status === "unsupported") {
+      console.log(chalk.yellow(`[WARN] ${ffmpeg.message}`));
+    } else {
+      console.log(chalk.red(`[FAIL] ${ffmpeg.message}`));
+      failed = true;
     }
 
     if (installOpts.headed) {
@@ -1015,7 +1030,7 @@ program
       }
       const validScenario = validated.data;
 
-      const { audit } = await runAudit({
+      const { audit, warnings } = await runAudit({
         config,
         personas,
         scenarios: [validScenario],
@@ -1049,8 +1064,8 @@ program
 
       try {
         writeJsonReport(audit, runDir);
-        writeHtmlReport(audit, runDir);
-        writeSpaReport(audit, runDir);
+        writeHtmlReport(audit, runDir, undefined, { warnings });
+        writeSpaReport(audit, runDir, { warnings });
         writeMarkdownSummary(audit, runDir);
       } catch (reportErr) {
         console.warn(chalk.yellow(
@@ -1062,6 +1077,7 @@ program
       console.log(`  Score: ${audit.results[0]?.overall_score.toFixed(1) ?? "N/A"}`);
       console.log(`  Cost: $${audit.summary.total_cost_usd.toFixed(3)}`);
       reportEnvironmentFailures(audit);
+      for (const w of warnings) console.warn(chalk.yellow(`  [WARNING] ${w}`));
 
       if (audit.results[0]?.agent_summary) {
         const as = audit.results[0].agent_summary;
@@ -1602,7 +1618,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
       ? undefined
       : path.resolve(typeof opts.baseline === "string" ? opts.baseline : "baselines");
 
-  const { audit } = await runAudit({
+  const { audit, warnings } = await runAudit({
     config,
     personas,
     scenarios: scenarioList,
@@ -1658,14 +1674,15 @@ async function runCommand(opts: RunOpts): Promise<void> {
 
   const jsonPath = tryWrite("audit.json", () => writeJsonReport(audit, runDir));
   const htmlPath = tryWrite("audit.html", () =>
-    writeHtmlReport(audit, runDir, reportsDir),
+    writeHtmlReport(audit, runDir, reportsDir, { warnings }),
   );
   const mdPath = tryWrite("summary.md", () =>
     writeMarkdownSummary(audit, runDir),
   );
   const spaPath = tryWrite("audit-explorer.html", () =>
-    writeSpaReport(audit, runDir),
+    writeSpaReport(audit, runDir, { warnings }),
   );
+  for (const w of warnings) console.warn(chalk.yellow(`[WARNING] ${w}`));
 
   // Resolve locale: --locale CLI arg overrides config.default_locale,
   // which itself defaults to 'en'. Unknown codes fall back to 'en' via

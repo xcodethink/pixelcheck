@@ -123,6 +123,7 @@ export function writeHtmlReport(
   audit: AuditRun,
   runDir: string,
   reportsDir?: string,
+  opts: { warnings?: readonly string[] } = {},
 ): string {
   const filePath = path.join(runDir, "audit.html");
   const patterns = buildRedactPatterns(audit.redact_patterns ?? []);
@@ -130,15 +131,30 @@ export function writeHtmlReport(
   const history = reportsDir
     ? loadHistory(reportsDir, { limit: 20, project: audit.project_name })
     : [];
-  const html = renderHtml(safe, runDir, history);
+  const html = renderHtml(safe, runDir, history, opts.warnings ?? []);
   fs.writeFileSync(filePath, html);
   return filePath;
+}
+
+/**
+ * What the run could not do (e.g. no video), one line each, shown under the
+ * header. Empty when there is nothing to say.
+ */
+export function renderRunWarnings(warnings: readonly string[]): string {
+  if (warnings.length === 0) return "";
+  const items = warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("");
+  return (
+    `<div class="run-warnings" role="status" style="margin:12px 32px;padding:10px 14px;` +
+    `border:1px solid #d29922;border-radius:6px;color:#d29922"><strong>Warning</strong>` +
+    `<ul style="margin:4px 0 0;padding-left:20px">${items}</ul></div>`
+  );
 }
 
 function renderHtml(
   audit: AuditRun,
   runDir: string,
   history: HistoryEntry[] = [],
+  warnings: readonly string[] = [],
 ): string {
   const sections = audit.results.map((r) => renderUnit(r, runDir)).join("\n");
   const trendSection = history.length >= 2 ? renderTrendSection(history) : "";
@@ -340,6 +356,7 @@ function renderHtml(
     Cost: $${audit.summary.total_cost_usd.toFixed(3)}
   </div>
 </header>
+${renderRunWarnings(warnings)}
 <div class="container">
   <div class="summary">
     <div class="card"><div class="num">${audit.summary.total}</div><div class="label">Total</div></div>

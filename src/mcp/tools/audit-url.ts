@@ -98,7 +98,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   });
 
   const outRoot = path.resolve("./reports/mcp");
-  const { audit, executionFailures } = await runAudit({
+  const { audit, executionFailures, warnings } = await runAudit({
     config,
     personas,
     scenarios: [scenario],
@@ -110,7 +110,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 
   const runDir = path.join(outRoot, audit.run_id);
   const jsonPath = writeJsonReport(audit, runDir);
-  const spaPath = writeSpaReport(audit, runDir);
+  const spaPath = writeSpaReport(audit, runDir, { warnings });
   const r = audit.results[0];
   return stampedTextResult("AuditUrlResult", AuditUrlResultSchema, {
     status: r?.status,
@@ -121,6 +121,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     report_json: jsonPath,
     report_html: spaPath,
     ...presetFailureFields({ label: "audit", url, audit, executionFailures }),
+    ...(warnings.length > 0 ? { warnings } : {}),
   });
 }
 
