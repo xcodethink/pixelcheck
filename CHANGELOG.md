@@ -7,8 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The default page wait no longer fails on pages that keep polling.**
+  When a call gives no `wait_for`, `see`, `act` (its first navigation),
+  `extract`, `judge`, `compare` and `diagnose` used to wait for
+  `networkidle`, which never comes on a page that polls the server (news
+  sites, live dashboards): the call timed out with nothing to show. They now
+  wait for `load`, then up to 3 seconds for the page to settle (the DOM stops
+  changing and no loading indicator is showing). A page that was still
+  loading at the end of those 3 seconds is captured anyway and the result
+  says `may_still_be_loading: true`; a page that only keeps polling is not
+  flagged. Client-rendered content that arrives shortly after load is now
+  captured instead of its placeholder. An explicit `wait_for` works exactly
+  as before; pass `wait_for: "networkidle"` to get the old default back.
+  The tool descriptions say so, and the `goto` step's description now gives
+  its actual default, `load`.
+
 ### Fixed
 
+- **A finished page is no longer taken for one that is still loading.** The
+  check for loading indicators, used by the default page wait above, by
+  scenario steps before they act and by `audit_url` on its start page,
+  counted elements that were not shown (a spinner kept hidden inside a
+  submit button), form controls (Tailwind's `placeholder:text-gray-400` on
+  three inputs read as a skeleton screen) and determinate progress bars
+  ("60% complete"). Such a page waited out the whole budget, up to 8
+  seconds in a scenario step. The check now counts
+  only rendered elements, leaves form controls out, and counts a progress
+  bar only when it has no `aria-valuenow` (the indeterminate, loading kind).
 - **A URL tool that could not do its job now says so with `isError: true`.**
   `see`, `act`, `extract`, `judge`, `compare` and `diagnose` set it when
   their result has `status: "error"`; `audit_url` and `explore_url` set it

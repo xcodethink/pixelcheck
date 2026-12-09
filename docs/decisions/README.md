@@ -87,6 +87,13 @@ v1.x work.
 | 034 | Multi-dimensional result envelope (`diagnostics` field) — Phase 0 | Phase 0 |
 | 035 | Stagehand v3.3.0 migration with Playwright + CDP bridge (originally filed as ADR-029) | — |
 
+### Reliability (2.x–3.x)
+
+| # | Title | Task |
+|---|---|---|
+| 036 | First-run browser reliability (self-heal + honest doctor) | first-run-browser-reliability |
+| 037 | Default page wait: `load`, then a bounded settle step (amends 011) | default-wait-load |
+
 ---
 
 ## Audit (refreshed 2026-05-05 — batch 1 doc reconciliation)

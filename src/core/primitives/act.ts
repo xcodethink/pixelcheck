@@ -42,6 +42,7 @@ import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
+import { settleAfterLoad } from "../page-settle.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
 import { RESULT_SCHEMA_VERSION } from "../result-schema.js";
@@ -97,7 +98,12 @@ export interface ActOptions {
   includeConsole?: boolean;
   /** Default per-action timeout (ms). Default 30000. */
   timeoutMs?: number;
-  /** Initial-navigation wait strategy. Default "networkidle". */
+  /**
+   * Initial-navigation wait strategy. Default: the `load` event, then up to
+   * 3 s for the page to settle; the result sets `may_still_be_loading` when
+   * it had not. An explicit value is used as is. `goto` steps keep their
+   * own `wait_for`, which defaults to `load`.
+   */
   waitFor?: WaitFor;
   /** Run headless. Default true. */
   headless?: boolean;
@@ -170,6 +176,9 @@ export interface ActResult {
   screenshot: { path: string; sha256: string; bytes?: number; width?: number; height?: number } | null;
   /** Page width against the viewport at the end; absent when it could not be measured. */
   layout?: PageLayout;
+  /** True when the default wait on the first navigation ended with the page
+   *  still changing or showing a loading indicator. Absent otherwise. */
+  may_still_be_loading?: boolean;
   persona_id: string;
   artifacts_dir: string;
   cost_usd: number;
@@ -197,6 +206,8 @@ export interface ActResult {
 export interface OpenedPlaywright {
   page: Page;
   context: BrowserContext | null;
+  /** False when the settle step ran out of time. Absent when it did not run. */
+  settled?: boolean;
   consoleErrors: ConsoleError[];
   /** Optional WhiteboxCollector attached on default open paths. Test
    *  seams may omit it; act then skips diagnostics. (PR-B / ADR-034) */
@@ -224,6 +235,8 @@ export interface OpenConfig {
   headless: boolean;
   timeoutMs: number;
   waitFor: WaitFor;
+  /** Wait for the page to settle after `load` (the default wait). */
+  settle?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -271,7 +284,9 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   const locale = persona.locale ?? DEFAULT_LOCALE;
   const timezone = persona.timezone ?? DEFAULT_TIMEZONE;
   const userAgent = persona.user_agent;
-  const waitFor: WaitFor = opts.waitFor ?? "networkidle";
+  const waitFor: WaitFor = opts.waitFor ?? "load";
+  // Only the default wait gets the settle step; an explicit value is kept as is.
+  const settle = opts.waitFor === undefined;
   const headless = opts.headless ?? true;
   const timeoutMs = opts.timeoutMs ?? 30000;
   const includeDom = opts.includeDom ?? true;
@@ -291,6 +306,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   let consoleSection: ActResult["console"] = null;
   let finalScreenshot: ActResult["screenshot"] = null;
   let layout: PageLayout | undefined;
+  let mayStillBeLoading = false;
   let costUsd = 0;
   let status: ActResult["status"] = "ok";
   let errorMsg: string | undefined;
@@ -308,9 +324,11 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       headless,
       timeoutMs,
       waitFor,
+      settle,
       _open: opts._open,
       _openStagehand: opts._openStagehand,
     });
+    mayStillBeLoading = opened.settled === false;
 
     try {
       const page = opened.page;
@@ -480,6 +498,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     console: consoleSection,
     screenshot: finalScreenshot,
     ...(layout ? { layout } : {}),
+    ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
     persona_id: personaId,
     artifacts_dir: runDir,
     cost_usd: costUsd,
@@ -742,10 +761,12 @@ async function openPlaywrightPage(
   if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
     await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
   }
+  const settled = cfg.settle ? await settleAfterLoad(page) : undefined;
 
   return {
     page,
     context,
+    ...(settled === undefined ? {} : { settled }),
     consoleErrors,
     whitebox,
     performance,
