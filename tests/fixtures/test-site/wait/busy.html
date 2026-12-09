@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AV Fixture — Busy page</title>
+</head>
+<body>
+<h1>Live scores</h1>
+<p id="content">The page is complete; it keeps asking the server for updates.</p>
+<script>
+  // A request every 200 ms, forever: the network never stays quiet for the
+  // 500 ms that "networkidle" needs. The page itself does not change.
+  setInterval(function () { fetch("/api/items").catch(function () {}); }, 200);
+</script>
+</body>
+</html>

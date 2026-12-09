@@ -64,6 +64,7 @@ import { getLogger } from "../logger.js";
 import { describeError } from "../error-text.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
+import { DEFAULT_WAIT_CACHE_KEY, settleAfterLoad } from "../page-settle.js";
 import { estimateCost } from "../llm.js";
 import {
   getCostGuard,
@@ -128,7 +129,11 @@ export interface ExtractOptions {
   includeConsole?: boolean;
   /** Per-navigation timeout (ms). Default 30000. */
   timeoutMs?: number;
-  /** Initial-navigation wait strategy. Default "networkidle". */
+  /**
+   * Initial-navigation wait strategy. Default: the `load` event, then up to
+   * 3 s for the page to settle; the result sets `may_still_be_loading` when
+   * it had not. An explicit value is used as is.
+   */
   waitFor?: WaitFor;
   /** Run headless. Default true. */
   headless?: boolean;
@@ -209,6 +214,9 @@ export interface ExtractResult {
   } | null;
   /** Page width against the viewport; absent when the page could not be measured. */
   layout?: PageLayout;
+  /** True when the default wait ended with the page still changing or
+   *  showing a loading indicator. Absent otherwise. */
+  may_still_be_loading?: boolean;
   persona_id: string;
   artifacts_dir: string;
   cost_usd: number;
@@ -238,6 +246,8 @@ export interface ExtractResult {
 export interface OpenedExtractor {
   page: Page;
   context: BrowserContext | null;
+  /** False when the settle step ran out of time. Absent when it did not run. */
+  settled?: boolean;
   consoleErrors: ConsoleError[];
   /** Run a Stagehand-backed extract call. */
   extract: ExtractCallFn;
@@ -277,6 +287,8 @@ export interface OpenConfig {
   headless: boolean;
   timeoutMs: number;
   waitFor: WaitFor;
+  /** Wait for the page to settle after `load` (the default wait). */
+  settle?: boolean;
   model: string;
 }
 
@@ -501,7 +513,7 @@ function extractCacheKeyInputs(opts: ExtractOptions): unknown {
     schema: opts.schema,
     instruction: opts.instruction,
     selector: opts.selector,
-    waitFor: opts.waitFor ?? "networkidle",
+    waitFor: opts.waitFor ?? DEFAULT_WAIT_CACHE_KEY,
     fullPage: opts.fullPage ?? true,
     includeDom: opts.includeDom ?? true,
     includeConsole: opts.includeConsole ?? true,
@@ -542,7 +554,9 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
   const locale = persona.locale ?? DEFAULT_LOCALE;
   const timezone = persona.timezone ?? DEFAULT_TIMEZONE;
   const userAgent = persona.user_agent;
-  const waitFor: WaitFor = opts.waitFor ?? "networkidle";
+  const waitFor: WaitFor = opts.waitFor ?? "load";
+  // Only the default wait gets the settle step; an explicit value is kept as is.
+  const settle = opts.waitFor === undefined;
   const headless = opts.headless ?? true;
   const timeoutMs = opts.timeoutMs ?? 30000;
   const includeDom = opts.includeDom ?? true;
@@ -578,6 +592,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
   let consoleSection: ExtractResult["console"] = null;
   let screenshot: ExtractResult["screenshot"] = null;
   let layout: PageLayout | undefined;
+  let mayStillBeLoading = false;
   let data: unknown = null;
   let costUsd = 0;
   let status: ExtractResult["status"] = "ok";
@@ -597,8 +612,10 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       headless,
       timeoutMs,
       waitFor,
+      settle,
       model,
     });
+    mayStillBeLoading = opened.settled === false;
 
     try {
       const page = opened.page;
@@ -782,6 +799,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
     console: consoleSection,
     screenshot,
     ...(layout ? { layout } : {}),
+    ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
     persona_id: personaId,
     artifacts_dir: runDir,
     cost_usd: costUsd,
@@ -943,6 +961,7 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
     if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
       await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
     }
+    const settled = cfg.settle ? await settleAfterLoad(page) : undefined;
 
     const stagehand = await attachStagehandToCdp(
       mod.Stagehand as import("../stagehand-wrapper.js").StagehandCtor,
@@ -953,6 +972,7 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
     return {
       page,
       context,
+      ...(settled === undefined ? {} : { settled }),
       consoleErrors,
       whitebox,
       performance,

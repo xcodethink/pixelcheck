@@ -65,6 +65,7 @@ import {
   type WaitFor,
 } from "./see.js";
 import type { JudgeRubricKind, JudgeCriterionSpec } from "../result-schema.js";
+import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
 
 const log = getLogger("primitive.diagnose");
 
@@ -77,7 +78,8 @@ export interface DiagnoseOptions {
   url: string;
   /** Persona-shaped hints forwarded to upstream see. */
   persona?: SeePersonaHints;
-  /** Page wait strategy after navigation. Default `"networkidle"`. */
+  /** Page wait strategy after navigation. Default: `see`'s default (the
+   *  `load` event, then up to 3 s for the page to settle). */
   waitFor?: WaitFor;
   /** Override viewport. Default: persona viewport, else 1280x800. */
   viewport?: { width: number; height: number };
@@ -355,7 +357,7 @@ function diagnoseCacheKeyInputs(opts: DiagnoseOptions): unknown {
   const persona = opts.persona ?? {};
   return {
     url: opts.url,
-    waitFor: opts.waitFor,
+    waitFor: opts.waitFor ?? DEFAULT_WAIT_CACHE_KEY,
     viewport: opts.viewport ?? persona.viewport,
     locale: persona.locale,
     timezone: persona.timezone,
@@ -392,6 +394,7 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
   let urlFinal = opts.url;
   let title = "";
   let screenshot: DiagnoseResult["screenshot"] = null;
+  let mayStillBeLoading = false;
   let diagnostics: DiagnoseResult["diagnostics"] = undefined;
   let costUsd = 0;
   let status: DiagnoseResult["status"] = "ok";
@@ -424,6 +427,7 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
     urlFinal = captured.url_final;
     title = captured.title;
     screenshot = captured.screenshot;
+    mayStillBeLoading = captured.may_still_be_loading === true;
     diagnostics = captured.diagnostics;
     costUsd += captured.cost_usd;
     if (captured.status !== "ok") {
@@ -535,6 +539,7 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
     findings,
     findings_by_dimension: findingsByDimension,
     screenshot,
+    ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
     persona_id: personaId,
     artifacts_dir: runDir,
     model,

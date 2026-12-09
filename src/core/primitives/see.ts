@@ -36,6 +36,7 @@ import { launchWithBrowserAutoInstall } from "../browser-install.js";
 import { describeError } from "../error-text.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
+import { DEFAULT_WAIT_CACHE_KEY, settleAfterLoad } from "../page-settle.js";
 import { callVision, isMissingApiKeyError, type VisionResponse } from "../llm.js";
 import {
   compressForVision,
@@ -80,7 +81,11 @@ export interface SeeOptions {
   goal?: string;
   /** Persona-shaped navigational hints. Optional. */
   persona?: SeePersonaHints;
-  /** Page wait strategy after navigation. Default `"networkidle"`. */
+  /**
+   * Page wait strategy after navigation. Default: the `load` event, then up
+   * to 3 s for the page to settle (see `page-settle.ts`); the result sets
+   * `may_still_be_loading` when it had not. An explicit value is used as is.
+   */
   waitFor?: WaitFor;
   /** Override viewport. Default: persona viewport, else 1280x800. */
   viewport?: { width: number; height: number };
@@ -169,6 +174,9 @@ export interface SeeResult {
   } | null;
   /** Page width against the viewport; absent when the page could not be measured. */
   layout?: PageLayout;
+  /** True when the default wait ended with the page still changing or
+   *  showing a loading indicator. Absent otherwise. */
+  may_still_be_loading?: boolean;
   note: string | null;
   /** Visual state detected from screenshot (loading / ready / error / empty / partial). */
   visual_state?: "loading" | "ready" | "error" | "empty" | "partial";
@@ -216,8 +224,12 @@ export type OpenFn = (cfg: {
   headless: boolean;
   timeoutMs: number;
   waitFor: WaitFor;
+  /** Wait for the page to settle after `load` (the default wait). */
+  settle?: boolean;
 }) => Promise<{
   page: Page;
+  /** False when the settle step ran out of time. Absent when it did not run. */
+  settled?: boolean;
   consoleErrors: ConsoleError[];
   /** Optional WhiteboxCollector attached on `defaultOpen`. Test seams
    *  may omit it; the see primitive then skips diagnostics. (PR-B / ADR-034) */
@@ -272,7 +284,7 @@ function seeCacheKeyInputs(opts: SeeOptions): unknown {
   return {
     url: opts.url,
     goal: opts.goal,
-    waitFor: opts.waitFor ?? "networkidle",
+    waitFor: opts.waitFor ?? DEFAULT_WAIT_CACHE_KEY,
     fullPage: opts.fullPage ?? true,
     includeDom: opts.includeDom ?? true,
     includeConsole: opts.includeConsole ?? true,
@@ -321,7 +333,9 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
   const locale = persona.locale ?? DEFAULT_LOCALE;
   const timezone = persona.timezone ?? DEFAULT_TIMEZONE;
   const userAgent = persona.user_agent;
-  const waitFor: WaitFor = opts.waitFor ?? "networkidle";
+  const waitFor: WaitFor = opts.waitFor ?? "load";
+  // Only the default wait gets the settle step; an explicit value is kept as is.
+  const settle = opts.waitFor === undefined;
   const headless = opts.headless ?? true;
   const timeoutMs = opts.timeoutMs ?? 30000;
   const includeDom = opts.includeDom ?? true;
@@ -338,6 +352,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
   let screenshot: SeeResult["screenshot"] = null;
   let note: string | null = null;
   let layout: PageLayout | undefined;
+  let mayStillBeLoading = false;
   let visualState: SeeResult["visual_state"] = undefined;
   let keyElements: SeeResult["key_elements"] = undefined;
   let costUsd = 0;
@@ -359,7 +374,9 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       headless,
       timeoutMs,
       waitFor,
+      settle,
     });
+    mayStillBeLoading = opened.settled === false;
     try {
       const page = opened.page;
       urlFinal = safePageUrl(page, opts.url);
@@ -532,6 +549,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
     console: consoleSection,
     screenshot,
     ...(layout ? { layout } : {}),
+    ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
     note,
     ...(visualState ? { visual_state: visualState } : {}),
     ...(keyElements?.length ? { key_elements: keyElements } : {}),
@@ -756,9 +774,11 @@ async function openPageOnBrowser(
   if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
     await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
   }
+  const settled = cfg.settle ? await settleAfterLoad(page) : undefined;
 
   return {
     page,
+    ...(settled === undefined ? {} : { settled }),
     consoleErrors,
     whitebox,
     performance,

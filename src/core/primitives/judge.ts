@@ -49,6 +49,7 @@ import {
 import { AESTHETIC_CRITERIA } from "../critics/aesthetic.js";
 import { DARK_PATTERN_CRITERIA } from "../critics/dark-pattern.js";
 import { buildVisualScoring } from "../visual-collector.js";
+import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
 
 const log = getLogger("primitive.judge");
 
@@ -310,7 +311,7 @@ function judgeCacheKeyInputs(opts: JudgeOptions): unknown {
     capture: captureFingerprint,
     rubrics: opts.rubrics ?? DEFAULT_RUBRICS,
     custom_criteria: opts.customCriteria ?? [],
-    waitFor: opts.waitFor,
+    waitFor: opts.waitFor ?? DEFAULT_WAIT_CACHE_KEY,
     fullPage: opts.fullPage,
     includeDom: opts.includeDom,
     includeConsole: opts.includeConsole,

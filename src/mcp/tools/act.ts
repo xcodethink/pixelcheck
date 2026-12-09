@@ -98,7 +98,7 @@ const stepShape = {
     wait_for: {
       type: "string",
       description:
-        "[goto] Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector (treated as wait_for_selector). Default 'networkidle'.",
+        "[goto] Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector (treated as wait_for_selector). Default 'load'.",
     },
   },
   required: ["type"],
@@ -142,7 +142,7 @@ const inputSchema = {
     wait_for: {
       type: "string",
       description:
-        "Initial-navigation wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default 'networkidle'.",
+        "Initial-navigation wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
     },
     headless: { type: "boolean", description: "Run headless. Default true." },
     stop_on_error: {
