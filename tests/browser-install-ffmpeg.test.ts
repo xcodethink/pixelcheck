@@ -24,6 +24,7 @@ import {
   resolveFfmpeg,
   ensureFfmpeg,
   NO_VIDEO_WARNING,
+  noVideoWarning,
 } from "../src/core/browser-install.js";
 import { checkFfmpeg } from "../src/commands/doctor.js";
 import { renderRunWarnings } from "../src/core/reporter.js";
@@ -255,6 +256,18 @@ describe("doctor: checkFfmpeg", () => {
     const check = checkFfmpeg();
     expect(check.status).toBe("ok");
     expect(check.message).toBe(`ffmpeg v${info.revision} found`);
+  });
+});
+
+describe("noVideoWarning", () => {
+  it("points at pixelcheck install when Playwright publishes a build for this platform", () => {
+    expect(noVideoWarning({ archive: "ffmpeg-linux.zip" })).toBe(NO_VIDEO_WARNING);
+  });
+
+  it("says there is no build, and does not point at pixelcheck install, when Playwright publishes none", () => {
+    const text = noVideoWarning({ archive: null }, "win32", "arm64");
+    expect(text).toBe("Video was not recorded: Playwright publishes no ffmpeg build for win32/arm64.");
+    expect(text).not.toContain("pixelcheck install");
   });
 });
 

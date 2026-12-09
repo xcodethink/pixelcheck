@@ -99,7 +99,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now download ffmpeg too (1.4 to 2.3 MB, from Playwright's own mirrors, with
   the same trusted-host and size checks as the browser). The postinstall
   step fetches it even when the browser is already installed, so an upgrade
-  adds it. `pixelcheck doctor` reports it as `ffmpeg (audit video)`.
+  adds it. `pixelcheck doctor` reports it as `ffmpeg (audit video)`. Where
+  Playwright publishes no ffmpeg build (for example Windows on Arm), the
+  warning says so instead of suggesting `pixelcheck install`.
 - **A persona id that does not exist is no longer silent.** `see`, `act`,
   `extract`, `judge`, `compare` and `diagnose` ran such a call with the
   default viewport (1280x800), locale (en-US) and timezone (UTC), while

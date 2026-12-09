@@ -590,6 +590,21 @@ export const NO_VIDEO_WARNING =
   "Video was not recorded: ffmpeg is missing. Run `pixelcheck install` to add it.";
 
 /**
+ * The warning for this machine. Where Playwright publishes no ffmpeg build
+ * (`archive` is null), `pixelcheck install` downloads nothing, so the
+ * warning says so instead of pointing at it.
+ */
+export function noVideoWarning(
+  info: Pick<FfmpegInfo, "archive">,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string {
+  return info.archive
+    ? NO_VIDEO_WARNING
+    : `Video was not recorded: Playwright publishes no ffmpeg build for ${platform}/${arch}.`;
+}
+
+/**
  * Does this launch error mean the browser executable is absent (vs. a real
  * runtime fault we should not paper over)?
  *

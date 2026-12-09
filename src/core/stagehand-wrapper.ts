@@ -34,7 +34,7 @@ interface StagehandLogLine {
 import {
   launchWithBrowserAutoInstall,
   resolveFfmpeg,
-  NO_VIDEO_WARNING,
+  noVideoWarning,
 } from "./browser-install.js";
 import { scrubHarFile } from "./har-scrub.js";
 
@@ -450,7 +450,7 @@ export async function createStagehandWrapper(
   // read, record as before and let Playwright name what is missing.
   const ffmpeg = resolveFfmpeg();
   const recordVideo = ffmpeg === null || ffmpeg.present;
-  const warnings: string[] = recordVideo ? [] : [NO_VIDEO_WARNING];
+  const warnings: string[] = ffmpeg && !ffmpeg.present ? [noVideoWarning(ffmpeg)] : [];
   if (!recordVideo) {
     log.warn({ expected: ffmpeg?.executablePath }, "ffmpeg missing: recording without video");
   }

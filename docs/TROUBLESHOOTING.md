@@ -240,6 +240,11 @@ npx pixelcheck install       # or: pixelcheck doctor --fix
 failed the audit instead, with `Executable doesn't exist at
 .../ffmpeg-<revision>/ffmpeg-...`; the same command fixes that.
 
+`Video was not recorded: Playwright publishes no ffmpeg build for
+<platform>/<arch>` means there is nothing to download for this machine
+(for example Windows on Arm). Audits there run without video;
+`pixelcheck install` cannot change that.
+
 ### `file-lock cross-process race` flake
 
 A known flake in early versions. **Fixed in v1.0** via `vitest.integration.config.ts`
