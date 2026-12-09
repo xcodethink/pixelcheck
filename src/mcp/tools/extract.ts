@@ -61,8 +61,8 @@ const inputSchema = {
       description:
         "Optional persona id (list_personas shows them). Drives viewport / locale / timezone. If omitted, extract uses 1280x800 / en-US / UTC.",
     },
-    viewport_width: { type: "number", description: "Override viewport width." },
-    viewport_height: { type: "number", description: "Override viewport height." },
+    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
+    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
     full_page: {
       type: "boolean",
       description: "Final-screenshot full-page vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true and `layout.viewport_screenshot` shows just the viewport.",

@@ -56,8 +56,8 @@ const sideSchema = {
       description:
         "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for THIS side's capture (judge → see).",
     },
-    viewport_width: { type: "number" },
-    viewport_height: { type: "number" },
+    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
+    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
   },
 };
 

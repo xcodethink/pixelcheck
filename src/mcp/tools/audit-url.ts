@@ -43,7 +43,8 @@ const inputSchema = {
     },
     personas_dir: {
       type: "string",
-      description: "Optional personas directory. Defaults to './personas'.",
+      description:
+        "Optional folder of persona YAML files. Defaults to ./personas when that folder exists, otherwise the bundled personas.",
     },
   },
   required: ["url"],

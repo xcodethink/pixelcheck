@@ -48,6 +48,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`list_personas` returns each persona's locale and viewport**, the two
+  fields result contract 2.0.0 added for it, so an agent can pick a persona
+  by screen size or language. Its description and `personas_dir` say where
+  the list comes from: `./personas` when that folder exists, otherwise the
+  bundled personas (the `audit_url` `personas_dir` description says the
+  same).
+- **The README and docs describe what the tools do now.**
+  - The MCP section gives one documented way to register the server with
+    Claude Code, Cursor, Codex and Claude Desktop, checked against each
+    client's documentation. The old `~/.mcp.json` instructions are gone:
+    none of the four reads that file as a user-wide setting. It also
+    covers a global install, where `ANTHROPIC_API_KEY` goes and which tools
+    need it, how to stop the permission prompt for the tools that only read local
+    data, and
+    three lines to paste into `CLAUDE.md` or `AGENTS.md`.
+  - The tools table lists `diagnose` and `doctor`.
+  - `see` is documented with the diagnostics it returns.
+  - The cache arguments are listed for the four tools that take them
+    (`see`, `extract`, `judge`, `diagnose`), in snake_case, and the docs
+    say only successful results are cached.
+  - The artifact section names `diagnose`'s folder and where `audit_url`
+    and `explore_url` write reports.
+  - A new environment-variable table includes `PIXELCHECK_ALLOW_PRIVATE`,
+    `PIXELCHECK_HOME` and `PIXELCHECK_SKIP_BROWSER_DOWNLOAD`.
+  - The Quick Start says it is the CLI path, uses one project folder
+    throughout and no longer runs `init` twice.
+  - `docs/INSTALLATION.md` verifies an install with one command that needs
+    no key (`pixelcheck doctor --for mcp`) and a first `see` call. It
+    replaces a smoke run that did need a key.
+  - `docs/TROUBLESHOOTING.md` has a section for MCP clients: the server
+    does not show up, the first start times out, localhost is blocked, the
+    browser is missing, the key is missing.
+  - The viewport arguments on `see`, `act`, `extract`, `judge`, `compare`
+    and `diagnose` say that width and height work only together; one
+    alone was ignored without a word.
 - **The MCP `doctor` tool is flagged as an error only when the page tools
   are not ready.** A missing API key used to make every `doctor` reply an
   error, though `see` and fixed-step `act` work without one. The reply now
@@ -413,9 +448,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `tools/list` sends MCP tool annotations (`readOnlyHint`,
-  `destructiveHint`, `openWorldHint`), so clients no longer treat `doctor`
-  like `act`. `audit_url` now declares `state_changing`, as `explore_url`
-  already did.
+  `destructiveHint`, `openWorldHint`), so clients can tell the read-only
+  tools from the ones that act. What a client does with that is up to it:
+  Claude Code runs read-only calls in parallel, and Codex in its `writes`
+  approval mode asks only before the others. (This entry first said clients
+  "no longer treat `doctor` like `act`", which no client documents.)
+  `audit_url` now declares `state_changing`, as `explore_url` already did.
 
 ### Changed
 

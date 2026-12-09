@@ -15,7 +15,8 @@ const inputSchema = {
   properties: {
     personas_dir: {
       type: "string",
-      description: "Optional personas dir. Default: './personas'.",
+      description:
+        "Optional folder of persona YAML files. Defaults to ./personas when that folder exists, otherwise the bundled personas.",
     },
   },
 };
@@ -30,13 +31,16 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     language: p.language,
     device: p.device_class,
     payment_tier: p.payment_tier,
+    locale: p.locale,
+    ...(p.viewport ? { viewport: p.viewport } : {}),
   }));
   return stampedTextResult("ListPersonasResult", ListPersonasResultSchema, summary);
 }
 
 export const listPersonasTool: ToolDefinition = {
   name: "list_personas",
-  description: "List all personas available in the project's personas/ directory.",
+  description:
+    "List the personas: id, name, country, language, device, payment tier, locale and viewport. Reads personas_dir (default ./personas) when it exists, otherwise the bundled personas. The ids are what the persona argument of the other tools takes.",
   kind: "meta",
   resultSchema: "ListPersonasResult",
   cacheable: false,

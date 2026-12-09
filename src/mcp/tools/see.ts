@@ -48,11 +48,11 @@ const inputSchema = {
     },
     viewport_width: {
       type: "number",
-      description: "Override viewport width (overrides persona viewport).",
+      description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport.",
     },
     viewport_height: {
       type: "number",
-      description: "Override viewport height (overrides persona viewport).",
+      description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport.",
     },
     full_page: {
       type: "boolean",
@@ -139,7 +139,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const seeTool: ToolDefinition = {
   name: "see",
   description:
-    "Look at a URL once and return DOM summary + screenshot + console errors + an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, ~1 vision call when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser: cookies, logins and page state are not kept between calls.",
+    "Look at a URL once and return a DOM summary, a screenshot, console errors and page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, ~1 vision call when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser: cookies, logins and page state are not kept between calls.",
   kind: "primitive",
   resultSchema: "SeeResult",
   cacheable: true,

@@ -81,8 +81,8 @@ const inputSchema = {
       description:
         "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for the upstream `see` capture. If omitted, judge uses 1280x800 / en-US / UTC.",
     },
-    viewport_width: { type: "number" },
-    viewport_height: { type: "number" },
+    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
+    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
     full_page: { type: "boolean", description: "Full-page screenshot vs viewport-only. Default true." },
     include_dom: { type: "boolean", description: "Include DOM summary in the result. Default true." },
     include_console: { type: "boolean", description: "Include console errors. Default true." },
