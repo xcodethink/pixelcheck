@@ -165,6 +165,15 @@ function redactParamString(raw: string, oauthPath: boolean, siblingNames: Set<st
     .join("&");
 }
 
+/**
+ * Redact a standalone `k=v&k2=v2` string, such as a form-encoded request
+ * body, by the same rules as a query string. Parameters that are not
+ * redacted keep their original bytes. Never throws.
+ */
+export function redactParams(raw: string): string {
+  return raw === "" ? raw : redactParamString(raw, false, new Set());
+}
+
 /** True when a path (or a hash route) looks like an OAuth endpoint. */
 function isOauthPath(path: string): boolean {
   return /callback|oauth|authorize/i.test(path);

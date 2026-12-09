@@ -463,3 +463,35 @@ describe("runDoctor — edge cases", () => {
     expect(lines[lines.length - 1]).toContain("All checks passed");
   });
 });
+
+describe("runDoctor — browser profiles in reports/", () => {
+  const NAME = "Browser profiles in reports/";
+
+  it("warns about each profile a persistent-storage scenario left under reports/", async () => {
+    const profile = path.join(tmpRoot, "reports", "20261208_run", "us__login", "user-data");
+    const mcpProfile = path.join(tmpRoot, "reports", "mcp", "20261208_run", "us__login", "user-data");
+    fs.mkdirSync(path.join(profile, "Default"), { recursive: true });
+    fs.mkdirSync(mcpProfile, { recursive: true });
+    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
+    const c = findCheck(r, NAME);
+    expect(c.status).toBe("warn");
+    expect(c.message).toContain("2 found");
+    expect(c.message).toContain(path.join("reports", "20261208_run", "us__login", "user-data"));
+    expect(c.remedy).toMatch(/cookies/);
+  });
+
+  it("adds no line when there are none", async () => {
+    fs.mkdirSync(path.join(tmpRoot, "reports", "20261208_run", "us__home"), { recursive: true });
+    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
+    expect(r.checks.some((x) => x.name === NAME)).toBe(false);
+  });
+
+  it.runIf(process.platform !== "win32")("does not follow a link out of reports/", async () => {
+    const outside = path.join(tmpRoot, "outside");
+    fs.mkdirSync(path.join(outside, "unit", "user-data"), { recursive: true });
+    fs.mkdirSync(path.join(tmpRoot, "reports"), { recursive: true });
+    fs.symlinkSync(outside, path.join(tmpRoot, "reports", "linked"));
+    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
+    expect(r.checks.some((x) => x.name === NAME)).toBe(false);
+  });
+});

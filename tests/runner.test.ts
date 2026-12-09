@@ -212,6 +212,42 @@ afterEach(() => {
 // runAudit happy path: 1 scenario × 1 persona, scripted, all pass
 // ─────────────────────────────────────────────────────────────
 
+describe("runAudit — report hygiene", () => {
+  it("writes a .gitignore into the report folder", async () => {
+    const persona = mkPersona();
+    const scenario = mkScenario();
+    await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [scenario],
+      matrix: [{ scenario, personaId: persona.id }],
+      outputRoot: tmp,
+    });
+    expect(fs.readFileSync(path.join(tmp, ".gitignore"), "utf-8").split("\n")).toContain("*");
+  });
+
+  it("hands the wrapper the run's redaction patterns and the persona's secret test credentials for the HAR", async () => {
+    vi.mocked(createStagehandWrapper).mockClear();
+    const persona = mkPersona({
+      test_credentials: { google_account: "someone@example.test", google_password: "persona-pw-7c1d" },
+    });
+    const scenario = mkScenario();
+    await runAudit({
+      config: mkConfig({ redact_patterns: ["config-pattern-7c1d"] }),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [scenario],
+      matrix: [{ scenario, personaId: persona.id }],
+      outputRoot: tmp,
+    });
+    const opts = vi.mocked(createStagehandWrapper).mock.calls[0]?.[0];
+    const secrets = opts?.harSecrets?.() ?? [];
+    expect(secrets).toContain("config-pattern-7c1d");
+    expect(secrets).toContain("persona-pw-7c1d");
+    // An account name is not a secret by its name.
+    expect(secrets).not.toContain("someone@example.test");
+  });
+});
+
 describe("runAudit — scripted happy path", () => {
   it("creates a runDir and produces a complete AuditRun", async () => {
     const config = mkConfig();

@@ -32,6 +32,7 @@ interface StagehandLogLine {
   auxiliary?: Record<string, { value: string; type: string }>;
 }
 import { launchWithBrowserAutoInstall } from "./browser-install.js";
+import { scrubHarFile } from "./har-scrub.js";
 
 const log = getLogger("stagehand-wrapper");
 
@@ -68,6 +69,12 @@ export interface StagehandWrapperOptions {
   userDataDir?: string;
   /** Enable Playwright tracing */
   recordTrace?: boolean;
+  /**
+   * Known secret values to remove from the recorded HAR (see har-scrub.ts).
+   * Called when the browser closes, so values a scenario read during the
+   * run are included.
+   */
+  harSecrets?: () => readonly string[];
 }
 
 export interface StagehandWrapper {
@@ -81,7 +88,11 @@ export interface StagehandWrapper {
   context: BrowserContext;
   /** The resolved fingerprint */
   fingerprint: DeviceFingerprint;
-  /** Recorded HAR path */
+  /**
+   * Where the scrubbed HAR is written when the wrapper closes. The file
+   * exists only after `close()`, and not at all when nothing was recorded or
+   * the recording could not be scrubbed.
+   */
   harPath: string;
   /** Video dir */
   videoDir: string;
@@ -405,6 +416,23 @@ export async function createStagehandWrapper(
 
   const fingerprint = resolveFingerprintForPersona(opts.persona);
   const harPath = path.join(opts.artifactsDir, "network.har");
+  // Playwright writes the HAR itself when the context closes, with cookies,
+  // auth headers and request bodies in it. It lands under this name first;
+  // every path that closes the context then calls finishHar(), which writes
+  // the scrubbed copy to `harPath` and deletes this one.
+  const rawHarPath = path.join(opts.artifactsDir, "network.unscrubbed.har");
+  const finishHar = (): void => {
+    let secrets: readonly string[] = [];
+    try {
+      secrets = opts.harSecrets?.() ?? [];
+    } catch {
+      // The structural scrub (headers, cookies, credential fields) still runs.
+    }
+    const result = scrubHarFile(rawHarPath, harPath, secrets);
+    if (result.status === "dropped") {
+      log.warn({ reason: result.reason }, "network log not kept: it could not be scrubbed");
+    }
+  };
   const videoDir = path.join(opts.artifactsDir, "video");
   const tracesDir = opts.recordTrace
     ? path.join(opts.artifactsDir, "trace")
@@ -422,7 +450,7 @@ export async function createStagehandWrapper(
     viewport: opts.persona.viewport,
     headless: opts.headless ?? true,
     proxy: proxyUrl ? { server: proxyUrl } : undefined,
-    recordHarPath: harPath,
+    recordHarPath: rawHarPath,
     recordVideoDir: videoDir,
     tracesDir,
     userDataDir: opts.userDataDir,
@@ -522,6 +550,7 @@ export async function createStagehandWrapper(
   const abortLaunch = async (err: unknown): Promise<never> => {
     await context.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
+    finishHar();
     releasePort();
     throw err;
   };
@@ -569,6 +598,7 @@ export async function createStagehandWrapper(
     // down so we don't leak the browser (and free the reserved port).
     await context.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
+    finishHar();
     releasePort();
     throw err;
   }
@@ -604,6 +634,7 @@ export async function createStagehandWrapper(
     await stagehand.close({ force: true }).catch(() => undefined);
     await context.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
+    finishHar();
     throw err;
   }
 
@@ -701,6 +732,7 @@ export async function createStagehandWrapper(
       } catch {
         // ignore
       }
+      finishHar();
 
       return videoPath;
     },

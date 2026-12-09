@@ -19,6 +19,8 @@ import { Recorder } from "./recorder.js";
 import { executeStep, type StepContext } from "../handlers/index.js";
 import { readInterpolatedEnvKeys } from "./scenario.js";
 import { resolvePersonaSecrets } from "./persona.js";
+import { ensureReportsGitignore } from "./report-dir.js";
+import { isSensitiveParamName } from "./url-redaction.js";
 import { createTempInbox } from "./email.js";
 import { OriginThrottle, originOf } from "./throttle.js";
 import {
@@ -118,6 +120,8 @@ async function runAuditInner(
   // mode 0o700 — owner-only: per-run reports may contain
   // screenshots / DOM / LLM responses about user-private content.
   fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  // Reports land in the user's project by default; keep them out of git.
+  ensureReportsGitignore(opts.outputRoot);
 
   const stripeSecrets = getStripeSecrets();
   const redactPatterns = buildRedactPatterns(opts.config.redact_patterns);
@@ -204,6 +208,7 @@ async function runAuditInner(
           runDir,
           headless: opts.headless ?? true,
           stripeSecrets,
+          redactPatterns,
           baselineDir: opts.baselineDir,
           recordTrace: opts.recordTrace ?? false,
           eventBus: unitBus,
@@ -309,18 +314,40 @@ async function runAuditInner(
       { variables: [...envKeysRead].sort() },
       `scenario read ${envKeysRead.length} environment variable(s)`,
     );
-    for (const key of envKeysRead) {
-      const value = process.env[key];
-      // Short values are skipped: redacting a two-character value would blank
-      // unrelated text across the whole report.
-      if (value && value.length >= 8 && !redactPatterns.includes(value)) {
-        redactPatterns.push(value);
-      }
-    }
   }
 
-  audit.redact_patterns = redactPatterns;
+  audit.redact_patterns = withInterpolatedEnvValues(redactPatterns);
   return { audit, eventBus: runEventBus, executionFailures };
+}
+
+/**
+ * `patterns` plus the values of the environment variables scenarios have
+ * read so far (see `readInterpolatedEnvKeys`). Short values are skipped:
+ * redacting a two-character value would blank unrelated text across the
+ * whole report.
+ */
+function withInterpolatedEnvValues(patterns: readonly string[]): string[] {
+  const out = [...patterns];
+  for (const key of readInterpolatedEnvKeys()) {
+    const value = process.env[key];
+    if (value && value.length >= 8 && !out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
+/**
+ * The persona's resolved test credentials whose name marks them as secret
+ * (`google_password`, ...). A value still holding its `${VAR}` placeholder
+ * was never resolved and is skipped.
+ */
+function personaSecretValues(persona: Persona): string[] {
+  const out: string[] = [];
+  for (const [key, value] of Object.entries(persona.test_credentials ?? {})) {
+    if (isSensitiveParamName(key) && value.length >= 4 && !/\$\{[A-Z0-9_]+\}/.test(value)) {
+      out.push(value);
+    }
+  }
+  return out;
 }
 
 interface RunOneOpts {
@@ -330,6 +357,8 @@ interface RunOneOpts {
   runDir: string;
   headless: boolean;
   stripeSecrets: Record<string, string>;
+  /** The run's redaction patterns, also removed from the unit's HAR. */
+  redactPatterns: readonly string[];
   baselineDir?: string;
   recordTrace: boolean;
   eventBus?: AgentEventBus;
@@ -466,6 +495,8 @@ async function runOne(
       cookies: adminCookies,
       userDataDir,
       recordTrace: opts.recordTrace,
+      harSecrets: () =>
+        withInterpolatedEnvValues([...opts.redactPatterns, ...personaSecretValues(opts.persona)]),
     });
     fingerprintId = wrapper.fingerprint.id;
 
@@ -723,7 +754,8 @@ async function runOne(
     issues,
     artifacts: {
       video: videoPath,
-      har: wrapper?.harPath,
+      // Absent when nothing was recorded or the log could not be scrubbed.
+      har: wrapper && fs.existsSync(wrapper.harPath) ? wrapper.harPath : undefined,
       console_log: path.join(unitDir, "console.log"),
     },
     cost_usd: cost.value,

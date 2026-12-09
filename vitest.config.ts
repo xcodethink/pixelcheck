@@ -63,6 +63,7 @@ export default defineConfig({
       "tests/integration/open-failure-closes-browser.test.ts",
       "tests/integration/dom-summary-visibility.test.ts",
       "tests/integration/dom-summary-content.test.ts",
+      "tests/integration/har-scrub.test.ts",
       "tests/integration/primitives-real-browser.test.ts",
       "tests/integration/mcp-failure-replies.test.ts",
     ],

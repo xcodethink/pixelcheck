@@ -14,6 +14,7 @@ import type { BenchmarkTask } from "./task.js";
 import { evaluateTask, type TaskEvalResult } from "./evaluator.js";
 import type { Persona, ProjectConfig } from "../core/types.js";
 import { RESULT_SCHEMA_VERSION } from "../core/result-schema.js";
+import { ensureReportsGitignore } from "../core/report-dir.js";
 
 export interface BenchmarkRunOpts {
   tasks: BenchmarkTask[];
@@ -109,6 +110,7 @@ export async function runBenchmark(opts: BenchmarkRunOpts): Promise<BenchmarkRep
   const perTaskBudget = opts.perTaskBudget ?? 0.5;
 
   fs.mkdirSync(opts.outputDir, { recursive: true });
+  ensureReportsGitignore(opts.outputDir);
 
   for (const task of opts.tasks) {
     if (runningCost >= totalBudget) {
