@@ -250,8 +250,19 @@ describe("see — error path", () => {
   });
 });
 
+/**
+ * With a goal, `see` makes two vision calls: the answer to the goal, then
+ * visual-state detection, which sends this prompt and expects JSON back.
+ */
+const VISUAL_STATE_PROMPT = "Analyze this page screenshot.";
+
+const VISUAL_STATE_JSON = JSON.stringify({
+  visual_state: "ready",
+  key_elements: [{ label: "Sign up", type: "button", region: "center", obscured: false }],
+});
+
 describe("see — note synthesis", () => {
-  it("calls the vision stub when goal is set and accumulates cost_usd", async () => {
+  it("calls the vision stub for the goal and for visual-state detection, and adds up cost_usd", async () => {
     const visionCalls: Array<{ userPrompt: string }> = [];
     const r = await see({
       url: "https://x/",
@@ -260,6 +271,9 @@ describe("see — note synthesis", () => {
       _open: fakeOpen({}),
       _callVision: async (req) => {
         visionCalls.push({ userPrompt: req.userPrompt });
+        if (req.userPrompt === VISUAL_STATE_PROMPT) {
+          return { text: VISUAL_STATE_JSON, inputTokens: 50, outputTokens: 20, costUsd: 0.001 };
+        }
         return {
           text: "Yes, a centred 'Sign up' button under the email field.",
           inputTokens: 100,
@@ -268,10 +282,65 @@ describe("see — note synthesis", () => {
         };
       },
     });
-    expect(visionCalls).toHaveLength(1);
+    expect(visionCalls).toHaveLength(2);
     expect(visionCalls[0]!.userPrompt).toBe("Is there a Sign Up button visible?");
+    expect(visionCalls[1]!.userPrompt).toBe(VISUAL_STATE_PROMPT);
     expect(r.note).toBe("Yes, a centred 'Sign up' button under the email field.");
+    expect(r.visual_state).toBe("ready");
+    expect(r.key_elements).toEqual([{ label: "Sign up", type: "button", region: "center", obscured: false }]);
+    expect(r.cost_usd).toBeCloseTo(0.0052, 6);
+  });
+
+  it("keeps the answer when visual-state detection fails", async () => {
+    const r = await see({
+      url: "https://x/",
+      goal: "Is there a Sign Up button visible?",
+      artifactsRoot: workspace,
+      _open: fakeOpen({}),
+      _callVision: async (req) => {
+        if (req.userPrompt === VISUAL_STATE_PROMPT) throw new Error("529 overloaded");
+        return { text: "Yes.", inputTokens: 100, outputTokens: 30, costUsd: 0.0042 };
+      },
+    });
+    expect(r.status).toBe("ok");
+    expect(r.note).toBe("Yes.");
+    expect(r.visual_state).toBeUndefined();
+    expect(r.key_elements).toBeUndefined();
     expect(r.cost_usd).toBeCloseTo(0.0042, 6);
+  });
+
+  it("leaves visual_state out when the detection reply is not JSON, and still counts its cost", async () => {
+    const r = await see({
+      url: "https://x/",
+      goal: "Is there a Sign Up button visible?",
+      artifactsRoot: workspace,
+      _open: fakeOpen({}),
+      _callVision: async (req) => {
+        if (req.userPrompt === VISUAL_STATE_PROMPT) {
+          return { text: "The page looks ready.", inputTokens: 50, outputTokens: 20, costUsd: 0.001 };
+        }
+        return { text: "Yes.", inputTokens: 100, outputTokens: 30, costUsd: 0.0042 };
+      },
+    });
+    expect(r.status).toBe("ok");
+    expect(r.visual_state).toBeUndefined();
+    expect(r.cost_usd).toBeCloseTo(0.0052, 6);
+  });
+
+  it("does not run visual-state detection after the goal answer failed", async () => {
+    const prompts: string[] = [];
+    const r = await see({
+      url: "https://x/",
+      goal: "Anything visible?",
+      artifactsRoot: workspace,
+      _open: fakeOpen({}),
+      _callVision: async (req) => {
+        prompts.push(req.userPrompt);
+        throw new Error("ANTHROPIC_API_KEY not set");
+      },
+    });
+    expect(r.status).toBe("error");
+    expect(prompts).toEqual(["Anything visible?"]);
   });
 
   it("does NOT invoke vision when goal is omitted (cost stays zero)", async () => {
@@ -515,8 +584,8 @@ describe("see — visualScoring (PR-D)", () => {
         };
       },
     });
-    // 2 vision calls expected: one for the `goal` note synthesis, one for visual scoring.
-    expect(visionCalls).toBe(2);
+    // 3 vision calls expected: the `goal` note, visual-state detection, and visual scoring.
+    expect(visionCalls).toBe(3);
     expect(r.diagnostics?.visual?.scored).toBe(true);
     expect(r.diagnostics?.visual?.verdicts).toHaveLength(1);
     expect(r.diagnostics?.visual?.verdicts[0]?.criterion_id).toBe("visual_hierarchy");
