@@ -16,6 +16,8 @@
  *     install banner and the colour codes removed.
  */
 
+import { MISSING_API_KEY_MESSAGE } from "./llm.js";
+
 export const ERROR_LINE_MAX = 200;
 
 /** What the failing call was doing, when the caller knows. */
@@ -94,6 +96,72 @@ function netReason(code: string): string {
   return `the browser could not load it (net::ERR_${code}). Retry once; if it fails again, check the address.`;
 }
 
+/** What to do about each error type the Anthropic API returns. */
+const API_ERROR_SUMMARIES: Record<string, string> = {
+  authentication_error:
+    "The Anthropic API rejected ANTHROPIC_API_KEY: the key is wrong, revoked or expired. Set a valid key and restart PixelCheck; retrying unchanged fails the same way.",
+  permission_error:
+    "The Anthropic API refused the request: ANTHROPIC_API_KEY may not use this model or feature. Check the key's access; retrying unchanged fails the same way.",
+  not_found_error:
+    "The Anthropic API does not know the requested model. Check the model name in the configuration; retrying unchanged fails the same way.",
+  rate_limit_error: "The Anthropic API rate limit was reached. Wait a minute, then retry.",
+  overloaded_error: "The Anthropic API is overloaded. Retry in a minute.",
+  api_error: "The Anthropic API had an internal error. Retry once; if it fails again, try later.",
+};
+
+const NO_CREDIT =
+  "The Anthropic account behind ANTHROPIC_API_KEY has no credit left. Add credit or use another key; retrying unchanged fails the same way.";
+
+const NO_KEY =
+  "ANTHROPIC_API_KEY is not set, so no model can be called. Set it where PixelCheck runs (for MCP, the server's env in the client config), then retry.";
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
+}
+
+/** The `error` member of an Anthropic API error body, `{"type":"error","error":{...}}`. */
+function apiErrorOf(body: unknown): { type: string; message: string } | null {
+  if (!isRecord(body) || body.type !== "error" || !isRecord(body.error)) return null;
+  const { type, message } = body.error;
+  return typeof type === "string" ? { type, message: typeof message === "string" ? message : "" } : null;
+}
+
+/**
+ * The Anthropic API's error, when `err` is a failed API call. It is read from
+ * the SDK's error object (an HTTP status and the parsed body), or, when only
+ * text is left, from a message that is exactly the SDK's
+ * `<status> <body as JSON>`. Text found anywhere else does not count: a
+ * page under test can show the same words, and Playwright quotes the page in
+ * its call log. A status number alone does not count either: a page that
+ * answers 401 is not a key problem.
+ */
+function anthropicApiError(err: unknown, raw: string): { type: string; message: string } | null {
+  if (isRecord(err) && typeof err.status === "number") {
+    const fromBody = apiErrorOf(err.error);
+    if (fromBody) return fromBody;
+  }
+  const sdkText = /^\d{3} (\{.*\})$/.exec(raw.trim());
+  if (!sdkText) return null;
+  try {
+    return apiErrorOf(JSON.parse(sdkText[1]!));
+  } catch {
+    return null;
+  }
+}
+
+/** What to do about a failed or impossible model call, or null when it is something else. */
+function modelErrorSummary(err: unknown, raw: string): string | null {
+  if (raw.trim() === MISSING_API_KEY_MESSAGE) return NO_KEY;
+  const apiError = anthropicApiError(err, raw);
+  if (!apiError) return null;
+  // A credit problem comes back as an invalid_request_error, a type that
+  // otherwise says nothing actionable, so it is told apart by its message.
+  if (apiError.type === "invalid_request_error" && /credit balance is too low/i.test(apiError.message)) {
+    return NO_CREDIT;
+  }
+  return API_ERROR_SUMMARIES[apiError.type] ?? null;
+}
+
 /** "click" → "Click", for the start of a sentence. */
 function capitalized(word: string): string {
   return word.length === 0 ? word : word[0]!.toUpperCase() + word.slice(1);
@@ -101,6 +169,7 @@ function capitalized(word: string): string {
 
 function summarize(message: string, log: string, ctx: ErrorContext): string | null {
   const url = ctx.url ? clipText(ctx.url, 80) : undefined;
+
 
   const missing = /Executable doesn't exist at ([^\n]+)/.exec(message);
   if (missing) {
@@ -171,7 +240,8 @@ export function describeError(err: unknown, ctx: ErrorContext = {}): string {
   // Already described (here, or by the browser launcher, which writes the
   // same layout): keep it, so describing twice changes nothing.
   if (/^Detail: /m.test(cleaned)) return clipFirstLine(cleaned);
-  const summary = summarize(raw.replace(ANSI_PATTERN, ""), callLog(raw), ctx);
+  const summary =
+    modelErrorSummary(err, raw) ?? summarize(raw.replace(ANSI_PATTERN, ""), callLog(raw), ctx);
   if (summary) {
     const detail = firstLine(cleaned);
     const head = clipText(summary, ERROR_LINE_MAX);

@@ -130,6 +130,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rejected or missing API key says what to do.** When the Anthropic API
+  refused a call (a wrong or revoked key, no credit left, a rate limit, an
+  overload), the reply carried the SDK's raw text, and `audit_url` and
+  `explore_url` reported a rejected key as
+  `Autonomous loop crashed: 401 {"type":"error",...}`. Error replies, the
+  audit's crash report and the `see` goal failure now lead with what
+  happened and what to do (set a valid key, add credit, wait and retry) and
+  keep the API's reply on a `Detail:` line. Only the API's own error counts:
+  a 401 from the page being tested, or the same words shown on that page,
+  is not taken for a key problem.
 - **An audit no longer fails when Playwright's ffmpeg is missing.** Audits
   record video, and Playwright records it with its own ffmpeg build, which
   is downloaded separately from the browsers. The install step fetched only
