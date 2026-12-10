@@ -65,6 +65,8 @@ beforeEach(() => {
     delete process.env[`AUDIT_${k.toUpperCase()}_DIR`];
     delete process.env[`AUDIT_${k.toUpperCase()}_RETENTION_DAYS`];
   }
+  delete process.env.AUDIT_DIAGNOSE_DIR;
+  delete process.env.AUDIT_DIAGNOSE_RETENTION_DAYS;
 });
 
 afterEach(() => {
@@ -111,6 +113,26 @@ describe("artifact dir resolution", () => {
     const custom = path.join(tmpHome, "custom-sees");
     process.env.AUDIT_SEES_DIR = custom;
     expect(defaultArtifactDir("sees")).toBe(custom);
+  });
+
+  it("prunes diagnose artifacts in diagnoses/, with diagnose's singular variable names", () => {
+    expect(ARTIFACT_KINDS).toContain("diagnoses");
+    expect(defaultArtifactDir("diagnoses")).toBe(path.join(tmpHome, "diagnoses"));
+    const custom = path.join(tmpHome, "custom-diagnoses");
+    process.env.AUDIT_DIAGNOSE_DIR = custom;
+    process.env.AUDIT_DIAGNOSE_RETENTION_DAYS = "7";
+    try {
+      expect(defaultArtifactDir("diagnoses")).toBe(custom);
+      expect(retentionDaysFor("diagnoses")).toBe(7);
+      makeEntry(custom, "old", 10);
+      makeEntry(custom, "new", 1);
+      const entry = pruneOneKind("diagnoses");
+      expect(entry.deleted).toBe(1);
+      expect(fs.existsSync(path.join(custom, "new"))).toBe(true);
+    } finally {
+      delete process.env.AUDIT_DIAGNOSE_DIR;
+      delete process.env.AUDIT_DIAGNOSE_RETENTION_DAYS;
+    }
   });
 });
 
@@ -182,16 +204,16 @@ describe("pruneOneKind", () => {
 });
 
 describe("pruneAllArtifacts", () => {
-  it("walks all 5 kinds and aggregates totals", () => {
+  it("walks all 6 kinds and aggregates totals", () => {
     for (const kind of ARTIFACT_KINDS) {
       const dir = path.join(tmpHome, kind);
       fs.mkdirSync(dir);
       makeEntry(dir, "old", 60, 100);
     }
     const result = pruneAllArtifacts({ skipStamp: true });
-    expect(result.entries.length).toBe(5);
-    expect(result.totalDeleted).toBe(5);
-    expect(result.totalBytesFreed).toBeGreaterThanOrEqual(500);
+    expect(result.entries.length).toBe(6);
+    expect(result.totalDeleted).toBe(6);
+    expect(result.totalBytesFreed).toBeGreaterThanOrEqual(600);
   });
 
   it("writes the prune-stamp.json with mode 0600 (POSIX)", () => {
@@ -267,7 +289,7 @@ describe("renderPruneReport", () => {
     makeEntry(dir, "old", 60);
     const result = pruneAllArtifacts({ skipStamp: true });
     const lines = renderPruneReport(result);
-    expect(lines.length).toBeGreaterThanOrEqual(7); // 5 kinds + blank + total
+    expect(lines.length).toBeGreaterThanOrEqual(8); // 6 kinds + blank + total
     expect(lines.some((l) => l.includes("sees"))).toBe(true);
     expect(lines[lines.length - 1]).toMatch(/Total:.*1 entries/);
   });
@@ -295,13 +317,14 @@ describe("formatBytes", () => {
 });
 
 describe("ARTIFACT_KINDS", () => {
-  it("lists exactly the 5 supported primitive kinds", () => {
+  it("lists exactly the 6 artifact kinds", () => {
     expect(ARTIFACT_KINDS).toEqual([
       "sees",
       "acts",
       "extracts",
       "judges",
       "compares",
+      "diagnoses",
     ]);
   });
 

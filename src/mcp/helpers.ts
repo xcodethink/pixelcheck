@@ -6,7 +6,7 @@
  */
 
 import * as fs from "node:fs";
-import { loadPersonas, resolvePersonasDir } from "../core/persona.js";
+import { defaultPersona, loadPersonas, resolvePersonasDir } from "../core/persona.js";
 import type { SeePersonaHints } from "../core/primitives/see.js";
 import type { Persona } from "../core/types.js";
 import { stripAnsi, type ToolResult } from "./result.js";
@@ -36,21 +36,16 @@ export function requireString(val: unknown, name: string): string {
 }
 
 /**
- * Resolve a persona id to a Persona object, falling back to a sensible
- * default (first US desktop, else first available) when no id is given
- * or the requested id doesn't exist.
+ * Resolve a persona id to a Persona object, falling back to
+ * {@link defaultPersona} when no id is given or the requested id doesn't
+ * exist.
  */
 export function resolvePersona(
   personas: Map<string, Persona>,
   id: string | undefined,
 ): Persona {
   if (id && personas.has(id)) return personas.get(id)!;
-  for (const [, p] of personas) {
-    if (p.country === "US" && p.device_class === "desktop") return p;
-  }
-  const first = personas.values().next();
-  if (first.done) throw new Error("no personas available");
-  return first.value;
+  return defaultPersona(personas);
 }
 
 /** "Known ids: a, b, c." with at most `max` ids, for a persona notice. */

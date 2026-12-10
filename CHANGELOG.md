@@ -130,6 +130,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The default persona is the same on every machine.** When a call named
+  no persona, or one that does not exist, `audit_url`, `explore_url` and
+  benchmarks fell back to a US desktop persona, else to whichever persona
+  file the directory listing returned first. The bundled set has no US
+  desktop, so the fallback depended on the file system's listing order.
+  The fallback is now a US desktop, else an English desktop, else any
+  desktop, else the first id in sort order; for the bundled set that is
+  `uk-english-power-desktop`. Personas also load in file-name order.
+- **`PIXELCHECK_MAX_RETRIES` no longer re-runs a failed `act` step.** An
+  `act` step's own fallback chain ends in a computer-use call, so the step
+  is capped at zero outer retries, but the environment variable replaced
+  that cap: with `PIXELCHECK_MAX_RETRIES=2`, a step that failed with an
+  ordinary error ran the whole chain three times. The cap now holds; other
+  step types still follow the variable.
+- **`diagnose` artifacts are pruned.** `pixelcheck prune` and the MCP
+  server's daily prune covered the other primitives' folders but not
+  `~/.pixelcheck/diagnoses`, which grew without limit. It is pruned on the
+  same 30-day default; `AUDIT_DIAGNOSE_RETENTION_DAYS` changes it, and
+  `AUDIT_DIAGNOSE_DIR` (which `diagnose` already read) is honored and now
+  listed by `list_capabilities`.
 - **An audit no longer fails when Playwright's ffmpeg is missing.** Audits
   record video, and Playwright records it with its own ffmpeg build, which
   is downloaded separately from the browsers. The install step fetched only

@@ -519,6 +519,29 @@ describe("handleAct — 4-layer fallback", () => {
     }
   });
 
+  it("does not run the whole fallback chain again when PIXELCHECK_MAX_RETRIES is set", async () => {
+    // Every layer fails with an ordinary error, which the retry module would
+    // otherwise retry. The chain ends in a computer-use call, the expensive
+    // layer; under the env override the old code ran the chain 1 + 2 times.
+    process.env.PIXELCHECK_MAX_RETRIES = "2";
+    try {
+      const ctx = makeCtx();
+      (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("Timeout 30000ms exceeded"));
+      mockAutoDiscoverSelectors.mockResolvedValue([]);
+      mockGenerateMutations.mockResolvedValue([]);
+      mockRunComputerUseTask.mockRejectedValue(new Error("computer use gave up"));
+      const result = await executeStep(
+        { id: "s1", type: "act", instruction: "click checkout", retry: 0, critical: true } as Step,
+        ctx,
+      );
+      expect(result.status).toBe("fail");
+      expect(mockRunComputerUseTask.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(result.retries_used ?? 0).toBe(0);
+    } finally {
+      delete process.env.PIXELCHECK_MAX_RETRIES;
+    }
+  });
+
   it("success:false on a non-critical step is a warn", async () => {
     const ctx = makeCtx();
     (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
