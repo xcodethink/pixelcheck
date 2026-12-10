@@ -21,11 +21,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stderr, and in a terminal adds that an MCP client starts it.
   `pixelcheck-mcp --version` and `--help` print and exit; they used to start
   the server.
+- **Tool descriptions state their limits.** `see` and `act` say each call
+  opens a new browser, so a login and the steps that need it go in one
+  `act` call. `see`, `act`, `extract`, `judge`, `compare` and `diagnose`
+  say which of their calls need `ANTHROPIC_API_KEY`, and their `headless`
+  option says `false` needs `pixelcheck install --headed` first.
+- **A one-time note on where page content goes.** The first successful
+  reply from an MCP tool call that used the model ends with a note that
+  page content went to the Anthropic API, so the model can tell
+  the user. A marker in `~/.pixelcheck/notices/` keeps it to once; it is
+  not a record of consent.
+- **`pixelcheck doctor` reports readiness in two parts.** "MCP page tools"
+  (`see`, `act` with fixed steps; no API key needed) and "Audits and model
+  calls" each end with `Ready.` or `Not ready: N blocking failure(s).`. The
+  page-tools part now launches the headless browser and opens a page
+  (within 40 seconds, closing the browser included), and the CLI also
+  starts the MCP server and lists its tools. With a key set,
+  the network check asks the Anthropic API whether it accepts the key
+  (listing models, which costs nothing) and reports HTTP 401 and 403
+  separately; a value that looks like a placeholder is flagged and not
+  sent. `--for mcp` lets the page-tools part alone decide the exit code,
+  so a machine without a key can pass. An unknown `--for` value exits 2.
 - **A server left running after an upgrade says so.** When the installed
   package names another version than the running server, each tool reply
   ends with a line naming both and how to reconnect.
 
 ### Changed
+
+- **`list_personas` returns each persona's locale and viewport**, the two
+  fields result contract 2.0.0 added for it, so an agent can pick a persona
+  by screen size or language. Its description and `personas_dir` say where
+  the list comes from: `./personas` when that folder exists, otherwise the
+  bundled personas (the `audit_url` `personas_dir` description says the
+  same).
+- **The README and docs describe what the tools do now.**
+  - The MCP section gives one documented way to register the server with
+    Claude Code, Cursor, Codex and Claude Desktop, checked against each
+    client's documentation. The old `~/.mcp.json` instructions are gone:
+    none of the four reads that file as a user-wide setting. It also
+    covers a global install, where `ANTHROPIC_API_KEY` goes and which tools
+    need it, how to stop the permission prompt for the tools that only read
+    local data, and three lines to paste into `CLAUDE.md` or `AGENTS.md`.
+  - The tools table lists `diagnose` and `doctor`.
+  - `see` is documented with the diagnostics it returns.
+  - The cache arguments are listed for the four tools that take them
+    (`see`, `extract`, `judge`, `diagnose`), in snake_case, and the docs
+    say only successful results are cached.
+  - The artifact section names `diagnose`'s folder and where `audit_url`
+    and `explore_url` write reports.
+  - A new environment-variable table includes `PIXELCHECK_ALLOW_PRIVATE`,
+    `PIXELCHECK_HOME` and `PIXELCHECK_SKIP_BROWSER_DOWNLOAD`.
+  - The Quick Start says it is the CLI path, uses one project folder
+    throughout and no longer runs `init` twice.
+  - `docs/INSTALLATION.md` verifies an install with one command that needs
+    no key (`pixelcheck doctor --for mcp`) and a first `see` call. It
+    replaces a smoke run that did need a key.
+  - `docs/TROUBLESHOOTING.md` has a section for MCP clients: the server
+    does not show up, the first start times out, localhost is blocked, the
+    browser is missing, the key is missing.
+  - The viewport arguments on `see`, `act`, `extract`, `judge`, `compare`
+    and `diagnose` say that width and height work only together; one
+    alone was ignored without a word.
+- **The MCP `doctor` tool is flagged as an error only when the page tools
+  are not ready.** A missing API key used to make every `doctor` reply an
+  error, though `see` and fixed-step `act` work without one. The reply now
+  ends with "Page tools ready: yes|no. Audits and model calls ready:
+  yes|no." and two exit codes, one for everything and one for the page
+  tools alone. Because it now opens a real browser and may call the Anthropic
+  API, its annotations say `openWorldHint: true` and it declares the
+  browser it needs.
+- **The MCP registry entry no longer marks `ANTHROPIC_API_KEY` as
+  required.** Its description names the tools that need it; the page
+  tools, `doctor` and the list and report tools work without it.
+- **`list_capabilities` replies in under 10,000 characters** instead of
+  about 50,000. Each tool row now holds `name`, `kind`, `requires`,
+  `result_schema` and the cost band (`typical`, `min`, `max`, `unit`);
+  the description and input schema, which `tools/list` already sends, and
+  `cacheable`, `side_effects` and the cost notes are left out. The reply
+  is compact JSON. The environment-variable table now lists
+  `PIXELCHECK_ALLOW_PRIVATE`, `PIXELCHECK_SKIP_BROWSER_DOWNLOAD` and
+  `PIXELCHECK_HOME`. All dropped fields were optional in the 2.0.0
+  contract.
 
 - **The default page wait no longer fails on pages that keep polling.**
   When a call gives no `wait_for`, `see`, `act` (its first navigation),
@@ -44,6 +120,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An audit no longer fails when Playwright's ffmpeg is missing.** Audits
+  record video, and Playwright records it with its own ffmpeg build, which
+  is downloaded separately from the browsers. The install step fetched only
+  the browser, so on a machine set up that way every `audit_url`, `run` and
+  `explore` failed with `Executable doesn't exist at
+  .../ffmpeg-<revision>/...`. Now the audit runs without video and says so:
+  ``Video was not recorded: ffmpeg is missing. Run `pixelcheck install` to
+  add it.`` appears in the `audit_url` reply (`warnings`), at the top of
+  `audit.html` and `audit-explorer.html`, and in the CLI output.
+  `pixelcheck install`, the postinstall step and `pixelcheck doctor --fix`
+  now download ffmpeg too (1.4 to 2.3 MB, from Playwright's own mirrors, with
+  the same trusted-host and size checks as the browser). The postinstall
+  step fetches it even when the browser is already installed, so an upgrade
+  adds it. `pixelcheck doctor` reports it as `ffmpeg (audit video)`. Where
+  Playwright publishes no ffmpeg build (for example Windows on Arm), the
+  warning says so instead of suggesting `pixelcheck install`.
+- **A persona id that does not exist is no longer silent.** `see`, `act`,
+  `extract`, `judge`, `compare` and `diagnose` ran such a call with the
+  default viewport (1280x800), locale (en-US) and timezone (UTC), while
+  their reply named the persona as if it had been applied. `audit_url` and
+  `explore_url` ran with another persona without saying so. The calls
+  still run the same way. The reply now ends with a text block that says
+  what was used and lists the ids that exist (for `compare`, per side).
+  The six tools now share one persona lookup instead of a copy each. The
+  `audit_url` persona description gave two ids that do not exist; it now
+  gives real ones. The other descriptions pointed to `./personas/`, a
+  folder those tools never read; they now point to `list_personas`.
+- **`calibrate_critic` says what it needs when its samples folder is
+  missing.** Its default folder, `./tests/fixtures/critic-calibration`, is
+  part of the repository and not of the npm package, so an installed
+  PixelCheck called without `fixtures_dir` failed with a bare `ENOENT`.
+  It now stops before any model call. The error says the folder is
+  missing, empty or not a folder, what each sample needs (a PNG and a JSON
+  label file), and where the five example samples are.
 - **Two processes can no longer hold the same file lock.** A process
   waiting for a lock that had just been released could delete the lockfile
   another process had created a moment later, letting a third one in while
@@ -344,9 +454,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `tools/list` sends MCP tool annotations (`readOnlyHint`,
-  `destructiveHint`, `openWorldHint`), so clients no longer treat `doctor`
-  like `act`. `audit_url` now declares `state_changing`, as `explore_url`
-  already did.
+  `destructiveHint`, `openWorldHint`), so clients can tell the read-only
+  tools from the ones that act. What a client does with that is up to it:
+  Claude Code runs read-only calls in parallel, and Codex in its `writes`
+  approval mode asks only before the others. (This entry first said clients
+  "no longer treat `doctor` like `act`", which no client documents.)
+  `audit_url` now declares `state_changing`, as `explore_url` already did.
 
 ### Changed
 

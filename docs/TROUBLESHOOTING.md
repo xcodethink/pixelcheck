@@ -18,15 +18,30 @@ Before reading further, run the bundled diagnostic:
 pixelcheck doctor --verbose
 ```
 
-It checks Node version / API key / config / scenarios / personas /
-network proxy / Anthropic API reachability and tells you exactly what's
-wrong with a specific remedy. Most issues below are pre-detected by
-`doctor`.
+It reports in two parts, each ending with `Ready.` or `Not ready`:
+
+- **MCP page tools** (no API key needed): Node version, platform, proxy,
+  data directory, disk space, the browser binaries, a real headless
+  browser launch, and a handshake with the MCP server.
+- **Audits and model calls**: API key, config, scenarios, personas, and
+  whether the Anthropic API accepts the key (HTTP 401 means the key is
+  wrong or revoked; 403 means it lacks permission).
+
+Every failed or warned check comes with a remedy. Most issues below are
+pre-detected by `doctor`. If you only use the MCP page tools, run
+`pixelcheck doctor --for mcp`: it exits 0 when those are ready even
+without a key.
+
+The MCP `doctor` tool runs the same checks except the MCP handshake (the
+server answering is already proven by the call). Its reply says
+"Page tools ready: yes|no. Audits and model calls ready: yes|no." and is
+flagged as an error only when the page tools are not ready.
 
 ---
 
 ## Table of contents
 
+- [MCP client errors](#mcp-client-errors)
 - [API + auth errors](#api--auth-errors)
 - [Audit run errors](#audit-run-errors)
 - [Browser + Playwright errors](#browser--playwright-errors)
@@ -36,6 +51,65 @@ wrong with a specific remedy. Most issues below are pre-detected by
 - [Still stuck?](#still-stuck)
 
 ---
+
+## MCP client errors
+
+### The pixelcheck server does not show up in my client
+
+Each client reads its own configuration; the README's
+[Register with your client](../README.md#register-with-your-client) gives
+the exact place for Claude Code, Cursor, Codex and Claude Desktop.
+
+- **Claude Code:** `claude mcp list` shows the servers it found and whether
+  each is connected. A `~/.mcp.json` file is not a user-wide setting: Claude
+  Code reads `.mcp.json` only as a project file. Use
+  `claude mcp add --scope user pixelcheck -- pixelcheck-mcp` instead.
+- **Codex:** `codex mcp list`.
+- **Claude Desktop:** quit it completely and start it again, then read
+  `mcp-server-pixelcheck.log` in `~/Library/Logs/Claude` (Windows:
+  `%APPDATA%\Claude\logs`).
+- **Command not found:** install globally (`npm install -g pixelcheck`). A
+  project-local install puts `pixelcheck-mcp` in `node_modules/.bin`, which
+  the client does not search. If it is global and still not found, use the
+  full path from `which pixelcheck-mcp` (Windows: `where pixelcheck-mcp`) as
+  the command.
+
+`pixelcheck doctor --for mcp` starts the installed server and lists its
+tools. If that passes and the client still shows nothing, the problem is the
+client's configuration or the PATH it gives the server.
+
+### The first start times out (Codex)
+
+Started through `npx -p pixelcheck pixelcheck-mcp`, the first start
+downloads the package and its browser, which can take longer than Codex's
+default `startup_timeout_sec` of 10 seconds. Install globally, or set
+`startup_timeout_sec = 60` under `[mcp_servers.pixelcheck]` in
+`~/.codex/config.toml`.
+
+### `localhost is blocked by default`
+
+Local and private addresses are refused unless the server's environment has
+`PIXELCHECK_ALLOW_PRIVATE=1`. Add it to the server's `env` in your client's
+configuration, then restart the server (Claude Code: `/mcp`) so it takes
+effect. Cloud metadata endpoints stay blocked. For a local HTML file, serve
+its folder with `python3 -m http.server 8000 --bind 127.0.0.1` and open
+`http://127.0.0.1:8000/<file>`.
+
+### `The browser is not installed`
+
+Ask the agent to call the `doctor` tool with `fix: true`, or run
+`npx pixelcheck install` in a terminal; on a new machine the terminal is
+faster than a tool call. `headless: false` needs the full Chromium as well:
+`npx pixelcheck install --headed`.
+
+### A tool says `ANTHROPIC_API_KEY` is missing
+
+`see`, `act` with fixed steps, `doctor` and the list tools need no key. The
+others call a model and need `ANTHROPIC_API_KEY` in the server's
+environment, set in the client's configuration (the README shows where for
+each client). A key exported in your shell reaches the server only when the
+client itself was started from that shell; a desktop app opened from the
+Dock or the Start menu does not see it.
 
 ## API + auth errors
 
@@ -208,6 +282,28 @@ Page took a screenshot before render finished. Two fixes:
 ```
 
 Or use `assert_a11y` / `see` which include built-in stability gates ([ADR-009](decisions/ADR-009-concurrency-safety.md)).
+
+### `Video was not recorded: ffmpeg is missing`
+
+Playwright records video with its own ffmpeg build, which it keeps next to
+the browsers (`ffmpeg-<revision>/` in the Playwright cache) and downloads
+separately from them. Older installs fetched only the browser, and a cache
+copied from another machine may lack that folder. The audit still runs,
+without video, and says so in the report, the CLI output and the
+`audit_url` reply. To add it:
+
+```bash
+npx pixelcheck install       # or: pixelcheck doctor --fix
+```
+
+`pixelcheck doctor` shows it as `ffmpeg (audit video)`. Earlier versions
+failed the audit instead, with `Executable doesn't exist at
+.../ffmpeg-<revision>/ffmpeg-...`; the same command fixes that.
+
+`Video was not recorded: Playwright publishes no ffmpeg build for
+<platform>/<arch>` means there is nothing to download for this machine
+(for example Windows on Arm). Audits there run without video;
+`pixelcheck install` cannot change that.
 
 ### `file-lock cross-process race` flake
 

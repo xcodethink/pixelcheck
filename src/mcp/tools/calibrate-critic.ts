@@ -5,24 +5,63 @@
  * Operations / quality tool, not a primitive.
  */
 
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { CalibrateCriticResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import type { ToolDefinition } from "../registry.js";
 
+const DEFAULT_FIXTURES_DIR = "./tests/fixtures/critic-calibration";
+const REPO_URL = "https://github.com/xcodethink/pixelcheck";
+
 const inputSchema = {
   type: "object",
   properties: {
-    fixtures_dir: { type: "string", description: "Calibration fixtures dir." },
+    fixtures_dir: {
+      type: "string",
+      description:
+        "Folder of labeled screenshots: a PNG and a JSON label file per sample. " +
+        `Default: ${DEFAULT_FIXTURES_DIR}, which exists only in a clone of the PixelCheck repository.`,
+    },
     model: { type: "string", description: "Critic model id override." },
   },
 };
 
+/**
+ * Stop before any model call when there is nothing to calibrate against,
+ * and say what the folder must hold and where to get samples. The default
+ * folder is part of the repository, not the npm package, so an installed
+ * PixelCheck called without `fixtures_dir` lands here.
+ */
+function assertSamplesFolder(dir: string, isDefault: boolean): void {
+  let problem: string | undefined;
+  if (!fs.existsSync(dir)) problem = "the calibration samples folder does not exist";
+  else if (!fs.statSync(dir).isDirectory()) problem = "the calibration samples path is not a folder";
+  else if (!fs.readdirSync(dir).some((n) => n.endsWith(".json"))) {
+    problem = "the calibration samples folder has no .json label files";
+  }
+  if (!problem) return;
+  throw new Error(
+    [
+      `${problem} (nothing was sent to the API).`,
+      `Folder: ${dir}`,
+      "calibrate_critic needs one labeled screenshot per sample: a PNG, and a JSON file with id, description, " +
+        "screenshot (the PNG's file name), scenario_goal, instruction and labels (each a dimension with " +
+        "min_score and max_score, from 0 to 10).",
+      isDefault
+        ? `The default folder, ${DEFAULT_FIXTURES_DIR}, exists only in a clone of the PixelCheck repository ` +
+          `(${REPO_URL}), which has five samples there. Clone it and pass fixtures_dir with that folder's path, ` +
+          "or pass the path of your own folder."
+        : `Check the path, or start from the five samples in tests/fixtures/critic-calibration of the ` +
+          `PixelCheck repository (${REPO_URL}).`,
+    ].join("\n"),
+  );
+}
+
 async function handler(args: Record<string, unknown>): Promise<ToolResult> {
-  const fixturesDir =
-    typeof args.fixtures_dir === "string"
-      ? args.fixtures_dir
-      : "./tests/fixtures/critic-calibration";
+  const isDefault = typeof args.fixtures_dir !== "string";
+  const fixturesDir = isDefault ? DEFAULT_FIXTURES_DIR : (args.fixtures_dir as string);
+  assertSamplesFolder(path.resolve(fixturesDir), isDefault);
   const model = typeof args.model === "string" ? args.model : "claude-sonnet-4-6";
   const { runCalibration, scoreReport } = await import(
     "../../calibration/runner.js"

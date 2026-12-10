@@ -39,7 +39,7 @@ describe("buildCapabilities — registry projection", () => {
     expect(out.tools.map((t) => t.name)).toEqual(ALL_TOOLS.map((t) => t.name));
   });
 
-  it("each row mirrors ToolDefinition fields with snake_case keys", () => {
+  it("each row carries name, kind, cost band, requirements and result schema, with snake_case keys", () => {
     const out = buildCapabilities(ALL_TOOLS) as {
       tools: Array<Record<string, unknown>>;
     };
@@ -47,22 +47,30 @@ describe("buildCapabilities — registry projection", () => {
       const def = ALL_TOOLS[i]!;
       const row = out.tools[i]!;
       expect(row.name).toBe(def.name);
-      expect(row.description).toBe(def.description);
       expect(row.kind).toBe(def.kind);
-      expect(row.input_schema).toBe(def.inputSchema);
-      expect(row.cacheable).toBe(def.cacheable);
-      expect((row.cost_estimate_usd as { typical: number }).typical).toBe(
-        def.costEstimateUsd.typical,
-      );
-      expect((row.cost_estimate_usd as { unit: string }).unit).toBe(
-        def.costEstimateUsd.unit,
-      );
-      expect(row.side_effects).toEqual([...def.sideEffects]);
+      expect(row.cost_estimate_usd).toEqual({
+        typical: def.costEstimateUsd.typical,
+        min: def.costEstimateUsd.min,
+        max: def.costEstimateUsd.max,
+        unit: def.costEstimateUsd.unit,
+      });
       expect((row.requires as { browser: boolean }).browser).toBe(
         def.requires.browser,
       );
       expect((row.requires as { api_keys: string[] }).api_keys).toEqual(
         def.requires.apiKeys,
+      );
+      expect(row.result_schema).toBe(def.resultSchema);
+    }
+  });
+
+  it("leaves out what tools/list already sends, and the long optional fields", () => {
+    const out = buildCapabilities(ALL_TOOLS) as {
+      tools: Array<Record<string, unknown>>;
+    };
+    for (const row of out.tools) {
+      expect(Object.keys(row).sort(), String(row.name)).toEqual(
+        ["cost_estimate_usd", "kind", "name", "requires", ...(row.result_schema ? ["result_schema"] : [])].sort(),
       );
     }
   });
@@ -201,6 +209,24 @@ describe("listCapabilitiesTool — envelope completeness", () => {
     }
   });
 
+  it("a reply fits in 10,000 characters and is compact JSON", async () => {
+    const tool = buildDefaultRegistry().get("list_capabilities")!;
+    const text = (await tool.handler({})).content[0]!.text;
+    expect(text.length).toBeLessThanOrEqual(10_000);
+    expect(text).not.toContain("\n");
+    expect(() => ListCapabilitiesResultSchema.parse(JSON.parse(text))).not.toThrow();
+  });
+
+  it("env table lists the private-address, browser-download and home settings", () => {
+    const out = buildCapabilities(ALL_TOOLS) as {
+      env: Array<{ name: string; scope: string; default: string }>;
+    };
+    const row = (name: string) => out.env.find((e) => e.name === name);
+    expect(row("PIXELCHECK_ALLOW_PRIVATE")?.scope).toBe("network");
+    expect(row("PIXELCHECK_SKIP_BROWSER_DOWNLOAD")?.scope).toBe("browser");
+    expect(row("PIXELCHECK_HOME")).toMatchObject({ scope: "artifacts", default: "~/.pixelcheck" });
+  });
+
   it("env entries name secrets but never carry their values", async () => {
     // Plant a fake secret value, run the tool, prove it never leaks.
     const fakeSecret = "sk-ant-FAKE-LEAK-SENTINEL-VALUE-9876543210";
@@ -240,6 +266,8 @@ describe("listCapabilitiesTool — envelope completeness", () => {
     expect(scopes.has("logging")).toBe(true);
     expect(scopes.has("memory")).toBe(true);
     expect(scopes.has("reports")).toBe(true);
+    expect(scopes.has("network")).toBe(true);
+    expect(scopes.has("browser")).toBe(true);
   });
 });
 

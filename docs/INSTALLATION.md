@@ -343,8 +343,9 @@ cd pixelcheck
 npm ci
 npm run build
 
-# 3. Pre-download the browser pixelcheck launches (Chrome Headless Shell).
-#    Use pixelcheck's installer so the cached revision matches what it runs.
+# 3. Pre-download the browser pixelcheck launches (Chrome Headless Shell)
+#    and Playwright's ffmpeg, which records audit video.
+#    Use pixelcheck's installer so the cached revisions match what it runs.
 #    Add --headed to also cache full Chromium for headed runs.
 npx pixelcheck install
 
@@ -409,6 +410,7 @@ know the constraint.
 | `node-gyp rebuild` failure on Alpine | Missing python3 / make / g++ | `apk add --no-cache python3 make g++` |
 | `Cannot find module 'better-sqlite3'` after Node major upgrade | Stale native binding from old Node ABI | `npm rebuild better-sqlite3` (or `npm rebuild` for everything) |
 | `Error: ENOENT: no such file or directory ... chromium` | `npm install` skipped the browser download | `npx pixelcheck install` (or `pixelcheck doctor --fix`) |
+| `Video was not recorded: ffmpeg is missing` in a report or reply | Only the browser was downloaded (older installs, or a cache copied without `ffmpeg-<rev>/`) | `npx pixelcheck install` (or `pixelcheck doctor --fix`) |
 | `request to https://api.anthropic.com failed, reason: self-signed certificate in certificate chain` | Corporate MITM proxy without trusted CA | Set `NODE_EXTRA_CA_CERTS=/path/to/corp-ca.pem` |
 | `request failed, reason: getaddrinfo ENOTFOUND api.anthropic.com` | Outbound DNS / firewall blocking | Set `HTTPS_PROXY` env var or whitelist `api.anthropic.com` in firewall |
 | `Error [ERR_REQUIRE_ESM]: require() of ES Module` | Trying to use the package as CommonJS | This is an ESM-only package; use `import` or set `"type": "module"` in your project |
@@ -418,32 +420,29 @@ know the constraint.
 
 ## Verifying your install
 
-After install, run these three commands. All should succeed:
+After install, run this. It needs no API key:
 
 ```bash
-# 1. Version check (proves npm install worked)
-npx pixelcheck --version
-# Expected: v1.x.x
-
-# 2. Doctor — checks API key / config / network / Chromium
-npx pixelcheck doctor
-
-# 3. Smoke run against a known-good URL (does NOT require API key for non-LLM steps)
-echo 'scenarios:
-  - id: smoke
-    name: install smoke
-    steps:
-      - type: visit
-        url: https://example.com
-      - type: assert_a11y
-        standard: wcag2aa' > smoke-scenario.yaml
-
-npx pixelcheck run --scenarios smoke-scenario.yaml --no-pdf
-# Expected: passes; writes reports/<runId>/audit.json
+npx pixelcheck doctor --for mcp
 ```
 
-If all three succeed, you're ready to set `ANTHROPIC_API_KEY` and run a
-full AI-driven audit. See the [Quick Start in README](../README.md#quick-start).
+It launches the headless browser and opens a page, starts the MCP server and
+lists its tools. Exit code 0 and `Ready.` under "MCP page tools" mean the
+install works. npm 7 and later hide what install scripts print, so this is
+also how you see that the browser download happened.
+
+Then, once the server is registered with your AI client (see the
+[README](../README.md#register-with-your-client)), ask it:
+
+> Use pixelcheck's `see` tool to open https://example.com and tell me the page title.
+
+The answer should be "Example Domain".
+
+To check audits and the tools that call a model, set `ANTHROPIC_API_KEY` and
+run `npx pixelcheck doctor` without `--for mcp`; the "Audits and model calls"
+part then checks the key with Anthropic (listing models, which costs
+nothing). The [Quick Start in the README](../README.md#quick-start) walks
+through a first audit.
 
 ---
 

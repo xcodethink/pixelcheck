@@ -445,7 +445,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       // same way, and the call has already failed.
       const hasGoalForVisualState =
         typeof opts.goal === "string" && opts.goal.length > 0;
-      if (buf && !opts._open && hasGoalForVisualState && status === "ok") {
+      if (buf && hasGoalForVisualState && status === "ok") {
         try {
           const vsResult = await detectVisualState({
             buf,

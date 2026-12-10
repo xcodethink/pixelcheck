@@ -15,15 +15,13 @@
  * server process see independent per-run counters.
  */
 
-import * as fs from "node:fs";
-import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import {
   compare,
   type CompareOptions,
   type CompareSideInput,
 } from "../../core/primitives/compare.js";
 import type { ExistingCapture } from "../../core/primitives/judge.js";
-import type { SeePersonaHints, WaitFor } from "../../core/primitives/see.js";
+import type { WaitFor } from "../../core/primitives/see.js";
 import {
   CompareResultSchema,
   type CompareMode,
@@ -31,6 +29,7 @@ import {
   type JudgeRubricKind,
 } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { loadPersonaHints, withPersonaNotice, personaArg } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
 const sideSchema = {
@@ -55,10 +54,10 @@ const sideSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id from ./personas/. Drives viewport / locale / timezone for THIS side's capture (judge → see).",
+        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for THIS side's capture (judge → see).",
     },
-    viewport_width: { type: "number" },
-    viewport_height: { type: "number" },
+    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
+    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
   },
 };
 
@@ -102,7 +101,11 @@ const inputSchema = {
       description:
         "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle. An explicit value is used as is.",
     },
-    headless: { type: "boolean" },
+    headless: {
+      type: "boolean",
+      description:
+        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+    },
     model: { type: "string", description: "LLM model id used for vision calls. Default 'claude-sonnet-4-6'." },
   },
   required: ["a", "b"],
@@ -114,25 +117,6 @@ function parseWaitFor(value: unknown): WaitFor | undefined {
   if (typeof value !== "string" || value.length === 0) return undefined;
   if (KNOWN_WAIT_LITERALS.has(value)) return value as WaitFor;
   return { type: "selector", selector: value };
-}
-
-async function loadPersonaHints(id: string | undefined): Promise<SeePersonaHints | undefined> {
-  if (!id) return undefined;
-  const dir = resolvePersonasDir();
-  if (!fs.existsSync(dir)) return { id };
-  try {
-    const personas = await loadPersonas(dir);
-    const p = personas.get(id);
-    if (!p) return { id };
-    return {
-      id: p.id,
-      viewport: p.viewport,
-      locale: p.locale,
-      timezone: p.timezone,
-    };
-  } catch {
-    return { id };
-  }
 }
 
 function asString(v: unknown): string | undefined {
@@ -170,7 +154,7 @@ async function asSideInput(v: unknown, label: string): Promise<CompareSideInput>
     assertSafeUrl(url, { allowPrivate: process.env.PIXELCHECK_ALLOW_PRIVATE === "1" });
   }
   const personaId = asString(o.persona);
-  const persona = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId);
 
   const w = typeof o.viewport_width === "number" ? o.viewport_width : undefined;
   const h = typeof o.viewport_height === "number" ? o.viewport_height : undefined;
@@ -243,7 +227,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const compareTool: ToolDefinition = {
   name: "compare",
   description:
-    "A/B page comparison primitive. Each side is `{url}` or a pre-captured `{capture}`. Default mode `double_blind` judges each side independently with the same rubric (parallel) then runs ONE synthesis vision call seeing both screenshots — 3 vision calls total, free of anchoring bias (commercial UX-review practice). `fast` mode collapses to 1 side-by-side vision call (cheaper, anchored). Built-in rubrics: 'aesthetic' (8 criteria) and 'dark_pattern' (12 criteria); custom criteria also supported. Returns per-criterion winner (a/b/tie) + rationale + per-side scores + overall winner + summary, with the embedded JudgeResult for each side in double_blind mode.",
+    "A/B page comparison primitive. Each side is `{url}` or a pre-captured `{capture}`. Default mode `double_blind` judges each side independently with the same rubric (parallel) then runs ONE synthesis vision call seeing both screenshots — 3 vision calls total, free of anchoring bias (commercial UX-review practice). `fast` mode collapses to 1 side-by-side vision call (cheaper, anchored). Built-in rubrics: 'aesthetic' (8 criteria) and 'dark_pattern' (12 criteria); custom criteria also supported. Returns per-criterion winner (a/b/tie) + rationale + per-side scores + overall winner + summary, with the embedded JudgeResult for each side in double_blind mode. Needs ANTHROPIC_API_KEY.",
   kind: "primitive",
   resultSchema: "CompareResult",
   cacheable: false,
@@ -258,5 +242,11 @@ export const compareTool: ToolDefinition = {
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
   requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
-  handler,
+  handler: withPersonaNotice(handler, (args) =>
+    (["a", "b"] as const).map((side) => {
+      const o = args[side];
+      const id = o && typeof o === "object" && !Array.isArray(o) ? personaArg(o as Record<string, unknown>) : undefined;
+      return { label: `Side ${side}`, id };
+    }),
+  ),
 };

@@ -14,17 +14,15 @@
  * is shared via the file lock inside recordUsage. See ADR-008 / ADR-009.
  */
 
-import * as fs from "node:fs";
-import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import {
   act,
   type ActOptions,
   type ActStep,
 } from "../../core/primitives/act.js";
-import type { SeePersonaHints, WaitFor } from "../../core/primitives/see.js";
+import type { WaitFor } from "../../core/primitives/see.js";
 import { ActResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
-import { requireString } from "../helpers.js";
+import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
 const stepShape = {
@@ -119,10 +117,10 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id from ./personas/. Drives viewport / locale / timezone. If omitted, act uses 1280x800 / en-US / UTC.",
+        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone. If omitted, act uses 1280x800 / en-US / UTC.",
     },
-    viewport_width: { type: "number", description: "Override viewport width." },
-    viewport_height: { type: "number", description: "Override viewport height." },
+    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
+    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
     full_page: {
       type: "boolean",
       description: "Final-screenshot full-page vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true and `layout.viewport_screenshot` shows just the viewport.",
@@ -144,7 +142,11 @@ const inputSchema = {
       description:
         "Initial-navigation wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
     },
-    headless: { type: "boolean", description: "Run headless. Default true." },
+    headless: {
+      type: "boolean",
+      description:
+        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+    },
     stop_on_error: {
       type: "boolean",
       description:
@@ -166,25 +168,6 @@ function parseWaitFor(value: unknown): WaitFor | undefined {
   if (typeof value !== "string" || value.length === 0) return undefined;
   if (KNOWN_WAIT_LITERALS.has(value)) return value as WaitFor;
   return { type: "selector", selector: value };
-}
-
-async function loadPersonaHints(id: string | undefined): Promise<SeePersonaHints | undefined> {
-  if (!id) return undefined;
-  const dir = resolvePersonasDir();
-  if (!fs.existsSync(dir)) return { id };
-  try {
-    const personas = await loadPersonas(dir);
-    const p = personas.get(id);
-    if (!p) return { id };
-    return {
-      id: p.id,
-      viewport: p.viewport,
-      locale: p.locale,
-      timezone: p.timezone,
-    };
-  } catch {
-    return { id };
-  }
 }
 
 function asObject(v: unknown): Record<string, unknown> | undefined {
@@ -287,7 +270,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   }
   const personaId =
     typeof args.persona === "string" && args.persona.length > 0 ? args.persona : undefined;
-  const persona = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId);
 
   const opts: ActOptions = {
     url,
@@ -319,7 +302,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const actTool: ToolDefinition = {
   name: "act",
   description:
-    "Execute a sequence of actions on a URL: goto / click / fill / press / wait / wait_for / scroll / screenshot, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'.",
+    "Execute a sequence of actions on a URL: goto / click / fill / press / wait / wait_for / scroll / screenshot, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'. The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key. Each call opens a new browser: cookies, logins and page state are not kept between calls. Do a login and the steps that need it in one act call.",
   kind: "primitive",
   resultSchema: "ActResult",
   cacheable: false,
@@ -339,5 +322,5 @@ export const actTool: ToolDefinition = {
   ],
   requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
-  handler,
+  handler: withPersonaNotice(handler),
 };

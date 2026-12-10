@@ -23,8 +23,8 @@
       "environmentVariables": [
         {
           "name": "ANTHROPIC_API_KEY",
-          "description": "Anthropic API key. Required for LLM-backed primitives (judge, extract-with-schema) and the audit_url / explore_url presets. Meta tools (list_personas, list_scenarios, get_last_report) work without it.",
-          "isRequired": true,
+          "description": "Anthropic API key, for the tools that call a model: audit_url, explore_url, judge, compare, extract, diagnose, calibrate_critic, see with a goal, and the act and note steps of act. Without it, see without a goal, act with fixed steps, doctor and the list and report tools still work.",
+          "isRequired": false,
           "isSecret": true,
           "format": "string"
         }

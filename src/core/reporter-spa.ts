@@ -18,22 +18,27 @@ import * as path from "node:path";
 import type { AuditRun } from "./types.js";
 import { redactDeep } from "./secrets.js";
 import { escapeHtml, ESCAPE_HTML_BROWSER_SOURCE } from "./html-escape.js";
+import { renderRunWarnings } from "./reporter.js";
 import {
   SPA_I18N,
   SPA_DEFAULT_LOCALE,
   type SpaLocale,
 } from "./reporter-spa-i18n.js";
 
-export function writeSpaReport(audit: AuditRun, runDir: string): string {
+export function writeSpaReport(
+  audit: AuditRun,
+  runDir: string,
+  opts: { warnings?: readonly string[] } = {},
+): string {
   const filePath = path.join(runDir, "audit-explorer.html");
   const patterns = audit.redact_patterns ?? [];
   const safe = patterns.length > 0 ? redactDeep(audit, patterns) : audit;
-  const html = renderSpa(safe);
+  const html = renderSpa(safe, opts.warnings ?? []);
   fs.writeFileSync(filePath, html);
   return filePath;
 }
 
-function renderSpa(audit: AuditRun): string {
+function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   // IMPORTANT: embed JSON using a script tag with type=application/json to
   // avoid HTML/JS escape hazards. The SPA reads from #__AUDIT_DATA__.
   // Escape both < and > so an attacker-controlled string value can never
@@ -148,6 +153,7 @@ function renderSpa(audit: AuditRun): string {
   <span class="meta" id="metaProject"></span>
   <span class="meta" id="metaRun"></span>
 </header>
+${renderRunWarnings(warnings)}
 
 <div class="container">
   <div class="summary" id="summary"></div>

@@ -25,17 +25,15 @@
  * served by this server process see independent per-run counters.
  */
 
-import * as fs from "node:fs";
-import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import {
   extract,
   type ExtractOptions,
   type JsonSchemaSubset,
 } from "../../core/primitives/extract.js";
-import type { SeePersonaHints, WaitFor } from "../../core/primitives/see.js";
+import type { WaitFor } from "../../core/primitives/see.js";
 import { ExtractResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
-import { requireString } from "../helpers.js";
+import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
@@ -61,10 +59,10 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id from ./personas/. Drives viewport / locale / timezone. If omitted, extract uses 1280x800 / en-US / UTC.",
+        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone. If omitted, extract uses 1280x800 / en-US / UTC.",
     },
-    viewport_width: { type: "number", description: "Override viewport width." },
-    viewport_height: { type: "number", description: "Override viewport height." },
+    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
+    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
     full_page: {
       type: "boolean",
       description: "Final-screenshot full-page vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true and `layout.viewport_screenshot` shows just the viewport.",
@@ -86,7 +84,11 @@ const inputSchema = {
       description:
         "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
     },
-    headless: { type: "boolean", description: "Run headless. Default true." },
+    headless: {
+      type: "boolean",
+      description:
+        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+    },
     model: {
       type: "string",
       description:
@@ -119,25 +121,6 @@ function parseWaitFor(value: unknown): WaitFor | undefined {
   return { type: "selector", selector: value };
 }
 
-async function loadPersonaHints(id: string | undefined): Promise<SeePersonaHints | undefined> {
-  if (!id) return undefined;
-  const dir = resolvePersonasDir();
-  if (!fs.existsSync(dir)) return { id };
-  try {
-    const personas = await loadPersonas(dir);
-    const p = personas.get(id);
-    if (!p) return { id };
-    return {
-      id: p.id,
-      viewport: p.viewport,
-      locale: p.locale,
-      timezone: p.timezone,
-    };
-  } catch {
-    return { id };
-  }
-}
-
 function asObjectOrUndefined(v: unknown): JsonSchemaSubset | undefined {
   if (v && typeof v === "object" && !Array.isArray(v)) {
     return v as JsonSchemaSubset;
@@ -151,7 +134,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   assertSafeUrl(url, { allowPrivate: process.env.PIXELCHECK_ALLOW_PRIVATE === "1" });
   const personaId =
     typeof args.persona === "string" && args.persona.length > 0 ? args.persona : undefined;
-  const persona = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId);
 
   const schema = asObjectOrUndefined(args.schema);
   const instruction =
@@ -193,7 +176,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const extractTool: ToolDefinition = {
   name: "extract",
   description:
-    "Schema-bound structured extraction from a URL. Caller hands us a JSON Schema describing the desired payload shape; the tool runs Stagehand's extract() under the hood and returns matching `data` plus DOM summary, console errors, and a screenshot. Single LLM call per invocation. Single engine: Stagehand. When `schema` is omitted, returns Stagehand's free-form `{ extraction: string }` driven by `instruction`.",
+    "Schema-bound structured extraction from a URL. Caller hands us a JSON Schema describing the desired payload shape; the tool runs Stagehand's extract() under the hood and returns matching `data` plus DOM summary, console errors, and a screenshot. Single LLM call per invocation. Single engine: Stagehand. When `schema` is omitted, returns Stagehand's free-form `{ extraction: string }` driven by `instruction`. Needs ANTHROPIC_API_KEY.",
   kind: "primitive",
   resultSchema: "ExtractResult",
   cacheable: true,
@@ -208,5 +191,5 @@ export const extractTool: ToolDefinition = {
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
   requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
-  handler,
+  handler: withPersonaNotice(handler),
 };

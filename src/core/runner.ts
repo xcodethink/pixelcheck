@@ -92,6 +92,8 @@ export async function runAudit(
   audit: AuditRun;
   eventBus?: AgentEventBus;
   executionFailures: UnitExecutionFailure[];
+  /** What the run could not do, one line each, without duplicates (e.g. no video). */
+  warnings: string[];
 }> {
   // Each audit gets its own cost-guard run scope. Two concurrent
   // runAudit() calls (eg. parallel MCP tool dispatches into the runner)
@@ -107,6 +109,8 @@ async function runAuditInner(
   audit: AuditRun;
   eventBus?: AgentEventBus;
   executionFailures: UnitExecutionFailure[];
+  /** What the run could not do, one line each, without duplicates (e.g. no video). */
+  warnings: string[];
 }> {
   const concurrency = opts.concurrency ?? opts.config.default_concurrency;
   const limit = pLimit(concurrency);
@@ -171,6 +175,7 @@ async function runAuditInner(
   const startMs = Date.now();
   const results: ScenarioRunResult[] = [];
   const executionFailures: UnitExecutionFailure[] = [];
+  const runWarnings = new Set<string>();
   const totalCost = { value: 0 };
   let stoppedForBudget = false;
 
@@ -213,6 +218,7 @@ async function runAuditInner(
           recordTrace: opts.recordTrace ?? false,
           eventBus: unitBus,
           observer,
+          warnings: runWarnings,
         }),
       );
       totalCost.value += result.cost_usd;
@@ -317,7 +323,7 @@ async function runAuditInner(
   }
 
   audit.redact_patterns = withInterpolatedEnvValues(redactPatterns);
-  return { audit, eventBus: runEventBus, executionFailures };
+  return { audit, eventBus: runEventBus, executionFailures, warnings: [...runWarnings] };
 }
 
 /**
@@ -363,6 +369,8 @@ interface RunOneOpts {
   recordTrace: boolean;
   eventBus?: AgentEventBus;
   observer?: ObserverServer;
+  /** The run's warnings; the unit adds what it could not do. */
+  warnings?: Set<string>;
 }
 
 /** Best-effort screenshot of the page at the point a unit stopped. */
@@ -499,6 +507,7 @@ async function runOne(
         withInterpolatedEnvValues([...opts.redactPatterns, ...personaSecretValues(opts.persona)]),
     });
     fingerprintId = wrapper.fingerprint.id;
+    for (const w of wrapper.warnings ?? []) opts.warnings?.add(w);
 
     // Start screencast if observer is active
     if (opts.observer) {

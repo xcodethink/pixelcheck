@@ -248,6 +248,50 @@ describe("runAudit — report hygiene", () => {
   });
 });
 
+describe("runAudit — run warnings", () => {
+  it("returns no warnings when no browser session reported one", async () => {
+    const persona = mkPersona();
+    const scenario = mkScenario();
+    const { warnings } = await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [scenario],
+      matrix: [{ scenario, personaId: persona.id }],
+      outputRoot: tmp,
+    });
+    expect(warnings).toEqual([]);
+  });
+
+  it("collects each session warning once, however many units report it", async () => {
+    const mocked = vi.mocked(createStagehandWrapper);
+    const original = mocked.getMockImplementation();
+    if (!original) throw new Error("wrapper mock has no implementation");
+    mocked.mockImplementation(async (opts) => ({
+      ...(await original(opts)),
+      warnings: ["Video was not recorded: test"],
+    }));
+    try {
+      const a = mkPersona({ id: "a" });
+      const b = mkPersona({ id: "b" });
+      const scenario = mkScenario();
+      const { warnings, audit } = await runAudit({
+        config: mkConfig(),
+        personas: new Map([[a.id, a], [b.id, b]]),
+        scenarios: [scenario],
+        matrix: [
+          { scenario, personaId: a.id },
+          { scenario, personaId: b.id },
+        ],
+        outputRoot: tmp,
+      });
+      expect(audit.results).toHaveLength(2);
+      expect(warnings).toEqual(["Video was not recorded: test"]);
+    } finally {
+      mocked.mockImplementation(original);
+    }
+  });
+});
+
 describe("runAudit — scripted happy path", () => {
   it("creates a runDir and produces a complete AuditRun", async () => {
     const config = mkConfig();

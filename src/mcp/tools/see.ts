@@ -17,17 +17,14 @@
  * `withCostRun`, so this tool inherits run isolation automatically.
  */
 
-import * as fs from "node:fs";
-import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import {
   see,
   type SeeOptions,
-  type SeePersonaHints,
   type WaitFor,
 } from "../../core/primitives/see.js";
 import { SeeResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
-import { requireString } from "../helpers.js";
+import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
@@ -42,7 +39,7 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id from ./personas/. Drives viewport / locale / timezone. If omitted, see uses 1280x800 / en-US / UTC.",
+        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone. If omitted, see uses 1280x800 / en-US / UTC.",
     },
     wait_for: {
       type: "string",
@@ -51,11 +48,11 @@ const inputSchema = {
     },
     viewport_width: {
       type: "number",
-      description: "Override viewport width (overrides persona viewport).",
+      description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport.",
     },
     viewport_height: {
       type: "number",
-      description: "Override viewport height (overrides persona viewport).",
+      description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport.",
     },
     full_page: {
       type: "boolean",
@@ -75,7 +72,8 @@ const inputSchema = {
     },
     headless: {
       type: "boolean",
-      description: "Run headless. Default true.",
+      description:
+        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
     },
     cache: {
       type: "boolean",
@@ -105,26 +103,6 @@ function parseWaitFor(value: unknown): WaitFor | undefined {
   return { type: "selector", selector: value };
 }
 
-async function loadPersonaHints(id: string | undefined): Promise<SeePersonaHints | undefined> {
-  if (!id) return undefined;
-  const dir = resolvePersonasDir();
-  if (!fs.existsSync(dir)) return { id };
-  try {
-    const personas = await loadPersonas(dir);
-    const p = personas.get(id);
-    if (!p) return { id };
-    return {
-      id: p.id,
-      viewport: p.viewport,
-      locale: p.locale,
-      timezone: p.timezone,
-      network_profile: (p as Record<string, unknown>).network_profile as string | undefined,
-    };
-  } catch {
-    return { id };
-  }
-}
-
 async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const url = requireString(args.url, "url");
   const { assertSafeUrl } = await import("../../core/url-guard.js");
@@ -132,7 +110,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const goal = typeof args.goal === "string" && args.goal.length > 0 ? args.goal : undefined;
   const personaId =
     typeof args.persona === "string" && args.persona.length > 0 ? args.persona : undefined;
-  const persona = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId);
 
   const opts: SeeOptions = {
     url,
@@ -161,7 +139,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const seeTool: ToolDefinition = {
   name: "see",
   description:
-    "Look at a URL once and return DOM summary + screenshot + console errors + an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, ~1 vision call when set. Faster than audit_url / explore_url for one-shot inspection.",
+    "Look at a URL once and return a DOM summary, a screenshot, console errors and page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, ~1 vision call when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser: cookies, logins and page state are not kept between calls.",
   kind: "primitive",
   resultSchema: "SeeResult",
   cacheable: true,
@@ -176,5 +154,5 @@ export const seeTool: ToolDefinition = {
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
   requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
-  handler,
+  handler: withPersonaNotice(handler),
 };

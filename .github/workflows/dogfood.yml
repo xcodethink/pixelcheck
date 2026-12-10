@@ -19,8 +19,12 @@
 #      `init`) all exit cleanly
 #   5. Verify package size is under the 1 MB budget (current 570 KB,
 #      headroom for org / persona pack expansion)
+#   6. Fresh-install smoke (scripts/smoke-fresh-home.sh): a global install
+#      into an empty HOME, the verify command from docs/INSTALLATION.md, then
+#      `see` and a fake-key `audit_url` through the installed pixelcheck-mcp
 #
-# Cost: ~1 min on ubuntu-latest per run. Light enough to run every PR.
+# Cost: about 3 min on ubuntu-latest per run, most of it the browser
+# download and the system libraries. Light enough to run every PR.
 #
 # Promotion to required status check: enable in branch protection
 # settings after 5 successful runs (same observation pattern as bench.yml).
@@ -38,7 +42,7 @@ permissions:
 jobs:
   dogfood:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - uses: actions/checkout@v7
@@ -107,6 +111,45 @@ jobs:
           echo "$OUTPUT" | grep -q "Node.js version" || (echo "::error::doctor did not run cleanly" && exit 1)
           echo "$OUTPUT" | grep -q "ANTHROPIC_API_KEY" || (echo "::error::doctor did not check API key" && exit 1)
 
+      - name: Verify an upgrade adds ffmpeg when the browser is already there
+        working-directory: ${{ steps.install.outputs.dogfood_dir }}
+        run: |
+          # Audits record video with Playwright's ffmpeg, a separate download
+          # from the browser. An earlier install left the headless shell and
+          # no ffmpeg, so both the postinstall step and `pixelcheck install`
+          # must fetch it even when the browser is there. An empty placeholder
+          # stands in for the browser, so each part downloads only ffmpeg
+          # (about 2.3 MB on Linux). The install step above ran with CI set,
+          # where postinstall skips itself; here it runs with CI unset.
+          BROWSER_INSTALL="$PWD/node_modules/pixelcheck/dist/core/browser-install.js"
+          seed_browser() {
+            local exe
+            exe=$(PLAYWRIGHT_BROWSERS_PATH="$1" node -e "import(require('node:url').pathToFileURL(process.argv[1]).href).then((m) => console.log(m.resolveHeadlessShell().executablePath))" "$BROWSER_INSTALL")
+            mkdir -p "$(dirname "$exe")" && touch "$exe" && chmod +x "$exe"
+          }
+          check_ffmpeg() {
+            local ff
+            ff=$(ls "$1"/ffmpeg-*/ffmpeg-linux 2>/dev/null | head -1)
+            test -x "$ff" || { echo "::error::$2 did not add an executable ffmpeg"; exit 1; }
+            "$ff" -version | head -1
+          }
+
+          UPGRADE="$(mktemp -d)"
+          seed_browser "$UPGRADE"
+          OUTPUT=$(env -u CI PLAYWRIGHT_BROWSERS_PATH="$UPGRADE" node node_modules/pixelcheck/scripts/postinstall.mjs 2>&1)
+          echo "$OUTPUT"
+          check_ffmpeg "$UPGRADE" "postinstall"
+          AGAIN=$(PLAYWRIGHT_BROWSERS_PATH="$UPGRADE" npx pixelcheck install 2>&1)
+          echo "$AGAIN"
+          echo "$AGAIN" | grep -q "Chrome Headless Shell already installed" || { echo "::error::install did not see the existing browser"; exit 1; }
+          echo "$AGAIN" | grep -q "ffmpeg (audit video) already installed" || { echo "::error::install did not find the ffmpeg postinstall added"; exit 1; }
+
+          FRESH="$(mktemp -d)"
+          seed_browser "$FRESH"
+          OUTPUT=$(PLAYWRIGHT_BROWSERS_PATH="$FRESH" npx pixelcheck install 2>&1)
+          echo "$OUTPUT"
+          check_ffmpeg "$FRESH" "pixelcheck install"
+
       - name: Verify pixelcheck init scaffold
         working-directory: ${{ steps.install.outputs.dogfood_dir }}
         run: |
@@ -159,6 +202,21 @@ jobs:
           OUTPUT=$(printf '%s\n' "$INIT" | timeout 60 npx pixelcheck-mcp 2>/dev/null) || true
           echo "$OUTPUT"
           echo "$OUTPUT" | grep -q '"serverInfo"' || (echo "::error::pixelcheck-mcp did not answer initialize when started through node_modules/.bin" && exit 1)
+
+      # Every step above installs into a project folder with CI set, so the
+      # postinstall step skips itself, and none of them launches a browser or
+      # calls a tool. A user installs globally on a machine whose HOME has no
+      # browser yet, and the first thing their agent does is open a page. The
+      # smoke does that: empty HOME and npm cache, `npm install -g` with CI
+      # unset, the verify command from docs/INSTALLATION.md, then `see` on a
+      # local page and `audit_url` with a fake key through the installed
+      # pixelcheck-mcp. The fake key goes only to a local stand-in for the
+      # model API, so no model call reaches Anthropic and nothing is spent.
+      - name: Install the system libraries Chromium needs
+        run: npx playwright install-deps chromium
+
+      - name: Fresh-install smoke (empty HOME, global install, first page)
+        run: scripts/smoke-fresh-home.sh "${{ steps.pack.outputs.tarball }}"
 
       # The repository audit in ci.yml reads package-lock.json, which is not
       # published. `npm install pixelcheck` resolves every version range again
