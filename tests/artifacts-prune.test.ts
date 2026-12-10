@@ -302,6 +302,20 @@ describe("renderPruneReport", () => {
     const lines = renderPruneReport(result);
     expect(lines.some((l) => l.includes("retention disabled"))).toBe(true);
   });
+
+  it("names the variable that turned retention off", () => {
+    process.env.AUDIT_SEES_RETENTION_DAYS = "0";
+    process.env.AUDIT_DIAGNOSE_RETENTION_DAYS = "0";
+    try {
+      fs.mkdirSync(path.join(tmpHome, "sees"));
+      fs.mkdirSync(path.join(tmpHome, "diagnoses"));
+      const lines = renderPruneReport(pruneAllArtifacts({ skipStamp: true }));
+      expect(lines.find((l) => l.trim().startsWith("sees "))).toContain("(AUDIT_SEES_RETENTION_DAYS=0)");
+      expect(lines.find((l) => l.trim().startsWith("diagnoses "))).toContain("(AUDIT_DIAGNOSE_RETENTION_DAYS=0)");
+    } finally {
+      delete process.env.AUDIT_DIAGNOSE_RETENTION_DAYS;
+    }
+  });
 });
 
 describe("formatBytes", () => {

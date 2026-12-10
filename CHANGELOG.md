@@ -149,7 +149,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `~/.pixelcheck/diagnoses`, which grew without limit. It is pruned on the
   same 30-day default; `AUDIT_DIAGNOSE_RETENTION_DAYS` changes it, and
   `AUDIT_DIAGNOSE_DIR` (which `diagnose` already read) is honored and now
-  listed by `list_capabilities`.
+  listed by `list_capabilities`. When a kind's retention is off, the prune
+  report now names the variable that turned it off
+  (`AUDIT_SEES_RETENTION_DAYS=0`); it used to drop the `AUDIT_` prefix.
 - **An audit no longer fails when Playwright's ffmpeg is missing.** Audits
   record video, and Playwright records it with its own ffmpeg build, which
   is downloaded separately from the browsers. The install step fetched only
