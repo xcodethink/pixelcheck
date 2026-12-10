@@ -46,6 +46,11 @@ function probes(over: Partial<DoctorProbes> = {}): DoctorProbes {
     launchBrowser: vi.fn(async () => {}),
     mcpHandshake: vi.fn(async () => ({ version: "9.9.9", tools: 14 })),
     verifyKey: vi.fn(async () => ({ kind: "accepted" as const })),
+    reachAnthropic: vi.fn(async () => ({
+      name: "api.anthropic.com reachable",
+      status: "ok" as const,
+      message: "HTTP 405",
+    })),
     ...over,
   };
 }
@@ -94,6 +99,9 @@ describe("the key", () => {
       section: "audit",
     });
     expect(p.verifyKey).not.toHaveBeenCalled();
+    // The reachability check runs instead, through its probe: a unit test
+    // must not send a request to api.anthropic.com.
+    expect(p.reachAnthropic).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -120,6 +128,7 @@ describe("the key", () => {
     expect(p.verifyKey).toHaveBeenCalledWith("sk-ant-api03-AbCdEf0123456789");
     expect(check(r, "ANTHROPIC_API_KEY accepted")).toMatchObject({ status: "ok", section: "audit" });
     expect(r.checks.some((c) => c.name === "api.anthropic.com reachable")).toBe(false);
+    expect(p.reachAnthropic).not.toHaveBeenCalled();
   });
 
   it("a rejected key fails audits only", async () => {
