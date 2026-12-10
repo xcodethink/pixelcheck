@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/see-result.schema.json",
   "title": "SeeResult",
   "description": "MCP tool envelope returned by `see` (N-1 primitive). One-shot navigation snapshot: DOM summary, console errors, screenshot, and an optional vision note.",
-  "x-result-schema-version": "2.0.0",
+  "x-result-schema-version": "2.1.0",
   "$ref": "#/definitions/SeeResult",
   "definitions": {
     "SeeResult": {
@@ -224,6 +224,57 @@
             "string",
             "null"
           ]
+        },
+        "visual_state": {
+          "type": "string",
+          "enum": [
+            "loading",
+            "ready",
+            "error",
+            "empty",
+            "partial"
+          ]
+        },
+        "key_elements": {
+          "minItems": 1,
+          "maxItems": 5,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "type": {
+                "type": "string",
+                "minLength": 1
+              },
+              "region": {
+                "type": "string",
+                "enum": [
+                  "top-left",
+                  "top-center",
+                  "top-right",
+                  "center-left",
+                  "center",
+                  "center-right",
+                  "bottom-left",
+                  "bottom-center",
+                  "bottom-right"
+                ]
+              },
+              "obscured": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "label",
+              "type",
+              "region"
+            ],
+            "additionalProperties": false
+          }
         },
         "persona_id": {
           "type": "string"

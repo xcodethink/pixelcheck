@@ -1,10 +1,10 @@
 # Result Schema — Stability Contract
 
-> **Status**: stable (v2.0.0) — applies to every result the auditor emits to AI agents and external consumers.
+> **Status**: stable (v2.1.0) — applies to every result the auditor emits to AI agents and external consumers.
 > **Source of truth**: [`src/core/result-schema.ts`](../../src/core/result-schema.ts)
 > **Generated artefacts**: [`docs/schemas/`](../schemas/) (Draft-7 JSON Schema files, regenerable via `npm run schemas`)
 > **Related ADRs**: [ADR-007](../decisions/ADR-007-result-schema-versioning.md), [ADR-015](../decisions/ADR-015-result-cache.md), [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md)
-> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in
+> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult`
 
 This document is the long-form spec for the `RESULT_SCHEMA_VERSION` SemVer string and the rules for evolving it. The TL;DR lives in `result-schema.ts`; everything below is binding.
 
@@ -85,10 +85,32 @@ specific element, pass it as `wait_for`.
 Up to pixelcheck 3.0.0, the default was `networkidle`, and the field was
 never set.
 
+### Visual state and key elements on `see`
+
+When `see` is given a goal, it makes a second vision call on the same
+screenshot and can add two fields to `SeeResult`:
+
+- `visual_state`: one of `loading`, `ready`, `error`, `empty`, `partial`,
+  as the model reads the page.
+- `key_elements`: one to five interactive elements, each with a `label`, a
+  `type` (`button`, `link`, `input` and so on), the cell of a 3x3 grid over
+  the viewport its center falls in (`region`: `top-left` to
+  `bottom-right`), and `obscured: true` when a pop-up, overlay or banner
+  partly covers it.
+
+Both are absent without a goal, when the goal could not be answered, and
+when the model's answer does not fit: an unknown state is left out, and so
+is any element without a label or type or with a region outside the grid.
+They are a model's reading of a screenshot, not a measurement of the page.
+
+`see` returned both fields before 2.1.0, but the contract did not declare
+them, so a consumer validating replies against the published JSON Schema,
+which allows no other fields, rejected them.
+
 ## 2. The version
 
 ```ts
-export const RESULT_SCHEMA_VERSION = "2.0.0";
+export const RESULT_SCHEMA_VERSION = "2.1.0";
 ```
 
 ### Version history
@@ -138,6 +160,11 @@ export const RESULT_SCHEMA_VERSION = "2.0.0";
   package version (`2.0.0+pixelcheck.3.0.0`), so every release starts with a
   cold cache instead of serving values the previous release computed. Rows
   from 1.x never match and are pruned.
+
+- **2.1.0** (additive minor) — `SeeResult` declares `visual_state` and
+  `key_elements` (see "Visual state and key elements on `see`" above). `see`
+  already returned them when given a goal; the published JSON Schema did not
+  list them and allows no other fields, so those replies failed validation.
 
 - **1.4.0** (additive minor) — added optional `summary.planned` on `AuditRun`:
   the number of units the matrix asked for, alongside `summary.total`, which

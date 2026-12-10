@@ -917,6 +917,36 @@ describe("Zod ↔ Ajv equivalence", () => {
     expectAjvRejects("judge-result", broken);
   });
 
+  it("a see reply with a goal's visual_state and key_elements validates under both", async () => {
+    const { SeeResultSchema } = await import("../src/core/result-schema.js");
+    const withGoal = {
+      ...minimalSee,
+      note: "Yes, a Sign up button in the middle of the page.",
+      visual_state: "ready",
+      key_elements: [
+        { label: "Sign up", type: "button", region: "center", obscured: false },
+        { label: "Menu", type: "nav", region: "top-right" },
+      ],
+    };
+    expect(SeeResultSchema.safeParse(withGoal).success).toBe(true);
+    expectAjvAccepts("see-result", withGoal);
+  });
+
+  it("Zod and Ajv both reject a key element outside the 3x3 grid, an unknown state and a sixth element", async () => {
+    const { SeeResultSchema } = await import("../src/core/result-schema.js");
+    const element = { label: "Sign up", type: "button", region: "center" };
+    const broken = [
+      { ...minimalSee, key_elements: [{ ...element, region: "middle" }] },
+      { ...minimalSee, visual_state: "mostly ready" },
+      { ...minimalSee, key_elements: Array.from({ length: 6 }, () => element) },
+      { ...minimalSee, key_elements: [] },
+    ];
+    for (const sample of broken) {
+      expect(SeeResultSchema.safeParse(sample).success).toBe(false);
+      expectAjvRejects("see-result", sample);
+    }
+  });
+
   it("Zod and Ajv both accept the same minimal Compare envelope", async () => {
     const { CompareResultSchema } = await import(
       "../src/core/result-schema.js"

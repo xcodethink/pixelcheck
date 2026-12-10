@@ -309,6 +309,66 @@ describe("see — note synthesis", () => {
     expect(r.cost_usd).toBeCloseTo(0.0042, 6);
   });
 
+  it("keeps only the visual state and key elements the result contract allows", async () => {
+    const link = (n: number) => ({ label: `Link ${n}`, type: "link", region: "bottom-center", obscured: false });
+    const r = await see({
+      url: "https://x/",
+      goal: "Is there a Sign Up button visible?",
+      artifactsRoot: workspace,
+      _open: fakeOpen({}),
+      _callVision: async (req) => {
+        if (req.userPrompt === VISUAL_STATE_PROMPT) {
+          return {
+            text: JSON.stringify({
+              visual_state: "mostly ready",
+              key_elements: [
+                { label: "Sign up", type: "button", region: "middle" },
+                { label: "", type: "button", region: "center" },
+                "Log in",
+                { label: "Menu", type: "nav", region: "top-right", confidence: 0.9 },
+                link(1),
+                link(2),
+                link(3),
+                link(4),
+                link(5),
+              ],
+            }),
+            inputTokens: 50,
+            outputTokens: 20,
+            costUsd: 0.001,
+          };
+        }
+        return { text: "Yes.", inputTokens: 100, outputTokens: 30, costUsd: 0.0042 };
+      },
+    });
+    expect(r.status).toBe("ok");
+    expect(r.visual_state).toBeUndefined();
+    expect(r.key_elements).toEqual([{ label: "Menu", type: "nav", region: "top-right" }, link(1), link(2), link(3), link(4)]);
+    expect(r.cost_usd).toBeCloseTo(0.0052, 6);
+  });
+
+  it("leaves key_elements out when none of the elements is well formed", async () => {
+    const r = await see({
+      url: "https://x/",
+      goal: "Is there a Sign Up button visible?",
+      artifactsRoot: workspace,
+      _open: fakeOpen({}),
+      _callVision: async (req) => {
+        if (req.userPrompt === VISUAL_STATE_PROMPT) {
+          return {
+            text: JSON.stringify({ visual_state: "loading", key_elements: [{ label: "Sign up", region: "center" }] }),
+            inputTokens: 50,
+            outputTokens: 20,
+            costUsd: 0.001,
+          };
+        }
+        return { text: "Yes.", inputTokens: 100, outputTokens: 30, costUsd: 0.0042 };
+      },
+    });
+    expect(r.visual_state).toBe("loading");
+    expect(r).not.toHaveProperty("key_elements");
+  });
+
   it("leaves visual_state out when the detection reply is not JSON, and still counts its cost", async () => {
     const r = await see({
       url: "https://x/",

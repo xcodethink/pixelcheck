@@ -38,6 +38,7 @@ import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { DEFAULT_WAIT_CACHE_KEY, settleAfterLoad } from "../page-settle.js";
 import { callVision, isMissingApiKeyError, type VisionResponse } from "../llm.js";
+import { KEY_ELEMENTS_MAX, KeyElementSchema, VisualStateSchema } from "../result-schema.js";
 import {
   compressForVision,
   compressForVisionMulti,
@@ -662,18 +663,46 @@ Rules:
     maxTokens: 512,
   });
 
+  let parsed: unknown;
   try {
     const raw = resp.text.replace(/```json?\n?/g, "").replace(/```/g, "").trim();
-    const parsed = JSON.parse(raw);
-    return {
-      visual_state: parsed.visual_state,
-      key_elements: Array.isArray(parsed.key_elements) ? parsed.key_elements.slice(0, 5) : undefined,
-      costUsd: resp.costUsd,
-    };
+    parsed = JSON.parse(raw);
   } catch {
     log.warn("see: could not parse visual state JSON, falling back");
     return { visual_state: undefined, key_elements: undefined, costUsd: resp.costUsd };
   }
+  return { ...keepContractValues(parsed), costUsd: resp.costUsd };
+}
+
+/**
+ * Keep only what the result contract allows from the model's answer: one of
+ * the five states, and elements with a label, a type and one of the nine grid
+ * cells (at most five, unknown keys dropped). The model does not always
+ * follow its instructions, and the reply is validated against the published
+ * schema, so anything else is left out rather than passed on.
+ */
+function keepContractValues(parsed: unknown): {
+  visual_state: SeeResult["visual_state"];
+  key_elements: SeeResult["key_elements"];
+} {
+  const answer = parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  const state = VisualStateSchema.safeParse(answer.visual_state);
+  const elements = Array.isArray(answer.key_elements)
+    ? answer.key_elements
+        .flatMap((element: unknown) => {
+          const checked = KeyElementSchema.safeParse(element);
+          return checked.success ? [checked.data] : [];
+        })
+        .slice(0, KEY_ELEMENTS_MAX)
+    : [];
+  const dropped =
+    (answer.visual_state !== undefined && !state.success) ||
+    (Array.isArray(answer.key_elements) && elements.length < Math.min(answer.key_elements.length, KEY_ELEMENTS_MAX));
+  if (dropped) log.warn("see: left out visual state values the result contract does not allow");
+  return {
+    visual_state: state.success ? state.data : undefined,
+    key_elements: elements.length > 0 ? elements : undefined,
+  };
 }
 
 const defaultOpen: OpenFn = async (cfg) => {

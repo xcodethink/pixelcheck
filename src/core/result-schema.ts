@@ -96,8 +96,12 @@ import { getLogger } from "./logger.js";
  *           PersonaSummary, and the `network` / `browser` env-var scopes.
  *           The fields land together, ahead of the code that fills them,
  *           so the contract moves once instead of once per change.
+ *   2.1.0 — added optional `visual_state` and `key_elements` on SeeResult.
+ *           `see` already returned them when given a goal; the contract
+ *           did not declare them, so the published JSON Schema (which
+ *           allows no other fields) rejected those replies. Additive minor.
  */
-export const RESULT_SCHEMA_VERSION = "2.0.0";
+export const RESULT_SCHEMA_VERSION = "2.1.0";
 
 const SchemaVersionField = z
   .string()
@@ -797,6 +801,36 @@ export const PageLayoutSchema = z.object({
  *  means the page settled, or the payload predates 2.0.0. */
 const MayStillBeLoadingField = z.boolean().optional();
 
+/** What the page looks like it is doing, as the vision model reads the
+ *  screenshot. `see` sets it only when it was given a goal. */
+export const VisualStateSchema = z.enum(["loading", "ready", "error", "empty", "partial"]);
+
+/** A cell of a 3x3 grid laid over the viewport. */
+export const ViewportRegionSchema = z.enum([
+  "top-left",
+  "top-center",
+  "top-right",
+  "center-left",
+  "center",
+  "center-right",
+  "bottom-left",
+  "bottom-center",
+  "bottom-right",
+]);
+
+/** An interactive element the vision model picked out of the screenshot,
+ *  with the grid cell its center falls in. `obscured` is true when a
+ *  pop-up, overlay or banner partly covers it. */
+export const KeyElementSchema = z.object({
+  label: z.string().min(1),
+  type: z.string().min(1),
+  region: ViewportRegionSchema,
+  obscured: z.boolean().optional(),
+});
+
+/** At most this many key elements are returned. */
+export const KEY_ELEMENTS_MAX = 5;
+
 export const SeeResultSchema = z.object({
   schema_version: SchemaVersionField,
   url_input: z.string(),
@@ -811,6 +845,12 @@ export const SeeResultSchema = z.object({
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
   note: z.string().nullable(),
+  /** Added in 2.1.0. Set only when `see` was given a goal and the vision
+   *  model's answer named one of the five states. */
+  visual_state: VisualStateSchema.optional(),
+  /** Added in 2.1.0. Set only when `see` was given a goal and the vision
+   *  model named at least one well-formed element. */
+  key_elements: z.array(KeyElementSchema).min(1).max(KEY_ELEMENTS_MAX).optional(),
   persona_id: z.string(),
   artifacts_dir: z.string(),
   cost_usd: z.number().nonnegative(),
