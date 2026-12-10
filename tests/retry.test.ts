@@ -278,6 +278,23 @@ describe("withRetry", () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
+  it("does not let PIXELCHECK_MAX_RETRIES lift maxRetriesCeiling", async () => {
+    process.env.PIXELCHECK_MAX_RETRIES = "3";
+    const fn = vi.fn().mockRejectedValue(new Error("ordinary failure"));
+    await expect(
+      withRetry(fn, { maxRetries: 0, maxRetriesCeiling: 0 }, "act", { sleepFn, randFn: noJitter }),
+    ).rejects.toThrow("ordinary failure");
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies the ceiling to an explicit maxRetries too", async () => {
+    const fn = vi.fn().mockRejectedValue(new Error("ordinary failure"));
+    await expect(
+      withRetry(fn, { maxRetries: 4, maxRetriesCeiling: 1 }, "capped", { sleepFn, randFn: noJitter }),
+    ).rejects.toThrow("ordinary failure");
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
   it("never retries a step Stagehand reported it could not perform, even under PIXELCHECK_MAX_RETRIES", async () => {
     process.env.PIXELCHECK_MAX_RETRIES = "3";
     const err = new StagehandActFailedError("No element matched the instruction.");

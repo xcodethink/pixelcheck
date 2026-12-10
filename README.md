@@ -1108,7 +1108,8 @@ window skip prune entirely).
 | `AUDIT_EXTRACTS_RETENTION_DAYS` | 30 | Same, for `extract` |
 | `AUDIT_JUDGES_RETENTION_DAYS` | 30 | Same, for `judge` |
 | `AUDIT_COMPARES_RETENTION_DAYS` | 30 | Same, for `compare` |
-| `AUDIT_<KIND>_DIR` | `~/.pixelcheck/<kind>` | Custom storage dir per kind |
+| `AUDIT_DIAGNOSE_RETENTION_DAYS` | 30 | Same, for `diagnose` (its directory is `~/.pixelcheck/diagnoses`) |
+| `AUDIT_<KIND>_DIR` | `~/.pixelcheck/<kind>` | Custom storage dir per kind; for `diagnose` it is `AUDIT_DIAGNOSE_DIR` |
 
 Setting a retention to `0` means **infinite retention** (skip prune for that kind), matching how every Linux retention tool behaves. To bulk-delete a kind, use `rm -rf ~/.pixelcheck/<kind>` directly.
 

@@ -46,9 +46,12 @@ export function loadPersonas(dir: string): Map<string, Persona> {
     throw new Error(`Personas directory not found: ${dir}`);
   }
 
+  // Sorted: readdir order differs between file systems, and the map's order
+  // is what list_personas shows and what the default falls back to.
   const files = fs
     .readdirSync(dir)
-    .filter((f) => f.endsWith(".yaml") || f.endsWith(".yml"));
+    .filter((f) => f.endsWith(".yaml") || f.endsWith(".yml"))
+    .sort();
 
   const map = new Map<string, Persona>();
   for (const file of files) {
@@ -64,6 +67,25 @@ export function loadPersonas(dir: string): Map<string, Persona> {
     map.set(persona.id, persona);
   }
   return map;
+}
+
+/**
+ * The persona used when a call names none, or names one that does not exist:
+ * a US desktop, else an English desktop, else any desktop, else the first id
+ * in sort order. Chosen by these rules, not by load order, so every machine
+ * picks the same one. The bundled set has no US desktop, so it is
+ * `uk-english-power-desktop`.
+ */
+export function defaultPersona(personas: Map<string, Persona>): Persona {
+  const all = [...personas.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const desktop = all.filter((p) => p.device_class === "desktop");
+  const pick =
+    desktop.find((p) => p.country === "US") ??
+    desktop.find((p) => /^en(glish)?\b/i.test(p.language ?? "")) ??
+    desktop[0] ??
+    all[0];
+  if (!pick) throw new Error("no personas available");
+  return pick;
 }
 
 export function loadPersonaFile(filePath: string): Persona {

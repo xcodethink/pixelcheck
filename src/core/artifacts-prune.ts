@@ -13,15 +13,18 @@
  *
  *   - One directory per primitive kind, configured via env:
  *     * AUDIT_SEES_DIR / AUDIT_ACTS_DIR / AUDIT_EXTRACTS_DIR /
- *       AUDIT_JUDGES_DIR / AUDIT_COMPARES_DIR
+ *       AUDIT_JUDGES_DIR / AUDIT_COMPARES_DIR / AUDIT_DIAGNOSE_DIR
  *   - One retention setting per kind, all default to 30 days:
- *     * AUDIT_SEES_RETENTION_DAYS / AUDIT_ACTS_RETENTION_DAYS / ...
+ *     * AUDIT_SEES_RETENTION_DAYS / AUDIT_ACTS_RETENTION_DAYS / ... /
+ *       AUDIT_DIAGNOSE_RETENTION_DAYS
+ *     (diagnose's variables are singular: AUDIT_DIAGNOSE_DIR was named
+ *     before it was pruned, and its directory is `diagnoses`)
  *   - "Delete entries whose mtime is older than the retention window."
  *     mtime not ctime → robust against clock skew on shared filesystems.
  *   - Top-level entry granularity only — we never recurse into a call's
  *     subdirectory and selectively delete files; either the whole call
  *     stays or the whole call goes. Half-deleted call dirs are useless.
- *   - Setting `<KIND>_RETENTION_DAYS=0` disables prune for that kind
+ *   - Setting `AUDIT_<KIND>_RETENTION_DAYS=0` disables prune for that kind
  *     (not "delete everything immediately" — `0` means "infinite
  *     retention", matching how every Linux retention tool behaves).
  *
@@ -52,7 +55,8 @@ export type ArtifactKind =
   | "acts"
   | "extracts"
   | "judges"
-  | "compares";
+  | "compares"
+  | "diagnoses";
 
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   "sees",
@@ -60,7 +64,23 @@ export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   "extracts",
   "judges",
   "compares",
+  "diagnoses",
 ] as const;
+
+/** The `<STEM>` in `AUDIT_<STEM>_DIR` and `AUDIT_<STEM>_RETENTION_DAYS`. */
+function envStem(kind: ArtifactKind): string {
+  return kind === "diagnoses" ? "DIAGNOSE" : kind.toUpperCase();
+}
+
+/** The variable that sets a kind's directory. */
+function dirEnvVar(kind: ArtifactKind): string {
+  return `AUDIT_${envStem(kind)}_DIR`;
+}
+
+/** The variable that sets a kind's retention; the prune report names it too. */
+function retentionEnvVar(kind: ArtifactKind): string {
+  return `AUDIT_${envStem(kind)}_RETENTION_DAYS`;
+}
 
 const DEFAULT_RETENTION_DAYS = 30;
 
@@ -74,7 +94,7 @@ function pruneStampPath(): string {
 
 /** Directory for a given artifact kind, honouring env override. */
 export function defaultArtifactDir(kind: ArtifactKind): string {
-  const envKey = `AUDIT_${kind.toUpperCase()}_DIR`;
+  const envKey = dirEnvVar(kind);
   const fromEnv = process.env[envKey];
   if (fromEnv) return fromEnv;
   return path.join(pixelcheckHome(), kind);
@@ -82,7 +102,7 @@ export function defaultArtifactDir(kind: ArtifactKind): string {
 
 /** Retention days for a given kind (env override → default). */
 export function retentionDaysFor(kind: ArtifactKind): number {
-  const envKey = `AUDIT_${kind.toUpperCase()}_RETENTION_DAYS`;
+  const envKey = retentionEnvVar(kind);
   const raw = process.env[envKey];
   if (raw === undefined) return DEFAULT_RETENTION_DAYS;
   const n = Number.parseInt(raw, 10);
@@ -287,7 +307,7 @@ export function renderPruneReport(result: PruneResult): string[] {
     if (entry.skipped) {
       const reason =
         entry.retentionDays === 0
-          ? `retention disabled (${entry.kind.toUpperCase()}_RETENTION_DAYS=0)`
+          ? `retention disabled (${retentionEnvVar(entry.kind)}=0)`
           : "directory missing";
       lines.push(
         `  ${entry.kind.padEnd(9)} skipped — ${reason} (${entry.dir})`,
