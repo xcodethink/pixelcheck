@@ -227,6 +227,21 @@ describe("listCapabilitiesTool — envelope completeness", () => {
     expect(out.env.map((e) => e.name).filter((name) => !code.includes(name))).toEqual([]);
   });
 
+  it("agrees with server.json on which variables are required", () => {
+    // The registry entry and this table describe the same server; a client
+    // that reads one should not be told something else by the other.
+    const server = JSON.parse(fs.readFileSync("server.json", "utf8")) as {
+      packages: Array<{ environmentVariables?: Array<{ name: string; isRequired?: boolean }> }>;
+    };
+    const declared = server.packages.flatMap((p) => p.environmentVariables ?? []);
+    expect(declared.length).toBeGreaterThan(0);
+    const out = buildCapabilities(ALL_TOOLS) as { env: Array<{ name: string; required: boolean }> };
+    for (const v of declared) {
+      const row = out.env.find((e) => e.name === v.name);
+      expect({ name: v.name, required: row?.required }).toEqual({ name: v.name, required: v.isRequired ?? false });
+    }
+  });
+
   it("a reply fits in 10,000 characters and is compact JSON", async () => {
     const tool = buildDefaultRegistry().get("list_capabilities")!;
     const text = (await tool.handler({})).content[0]!.text;

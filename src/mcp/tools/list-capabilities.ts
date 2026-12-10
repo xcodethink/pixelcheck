@@ -91,10 +91,10 @@ function envTable(): Array<{
     {
       name: "ANTHROPIC_API_KEY",
       description:
-        "Anthropic API key. Required by every LLM-using tool (audit_url, explore_url, see with goal, act with `act`/`note` steps, extract, judge, compare, diagnose, calibrate_critic).",
+        "Anthropic API key, for the tools that call a model: audit_url, explore_url, judge, compare, extract, diagnose, calibrate_critic, see with a goal, and the act and note steps of act. Without it, see without a goal, act with fixed steps, doctor and the list and report tools still work.",
       scope: "auth",
       default: "",
-      required: true,
+      required: false,
     },
     // ── network / browser / home ─────────────────────────────────
     {

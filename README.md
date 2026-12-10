@@ -927,7 +927,7 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
     /* …one row per tool */
   ],
   "env": [
-    { "name": "ANTHROPIC_API_KEY", "description": "...", "scope": "auth", "default": "", "required": true }
+    { "name": "ANTHROPIC_API_KEY", "description": "...", "scope": "auth", "default": "", "required": false }
     /* …25 rows across auth / network / browser / artifacts / cache / cost_guard / reports / memory / logging */
   ],
   "cache": { "enabled": true, "ttl_ms_default": 86400000, "path": "~/.pixelcheck/result-cache.db" }

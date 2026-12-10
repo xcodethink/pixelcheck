@@ -176,6 +176,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it: `audit_url` and `explore_url` write their reports under `./reports` in
   the server's working directory whatever it was set to. A new test fails
   when the table lists a variable the shipped code does not read.
+- **`list_capabilities` no longer says `ANTHROPIC_API_KEY` is required.**
+  The server starts without it, and `see` without a goal, `act` with fixed
+  steps, `doctor` and the list and report tools work; `server.json` already
+  said so. The row now matches it, and a test keeps the two in agreement.
 - **An audit no longer fails when Playwright's ffmpeg is missing.** Audits
   record video, and Playwright records it with its own ffmpeg build, which
   is downloaded separately from the browsers. The install step fetched only
