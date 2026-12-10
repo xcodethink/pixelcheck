@@ -79,6 +79,11 @@ export const doctorTool: ToolDefinition = {
   // in this taxonomy means "needs an LLM key to work" (it must agree with a
   // non-empty apiKeys requirement), and doctor works without one.
   sideEffects: ["fs_reads", "navigation"],
+  // With { fix: true } it downloads the browser into Playwright's shared
+  // browser cache, outside PixelCheck's own folder, so it is not read-only.
+  // It only adds what is missing (not destructive), and a second call finds
+  // the browser installed (idempotent).
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   requires: { apiKeys: [], browser: true },
   inputSchema,
   handler,

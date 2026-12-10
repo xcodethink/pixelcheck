@@ -23,6 +23,7 @@
  * scopes.
  */
 
+import type { ToolAnnotations } from "./annotations.js";
 import type { ToolResult } from "./result.js";
 
 /**
@@ -106,6 +107,11 @@ export interface ToolDefinition {
   costEstimateUsd: ToolCostEstimate;
   /** Effects this handler can produce. */
   sideEffects: readonly ToolSideEffect[];
+  /**
+   * MCP annotations that override what `sideEffects` implies, for an effect
+   * the side-effect list cannot express. See `toolAnnotations`.
+   */
+  annotations?: Partial<ToolAnnotations>;
   /** Static dependencies — see `ToolRequirements`. */
   requires: ToolRequirements;
   /** Tool body. Receives raw MCP arguments, returns a ToolResult. */

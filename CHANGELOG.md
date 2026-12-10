@@ -162,6 +162,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed by `list_capabilities`. When a kind's retention is off, the prune
   report now names the variable that turned it off
   (`AUDIT_SEES_RETENTION_DAYS=0`); it used to drop the `AUDIT_` prefix.
+- **`see` says it makes two vision calls with a goal.** Its description
+  and cost band said one call at about $0.005. With a goal, one call
+  answers it and a second reads `visual_state` and `key_elements`: about
+  $0.015 for a page that fits one screenshot, and up to about $0.06 for a
+  long page, which the goal call receives as up to 9 images. The cost
+  band's maximum is now $0.06.
+- **`doctor` is no longer marked read-only.** With `fix: true` it downloads
+  the browser into Playwright's shared browser cache, outside PixelCheck's
+  own folder. Its MCP annotations now say it is not read-only, not
+  destructive (it only adds what is missing) and idempotent.
+- **`list_capabilities` no longer lists `AUDIT_REPORTS_DIR`.** Nothing read
+  it: `audit_url` and `explore_url` write their reports under `./reports` in
+  the server's working directory whatever it was set to. A new test fails
+  when the table lists a variable the shipped code does not read.
+- **`list_capabilities` no longer says `ANTHROPIC_API_KEY` is required.**
+  The server starts without it, and `see` without a goal, `act` with fixed
+  steps, `doctor` and the list and report tools work; `server.json` already
+  said so. The row now matches it, and a test keeps the two in agreement.
 - **An audit no longer fails when Playwright's ffmpeg is missing.** Audits
   record video, and Playwright records it with its own ffmpeg build, which
   is downloaded separately from the browsers. The install step fetched only

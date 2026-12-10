@@ -11,15 +11,19 @@ import { describe, it, expect } from "vitest";
 import { ALL_TOOLS } from "../src/mcp/server.js";
 import { toMcpTool, toolAnnotations } from "../src/mcp/annotations.js";
 
-const EXPECTED: Record<string, { readOnlyHint: boolean; destructiveHint?: boolean; openWorldHint: boolean }> = {
+const EXPECTED: Record<
+  string,
+  { readOnlyHint: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint: boolean }
+> = {
   // Local reads only.
   list_personas: { readOnlyHint: true, openWorldHint: false },
   list_scenarios: { readOnlyHint: true, openWorldHint: false },
   list_capabilities: { readOnlyHint: true, openWorldHint: false },
   get_last_report: { readOnlyHint: true, openWorldHint: false },
-  // Open or fetch pages without acting on them. doctor launches the browser
-  // and checks the key with the Anthropic API.
-  doctor: { readOnlyHint: true, openWorldHint: true },
+  // doctor launches the browser and checks the key with the Anthropic API;
+  // with { fix: true } it adds a missing browser to Playwright's shared cache.
+  doctor: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  // Open or fetch pages without acting on them.
   see: { readOnlyHint: true, openWorldHint: true },
   judge: { readOnlyHint: true, openWorldHint: true },
   extract: { readOnlyHint: true, openWorldHint: true },
