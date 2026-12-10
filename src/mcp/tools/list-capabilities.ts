@@ -221,15 +221,6 @@ function envTable(): Array<{
       default: "",
       required: false,
     },
-    // ── reports / history ────────────────────────────────────────
-    {
-      name: "AUDIT_REPORTS_DIR",
-      description:
-        "Override the reports root used by audit_url / explore_url. Reports DB lives under `<root>/history.db`.",
-      scope: "reports",
-      default: "./reports",
-      required: false,
-    },
     // ── memory / plan cache ──────────────────────────────────────
     {
       name: "AUDIT_MEMORY_PATH",

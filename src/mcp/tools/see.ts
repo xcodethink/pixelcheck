@@ -5,11 +5,10 @@
  * argument shape into `SeeOptions`, runs the primitive, and returns a
  * stamped JSON `ToolResult` (envelope).
  *
- * Persona resolution: if `persona` is provided AND the project ships a
- * `./personas/` directory with a matching id, we extract its viewport,
- * locale, timezone hints. If anything is missing we silently fall back to
- * see's built-in defaults — `see` is intentionally safe to invoke without
- * any persona files at all.
+ * Persona resolution (`loadPersonaHints`): when `persona` is given, its
+ * viewport, locale and timezone come from the personas bundled with the
+ * package. An unknown id, or a persona folder that cannot be read, runs with
+ * see's defaults, and the reply says which were used.
  *
  * Cost-guard: vision calls inside `see` flow through `callVision`, which
  * is already wired to the cost ledger and the per-run AsyncLocalStorage
@@ -34,7 +33,7 @@ const inputSchema = {
     goal: {
       type: "string",
       description:
-        "Optional natural-language question. When set, runs one vision call against the screenshot and returns the answer in `note`. Costs ~$0.005.",
+        "Optional natural-language question. When set, one vision call answers it from the screenshot in `note`, and a second reads `visual_state` and `key_elements`. About $0.015 for a short page; a long page costs more.",
     },
     persona: {
       type: "string",
@@ -139,17 +138,17 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const seeTool: ToolDefinition = {
   name: "see",
   description:
-    "Look at a URL once and return a DOM summary, a screenshot, console errors and page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, ~1 vision call when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser: cookies, logins and page state are not kept between calls.",
+    "Look at a URL once and return a DOM summary, a screenshot, console errors and page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, 2 vision calls when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser: cookies, logins and page state are not kept between calls.",
   kind: "primitive",
   resultSchema: "SeeResult",
   cacheable: true,
   costEstimateUsd: {
     typical: 0,
     min: 0,
-    max: 0.01,
+    max: 0.06,
     unit: "per_call",
     notes:
-      "Free without `goal`. With `goal`: ~1 vision call (~$0.005 with Sonnet 4.6). result cache is engaged only when `goal` is set.",
+      "Free without `goal`. With `goal`: 2 vision calls with Sonnet 4.6, one answering the goal and one reading the page state, about $0.015 for a page that fits one screenshot. A long page is sent to the goal call as up to 9 images, about $0.06 at most. `visual_scoring` adds its own calls. The result cache is engaged only when `goal` is set.",
   },
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
   requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },

@@ -761,7 +761,7 @@ The lightest tool in the kit. Call it when you want to ask "what's on this page 
 // MCP tools/call arguments
 {
   "url": "https://stripe.com/pricing",
-  "goal": "Is there a free tier?",      // optional — runs one vision call, ~$0.005
+  "goal": "Is there a free tier?",      // optional — 2 vision calls, about $0.015 for a short page
   "wait_for": "load",                   // the default; or "networkidle", "domcontentloaded", or a CSS selector
   "viewport_width": 1280,               // width and height together; one alone is ignored
   "viewport_height": 800,

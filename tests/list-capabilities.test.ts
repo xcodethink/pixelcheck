@@ -18,8 +18,11 @@
  */
 
 import { describe, it, expect, afterEach, beforeEach } from "vitest";
+import * as fs from "node:fs";
+import * as path from "node:path";
 
 import {
+  EnvVarDocSchema,
   ListCapabilitiesResultSchema,
   RESULT_SCHEMA_VERSION,
 } from "../src/core/result-schema.js";
@@ -188,7 +191,6 @@ describe("listCapabilitiesTool — envelope completeness", () => {
       "AUDIT_JUDGES_DIR",
       "AUDIT_COMPARES_DIR",
       "AUDIT_WHITEBOX_RAW_VALUES",
-      "AUDIT_REPORTS_DIR",
       "AUDIT_MEMORY_PATH",
       "AUDIT_MEMORY_DISABLED",
       "AUDIT_PLAN_CACHE_PATH",
@@ -207,6 +209,22 @@ describe("listCapabilitiesTool — envelope completeness", () => {
         present: true,
       });
     }
+  });
+
+  it("lists only variables the shipped code reads", () => {
+    // The reverse of the test above. A row for a variable nothing reads tells
+    // callers a setting exists when setting it does nothing. "Shipped" is
+    // src/ (compiled to dist/) plus the scripts package.json publishes.
+    const self = path.join("src", "mcp", "tools", "list-capabilities.ts");
+    const sources = (fs.readdirSync("src", { recursive: true }) as string[])
+      .map((f) => path.join("src", f))
+      .filter((f) => f.endsWith(".ts") && f !== self);
+    const files = JSON.parse(fs.readFileSync("package.json", "utf8")).files as string[];
+    const scripts = files.filter((f) => f.startsWith("scripts/") && f.endsWith(".mjs"));
+    expect(scripts.length).toBeGreaterThan(0);
+    const code = [...sources, ...scripts].map((f) => fs.readFileSync(f, "utf8")).join("\n");
+    const out = buildCapabilities(ALL_TOOLS) as { env: Array<{ name: string }> };
+    expect(out.env.map((e) => e.name).filter((name) => !code.includes(name))).toEqual([]);
   });
 
   it("a reply fits in 10,000 characters and is compact JSON", async () => {
@@ -258,16 +276,14 @@ describe("listCapabilitiesTool — envelope completeness", () => {
     const out = buildCapabilities(ALL_TOOLS) as {
       env: Array<{ scope: string }>;
     };
-    const scopes = new Set(out.env.map((e) => e.scope));
-    expect(scopes.has("auth")).toBe(true);
-    expect(scopes.has("cache")).toBe(true);
-    expect(scopes.has("cost_guard")).toBe(true);
-    expect(scopes.has("artifacts")).toBe(true);
-    expect(scopes.has("logging")).toBe(true);
-    expect(scopes.has("memory")).toBe(true);
-    expect(scopes.has("reports")).toBe(true);
-    expect(scopes.has("network")).toBe(true);
-    expect(scopes.has("browser")).toBe(true);
+    const used = [...new Set(out.env.map((e) => e.scope))].sort();
+    // "reports" stays in the published enum (removing a value is a major
+    // change) but has no variable: its one row, AUDIT_REPORTS_DIR, was
+    // something nothing read. A reports variable added later must come off
+    // this list.
+    const reserved = ["reports"];
+    const all = EnvVarDocSchema.shape.scope.options as readonly string[];
+    expect(used).toEqual(all.filter((s) => !reserved.includes(s)).sort());
   });
 });
 
