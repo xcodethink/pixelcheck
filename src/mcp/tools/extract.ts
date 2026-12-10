@@ -13,10 +13,9 @@
  * (no Zod over the wire; no `json-schema-to-zod` dependency; whitelist
  * over best-effort conversion).
  *
- * Persona resolution: identical to the `see` and `act` MCP wrappers.
- * If `persona` is provided AND ./personas/<id>.yaml exists, we pull
- * viewport / locale / timezone hints; otherwise we fall back to
- * extract's built-in defaults.
+ * Persona resolution: identical to the `see` and `act` MCP wrappers
+ * (`loadPersonaHints`): the bundled personas supply viewport, locale and
+ * timezone, and an unknown id runs with extract's defaults and says so.
  *
  * Cost-guard: Stagehand-internal LLM cost is captured via metrics
  * snapshots (see primitives/extract.ts) and recorded into the

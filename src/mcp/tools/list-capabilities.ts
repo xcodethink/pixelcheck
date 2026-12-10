@@ -91,10 +91,10 @@ function envTable(): Array<{
     {
       name: "ANTHROPIC_API_KEY",
       description:
-        "Anthropic API key. Required by every LLM-using tool (audit_url, explore_url, see with goal, act with `act`/`note` steps, extract, judge, compare, diagnose, calibrate_critic).",
+        "Anthropic API key, for the tools that call a model: audit_url, explore_url, judge, compare, extract, diagnose, calibrate_critic, see with a goal, and the act and note steps of act. Without it, see without a goal, act with fixed steps, doctor and the list and report tools still work.",
       scope: "auth",
       default: "",
-      required: true,
+      required: false,
     },
     // ── network / browser / home ─────────────────────────────────
     {
@@ -226,15 +226,6 @@ function envTable(): Array<{
         "Debugging only. Set to 1 to include cookie and storage values in the diagnostics of see / act / extract / diagnose; by default every cookie value is [REDACTED] and every storage value is [REDACTED:<length>]. Values under names such as session, token or password stay redacted either way.",
       scope: "artifacts",
       default: "",
-      required: false,
-    },
-    // ── reports / history ────────────────────────────────────────
-    {
-      name: "AUDIT_REPORTS_DIR",
-      description:
-        "Override the reports root used by audit_url / explore_url. Reports DB lives under `<root>/history.db`.",
-      scope: "reports",
-      default: "./reports",
       required: false,
     },
     // ── memory / plan cache ──────────────────────────────────────

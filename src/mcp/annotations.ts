@@ -12,6 +12,9 @@
  *   and open-world: loading a page is a GET, and the artefacts it writes stay
  *   in PixelCheck's own directory.
  * - A tool that only reads local files is read-only and closed-world.
+ *
+ * A tool whose effects the list above cannot express sets `annotations` on
+ * its definition, and those values win.
  */
 
 import type { ToolDefinition, ToolSideEffect } from "./registry.js";
@@ -19,6 +22,7 @@ import type { ToolDefinition, ToolSideEffect } from "./registry.js";
 export interface ToolAnnotations {
   readOnlyHint: boolean;
   destructiveHint?: boolean;
+  idempotentHint?: boolean;
   openWorldHint: boolean;
 }
 
@@ -44,6 +48,6 @@ export function toMcpTool(def: ToolDefinition): {
     name: def.name,
     description: def.description,
     inputSchema: def.inputSchema,
-    annotations: toolAnnotations(def.sideEffects),
+    annotations: { ...toolAnnotations(def.sideEffects), ...def.annotations },
   };
 }

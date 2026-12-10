@@ -5,9 +5,9 @@
  * incoming JSON arguments into ActOptions, runs the primitive, and
  * returns a stamped JSON ToolResult (envelope).
  *
- * Persona resolution: identical to the `see` MCP wrapper. If `persona`
- * is provided AND ./personas/<id>.yaml exists, we pull viewport / locale
- * / timezone hints; otherwise we fall back to act's built-in defaults.
+ * Persona resolution: identical to the `see` MCP wrapper
+ * (`loadPersonaHints`): the bundled personas supply viewport, locale and
+ * timezone, and an unknown id runs with act's defaults and says so.
  *
  * Cost-guard: vision spend (note steps and Stagehand-internal LLM calls)
  * inherits from the dispatcher's withCostRun scope. The persistent ledger
