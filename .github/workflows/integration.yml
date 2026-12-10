@@ -70,6 +70,14 @@ jobs:
         # local soak test; ubuntu-latest historically passes 100/100.
         run: npm run test:integration
 
+      - name: Recorded model answers (replay, no network)
+        # tests/integration/llm-cassettes.test.ts replays answers recorded
+        # from the Anthropic API (tests/cassettes/) through the real request
+        # and parsing code, with the network intercepted. It skips itself
+        # unless AUDIT_E2E_REPLAY=1, which this script sets, so without this
+        # step it never ran in CI.
+        run: npm run test:e2e:replay
+
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v7
@@ -79,3 +87,31 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+
+  windows-stdin-close:
+    # On Windows, Claude Code stops a stdio server by closing its stdin and
+    # ending the process tree 300 ms later. tests/mcp-stdin-close.test.ts
+    # checks that an idle server exits by itself when stdin closes. ci.yml
+    # runs it too, but a Windows failure there does not fail the run, so it
+    # also runs here on its own.
+    name: MCP server exits when stdin closes (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Build (the test starts dist/mcp/server.js)
+        run: npm run build
+
+      - name: Closed stdin ends an idle server
+        run: npx vitest run tests/mcp-stdin-close.test.ts
