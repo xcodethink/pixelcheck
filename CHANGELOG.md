@@ -5,7 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.1.0] - 2026-12-10 — failures say so and say why; `see` results pass strict validation
+
+### Upgrading from 3.0
+
+- **MCP and CLI users:** no configuration changes. Tool names and arguments
+  are unchanged.
+- **Clients that act on `isError`:** URL tools that could not do their job
+  now set it (see Fixed). An audit that completes and finds problems is
+  still `status: "fail"` without `isError`.
+- **Code that reads diagnostics:** cookie and storage values are redacted.
+  Set `AUDIT_WHITEBOX_RAW_VALUES=1` to get them as before (see Security).
+- **Calls that name no persona:** `audit_url`, `explore_url` and benchmarks
+  now fall back to `uk-english-power-desktop` for the bundled personas on
+  every machine. Pass `persona` to choose one.
+- **Clients that ask before tools that are not read-only:** they now ask
+  before `doctor`, which with `fix: true` downloads the browser.
+- **Code that validates results:** result contract 2.1.0 adds two optional
+  fields to `see`; schemas in `docs/schemas/` carry the new version.
+- **Result cache:** entries written by 3.0.0 are not reused and are pruned,
+  so the first calls after upgrading run uncached.
 
 ### Added
 
