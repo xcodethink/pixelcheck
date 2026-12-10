@@ -214,6 +214,13 @@ function envTable(): Array<{
       required: false,
     },
     {
+      name: "AUDIT_DIAGNOSE_DIR",
+      description: "Override the artifacts root for `diagnose` (one subdir per call).",
+      scope: "artifacts",
+      default: "~/.pixelcheck/diagnoses",
+      required: false,
+    },
+    {
       name: "AUDIT_WHITEBOX_RAW_VALUES",
       description:
         "Debugging only. Set to 1 to include cookie and storage values in the diagnostics of see / act / extract / diagnose; by default every cookie value is [REDACTED] and every storage value is [REDACTED:<length>]. Values under names such as session, token or password stay redacted either way.",

@@ -13,6 +13,7 @@ import * as path from "node:path";
 import type { BenchmarkTask } from "./task.js";
 import { evaluateTask, type TaskEvalResult } from "./evaluator.js";
 import type { Persona, ProjectConfig } from "../core/types.js";
+import { defaultPersona } from "../core/persona.js";
 import { RESULT_SCHEMA_VERSION } from "../core/result-schema.js";
 import { ensureReportsGitignore } from "../core/report-dir.js";
 
@@ -321,14 +322,8 @@ function makeErrorResult(task: BenchmarkTask, err: string): BenchmarkTaskResult 
 }
 
 function defaultPersonaId(personas: Map<string, Persona>): string {
-  // Prefer a US desktop persona if present
-  for (const [id, p] of personas) {
-    if (p.country === "US" && p.device_class === "desktop") return id;
-  }
-  // Otherwise first available
-  const first = personas.keys().next();
-  if (first.done) throw new Error("no personas available for benchmark");
-  return first.value;
+  if (personas.size === 0) throw new Error("no personas available for benchmark");
+  return defaultPersona(personas).id;
 }
 
 function round(n: number, digits: number): number {

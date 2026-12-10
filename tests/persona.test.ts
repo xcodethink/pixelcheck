@@ -15,6 +15,7 @@ import {
   resolveEnvPlaceholders,
   resolvePersonasDir,
   resolveBundledPersonasDir,
+  defaultPersona,
 } from "../src/core/persona.js";
 import type { Persona } from "../src/core/types.js";
 
@@ -153,6 +154,25 @@ describe("loadPersonas", () => {
 
   it("returns an empty map for an empty directory", () => {
     expect(loadPersonas(scratch).size).toBe(0);
+  });
+});
+
+describe("the default persona", () => {
+  function bundledPersonas() {
+    const dir = resolveBundledPersonasDir();
+    if (!dir) throw new Error("bundled personas directory not found");
+    return loadPersonas(dir);
+  }
+
+  it("is uk-english-power-desktop for the bundled personas (they have no US desktop)", () => {
+    const bundled = bundledPersonas();
+    expect(defaultPersona(bundled).id).toBe("uk-english-power-desktop");
+  });
+
+  it("loadPersonas keeps file-name order", () => {
+    const bundled = bundledPersonas();
+    const ids = [...bundled.keys()];
+    expect(ids).toEqual([...ids].sort());
   });
 });
 

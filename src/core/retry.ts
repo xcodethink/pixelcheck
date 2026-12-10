@@ -28,6 +28,10 @@ export interface RetryStrategy {
   maxBackoffMs: number;
   /** Regex patterns — errors matching any pattern are retryable. When empty, all errors are retryable (unless non-retryable). */
   retryableErrors: RegExp[];
+  /** Hard upper bound on retries that PIXELCHECK_MAX_RETRIES cannot lift.
+   *  For a call that must not repeat, such as an act step, whose own
+   *  fallback chain already ends in an expensive model call. */
+  maxRetriesCeiling?: number;
 }
 
 export const DEFAULT_RETRY_STRATEGY: Readonly<RetryStrategy> = Object.freeze({
@@ -53,9 +57,9 @@ const NON_RETRYABLE_NAMES = new Set([
   // Stagehand ran the step and reported it could not perform it. Some of its
   // actions may already have happened (a click, a submitted form), so
   // running the step again is not safe. Named here rather than imported so
-  // the retry module does not depend on Stagehand. PIXELCHECK_MAX_RETRIES
-  // lifts the act step's zero retry cap, which is why the step's own cap is
-  // not enough.
+  // the retry module does not depend on Stagehand. The act step also sets
+  // `maxRetriesCeiling: 0`, so PIXELCHECK_MAX_RETRIES cannot lift its zero
+  // cap; this entry covers any other caller that reaches Stagehand's act.
   "StagehandActFailedError",
 ]);
 
@@ -121,12 +125,13 @@ export function terminalErrorReason(err: unknown): string | null {
 // ─────────────────────────────────────────────────────────────
 
 function resolveMaxRetries(strategy: RetryStrategy): number {
+  let n = strategy.maxRetries;
   const envVal = process.env.PIXELCHECK_MAX_RETRIES;
   if (envVal !== undefined && envVal !== "") {
-    const n = Number(envVal);
-    if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+    const fromEnv = Number(envVal);
+    if (Number.isFinite(fromEnv) && fromEnv >= 0) n = Math.floor(fromEnv);
   }
-  return strategy.maxRetries;
+  return strategy.maxRetriesCeiling === undefined ? n : Math.min(n, strategy.maxRetriesCeiling);
 }
 
 function isNonRetryable(err: unknown): boolean {

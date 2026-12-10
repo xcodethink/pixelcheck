@@ -19,7 +19,9 @@ const state = vi.hoisted(() => ({
   loadError: undefined as Error | undefined,
 }));
 
-vi.mock("../src/core/persona.js", () => ({
+// Partial: the default-persona rule stays real, only the disk access is faked.
+vi.mock("../src/core/persona.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/core/persona.js")>()),
   resolvePersonasDir: () => state.dir,
   loadPersonas: vi.fn(async () => {
     if (state.loadError) throw state.loadError;
@@ -165,9 +167,10 @@ describe("resolvePersonaWithNotice (audits)", () => {
 
   it("names the persona the run fell back to", () => {
     const r = resolvePersonaWithNotice(personas, "ghost");
-    expect(r.persona.id).toBe(VN.id);
+    // The fallback is a desktop persona, not whichever was loaded first.
+    expect(r.persona.id).toBe(JP.id);
     expect(r.notice).toBe(
-      `Persona "ghost" was not found, so the run used "${VN.id}" instead. ` +
+      `Persona "ghost" was not found, so the run used "${JP.id}" instead. ` +
         "Known ids: jp-japanese-pro-desktop, vn-vietnamese-free-mobile. list_personas describes them.",
     );
   });
@@ -233,7 +236,7 @@ describe("audit_url and explore_url say which persona they used instead", () => 
   });
 
   const fellBack =
-    `Persona "ghost" was not found, so the run used "${VN.id}" instead. ` +
+    `Persona "ghost" was not found, so the run used "${JP.id}" instead. ` +
     "Known ids: jp-japanese-pro-desktop, vn-vietnamese-free-mobile. list_personas describes them.";
 
   it.each([
@@ -242,7 +245,7 @@ describe("audit_url and explore_url say which persona they used instead", () => 
   ])("%s", async (_name, handler) => {
     const args = { url: "https://example.com", goal: "sign up" };
     const res = await handler({ ...args, persona: "ghost" });
-    expect(runAudit.mock.calls.at(-1)![0].matrix[0].personaId).toBe(VN.id);
+    expect(runAudit.mock.calls.at(-1)![0].matrix[0].personaId).toBe(JP.id);
     expect(res.content.at(-1)!.text).toBe(fellBack);
     const ok = await handler({ ...args, persona: JP.id });
     expect(runAudit.mock.calls.at(-1)![0].matrix[0].personaId).toBe(JP.id);

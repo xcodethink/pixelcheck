@@ -81,10 +81,12 @@ export async function executeStep(
     // including its non-retryable guard, which refuses to retry
     // BudgetExceeded/ConsentDeclined (the vendored variant would have burned
     // spend retrying a budget error).
+    // The ceiling keeps act at zero even when PIXELCHECK_MAX_RETRIES is set,
+    // which otherwise replaces maxRetries for every caller.
     const maxRetries = step.type === "act" ? 0 : step.retry;
     result = await withRetry(
       runOnce,
-      { maxRetries, backoffMs: 1000 },
+      { maxRetries, backoffMs: 1000, ...(step.type === "act" ? { maxRetriesCeiling: 0 } : {}) },
       step.type,
       {
         onRetry: (_err, retryNumber) => {
