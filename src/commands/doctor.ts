@@ -103,11 +103,15 @@ export type KeyVerdict =
   | { kind: "rejected"; status: 401 | 403 }
   | { kind: "unknown"; reason: string };
 
-/** The live probes behind `launchBrowser`, `mcpHandshake` and `verifyKey`. */
+/** The live probes behind `launchBrowser`, `mcpHandshake`, `verifyKey` and
+ *  the reachability check. */
 export interface DoctorProbes {
   launchBrowser: () => Promise<void>;
   mcpHandshake: () => Promise<{ version: string; tools: number }>;
   verifyKey: (key: string) => Promise<KeyVerdict>;
+  /** A HEAD request to api.anthropic.com (5 s timeout), run when the network
+   *  is not skipped and the key is not being checked. */
+  reachAnthropic: () => Promise<DoctorCheck>;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -501,6 +505,7 @@ const DEFAULT_PROBES: DoctorProbes = {
   launchBrowser: launchBrowserProbe,
   mcpHandshake: () => mcpHandshakeProbe(),
   verifyKey: verifyKeyProbe,
+  reachAnthropic: checkAnthropicReachable,
 };
 
 async function checkBrowserLaunch(probe: DoctorProbes["launchBrowser"]): Promise<DoctorCheck> {
@@ -1014,7 +1019,7 @@ export async function runDoctor(
   } else if (opts.verifyKey && keyUsable && key) {
     audit(await checkKeyAccepted(key, probes.verifyKey));
   } else {
-    audit(await checkAnthropicReachable());
+    audit(await probes.reachAnthropic());
   }
 
   const exitCode: 0 | 1 = checks.some((c) => c.status === "fail") ? 1 : 0;
