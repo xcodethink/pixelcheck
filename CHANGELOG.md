@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`see` results declare `visual_state` and `key_elements`.** With a
+  goal, `see` returns the page's apparent state and up to five interactive
+  elements with their place on a 3x3 grid, but the result contract did not
+  list the two fields, and the published
+  `docs/schemas/see-result.schema.json` allows no other fields, so a client
+  validating replies against it rejected every such reply. The result
+  contract is now 2.1.0 (minor: two optional fields); every schema in
+  `docs/schemas/` carries the new version. Values the vision model returns
+  outside the contract, such as an unknown state or an element whose region
+  is not one of the nine grid cells, are now left out instead of passed on.
 - **The MCP server introduces itself.** At `initialize` it sends
   `instructions` (under 4,096 characters): what PixelCheck is for, when to
   use it instead of a Playwright script, which tools need

@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/list-scenarios-result.schema.json",
   "title": "ListScenariosResult",
   "description": "MCP tool envelope returned by list_scenarios (array of YAML file names).",
-  "x-result-schema-version": "2.0.0",
+  "x-result-schema-version": "2.1.0",
   "$ref": "#/definitions/ListScenariosResult",
   "definitions": {
     "ListScenariosResult": {

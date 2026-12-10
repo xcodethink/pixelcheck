@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/calibration-report.schema.json",
   "title": "CalibrationReport",
   "description": "Full calibration run report with per-sample agreement details.",
-  "x-result-schema-version": "2.0.0",
+  "x-result-schema-version": "2.1.0",
   "$ref": "#/definitions/CalibrationReport",
   "definitions": {
     "CalibrationReport": {

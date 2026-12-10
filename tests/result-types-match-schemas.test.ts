@@ -44,9 +44,7 @@ describe("hand-written result types match their zod schemas", () => {
   it("SeeResult and SeeResultSchema", () => {
     expectTypeOf<Misfits<SeeResult, SeeResultShape>>().toEqualTypeOf<never>();
     expectTypeOf<Misfits<SeeResultShape, SeeResult>>().toEqualTypeOf<"schema_version">();
-    // `see` returns these when a goal is set, but the schema does not declare
-    // them, so neither does docs/schemas/see-result.schema.json.
-    expectTypeOf<OnlyIn<SeeResult, SeeResultShape>>().toEqualTypeOf<"visual_state" | "key_elements">();
+    expectTypeOf<OnlyIn<SeeResult, SeeResultShape>>().toEqualTypeOf<never>();
     expectTypeOf<OnlyIn<SeeResultShape, SeeResult>>().toEqualTypeOf<never>();
   });
 

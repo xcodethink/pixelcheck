@@ -913,9 +913,9 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
 
 ```jsonc
 {
-  "schema_version": "2.0.0",
+  "schema_version": "2.1.0",
   "server": { "name": "pixelcheck", "version": "3.0.0" },
-  "result_schema_version": "2.0.0",
+  "result_schema_version": "2.1.0",
   "tools": [
     {
       "name": "judge",

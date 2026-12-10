@@ -67,12 +67,12 @@ describe("result-schema — version constant", () => {
     expect(RESULT_SCHEMA_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
-  it("RESULT_SCHEMA_VERSION is 2.0.0 (nullable health score, optional capability fields)", () => {
+  it("RESULT_SCHEMA_VERSION is 2.1.0 (see declares visual_state and key_elements)", () => {
     // Pinned on purpose: bumping the constant has to be a decision, and the
     // published schemas, the contract document and this line all have to move
     // together. They did not, the first time — the contract tests caught the
     // three documents still on the old number.
-    expect(RESULT_SCHEMA_VERSION).toBe("2.0.0");
+    expect(RESULT_SCHEMA_VERSION).toBe("2.1.0");
   });
 });
 
