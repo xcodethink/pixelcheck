@@ -56,6 +56,7 @@ import { PerformanceSignalCollector } from "./signals/performance.js";
 import { ErrorSignalCollector } from "./signals/errors.js";
 import { takeSnapshot, type PageSnapshot } from "./signals/interaction.js";
 import { getLogger } from "../core/logger.js";
+import { describeError } from "../core/error-text.js";
 
 const log = getLogger("agent.loop");
 
@@ -601,10 +602,12 @@ export async function runAutonomousLoop(
     const errMsg = err instanceof Error ? err.message : String(err);
     const errStack = err instanceof Error ? err.stack : undefined;
     log.error({ err: errMsg, stack: errStack }, `agent loop crashed`);
-    crashError = errMsg;
+    // Described, not raw: a rejected key used to reach the caller as the SDK's
+    // `401 {"type":"error",...}` with nothing saying what to do about it.
+    crashError = describeError(err);
     issues.push({
       severity: "critical",
-      description: `Autonomous loop crashed: ${errMsg}`,
+      description: `Autonomous loop crashed: ${crashError.split("\n")[0]}`,
       recommendation: "Check logs. This may indicate a page crash, network issue, or API quota exceeded.",
     });
   } finally {

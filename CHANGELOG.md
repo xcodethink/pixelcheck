@@ -130,6 +130,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A rejected or missing API key says what to do.** When the Anthropic API
+  refused a call (a wrong or revoked key, no credit left, a rate limit, an
+  overload), the reply carried the SDK's raw text, and `audit_url` and
+  `explore_url` reported a rejected key as
+  `Autonomous loop crashed: 401 {"type":"error",...}`. Error replies, the
+  audit's crash report and the `see` goal failure now lead with what
+  happened and what to do (set a valid key, add credit, wait and retry) and
+  keep the API's reply on a `Detail:` line. Only the API's own error counts:
+  a 401 from the page being tested, or the same words shown on that page,
+  is not taken for a key problem.
 - **`see` says it makes two vision calls with a goal.** Its description
   and cost band said one call at about $0.005. With a goal, one call
   answers it and a second reads `visual_state` and `key_elements`: about
