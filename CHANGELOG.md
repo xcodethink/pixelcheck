@@ -58,6 +58,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The README no longer says a setting switches the tools to another model
+  provider.** It said a multi-provider layer was on the v1.x roadmap and one
+  config flag would switch, so someone could set
+  `PIXELCHECK_LLM_PROVIDER=ollama` and expect page content to stay on their
+  machine. The tools and the CLI call Anthropic and do not read that
+  variable; only the library's `createProvider` does. The README and the
+  provider module's header now say so, and the README drops test, ADR and
+  schema counts that were out of date.
 - **`list_personas` returns each persona's locale and viewport**, the two
   fields result contract 2.0.0 added for it, so an agent can pick a persona
   by screen size or language. Its description and `personas_dir` say where
