@@ -666,6 +666,28 @@ describe("runAutonomousLoop — crash recovery", () => {
     expect(result.agent_summary.convergence_reason).toBe("error");
     expect(result.issues.some((i) => i.description.includes("Autonomous loop crashed"))).toBe(true);
   });
+
+  it("reports a rejected key as something to fix, not as the SDK's raw reply", async () => {
+    const { APIError } = await import("@anthropic-ai/sdk");
+    mockCreatePlan.mockRejectedValueOnce(
+      APIError.generate(
+        401,
+        { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } },
+        undefined,
+        new Headers(),
+      ),
+    );
+
+    const result = await runAutonomousLoop(makeOpts());
+    expect(result.crashError?.split("\n")[0]).toBe(
+      "The Anthropic API rejected ANTHROPIC_API_KEY: the key is wrong, revoked or expired. Set a valid key and restart PixelCheck; retrying unchanged fails the same way.",
+    );
+    expect(result.crashError).toContain('Detail: 401 {"type":"error"');
+    const issue = result.issues.find((i) => i.description.startsWith("Autonomous loop crashed"));
+    expect(issue?.description).toBe(
+      "Autonomous loop crashed: The Anthropic API rejected ANTHROPIC_API_KEY: the key is wrong, revoked or expired. Set a valid key and restart PixelCheck; retrying unchanged fails the same way.",
+    );
+  });
 });
 
 // ─────────────────────────────────────────────────────────────
