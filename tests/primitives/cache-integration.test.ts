@@ -84,9 +84,27 @@ describe("see — cache integration", () => {
     });
   }
 
+  /**
+   * With a goal, `see` makes two vision calls: the answer to the goal, then
+   * visual-state detection (this prompt, JSON back). The stubs below count
+   * only the first, so a count is the number of times `see` ran.
+   */
+  const VISUAL_STATE_PROMPT = "Analyze this page screenshot.";
+  function visualStateReply() {
+    return {
+      text: JSON.stringify({ visual_state: "ready", key_elements: [] }),
+      costUsd: 0.001,
+      provider: "anthropic",
+      model: "claude-sonnet-4-6",
+      inputTokens: 10,
+      outputTokens: 5,
+    } as any;
+  }
+
   function fakeVision(label: string): Parameters<typeof see>[0]["_callVision"] {
     let n = 0;
-    return async () => {
+    return async (req) => {
+      if (req.userPrompt === VISUAL_STATE_PROMPT) return visualStateReply();
       n++;
       return {
         text: `${label} #${n}`,
@@ -113,11 +131,12 @@ describe("see — cache integration", () => {
     const first = await see(opts);
     expect(first.cache).toBeDefined();
     expect(first.cache!.hit).toBe(false);
-    expect(first.cost_usd).toBeCloseTo(0.0042, 6);
+    // The goal answer (0.0042) plus visual-state detection (0.001).
+    expect(first.cost_usd).toBeCloseTo(0.0052, 6);
 
     const second = await see(opts);
     expect(second.cache!.hit).toBe(true);
-    expect(second.cache!.cost_saved_usd).toBeCloseTo(0.0042, 6);
+    expect(second.cache!.cost_saved_usd).toBeCloseTo(0.0052, 6);
     expect(second.cost_usd).toBe(0);
     expect(second.note).toBe(first.note); // returned from cache verbatim
   });
@@ -136,7 +155,8 @@ describe("see — cache integration", () => {
 
   it("cache=false bypasses cache entirely", async () => {
     let visionCalls = 0;
-    const vision: Parameters<typeof see>[0]["_callVision"] = async () => {
+    const vision: Parameters<typeof see>[0]["_callVision"] = async (req) => {
+      if (req.userPrompt === VISUAL_STATE_PROMPT) return visualStateReply();
       visionCalls++;
       return {
         text: `n${visionCalls}`,
@@ -166,7 +186,8 @@ describe("see — cache integration", () => {
 
   it("cacheBust forces recompute on the second call", async () => {
     let visionCalls = 0;
-    const vision: Parameters<typeof see>[0]["_callVision"] = async () => {
+    const vision: Parameters<typeof see>[0]["_callVision"] = async (req) => {
+      if (req.userPrompt === VISUAL_STATE_PROMPT) return visualStateReply();
       visionCalls++;
       return {
         text: `n${visionCalls}`,
@@ -196,7 +217,8 @@ describe("see — cache integration", () => {
 
   it("different goals produce different cache keys (no collision)", async () => {
     let visionCalls = 0;
-    const vision: Parameters<typeof see>[0]["_callVision"] = async () => {
+    const vision: Parameters<typeof see>[0]["_callVision"] = async (req) => {
+      if (req.userPrompt === VISUAL_STATE_PROMPT) return visualStateReply();
       visionCalls++;
       return {
         text: `n${visionCalls}`,
