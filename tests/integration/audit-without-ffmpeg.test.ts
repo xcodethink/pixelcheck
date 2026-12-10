@@ -35,7 +35,10 @@ beforeAll(async () => {
   if (!fs.existsSync(SERVER_ENTRY)) {
     throw new Error(`Missing ${SERVER_ENTRY}. Run \`npm run build\` before this test.`);
   }
-  workspace = fs.mkdtempSync(path.join(os.tmpdir(), "audit-without-ffmpeg-"));
+  // The reply quotes paths under this folder, and the test checks that it
+  // never names an `ffmpeg-<rev>` folder. A name like "audit-without-ffmpeg-"
+  // plus a random suffix that starts with a digit matched that check.
+  workspace = fs.mkdtempSync(path.join(os.tmpdir(), "audit-no-video-"));
   browsers = path.join(workspace, "browsers");
   fs.mkdirSync(browsers);
   const real = browsersRoot();
