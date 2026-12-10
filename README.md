@@ -88,9 +88,9 @@ Cursor, Codex and Claude Desktop: see [Register with your client](#register-with
 
 **Local-first.** PixelCheck runs entirely on your machine. The only outbound network destination is the LLM provider your agent already uses. Screenshots, DOMs, business flows, OAuth tokens, customer URLs — they stay yours. Zero telemetry. Zero remote storage. Zero SaaS sign-up. Page content (screenshots, page text) goes to Anthropic only when a tool or an audit calls the model. The CLI asks once, on its first run in a terminal; in an MCP client, the first reply that used the model ends with a one-time note saying so.
 
-**Vendor-agnostic.** Works with Claude today; multi-provider abstraction (OpenAI, Gemini, Ollama-local) is on the v1.x roadmap and your agent will switch with one config flag. The reason is simple: AI tools that lock you to a single LLM provider die in 2026. PixelCheck is the antidote.
+**Vendor-agnostic.** Any MCP client can drive it, whichever model runs your agent. `see` and `act` with fixed steps call no model. The tools that do call one use Anthropic's Claude. The library's `createProvider` can also talk to a local Ollama model, but only code that calls it uses it: `PIXELCHECK_LLM_PROVIDER` changes nothing for the tools or the CLI.
 
-**Yours to own.** MIT license. Source-available. No paid tier. No "Pro" upgrade path. No commercial fork waiting in the wings. The 1858-test, 29-ADR, 30-published-schema product in this repo *is* the entire product. There's no premium edition behind a sign-up wall — never was, never will be.
+**Yours to own.** MIT license. Source-available. No paid tier. No "Pro" upgrade path. No commercial fork waiting in the wings. The product in this repo *is* the entire product. There's no premium edition behind a sign-up wall — never was, never will be.
 
 ---
 
