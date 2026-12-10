@@ -619,17 +619,17 @@ async function synthesizeNote(args: {
  * model at all.
  */
 function describeGoalFailure(err: unknown, screenshotPath: string): string {
-  const reason = isMissingApiKeyError(err)
-    ? "No vision model is available to answer the goal: ANTHROPIC_API_KEY is not set."
-    : `The vision call that answers the goal failed: ${firstLine(err)}.`;
+  if (isMissingApiKeyError(err)) {
+    return `No vision model is available to answer the goal: ANTHROPIC_API_KEY is not set. The screenshot is at ${screenshotPath}; open that image to look at the page yourself.`;
+  }
+  // A recognised failure (a rejected key, no credit, rate limit) leads with
+  // what to do about it; the API's own reply follows as the detail.
+  const [summary = "", ...rest] = describeError(err).split("\n");
+  const detail = rest.find((line) => line.startsWith("Detail: "));
+  const reason = `The vision call that answers the goal failed: ${summary.replace(/\.$/, "")}.${detail ? ` ${detail.replace(/\.$/, "")}.` : ""}`;
   return `${reason} The screenshot is at ${screenshotPath}; open that image to look at the page yourself.`;
 }
 
-function firstLine(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
-  const line = message.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) ?? "unknown error";
-  return line.replace(/\.$/, "");
-}
 
 async function detectVisualState(args: {
   buf: Buffer;

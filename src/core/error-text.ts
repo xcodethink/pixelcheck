@@ -94,6 +94,25 @@ function netReason(code: string): string {
   return `the browser could not load it (net::ERR_${code}). Retry once; if it fails again, check the address.`;
 }
 
+/**
+ * Failures from the Anthropic API, recognised by the error type in the body
+ * the API returns and the SDK puts in the message
+ * (`401 {"type":"error","error":{"type":"authentication_error",...}}`), not by
+ * the status number alone: a page that answers 401 is not a key problem.
+ * The credit check comes first because that body is an
+ * `invalid_request_error`, a type that otherwise says nothing actionable.
+ */
+const MODEL_ERRORS: Array<[RegExp, string]> = [
+  [/^ANTHROPIC_API_KEY not set$/m, "ANTHROPIC_API_KEY is not set, so no model can be called. Set it where PixelCheck runs (for MCP, the server's env in the client config), then retry."],
+  [/credit balance is too low/i, "The Anthropic account behind ANTHROPIC_API_KEY has no credit left. Add credit or use another key; retrying unchanged fails the same way."],
+  [/"type"\s*:\s*"authentication_error"|invalid x-api-key/i, "The Anthropic API rejected ANTHROPIC_API_KEY: the key is wrong, revoked or expired. Set a valid key and restart PixelCheck; retrying unchanged fails the same way."],
+  [/"type"\s*:\s*"permission_error"/, "The Anthropic API refused the request: ANTHROPIC_API_KEY may not use this model or feature. Check the key's access; retrying unchanged fails the same way."],
+  [/"type"\s*:\s*"not_found_error"/, "The Anthropic API does not know the requested model. Check the model name in the configuration; retrying unchanged fails the same way."],
+  [/"type"\s*:\s*"rate_limit_error"/, "The Anthropic API rate limit was reached. Wait a minute, then retry."],
+  [/"type"\s*:\s*"overloaded_error"/, "The Anthropic API is overloaded. Retry in a minute."],
+  [/"type"\s*:\s*"api_error"/, "The Anthropic API had an internal error. Retry once; if it fails again, try later."],
+];
+
 /** "click" → "Click", for the start of a sentence. */
 function capitalized(word: string): string {
   return word.length === 0 ? word : word[0]!.toUpperCase() + word.slice(1);
@@ -101,6 +120,8 @@ function capitalized(word: string): string {
 
 function summarize(message: string, log: string, ctx: ErrorContext): string | null {
   const url = ctx.url ? clipText(ctx.url, 80) : undefined;
+
+  for (const [pattern, summary] of MODEL_ERRORS) if (pattern.test(message)) return summary;
 
   const missing = /Executable doesn't exist at ([^\n]+)/.exec(message);
   if (missing) {

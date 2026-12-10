@@ -7,6 +7,7 @@
 import { describe, it, expect } from "vitest";
 
 import { clipFirstLine, describeError, ERROR_LINE_MAX } from "../src/core/error-text.js";
+import { APIError } from "@anthropic-ai/sdk";
 
 const DIM = (s: string) => `\u001b[2m${s}\u001b[22m`;
 
@@ -191,6 +192,54 @@ describe("describeError: a missing browser", () => {
       `browserType.launch: Executable doesn't exist at /b/chromium-1255/chrome-mac-arm64/Chromium\n${BANNER}`,
     );
     expect(expectWellFormed(describeError(raw))).toMatch(/pixelcheck install --headed/);
+  });
+});
+
+/** The error the Anthropic SDK throws for an API reply with this status and body. */
+function apiError(status: number, type: string, message: string): Error {
+  return APIError.generate(
+    status,
+    { type: "error", error: { type, message }, request_id: "req_test" },
+    undefined,
+    new Headers(),
+  );
+}
+
+describe("describeError: Anthropic API failures", () => {
+  it("says a rejected key must be replaced, and keeps the API's reply as the detail", () => {
+    const text = describeError(apiError(401, "authentication_error", "invalid x-api-key"));
+    expectWellFormed(text);
+    const [head, detail] = text.split("\n");
+    expect(head).toBe(
+      "The Anthropic API rejected ANTHROPIC_API_KEY: the key is wrong, revoked or expired. Set a valid key and restart PixelCheck; retrying unchanged fails the same way.",
+    );
+    expect(detail).toContain('Detail: 401 {"type":"error","error":{"type":"authentication_error"');
+  });
+
+  it("says an account without credit needs credit, not a retry", () => {
+    const err = apiError(400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API.");
+    expect(describeError(err).split("\n")[0]).toMatch(/^The Anthropic account behind ANTHROPIC_API_KEY has no credit left\./);
+  });
+
+  it.each([
+    [403, "permission_error", /^The Anthropic API refused the request: ANTHROPIC_API_KEY may not use/],
+    [404, "not_found_error", /^The Anthropic API does not know the requested model\./],
+    [429, "rate_limit_error", /^The Anthropic API rate limit was reached\. Wait a minute, then retry\./],
+    [529, "overloaded_error", /^The Anthropic API is overloaded\. Retry in a minute\./],
+    [500, "api_error", /^The Anthropic API had an internal error\. Retry once/],
+  ])("describes a %i %s", (status, type, expected) => {
+    expect(describeError(apiError(status, type, "x")).split("\n")[0]).toMatch(expected);
+  });
+
+  it("says a missing key must be set", () => {
+    expect(describeError(new Error("ANTHROPIC_API_KEY not set")).split("\n")[0]).toBe(
+      "ANTHROPIC_API_KEY is not set, so no model can be called. Set it where PixelCheck runs (for MCP, the server's env in the client config), then retry.",
+    );
+  });
+
+  it("leaves a 401 that is not from the Anthropic API alone", () => {
+    expect(describeError(new Error("401 Unauthorized"))).toBe("401 Unauthorized");
+    expect(describeError(new Error("529 overloaded"))).toBe("529 overloaded");
   });
 });
 
