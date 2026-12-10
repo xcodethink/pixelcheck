@@ -80,13 +80,16 @@ describe("pixelcheck-mcp handshake and startup", () => {
   }, 30_000);
 });
 
+// Each test below starts the server, which took 5.6 s on a macOS Intel
+// runner: past vitest's 5 s default, though inside the 20 s spawn timeout.
+// They get the 30 s the other tests that start it use.
 describe("pixelcheck-mcp command line", () => {
   it("--version prints the version and exits 0", () => {
     const r = spawnSync(process.execPath, [SERVER_ENTRY, "--version"], { env: env(), encoding: "utf8", timeout: 20_000 });
     expect(r.status).toBe(0);
     expect(r.stdout).toBe(`${VERSION}\n`);
     expect(r.stderr).not.toContain("running on stdio");
-  });
+  }, 30_000);
 
   it("--help prints the help and exits 0", () => {
     const r = spawnSync(process.execPath, [SERVER_ENTRY, "--help"], { env: env(), encoding: "utf8", timeout: 20_000 });
@@ -94,7 +97,7 @@ describe("pixelcheck-mcp command line", () => {
     expect(r.stdout).toMatch(new RegExp(`^pixelcheck-mcp ${VERSION.replace(/\./g, "\\.")}: the PixelCheck MCP server\\.`));
     expect(r.stdout).toMatch(/--version/);
     expect(r.stderr).not.toContain("running on stdio");
-  });
+  }, 30_000);
 });
 
 describe("pixelcheck-mcp after an upgrade it has not been restarted for", () => {
