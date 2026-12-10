@@ -4,7 +4,11 @@
  * When the Anthropic API is unavailable or too expensive, users can fall back
  * to a local LLM served by Ollama (localhost:11434).
  *
- * Configuration:
+ * Library API only. The MCP tools and the CLI call Anthropic through
+ * ./llm.js and never read the variables below, so setting them does not keep
+ * their page content on this machine.
+ *
+ * Configuration (read by createProvider):
  *   PIXELCHECK_LLM_PROVIDER=anthropic|ollama   (default: anthropic)
  *   PIXELCHECK_LLM_FALLBACK=ollama|anthropic|none  (default: none)
  *   OLLAMA_BASE_URL=http://localhost:11434      (default)
