@@ -76,6 +76,32 @@ describe("resolvePersona", () => {
     expect(resolvePersona(small, undefined).id).toBe("br-mobile");
   });
 
+  it("picks the same fallback whatever order the personas were loaded in", () => {
+    const list = [
+      mk("br-desktop", { country: "BR", language: "Portuguese", device_class: "desktop" }),
+      mk("uk-desktop", { country: "GB", language: "English", device_class: "desktop" }),
+      mk("jp-mobile", { country: "JP", language: "Japanese", device_class: "mobile" }),
+    ];
+    const forward = new Map(list.map((p) => [p.id, p] as const));
+    const backward = new Map([...list].reverse().map((p) => [p.id, p] as const));
+    // No US desktop: an English desktop, not whichever was read first.
+    expect(resolvePersona(forward, undefined).id).toBe("uk-desktop");
+    expect(resolvePersona(backward, "not-a-real-id").id).toBe("uk-desktop");
+  });
+
+  it("falls back to any desktop, then the first id in sort order", () => {
+    const desktops = new Map([
+      ["kr-desktop", mk("kr-desktop", { country: "KR", language: "Korean", device_class: "desktop" })],
+      ["br-desktop", mk("br-desktop", { country: "BR", language: "Portuguese", device_class: "desktop" })],
+    ]);
+    expect(resolvePersona(desktops, undefined).id).toBe("br-desktop");
+    const mobiles = new Map([
+      ["th-mobile", mk("th-mobile", { country: "TH", language: "Thai", device_class: "mobile" })],
+      ["mx-mobile", mk("mx-mobile", { country: "MX", language: "Spanish", device_class: "mobile" })],
+    ]);
+    expect(resolvePersona(mobiles, undefined).id).toBe("mx-mobile");
+  });
+
   it("throws when no personas at all", () => {
     expect(() => resolvePersona(new Map(), undefined)).toThrow();
   });
