@@ -137,7 +137,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Autonomous loop crashed: 401 {"type":"error",...}`. Error replies, the
   audit's crash report and the `see` goal failure now lead with what
   happened and what to do (set a valid key, add credit, wait and retry) and
-  keep the API's reply on a `Detail:` line. A 401 from the page being tested
+  keep the API's reply on a `Detail:` line. Only the API's own error counts:
+  a 401 from the page being tested, or the same words shown on that page,
   is not taken for a key problem.
 - **An audit no longer fails when Playwright's ffmpeg is missing.** Audits
   record video, and Playwright records it with its own ffmpeg build, which

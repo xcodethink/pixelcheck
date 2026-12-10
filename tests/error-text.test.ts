@@ -241,6 +241,37 @@ describe("describeError: Anthropic API failures", () => {
     expect(describeError(new Error("401 Unauthorized"))).toBe("401 Unauthorized");
     expect(describeError(new Error("529 overloaded"))).toBe("529 overloaded");
   });
+
+  it("reads the SDK's message when only the text of the error is left", () => {
+    const text = apiError(429, "rate_limit_error", "x").message;
+    expect(describeError(new Error(text)).split("\n")[0]).toMatch(/^The Anthropic API rate limit was reached\./);
+  });
+
+  it("does not take text from the page under test for an API failure", () => {
+    // An AI product under test can show these words itself. Playwright quotes
+    // the page's elements in its call log, and a page script's error in its
+    // message; the browser's own summary must win.
+    const toast =
+      '<div class="toast">Your credit balance is too low. {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}</div>';
+    const click = describeError(
+      pw(
+        "page.click: Timeout 1500ms exceeded.",
+        "  - waiting for locator('#go')",
+        '    - locator resolved to <button id="go">Go</button>',
+        `    - ${toast} intercepts pointer events`,
+      ),
+      { action: "click", selector: "#go" },
+    );
+    expect(click.split("\n")[0]).toMatch(/^Click on #go did not happen: <div class="toast">.* is covering it\./);
+
+    const script = describeError(
+      new Error('page.evaluate: Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}'),
+    );
+    expect(script).not.toMatch(/Anthropic/);
+
+    const keyLine = describeError(new Error("page.evaluate: Error: config check failed\nANTHROPIC_API_KEY not set"));
+    expect(keyLine).not.toMatch(/ANTHROPIC_API_KEY is not set/);
+  });
 });
 
 describe("describeError: already described", () => {
