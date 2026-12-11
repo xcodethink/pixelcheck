@@ -126,10 +126,27 @@ jobs:
       - name: Install mcp-publisher
         if: steps.existing.outputs.skip == 'false'
         shell: bash
+        # Pinned to one release and checked against its SHA-256. Downloading
+        # `releases/latest` broke the 3.1.0 publish on 2026-12-11: upstream
+        # v1.8.25 was published with no assets, so curl saved a 9-byte "Not
+        # Found" page and tar failed. To upgrade, change both values together;
+        # the digest is the one GitHub lists for the asset
+        # (gh api repos/modelcontextprotocol/registry/releases/tags/<tag>
+        #  --jq '.assets[] | select(.name == "mcp-publisher_linux_amd64.tar.gz") | .digest').
+        env:
+          MCP_PUBLISHER_VERSION: v1.8.24
+          MCP_PUBLISHER_SHA256: 6755b59d59dd0504b130b5d77bbbd7f21ba00f403d6cad035d478b64548a5bad
         run: |
           set -euo pipefail
-          curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" \
-            | tar xz mcp-publisher
+          if [ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]; then
+            echo "::error::The pinned digest is for linux_amd64; this runner is $(uname -s)-$(uname -m)"
+            exit 1
+          fi
+          ASSET="mcp-publisher_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --retry-delay 5 -o "$ASSET" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${ASSET}"
+          echo "${MCP_PUBLISHER_SHA256}  ${ASSET}" | sha256sum -c -
+          tar xzf "$ASSET" mcp-publisher
           ./mcp-publisher --version || true
 
       - name: Authenticate (GitHub OIDC)
