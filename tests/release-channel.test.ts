@@ -29,6 +29,7 @@ interface Step {
   run?: string;
   if?: string;
   with?: Record<string, unknown>;
+  env?: Record<string, string>;
 }
 interface Workflow {
   on?: Record<string, unknown> | string | string[];
@@ -110,6 +111,20 @@ describe("release channel: the MCP Registry entry is published by hand", () => {
     const t = triggers(load("publish-mcp.yml"));
     expect(t).not.toContain("push");
     expect(t).toContain("workflow_dispatch");
+  });
+
+  it("publish-mcp.yml installs a pinned mcp-publisher and checks its SHA-256", () => {
+    // `releases/latest` once resolved to an upstream release with no assets,
+    // which broke a publish that cannot be retried from the tag's workflow.
+    const install = steps(load("publish-mcp.yml")).find((s) => s.name === "Install mcp-publisher");
+    expect(install).toBeDefined();
+    const run = install?.run ?? "";
+    const env = install?.env ?? {};
+    expect(run).not.toMatch(/releases\/latest/);
+    expect(env.MCP_PUBLISHER_VERSION ?? "").toMatch(/^v\d+\.\d+\.\d+$/);
+    expect(env.MCP_PUBLISHER_SHA256 ?? "").toMatch(/^[0-9a-f]{64}$/);
+    expect(run).toContain("releases/download/${MCP_PUBLISHER_VERSION}/");
+    expect(run).toMatch(/sha256sum -c/);
   });
 });
 
