@@ -41,7 +41,9 @@ permissions:
 
 jobs:
   dogfood:
-    runs-on: ubuntu-latest
+    # Pinned for the same reason as the Playwright integration job:
+    # `playwright install-deps` asks for font packages ubuntu-26.04 does not ship.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:

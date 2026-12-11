@@ -35,7 +35,10 @@ concurrency:
 jobs:
   playwright:
     name: Playwright integration (real chromium)
-    runs-on: ubuntu-latest
+    # Pinned: `playwright install --with-deps` asks apt for font packages that
+    # ubuntu-26.04 no longer ships, and ubuntu-latest is moving to 26.04.
+    # Move back to ubuntu-latest once the installed Playwright lists 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout
