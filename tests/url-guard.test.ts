@@ -6,26 +6,34 @@
  * and `localhost.` reached a page served on this machine, and
  * `[::ffff:a9fe:a9fe]` is the cloud metadata address. Only `assertSafeUrl` is
  * called, so the table runs unchanged against any version of the guard.
+ *
+ * `localhost`, 127.0.0.0/8 and `[::1]` (the forms the URL parser turns
+ * `127.1`, `2130706433` and `0x7f.1` into) open by default; every other
+ * spelling of this machine is still refused unless allowPrivate is set.
  */
 
 import { describe, it, expect } from "vitest";
 import { assertSafeUrl, UnsafeUrlError } from "../src/core/url-guard.js";
 
-/** Same verdict as `localhost`: blocked by default, allowed by allowPrivate. */
-const LOOPBACK = [
+/** This machine as a page is usually addressed: opened by default and with allowPrivate. */
+const EXPLICIT_LOOPBACK = [
   "http://localhost/",
   "http://localhost:3000/admin",
   "http://LOCALHOST/",
-  "http://localhost./",
-  "http://localhost../",
-  "http://app.localhost/",
-  "http://foo.localhost./",
   "http://127.0.0.1/",
   "http://127.0.0.1./",
   "http://127.1/",
   "http://2130706433/",
   "http://0x7f.1/",
   "http://[::1]/",
+];
+
+/** Other spellings of this machine: blocked by default, allowed by allowPrivate. */
+const LOOPBACK = [
+  "http://localhost./",
+  "http://localhost../",
+  "http://app.localhost/",
+  "http://foo.localhost./",
   "http://[::ffff:127.0.0.1]/",
   "http://[::ffff:7f00:1]/",
   "http://[0:0:0:0:0:ffff:7f00:1]/",
@@ -104,6 +112,15 @@ const blocked = (url: string, allowPrivate: boolean): boolean => {
 };
 
 describe("assertSafeUrl — every spelling gets the same verdict", () => {
+  describe("explicit loopback", () => {
+    for (const url of EXPLICIT_LOOPBACK) {
+      it(`opens ${url} by default and with allowPrivate`, () => {
+        expect(blocked(url, false)).toBe(false);
+        expect(blocked(url, true)).toBe(false);
+      });
+    }
+  });
+
   describe("loopback", () => {
     for (const url of LOOPBACK) {
       it(`blocks ${url} by default and allows it with allowPrivate`, () => {
@@ -146,7 +163,7 @@ describe("assertSafeUrl — every spelling gets the same verdict", () => {
   });
 
   it("says how to allow a blocked private address, and that metadata cannot be allowed", () => {
-    expect(() => assertSafeUrl("http://localhost:3000/")).toThrow(/PIXELCHECK_ALLOW_PRIVATE=1/);
+    expect(() => assertSafeUrl("http://app.localhost:3000/")).toThrow(/use localhost, 127\.0\.0\.1 or \[::1\] with the same port/);
     expect(() => assertSafeUrl("http://10.0.0.1/")).toThrow(/PIXELCHECK_ALLOW_PRIVATE=1/);
     expect(() => assertSafeUrl("http://169.254.169.254/")).toThrow(/no setting allows it/);
     expect(() => assertSafeUrl("http://169.254.169.254/")).not.toThrow(/PIXELCHECK_ALLOW_PRIVATE/);

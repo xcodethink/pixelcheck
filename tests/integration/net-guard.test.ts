@@ -1,12 +1,14 @@
 /**
  * The network guard with a real browser, through the MCP dispatcher.
  *
- * A page on 127.0.0.1 (allowed by PIXELCHECK_ALLOW_HOSTS for its own port
- * only) reaches for a "secret" service on another 127.0.0.1 port in every
+ * A page from elsewhere ("site.test", which the test resolver points at a
+ * server on 127.0.0.1 and PIXELCHECK_ALLOW_HOSTS allows by name on its own
+ * port only) reaches for a "secret" service on a 127.0.0.1 port in every
  * way a page can: image, iframe, fetch, WebSocket, a Worker's WebSocket, a
- * name that resolves to it, and a top-level 302. The secret service must
- * receive nothing, the page's own resources must load, and the reply must
- * say what was refused.
+ * name that resolves to it, a private LAN address, and a top-level 302. The
+ * secret service must receive nothing, the page's own resources must load,
+ * and the reply must say what was refused. (A page on 127.0.0.1 itself may
+ * reach the machine's other ports; see net-guard-loopback.test.ts.)
  */
 import * as http from "node:http";
 import type * as net from "node:net";
@@ -62,8 +64,8 @@ beforeAll(async () => {
 </script>`);
   });
   PAGE = await listen(page);
-  _setResolverForTests(async (host) => (host === "evil.test" ? ["127.0.0.1"] : ["93.184.216.34"]));
-  vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", `127.0.0.1:${PAGE}`);
+  _setResolverForTests(async (host) => (host === "evil.test" || host === "site.test" ? ["127.0.0.1"] : ["93.184.216.34"]));
+  vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", `site.test:${PAGE}`);
   vi.stubEnv("PIXELCHECK_ALLOW_PRIVATE", "");
 });
 
@@ -90,7 +92,7 @@ describe("the network guard in a real browser", () => {
   it("lets the page load its own resources and refuses every way it reaches the other port", async () => {
     secretHits.length = 0;
     pageHits.length = 0;
-    const r = await call("see", { url: `http://127.0.0.1:${PAGE}/`, wait_for: "networkidle" });
+    const r = await call("see", { url: `http://site.test:${PAGE}/`, wait_for: "networkidle" });
     expect(r.isError, r.text).toBe(false);
     expect(pageHits).toContain("/ok.png");
     expect(secretHits).toEqual([]);
@@ -109,7 +111,7 @@ describe("the network guard in a real browser", () => {
 
   it("refuses a top-level redirect to the other port before it is made", async () => {
     secretHits.length = 0;
-    const r = await call("see", { url: `http://127.0.0.1:${PAGE}/go` });
+    const r = await call("see", { url: `http://site.test:${PAGE}/go` });
     expect(secretHits).toEqual([]);
     expect(r.text).toContain(`- http://127.0.0.1:${SECRET}/top (this machine (loopback))`);
   }, 90_000);
@@ -117,8 +119,8 @@ describe("the network guard in a real browser", () => {
   it("covers a goto step in act the same way", async () => {
     secretHits.length = 0;
     const r = await call("act", {
-      url: `http://127.0.0.1:${PAGE}/ok.png`,
-      steps: [{ type: "goto", url: `http://127.0.0.1:${PAGE}/go` }],
+      url: `http://site.test:${PAGE}/ok.png`,
+      steps: [{ type: "goto", url: `http://site.test:${PAGE}/go` }],
     });
     expect(secretHits).toEqual([]);
     expect(r.text).toContain(`- http://127.0.0.1:${SECRET}/top (`);
