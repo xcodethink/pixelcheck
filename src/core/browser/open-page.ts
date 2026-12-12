@@ -1,0 +1,169 @@
+/**
+ * Opening a page for the one-shot tools: `see`, `act` and `extract`, and
+ * through them `judge`, `compare` and `diagnose`.
+ *
+ * Each of the three used to carry its own copy of this sequence. With one
+ * copy, a change to how a page is opened reaches all three at once.
+ *
+ * The order is deliberate:
+ * - The white-box collector attaches after `newPage`, so its popup listener
+ *   does not count the main page, and before `goto`, so the first
+ *   navigation's network events are recorded.
+ * - The performance collector attaches before `goto`, so its init script
+ *   runs before the first paint and LCP / FCP can be measured.
+ */
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+
+import type { PerformanceSignalCollector } from "../../agent/signals/performance.js";
+import { launchWithBrowserAutoInstall } from "../browser-install.js";
+import { settleAfterLoad } from "../page-settle.js";
+import type { WaitFor } from "../primitives/see.js";
+import type { ConsoleError } from "../types.js";
+import type { WhiteboxCollector } from "../whitebox-collector.js";
+
+export interface OpenPageConfig {
+  url: string;
+  viewport: { width: number; height: number };
+  locale: string;
+  timezone: string;
+  userAgent?: string;
+  /** Persona network profile, emulated over CDP. Only `see` passes one. */
+  networkProfile?: string;
+  timeoutMs: number;
+  waitFor: WaitFor;
+  /** Wait for the page to settle after `load` (the default wait). */
+  settle?: boolean;
+}
+
+export interface OpenedPage {
+  context: BrowserContext;
+  page: Page;
+  /** False when the settle step ran out of time. Absent when it did not run. */
+  settled?: boolean;
+  consoleErrors: ConsoleError[];
+  whitebox: WhiteboxCollector;
+  performance: PerformanceSignalCollector;
+  /** Close the context, then the browser. Never throws. */
+  close: () => Promise<void>;
+}
+
+/** Launch Chromium, installing it first when it is missing, and open the page. */
+export async function launchAndOpenPage(
+  cfg: OpenPageConfig & { headless: boolean },
+): Promise<OpenedPage> {
+  const browser = await launchWithBrowserAutoInstall(
+    () => chromium.launch({ headless: cfg.headless }),
+    { headless: cfg.headless },
+  );
+  return openPageOnBrowser(browser, cfg);
+}
+
+/**
+ * Open the page on a browser the caller launched.
+ *
+ * When any step throws (most often `goto` timing out on a slow or
+ * unreachable page), the browser is closed before the error is re-thrown.
+ * The caller only gets `close()` once this returns, so otherwise Chromium
+ * would outlive the call inside the long-lived MCP server.
+ */
+export async function openPageOnBrowser(browser: Browser, cfg: OpenPageConfig): Promise<OpenedPage> {
+  try {
+    return await openPage(browser, cfg);
+  } catch (err) {
+    await browser.close().catch(() => {});
+    throw err;
+  }
+}
+
+/** The `waitUntil` for `goto`. A selector wait navigates to `load`, then waits for the selector. */
+export function navigationWaitUntil(
+  waitFor: WaitFor | undefined,
+): "load" | "domcontentloaded" | "networkidle" {
+  if (waitFor === "load" || waitFor === "domcontentloaded" || waitFor === "networkidle") {
+    return waitFor;
+  }
+  return "load";
+}
+
+async function openPage(browser: Browser, cfg: OpenPageConfig): Promise<OpenedPage> {
+  const context = await browser.newContext({
+    viewport: cfg.viewport,
+    locale: cfg.locale,
+    timezoneId: cfg.timezone,
+    userAgent: cfg.userAgent,
+  });
+  const page = await context.newPage();
+
+  if (cfg.networkProfile) {
+    const { resolveNetworkProfile } = await import("../network-profiles.js");
+    const profile = resolveNetworkProfile(cfg.networkProfile);
+    if (profile) {
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Network.emulateNetworkConditions", {
+        offline: profile.offline,
+        downloadThroughput: profile.downloadThroughput,
+        uploadThroughput: profile.uploadThroughput,
+        latency: profile.latency,
+      });
+    }
+  }
+
+  const { WhiteboxCollector } = await import("../whitebox-collector.js");
+  const whitebox = new WhiteboxCollector(context, page);
+  whitebox.attach();
+  const { PerformanceSignalCollector } = await import("../../agent/signals/performance.js");
+  const performance = new PerformanceSignalCollector(page);
+  await performance.attach();
+  const consoleErrors = recordConsoleErrors(page);
+
+  await page.goto(cfg.url, { waitUntil: navigationWaitUntil(cfg.waitFor), timeout: cfg.timeoutMs });
+  if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
+    await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
+  }
+  const settled = cfg.settle ? await settleAfterLoad(page) : undefined;
+
+  return {
+    context,
+    page,
+    ...(settled === undefined ? {} : { settled }),
+    consoleErrors,
+    whitebox,
+    performance,
+    close: async () => {
+      await context.close().catch(() => {});
+      await browser.close().catch(() => {});
+    },
+  };
+}
+
+/** Collect console errors, uncaught page errors and failed requests as they happen. */
+function recordConsoleErrors(page: Page): ConsoleError[] {
+  const consoleErrors: ConsoleError[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      consoleErrors.push({
+        type: "console",
+        text: msg.text(),
+        location: msg.location()?.url,
+        timestamp: new Date().toISOString(),
+      });
+    }
+  });
+  page.on("pageerror", (err) => {
+    consoleErrors.push({
+      type: "pageerror",
+      text: err.message,
+      location: err.stack,
+      timestamp: new Date().toISOString(),
+    });
+  });
+  page.on("requestfailed", (req) => {
+    const failure = req.failure();
+    consoleErrors.push({
+      type: "requestfailed",
+      text: `${failure?.errorText ?? "unknown"} ${req.url()}`,
+      timestamp: new Date().toISOString(),
+    });
+  });
+  return consoleErrors;
+}
