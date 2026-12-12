@@ -32,6 +32,14 @@ export interface DomSummary {
    */
   outline: string;
   /**
+   * The headings listed under `[Headings]`, in page order: visible `h1`–`h6`
+   * only, at most 20, each as `"<tag>: <text>"`. The `see`, `act` and
+   * `extract` results return this as `dom.headings`, so the list always
+   * agrees with the summary. Always set by `extractDomSummary`; optional so
+   * a summary built by hand (for `formatDomSummary`) need not carry it.
+   */
+  headings?: string[];
+  /**
    * Visible, usable interactive elements on the page. The list shows the
    * first `maxElements` of them and its header says when there are more.
    */
@@ -748,6 +756,7 @@ export async function extractDomSummary(
       title: "(unable to read page)",
       elements: "[Interactive Elements]\n(unable to read DOM)",
       outline: "[Interactive Elements]\n(unable to read DOM)",
+      headings: [],
       totalInteractive: 0,
       textContent: "",
     };
@@ -796,6 +805,7 @@ export async function extractDomSummary(
     title: collapse(String(raw.title ?? "")),
     elements,
     outline,
+    headings,
     totalInteractive: total,
     textContent,
   };

@@ -199,6 +199,7 @@ export interface ExtractResult {
   dom: {
     /** Visible, usable controls on the page. */
     interactive_count: number;
+    /** Visible `h1`–`h6` headings in page order, at most 20, each `"<tag>: <text>"`: the summary's `[Headings]` list. */
     headings: string[];
     /** Headings and controls (links as absolute addresses, credentials redacted). */
     summary: string;
@@ -677,10 +678,9 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       if (includeDom) {
         try {
           const summary = await extractDomSummary(page);
-          const headings = await extractHeadings(page);
           dom = {
             interactive_count: summary.totalInteractive,
-            headings,
+            headings: summary.headings ?? [],
             summary: summary.outline,
             text_excerpt: summary.textContent || undefined,
           };
@@ -850,21 +850,6 @@ function safePageUrl(page: Page, fallback: string): string {
   } catch {
     return fallback;
   }
-}
-
-async function extractHeadings(page: Page): Promise<string[]> {
-  return page
-    .evaluate(() => {
-      const out: string[] = [];
-      for (const h of Array.from(document.querySelectorAll("h1, h2, h3"))) {
-        const text = (h.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
-        if (!text) continue;
-        out.push(`${h.tagName.toLowerCase()}: ${text}`);
-        if (out.length >= 10) break;
-      }
-      return out;
-    })
-    .catch(() => [] as string[]);
 }
 
 const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
