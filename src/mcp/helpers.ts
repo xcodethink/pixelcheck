@@ -11,6 +11,7 @@ import type { SeePersonaHints } from "../core/primitives/see.js";
 import type { Persona } from "../core/types.js";
 import { stripAnsi, type ToolResult } from "./result.js";
 import { withNotice } from "./startup.js";
+import type { ToolCallContext } from "./registry.js";
 
 /** How a wrong argument looks, for "must be a string, not …". */
 function describeArgType(val: unknown): string {
@@ -168,11 +169,11 @@ export interface NamedPersona {
  * the top-level `persona` argument.
  */
 export function withPersonaNotice(
-  handler: (args: Record<string, unknown>) => Promise<ToolResult>,
+  handler: (args: Record<string, unknown>, ctx?: ToolCallContext) => Promise<ToolResult>,
   personasOf: (args: Record<string, unknown>) => NamedPersona[] = (args) => [{ id: personaArg(args) }],
-): (args: Record<string, unknown>) => Promise<ToolResult> {
-  return async (args) => {
-    const result = await handler(args);
+): (args: Record<string, unknown>, ctx?: ToolCallContext) => Promise<ToolResult> {
+  return async (args, ctx) => {
+    const result = await handler(args, ctx);
     const notices: string[] = [];
     for (const { label, id } of personasOf(args)) {
       const { notice } = await loadPersonaHints(id);
