@@ -284,3 +284,70 @@ describe("see and act return the text once", () => {
     expect(r.dom?.summary).not.toContain("Billed yearly");
   }, 60_000);
 });
+
+describe("see and act list the same headings as the summary", () => {
+  const ENV_KEYS = ["ANTHROPIC_API_KEY", "PIXELCHECK_HOME", "PIXELCHECK_ALLOW_PRIVATE", "AUDIT_SEES_DIR"] as const;
+  const saved: Record<string, string | undefined> = {};
+  let workspace: string;
+  let server: http.Server;
+  let url: string;
+
+  /** The lines under `[Headings]` in a summary, without the "(+N more headings)" line. */
+  function headingSection(summary: string | undefined): string[] {
+    const lines = (summary ?? "").split("\n");
+    const start = lines.indexOf("[Headings]");
+    if (start < 0) return [];
+    const out: string[] = [];
+    for (const line of lines.slice(start + 1)) {
+      if (line === "" || line.startsWith("[")) break;
+      if (!line.startsWith("(+")) out.push(line);
+    }
+    return out;
+  }
+
+  beforeAll(async () => {
+    for (const k of ENV_KEYS) saved[k] = process.env[k];
+    delete process.env.ANTHROPIC_API_KEY;
+    workspace = fs.mkdtempSync(path.join(os.tmpdir(), "dom-summary-headings-"));
+    process.env.PIXELCHECK_HOME = path.join(workspace, "home");
+    process.env.AUDIT_SEES_DIR = path.join(workspace, "sees");
+    process.env.PIXELCHECK_ALLOW_PRIVATE = "1";
+    server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(
+        "<!doctype html><title>Headings</title><h1>Fast</h1>" +
+          '<h2 style="display:none">Hidden by display</h2>' +
+          '<h2 style="visibility:hidden">Hidden by visibility</h2>' +
+          '<h2 style="color:#fff;background:#fff;font-size:1px">Hidden by size and colour</h2>' +
+          "<h3>Plans</h3><h4>Details</h4><p>Body text.</p>",
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    for (const k of ENV_KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    fs.rmSync(workspace, { recursive: true, force: true });
+  });
+
+  const VISIBLE = ["h1: Fast", "h3: Plans", "h4: Details"];
+
+  it("see: dom.headings is the summary's list, hidden headings left out", async () => {
+    const r = await see({ url, artifactsRoot: path.join(workspace, "sees") });
+    expect(r.status).toBe("ok");
+    expect(r.dom?.headings).toEqual(VISIBLE);
+    expect(headingSection(r.dom?.summary)).toEqual(r.dom?.headings);
+  }, 60_000);
+
+  it("act: dom.headings is the summary's list, hidden headings left out", async () => {
+    const r = await act({ url, steps: [{ type: "wait", ms: 10 }], artifactsRoot: path.join(workspace, "acts") });
+    expect(r.status).toBe("ok");
+    expect(r.dom?.headings).toEqual(VISIBLE);
+    expect(headingSection(r.dom?.summary)).toEqual(r.dom?.headings);
+  }, 60_000);
+});

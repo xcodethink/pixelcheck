@@ -113,8 +113,8 @@ function makeFakePage(state: FakePageState): import("playwright").Page {
     },
     evaluate: async (_fn: unknown, _arg?: unknown) => {
       state.calls.evaluate++;
-      // Used for both DOM summary extraction (object) and headings (array).
-      // Return a heading array on every other call so DOM section + headings work.
+      // Odd calls answer the DOM summary's collection call (an object); even
+      // calls answer the other evaluate calls with an array.
       if (state.calls.evaluate % 2 === 1) {
         // Pretend this is the dom-summary call (what it collects in the page):
         return {
@@ -399,7 +399,7 @@ describe("act — per-step dispatch (deterministic kinds)", () => {
       _open: open,
     });
     expect(r.steps[0]!.status).toBe("ok");
-    // evaluate() is also called by extractDomSummary + headings, so just
+    // evaluate() is also called by extractDomSummary and other page probes, so just
     // assert "called at least once" — the dispatch itself succeeded if
     // status is "ok".
     expect(state.calls.evaluate).toBeGreaterThan(0);
