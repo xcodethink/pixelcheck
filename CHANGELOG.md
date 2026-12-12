@@ -5,7 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.1.1] - 2026-12-12 — page summaries leave out text a person cannot see
+
+### Upgrading from 3.1.0
+
+- **MCP and CLI users:** no configuration changes. Tool names, arguments and
+  the result contract (2.1.0) are unchanged.
+- **Page summaries:** text a person cannot see because of its size or colour
+  is no longer in `dom.summary`, `dom.text_excerpt` or the agent's prompt
+  (see Security). Visible text is unchanged.
+- **Result cache:** entries written by 3.1.0 are not reused and are pruned,
+  so the first calls after upgrading run uncached. That also keeps summaries
+  cached by 3.1.0, hidden text included, from being served.
 
 ### Security
 
