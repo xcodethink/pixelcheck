@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { getCostGuard } from "./cost-guard.js";
+import { callScopedFetch } from "./call-scope.js";
 import { getLogger } from "./logger.js";
 
 let client: Anthropic | null = null;
@@ -36,6 +37,9 @@ export function getAnthropicClient(): Anthropic {
       apiKey: key,
       timeout: llmTimeoutMs(),
       maxRetries: 2,
+      // Inside a tool call, a cancel aborts the request in flight and
+      // stops any later one from starting (see call-scope.ts).
+      fetch: callScopedFetch,
     });
   }
   return client;

@@ -61,6 +61,7 @@ import {
 import { getLogger, registerSecret } from "../core/logger.js";
 import { buildRedactPatterns } from "../core/secrets.js";
 import { withCostRun } from "../core/cost-guard.js";
+import { runInCallScope } from "../core/call-scope.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { clipFirstLine, describeError } from "../core/error-text.js";
 
@@ -268,7 +269,11 @@ export function makeCallToolHandler(
       let result: ToolResult<ToolContent>;
       try {
         const tool = registry.get(name);
-        result = tool ? await tool.handler(args, ctx) : errorResult(`unknown tool: ${name}`);
+        // The call scope carries the cancel signal to the browser launcher,
+        // the model client and the result cache (see call-scope.ts).
+        result = tool
+          ? await runInCallScope(ctx.signal, () => tool.handler(args, ctx))
+          : errorResult(`unknown tool: ${name}`);
       } catch (err) {
         result = thrownToolError(name, err);
       }

@@ -371,10 +371,10 @@ export async function launchChromiumWithCdp(opts: {
   const cdpPort = await getFreePort();
   let browser: Browser;
   try {
-    browser = await launchWithBrowserAutoInstall(() =>
+    browser = await launchWithBrowserAutoInstall((extraArgs) =>
       chromium.launch({
         headless: opts.headless,
-        args: [`--remote-debugging-port=${cdpPort}`],
+        args: [`--remote-debugging-port=${cdpPort}`, ...extraArgs],
       }),
     );
   } catch (err) {
@@ -516,9 +516,9 @@ export async function createStagehandWrapper(
   // crashing with a raw Playwright "Executable doesn't exist" stack. See
   // launchWithBrowserAutoInstall in browser-install.ts.
   if (opts.userDataDir) {
-    context = await launchWithBrowserAutoInstall(() =>
+    context = await launchWithBrowserAutoInstall((extraArgs) =>
       chromium.launchPersistentContext(opts.userDataDir!, {
-        args: launchArgs,
+        args: [...launchArgs, ...extraArgs],
         headless: stealthOpts.headless,
         viewport: stealthOpts.viewport,
         deviceScaleFactor: stealthOpts.deviceScaleFactor,
@@ -535,9 +535,9 @@ export async function createStagehandWrapper(
       throw err;
     });
   } else {
-    browser = await launchWithBrowserAutoInstall(() =>
+    browser = await launchWithBrowserAutoInstall((extraArgs) =>
       chromium.launch({
-        args: launchArgs,
+        args: [...launchArgs, ...extraArgs],
         headless: stealthOpts.headless,
         proxy: stealthOpts.proxy,
         tracesDir: stealthOpts.tracesDir,
