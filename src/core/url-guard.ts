@@ -225,6 +225,15 @@ export function loopbackBlocked(): boolean {
   return process.env.PIXELCHECK_BLOCK_LOOPBACK === "1";
 }
 
+/**
+ * Whether a host of this class connects to this machine: loopback, and
+ * 0.0.0.0/8 and `[::]`, which the operating system sends to it as well.
+ * These are what PIXELCHECK_BLOCK_LOOPBACK refuses.
+ */
+export function reachesThisMachine(cls: HostClass): boolean {
+  return cls === "loopback" || cls === "unspecified";
+}
+
 const BLOCKED_LOOPBACK =
   "this machine's addresses are refused because PIXELCHECK_BLOCK_LOOPBACK=1 is set in the server's environment.";
 
@@ -267,7 +276,7 @@ function hintFor(cls: HostClass): string | undefined {
  * @param opts.allowPrivate - If true, allow private networks and the other
  *   spellings of this machine (for local development). Cloud metadata
  *   endpoints stay blocked, and PIXELCHECK_BLOCK_LOOPBACK=1 still refuses
- *   loopback.
+ *   every address of this machine (loopback, 0.0.0.0/8 and `[::]`).
  */
 export function assertSafeUrl(
   raw: string,
@@ -294,7 +303,7 @@ export function assertSafeUrl(
 
   const cls = classifyHost(parsed.hostname);
   if (cls === null) return;
-  if (cls === "loopback" && loopbackBlocked()) throw new UnsafeUrlError(raw, BLOCKED_LOOPBACK);
+  if (reachesThisMachine(cls) && loopbackBlocked()) throw new UnsafeUrlError(raw, BLOCKED_LOOPBACK);
   // A page on this machine, named the usual way, opens without a setting.
   if (cls === "loopback" && isExplicitLoopback(parsed.hostname)) return;
   if (cls !== "metadata" && opts.allowPrivate) return;
@@ -338,10 +347,11 @@ async function checkResolved(raw: string, policy: ReturnType<typeof policyFromEn
   const verdict = await judgeHost(policy, parsed.hostname, port);
   if (verdict.allow) return;
   const via = verdict.address && classifyHost(parsed.hostname) === null ? `resolves to ${verdict.address.slice(0, 39)}: ` : "";
+  const thisMachineBlocked = policy.blockLoopback === true && reachesThisMachine(verdict.cls);
   throw new UnsafeUrlError(
     raw,
-    `${via}${REASONS[verdict.cls]}`,
-    verdict.cls === "metadata" || (verdict.cls === "loopback" && policy.blockLoopback)
+    `${via}${thisMachineBlocked ? BLOCKED_LOOPBACK : REASONS[verdict.cls]}`,
+    verdict.cls === "metadata" || thisMachineBlocked
       ? undefined
       : `${ALLOW_PRIVATE_HINT} PIXELCHECK_ALLOW_HOSTS=${parsed.host} allows only this host.`,
   );

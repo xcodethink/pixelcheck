@@ -33,7 +33,7 @@ export interface UpstreamProxies {
 
 export interface NetGuardPolicy {
   allowPrivate: boolean;
-  /** PIXELCHECK_BLOCK_LOOPBACK=1: loopback is refused even where other settings allow it. */
+  /** PIXELCHECK_BLOCK_LOOPBACK=1: this machine's addresses (loopback, 0.0.0.0/8, `[::]`) are refused even where other settings allow them. */
   blockLoopback?: boolean;
   /** PIXELCHECK_ALLOW_HOSTS entries that are not `host` or `host:port`; ignored, and named in refusals. */
   invalidHosts?: string[];

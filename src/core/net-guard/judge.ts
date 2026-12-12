@@ -10,7 +10,7 @@
  */
 import { promises as dns } from "node:dns";
 
-import { classifyHost, type HostClass } from "../url-guard.js";
+import { classifyHost, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostAllowed, type NetGuardPolicy } from "./policy.js";
 
 export type Resolver = (host: string) => Promise<string[]>;
@@ -58,7 +58,7 @@ export async function judgeHost(policy: NetGuardPolicy, host: string, port: numb
   const name = host.toLowerCase().replace(/\.+$/, "");
   const allowed = (cls: HostClass, ...names: string[]): boolean =>
     cls !== "metadata" &&
-    !(cls === "loopback" && policy.blockLoopback) &&
+    !(policy.blockLoopback && reachesThisMachine(cls)) &&
     (policy.allowPrivate || names.some((n) => hostAllowed(policy.allowHosts, n, port)));
 
   const spelled = classifyHost(name);

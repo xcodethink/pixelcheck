@@ -8,7 +8,7 @@ import * as http from "node:http";
 import * as net from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { _setResolverForTests } from "../src/core/net-guard/judge.js";
+import { _setResolverForTests, judgeHost } from "../src/core/net-guard/judge.js";
 import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
 import { startGuardProxy, type GuardProxy } from "../src/core/net-guard/proxy.js";
 import { beginChainFor, registerGuard } from "../src/core/net-guard/scope.js";
@@ -76,6 +76,14 @@ describe("which spellings of this machine open", () => {
     }
   });
 
+  it("refuses 0.0.0.0/8 and [::] with PIXELCHECK_BLOCK_LOOPBACK=1, since they reach this machine too", () => {
+    vi.stubEnv("PIXELCHECK_BLOCK_LOOPBACK", "1");
+    for (const url of ["http://0.0.0.0:3000/", "http://0.1.2.3/", "http://[::]:3000/"]) {
+      const msg = refusal(() => assertSafeUrl(url, { allowPrivate: true }));
+      expect(msg, url).toMatch(/PIXELCHECK_BLOCK_LOOPBACK=1/);
+    }
+  });
+
   it("still blocks other private networks and metadata by default", () => {
     expect(refusal(() => assertSafeUrl("http://10.0.0.1/"))).toMatch(/PIXELCHECK_ALLOW_PRIVATE=1/);
     expect(refusal(() => assertSafeUrl("http://169.254.169.254/"))).toMatch(/cloud metadata/);
@@ -120,6 +128,28 @@ describe("assertSafeUrlResolved and loopback", () => {
     const err = await assertSafeUrlResolved("http://localhost:3000/").catch((e: unknown) => e);
     expect((err as Error).message).toMatch(/PIXELCHECK_BLOCK_LOOPBACK=1/);
     expect((err as Error).message).not.toMatch(/PIXELCHECK_ALLOW_HOSTS=/);
+  });
+
+  it("refuses every address of this machine with PIXELCHECK_BLOCK_LOOPBACK=1, whatever else allows it", async () => {
+    _setResolverForTests(async (h) => (h === "zero.test" ? ["0.0.0.0"] : ["127.0.0.1"]));
+    vi.stubEnv("PIXELCHECK_BLOCK_LOOPBACK", "1");
+    vi.stubEnv("PIXELCHECK_ALLOW_PRIVATE", "1");
+    vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", "zero.test:3000,loop.test:3000,0.0.0.0:3000,[::]:3000");
+    for (const url of ["http://zero.test:3000/", "http://loop.test:3000/", "http://0.0.0.0:3000/", "http://[::]:3000/"]) {
+      const err = await assertSafeUrlResolved(url).catch((e: unknown) => e);
+      expect(err, url).toBeInstanceOf(UnsafeUrlError);
+      expect((err as Error).message, url).toMatch(/PIXELCHECK_BLOCK_LOOPBACK=1/);
+      expect((err as Error).message, url).not.toMatch(/PIXELCHECK_ALLOW_HOSTS=/);
+    }
+  });
+
+  it("judges 0.0.0.0/8 and [::] as this machine when blockLoopback is set", async () => {
+    _setResolverForTests(async () => ["0.0.0.0"]);
+    const p = policy({ allowPrivate: true, blockLoopback: true });
+    for (const host of ["0.0.0.0", "0.1.2.3", "[::]", "zero.test"]) {
+      expect((await judgeHost(p, host, 80)).allow, host).toBe(false);
+    }
+    expect((await judgeHost(policy({ allowPrivate: true }), "0.0.0.0", 80)).allow).toBe(true);
   });
 });
 
@@ -311,6 +341,13 @@ describe("chain rules: plain requests to this machine", () => {
     g = await startGuardProxy({ policy: policy({ allowPrivate: true }) });
     expect((await request(g, `http://127.0.0.1:${t.port}/any`, { site: "cross-site", mode: "no-cors", dest: "image" })).status).toBe(200);
     expect(t.paths).toEqual(["/any"]);
+  });
+
+  it("refuses 0.0.0.0 with PIXELCHECK_BLOCK_LOOPBACK even when private hosts are allowed", async () => {
+    g = await startGuardProxy({ policy: policy({ allowPrivate: true, blockLoopback: true }) });
+    const r = await request(g, `http://0.0.0.0:${t.port}/zero`, { site: "same-origin", mode: "cors", dest: "empty" });
+    expect(r.status).toBe(403);
+    expect(t.paths).toEqual([]);
   });
 });
 
