@@ -19,6 +19,7 @@ import {
   type Progress,
 } from "@modelcontextprotocol/sdk/types.js";
 
+import { withPersonaNotice } from "../src/mcp/helpers.js";
 import { makeCallToolHandler, toolCallContext } from "../src/mcp/server.js";
 import { ToolRegistry, type ToolCallContext, type ToolDefinition } from "../src/mcp/registry.js";
 import type { ToolContent } from "../src/mcp/result.js";
@@ -134,6 +135,27 @@ describe("tools/call: the context a tool receives", () => {
     expect(seen[0]!.requestId).not.toEqual(seen[1]!.requestId);
     expect(seen[0]!.deadline).toBe(Number.POSITIVE_INFINITY);
     expect(seen[0]!.signal.aborted).toBe(false);
+  });
+
+  it("reaches a tool behind the persona wrapper, as see, act and extract are", async () => {
+    const seen: (ToolCallContext | undefined)[] = [];
+    const { client, close } = await connect([
+      tool(
+        "wrapped",
+        withPersonaNotice(async (_args, ctx) => {
+          seen.push(ctx);
+          return { content: [{ type: "text", text: "ok" }] };
+        }),
+      ),
+    ]);
+    try {
+      await client.callTool({ name: "wrapped", arguments: {} });
+    } finally {
+      await close();
+    }
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.clientInfo).toEqual({ name: "test-client", version: "9.9.9" });
+    expect(seen[0]?.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("sends progress the client asked for, dropping reports that do not grow", async () => {

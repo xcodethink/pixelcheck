@@ -247,7 +247,7 @@ That's it — `tools/list` and the dispatcher both pick it up automatically. No 
 
 **Cancellation.** The dispatcher runs each call inside a call scope (`src/core/call-scope.ts`, an `AsyncLocalStorage` like the cost guard's per-call counters) that holds `ctx.signal`, so code deep in a call reacts to a cancel without the signal being passed through every function:
 
-- `launchWithBrowserAutoInstall` launches no browser once the call is cancelled, and ties each browser it launches to the call: on cancel the browser is closed, and if it has not closed within 500 ms its process group is killed (`src/core/browser/close-on-cancel.ts`; macOS and Linux, where Playwright makes Chromium a group leader; the group is found by a `--pixelcheck-launch-id` switch added to the launch).
+- `launchWithBrowserAutoInstall` launches no browser once the call is cancelled, and ties each browser it launches to the call: a cancel while Chromium is still starting kills its process group (looking again every 100 ms until the browser process appears or the launch settles), so a launch that hangs fails at once instead of at Playwright's launch timeout; after the launch, a cancel closes the browser, and if it has not closed within 500 ms its process group is killed (`src/core/browser/close-on-cancel.ts`; macOS and Linux, where Playwright makes Chromium a group leader; the group is found by a `--pixelcheck-launch-id` switch added to the launch).
 - The Anthropic client (and the Ollama provider) fetch through `callScopedFetch`: a request made after the cancel never starts and one in flight is aborted.
 - `withResultCache` does not store a result computed by a cancelled call.
 - `audit_url` and `explore_url` write no report for a cancelled run.
