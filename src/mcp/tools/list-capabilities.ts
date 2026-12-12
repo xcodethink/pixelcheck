@@ -100,7 +100,23 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_PRIVATE",
       description:
-        "Set to 1 to let the tools open localhost and private network addresses, which are blocked otherwise. Restart the MCP server after changing it.",
+        "Set to 1 to let the tools open private network addresses, which are blocked otherwise. localhost, 127.0.0.1 and [::1] open without it. Restart the MCP server after changing it.",
+      scope: "network",
+      default: "",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_ALLOW_HOSTS",
+      description:
+        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it.",
+      scope: "network",
+      default: "",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_BLOCK_LOOPBACK",
+      description:
+        "Set to 1 to refuse localhost, 127.0.0.1, [::1] and every other address of this machine, whatever else is set. Restart the MCP server after changing it.",
       scope: "network",
       default: "",
       required: false,

@@ -86,14 +86,27 @@ default `startup_timeout_sec` of 10 seconds. Install globally, or set
 `startup_timeout_sec = 60` under `[mcp_servers.pixelcheck]` in
 `~/.codex/config.toml`.
 
-### `localhost is blocked by default`
+### `private network addresses are blocked by default`
 
-Local and private addresses are refused unless the server's environment has
-`PIXELCHECK_ALLOW_PRIVATE=1`. Add it to the server's `env` in your client's
+Private addresses are refused unless the server's environment has
+`PIXELCHECK_ALLOW_PRIVATE=1`, or `PIXELCHECK_ALLOW_HOSTS` naming the host
+(`host` or `host:port`). Add it to the server's `env` in your client's
 configuration, then restart the server (Claude Code: `/mcp`) so it takes
-effect. Cloud metadata endpoints stay blocked. For a local HTML file, serve
-its folder with `python3 -m http.server 8000 --bind 127.0.0.1` and open
+effect. Cloud metadata endpoints stay blocked.
+
+Pages on this machine open without a setting at `localhost`, `127.0.0.1` or
+`[::1]`. Other spellings (`0.0.0.0`, `[::]`, `app.localhost`) are refused:
+use one of those three with the same port. For a local HTML file, serve its
+folder with `python3 -m http.server 8000 --bind 127.0.0.1` and open
 `http://127.0.0.1:8000/<file>`.
+
+### The reply says the page tried to reach this machine
+
+A local page may load from the machine's other local servers. When a
+navigation comes back to this machine from another site (a sign-in callback,
+for instance), it gets through only to the scheme and port of the page the
+tool was asked to open. If your app sends the browser to a second local port,
+add that port to `PIXELCHECK_ALLOW_HOSTS`, such as `localhost:8080`.
 
 ### `The browser is not installed`
 

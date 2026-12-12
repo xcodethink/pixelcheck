@@ -2,7 +2,10 @@
  * What the network guard lets a page reach, read from the MCP server's
  * environment once per tool call.
  *
- * - `PIXELCHECK_ALLOW_PRIVATE=1` allows loopback and every private network.
+ * - `PIXELCHECK_ALLOW_PRIVATE=1` allows every private network and every
+ *   spelling of this machine.
+ * - `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's addresses, whatever
+ *   else is set.
  * - `PIXELCHECK_ALLOW_HOSTS` allows named hosts even when they are private:
  *   a comma- or space-separated list of `host` or `host:port` entries, such
  *   as `staging.internal, 10.0.0.5:8080, [fd00::1]:3000`.
@@ -30,6 +33,8 @@ export interface UpstreamProxies {
 
 export interface NetGuardPolicy {
   allowPrivate: boolean;
+  /** PIXELCHECK_BLOCK_LOOPBACK=1: loopback is refused even where other settings allow it. */
+  blockLoopback?: boolean;
   allowHosts: HostRule[];
   upstream: UpstreamProxies;
 }
@@ -129,6 +134,7 @@ export function policyFromEnv(): NetGuardPolicy & { invalidHosts: string[] } {
   const { rules, invalid } = parseAllowHosts(process.env.PIXELCHECK_ALLOW_HOSTS);
   return {
     allowPrivate: process.env.PIXELCHECK_ALLOW_PRIVATE === "1",
+    blockLoopback: process.env.PIXELCHECK_BLOCK_LOOPBACK === "1",
     allowHosts: rules,
     upstream: upstreamFromEnv(process.env),
     invalidHosts: invalid,

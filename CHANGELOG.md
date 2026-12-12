@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Pages on this machine open without a setting.** `localhost`,
+  `127.0.0.1` (any 127.0.0.0/8 address) and `[::1]` used to need
+  `PIXELCHECK_ALLOW_PRIVATE=1`, which also opened every private network.
+  They now open by default; other private addresses still need a setting.
+  Other spellings of this machine (`0.0.0.0`, `[::]`, `app.localhost`,
+  `[::ffff:127.0.0.1]`) are still refused, and the error names the three
+  that work. Inside an MCP tool call, a page from elsewhere cannot reach
+  this machine: a local page's own requests pass, and a navigation that
+  comes back from another site (a sign-in callback) reaches only the scheme
+  and port the tool was asked to open; a WebSocket passes when its `Origin`
+  is local. New `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's
+  addresses whatever else is set. See ADR-038.
+
 ### Security
 
 - **A page can no longer reach private addresses through the browser.** The

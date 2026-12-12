@@ -27,7 +27,7 @@ Tools:
 
 Limits:
 - Every call starts a new browser. Cookies, logins and page state are not kept between calls, so do a login and the checks after it in one act call.
-- localhost and private network addresses are blocked unless PIXELCHECK_ALLOW_PRIVATE=1 is set in this server's environment (the MCP client must restart the server after it changes). file:// addresses are not opened; serve the folder over http instead.
+- Pages on this machine open at localhost, 127.0.0.1 or [::1]. Other private network addresses are blocked unless PIXELCHECK_ALLOW_PRIVATE=1, or PIXELCHECK_ALLOW_HOSTS naming the host, is set in this server's environment (the MCP client must restart the server after it changes). A page opened from elsewhere cannot reach this machine. file:// addresses are not opened; serve the folder over http instead.
 - Screenshots are PNG files on disk; their width and height are the image's real size. Open the file to look at it.
 - Without wait_for, a page is captured after its load event and up to 3 seconds of settling; may_still_be_loading: true means it was still changing. Pass a CSS selector as wait_for to wait for a specific element.
 - headless: false needs the full browser: ask the user to run \`pixelcheck install --headed\` first.

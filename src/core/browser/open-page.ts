@@ -17,7 +17,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import type { PerformanceSignalCollector } from "../../agent/signals/performance.js";
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
 import type { GuardProxy } from "../net-guard/proxy.js";
-import { startScopedGuardProxy } from "../net-guard/scope.js";
+import { registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
 import { settleAfterLoad } from "../page-settle.js";
 import type { WaitFor } from "../primitives/see.js";
 import type { ConsoleError } from "../types.js";
@@ -115,6 +115,8 @@ async function openGuardedPage(
     userAgent: cfg.userAgent,
     ...(guard ? { proxy: guard.proxy } : {}),
   });
+  registerGuard(context, guard);
+  guard?.beginChain(cfg.url);
   const page = await context.newPage();
 
   if (cfg.networkProfile) {

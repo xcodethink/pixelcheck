@@ -9,7 +9,7 @@ import {
   type DeviceFingerprint,
 } from "../vendor/stealth-core/index.js";
 import { proxyUrl as parseProxyUrl } from "./net-guard/policy.js";
-import { startScopedGuardProxy } from "./net-guard/scope.js";
+import { registerGuard, startScopedGuardProxy } from "./net-guard/scope.js";
 import {
   chromium,
   type Browser,
@@ -573,6 +573,8 @@ export async function createStagehandWrapper(
       throw err;
     }
   }
+
+  registerGuard(context, guard);
 
   // From here until we return the wrapper, the caller has no `close()` to
   // call — any setup step that throws must tear down what we launched, or

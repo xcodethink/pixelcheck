@@ -30,6 +30,10 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
   loopback unless `bypass` says so), each hop of a redirect, and WebSockets,
   which Chromium sends as `CONNECT` tunnels. Basic credentials given to
   Playwright are answered after the first 407.
+- Requests to loopback carry `Sec-Fetch-Site`, `Sec-Fetch-Mode` and
+  `Sec-Fetch-Dest`; a WebSocket handshake carries none of them. A navigation
+  the browser started keeps `Sec-Fetch-Site: none` through a redirect from
+  another site, so a sign-in callback and a page's own redirect look alike.
 
 ## Decision
 
@@ -73,6 +77,37 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
    the call's scope, and the reply gets a notice listing the targets (at most
    ten, each once) with the class, the address a name resolved to, and how
    to allow private hosts.
+8. **This machine opens by default, behind chain rules.** Checking a local
+   dev server is the most common thing an agent asks for, and having to set
+   `PIXELCHECK_ALLOW_PRIVATE=1` for it opened every private network as well.
+   Now `localhost`, a literal 127.0.0.0/8 address and `[::1]` open without a
+   setting. Other spellings of this machine (`localhost.`, `app.localhost`,
+   `[::ffff:127.0.0.1]`, `0.0.0.0`, `[::]`) and names that resolve to
+   loopback stay refused, so an unusual form or a rebinding name cannot stand
+   in for them. `PIXELCHECK_BLOCK_LOOPBACK=1` refuses all of it, whatever
+   else is set. Inside the proxy, a request to an explicit loopback host that
+   no setting allows is decided by chain rules, so a page from elsewhere
+   cannot reach the machine's servers:
+   - Each explicit navigation (the tool's `url`, an `act` goto step, a
+     scenario's visit, an explore run's start) begins a chain and remembers
+     the loopback origin it names, as scheme and port. `localhost`,
+     `127.0.0.1` and `[::1]` count as one host.
+   - A plain request passes when `Sec-Fetch-Site` is `same-origin` or
+     `same-site` (the page's own requests, including to the machine's other
+     ports), or when its `Origin` is an explicit loopback host: the browser
+     treats `localhost` and `127.0.0.1` as different sites, so a local page
+     calling the other spelling arrives as `cross-site`, and a page elsewhere
+     cannot claim a loopback `Origin`. A top-level document navigation that is not the page's own
+     (`none` or `cross-site`, such as a sign-in callback after an external
+     provider) passes only to a remembered origin. Anything else, including
+     a request without Fetch Metadata, is refused. Chromium sends Fetch
+     Metadata to loopback, which it treats as potentially trustworthy.
+   - A `CONNECT` tunnel is answered first and decided on its first bytes,
+     read for at most 10 seconds or 16 KB: TLS passes only to a remembered
+     `https` origin (the request inside cannot be read); a WebSocket
+     handshake, which carries no Fetch Metadata, passes when its `Origin` is
+     an explicit loopback host; a plain request follows the rules above.
+   - `compare` runs two pages at once, each with its own proxy and chain.
 
 ## Alternatives rejected
 
@@ -90,7 +125,16 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
 
 - **Behaviour changes.** A page that resolves to a private or `100.64/10`
   address (an internal preview domain, a Tailscale machine name) is refused
-  where it used to open; `PIXELCHECK_ALLOW_HOSTS` allows it. A proxy set
+  where it used to open; `PIXELCHECK_ALLOW_HOSTS` allows it. `localhost`,
+  `127.0.0.1` and `[::1]` open without `PIXELCHECK_ALLOW_PRIVATE=1`, and the
+  error for other spellings names the three that work instead of the
+  setting. A local app that sends the browser to a second local port (an
+  auth server on `:8080`) is refused there until that port is in
+  `PIXELCHECK_ALLOW_HOSTS`, and so is a local `https` page that talks to a
+  second local `https` port. A local page loading an image or script from
+  the other spelling of this machine (`localhost` to `127.0.0.1`) is refused
+  too, since such a request carries no `Origin`; `fetch` and XHR calls carry
+  one and pass. A proxy set
   only in the operating system's network settings is not used for tool
   calls; `HTTPS_PROXY` is. Socks and `https://` upstream proxies are not
   supported inside tool calls.
@@ -104,10 +148,14 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
     resolves names on its own network, and a name this machine cannot
     resolve is passed to it unjudged.
   - WebRTC can send UDP that does not go through an HTTP proxy.
-  - Loopback stays blocked by default, as before. Allowing `localhost` by
-    default, and the chain rules that keep a public page from reaching the
-    machine's other ports once it is allowed, are the next change; they
-    build on this proxy.
+  - Once the caller opens a local `https` page, anything in that call can
+    reach that origin over TLS, including a cross-site frame, because the
+    request inside the tunnel cannot be read.
+  - A page from elsewhere can still navigate the top-level page to the
+    local origin the caller opened (a cross-site link or form). It reaches
+    only that origin, as a sign-in callback does.
+  - A local page reaches every local port by `same-site` requests. The
+    caller chose to open it; a public page cannot do the same.
 - **Not covered.** The PDF reporter renders PixelCheck's own HTML with
   `setContent`, and `doctor` opens a `data:` URL; neither navigates to a
   caller's URL.
@@ -115,11 +163,16 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
 ## Files changed
 
 - New: `src/core/net-guard/policy.ts`, `judge.ts`, `proxy.ts`, `scope.ts`.
-- `src/core/url-guard.ts`: `assertSafeUrlResolved`.
+- `src/core/url-guard.ts`: `assertSafeUrlResolved`; `isExplicitLoopback`,
+  `PIXELCHECK_BLOCK_LOOPBACK`, and the loopback reasons.
+- `src/core/primitives/act.ts`, `src/handlers/index.ts`,
+  `src/agent/agent-loop.ts`: begin a chain at each explicit navigation.
 - `src/mcp/server.ts`: the guard scope around each call, the notice, closing
   the call's proxies.
 - `src/core/browser/open-page.ts`, `src/core/stagehand-wrapper.ts`: start a
   proxy when in a scope.
 - `src/mcp/tools/{see,act,extract,judge,compare,diagnose,audit-url,explore-url}.ts`:
   `await assertSafeUrlResolved(url)`.
+- `src/mcp/instructions.ts`, `src/mcp/startup.ts`,
+  `src/mcp/tools/list-capabilities.ts`: the settings as the agent sees them.
 - Tests: `tests/net-guard.test.ts`, `tests/integration/net-guard.test.ts`.

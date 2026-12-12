@@ -58,6 +58,7 @@ export async function judgeHost(policy: NetGuardPolicy, host: string, port: numb
   const name = host.toLowerCase().replace(/\.+$/, "");
   const allowed = (cls: HostClass, ...names: string[]): boolean =>
     cls !== "metadata" &&
+    !(cls === "loopback" && policy.blockLoopback) &&
     (policy.allowPrivate || names.some((n) => hostAllowed(policy.allowHosts, n, port)));
 
   const spelled = classifyHost(name);

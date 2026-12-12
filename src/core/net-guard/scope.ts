@@ -57,6 +57,23 @@ export async function closeScope(scope: NetGuardScope): Promise<void> {
   await Promise.all(scope.proxies.map((p) => p.close()));
 }
 
+const byContext = new WeakMap<object, GuardProxy>();
+
+/** Remember which guard proxy a browser context goes through. */
+export function registerGuard(context: object, proxy: GuardProxy | undefined): void {
+  if (proxy) byContext.set(context, proxy);
+}
+
+/**
+ * Start a new chain on the guard of `page`'s context, before a
+ * navigation the caller asked for (an `act` goto step, a scenario's visit,
+ * an explore run's start). Does nothing for a context without a guard.
+ */
+export function beginChainFor(page: { context?: () => object }, url: string): void {
+  if (typeof page.context !== "function") return;
+  byContext.get(page.context())?.beginChain(url);
+}
+
 const MAX_LINES = 10;
 
 /** The reply's notice for requests the guard refused, or undefined when there were none. */
