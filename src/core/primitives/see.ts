@@ -29,14 +29,14 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
-import { chromium, type Browser, type Page } from "playwright";
+import { type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
-import { launchWithBrowserAutoInstall } from "../browser-install.js";
+import { launchAndOpenPage } from "../browser/open-page.js";
 import { describeError } from "../error-text.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
-import { DEFAULT_WAIT_CACHE_KEY, settleAfterLoad } from "../page-settle.js";
+import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
 import { callVision, isMissingApiKeyError, type VisionResponse } from "../llm.js";
 import { KEY_ELEMENTS_MAX, KeyElementSchema, VisualStateSchema } from "../result-schema.js";
 import {
@@ -705,123 +705,4 @@ function keepContractValues(parsed: unknown): {
   };
 }
 
-const defaultOpen: OpenFn = async (cfg) => {
-  const browser = await launchWithBrowserAutoInstall(
-    () => chromium.launch({ headless: cfg.headless }),
-    { headless: cfg.headless },
-  );
-  // Everything after launch can fail (most often `page.goto` timing out on a
-  // slow or unreachable page). The caller only gets `close()` when this
-  // function returns, so a throw here would leave Chromium running for the
-  // life of the long-lived MCP server. Close it before re-throwing.
-  try {
-    return await openPageOnBrowser(browser, cfg);
-  } catch (err) {
-    await browser.close().catch(() => {});
-    throw err;
-  }
-};
-
-async function openPageOnBrowser(
-  browser: Browser,
-  cfg: Parameters<OpenFn>[0],
-): Promise<Awaited<ReturnType<OpenFn>>> {
-  const context = await browser.newContext({
-    viewport: cfg.viewport,
-    locale: cfg.locale,
-    timezoneId: cfg.timezone,
-    userAgent: cfg.userAgent,
-  });
-  const page = await context.newPage();
-
-  // Network throttling — apply persona's network_profile via CDP
-  if (cfg.networkProfile) {
-    const { resolveNetworkProfile } = await import("../network-profiles.js");
-    const profile = resolveNetworkProfile(cfg.networkProfile);
-    if (profile) {
-      const cdp = await context.newCDPSession(page);
-      await cdp.send("Network.emulateNetworkConditions", {
-        offline: profile.offline,
-        downloadThroughput: profile.downloadThroughput,
-        uploadThroughput: profile.uploadThroughput,
-        latency: profile.latency,
-      });
-    }
-  }
-
-  // ADR-034 Phase 0 — attach white-box collector AFTER newPage so the
-  // popup listener doesn't capture the main page itself, BEFORE goto so
-  // popup / network events on the initial navigation are captured.
-  const { WhiteboxCollector } = await import("../whitebox-collector.js");
-  const whitebox = new WhiteboxCollector(context, page);
-  whitebox.attach();
-  // PR-C: attach existing PerformanceSignalCollector for Web Vitals.
-  // Must attach BEFORE goto so addInitScript injects the
-  // PerformanceObserver before the page's first paint — otherwise
-  // LCP / FCP measurements are lost.
-  const { PerformanceSignalCollector } = await import(
-    "../../agent/signals/performance.js"
-  );
-  const performance = new PerformanceSignalCollector(page);
-  await performance.attach();
-  const consoleErrors: ConsoleError[] = [];
-  page.on("console", (msg) => {
-    if (msg.type() === "error") {
-      consoleErrors.push({
-        type: "console",
-        text: msg.text(),
-        location: msg.location()?.url,
-        timestamp: new Date().toISOString(),
-      });
-    }
-  });
-  page.on("pageerror", (err) => {
-    consoleErrors.push({
-      type: "pageerror",
-      text: err.message,
-      location: err.stack,
-      timestamp: new Date().toISOString(),
-    });
-  });
-  page.on("requestfailed", (req) => {
-    const failure = req.failure();
-    consoleErrors.push({
-      type: "requestfailed",
-      text: `${failure?.errorText ?? "unknown"} ${req.url()}`,
-      timestamp: new Date().toISOString(),
-    });
-  });
-
-  const waitUntil =
-    cfg.waitFor === "load" ||
-    cfg.waitFor === "domcontentloaded" ||
-    cfg.waitFor === "networkidle"
-      ? cfg.waitFor
-      : "load";
-  await page.goto(cfg.url, { waitUntil, timeout: cfg.timeoutMs });
-
-  if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
-    await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
-  }
-  const settled = cfg.settle ? await settleAfterLoad(page) : undefined;
-
-  return {
-    page,
-    ...(settled === undefined ? {} : { settled }),
-    consoleErrors,
-    whitebox,
-    performance,
-    close: async () => {
-      try {
-        await context.close();
-      } catch {
-        /* ignore */
-      }
-      try {
-        await browser.close();
-      } catch {
-        /* ignore */
-      }
-    },
-  };
-}
+const defaultOpen: OpenFn = (cfg) => launchAndOpenPage(cfg);

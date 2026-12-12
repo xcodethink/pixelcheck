@@ -64,7 +64,8 @@ import { getLogger } from "../logger.js";
 import { describeError } from "../error-text.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
-import { DEFAULT_WAIT_CACHE_KEY, settleAfterLoad } from "../page-settle.js";
+import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
+import { openPageOnBrowser, type OpenedPage } from "../browser/open-page.js";
 import { estimateCost } from "../llm.js";
 import {
   getCostGuard,
@@ -866,46 +867,6 @@ async function extractHeadings(page: Page): Promise<string[]> {
     .catch(() => [] as string[]);
 }
 
-function wireConsoleListeners(page: Page): ConsoleError[] {
-  const consoleErrors: ConsoleError[] = [];
-  page.on("console", (msg) => {
-    if (msg.type() === "error") {
-      consoleErrors.push({
-        type: "console",
-        text: msg.text(),
-        location: msg.location()?.url,
-        timestamp: new Date().toISOString(),
-      });
-    }
-  });
-  page.on("pageerror", (err) => {
-    consoleErrors.push({
-      type: "pageerror",
-      text: err.message,
-      location: err.stack,
-      timestamp: new Date().toISOString(),
-    });
-  });
-  page.on("requestfailed", (req) => {
-    const failure = req.failure();
-    consoleErrors.push({
-      type: "requestfailed",
-      text: `${failure?.errorText ?? "unknown"} ${req.url()}`,
-      timestamp: new Date().toISOString(),
-    });
-  });
-  return consoleErrors;
-}
-
-function normalizeWaitUntil(
-  waitFor: WaitFor | undefined,
-): "load" | "domcontentloaded" | "networkidle" {
-  if (waitFor === "load" || waitFor === "domcontentloaded" || waitFor === "networkidle") {
-    return waitFor;
-  }
-  return "load";
-}
-
 const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
   // Lazy import — keeps the primitive importable in test environments
   // where the Stagehand peer dep may be absent. Production paths fail
@@ -934,48 +895,18 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
   // The caller only gets `close()` once this returns; any throw from here
   // on (navigation timeout, Stagehand init) must close the browser, or
   // Chromium outlives the call inside the long-lived MCP server.
+  let opened: OpenedPage | undefined;
   try {
-    const context = await browser.newContext({
-      viewport: cfg.viewport,
-      locale: cfg.locale,
-      timezoneId: cfg.timezone,
-      userAgent: cfg.userAgent,
-    });
-    const page = await context.newPage();
-    // ADR-034 Phase 0 — attach the white-box collector after newPage (so
-    // the popup listener doesn't capture the main page) and before goto
-    // (so the initial navigation's network events are captured).
-    const { WhiteboxCollector } = await import("../whitebox-collector.js");
-    const whitebox = new WhiteboxCollector(context, page);
-    whitebox.attach();
-    // PR-C: PerformanceSignalCollector for Web Vitals (must attach before goto).
-    const { PerformanceSignalCollector } = await import(
-      "../../agent/signals/performance.js"
-    );
-    const performance = new PerformanceSignalCollector(page);
-    await performance.attach();
-    const consoleErrors = wireConsoleListeners(page);
-
-    const waitUntil = normalizeWaitUntil(cfg.waitFor);
-    await page.goto(cfg.url, { waitUntil, timeout: cfg.timeoutMs });
-    if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
-      await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
-    }
-    const settled = cfg.settle ? await settleAfterLoad(page) : undefined;
-
+    opened = await openPageOnBrowser(browser, cfg);
     const stagehand = await attachStagehandToCdp(
       mod.Stagehand as import("../stagehand-wrapper.js").StagehandCtor,
       cdpWsUrl,
       { modelName: cfg.model, apiKey: process.env.ANTHROPIC_API_KEY },
     );
+    const playwright = opened;
 
     return {
-      page,
-      context,
-      ...(settled === undefined ? {} : { settled }),
-      consoleErrors,
-      whitebox,
-      performance,
+      ...playwright,
       extract: (args: ExtractCallArgs) => {
         const instruction = args.instruction ?? "";
         // v3 extract is positional: extract(instruction, schema?, options?).
@@ -998,12 +929,12 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
         // Stagehand only holds a CDP session on a browser it did not
         // launch; close it first, then our context and browser.
         await stagehand.close({ force: true }).catch(() => {});
-        await context.close().catch(() => {});
-        await browser.close().catch(() => {});
+        await playwright.close();
       },
     };
   } catch (err) {
-    await browser.close().catch(() => {});
+    if (opened) await opened.close();
+    else await browser.close().catch(() => {});
     throw err;
   }
 };
