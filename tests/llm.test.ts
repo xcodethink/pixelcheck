@@ -104,14 +104,18 @@ describe("getAnthropicClient", () => {
     process.env.ANTHROPIC_API_KEY = "sk-test-abc";
     vi.resetModules();
     const { getAnthropicClient } = await import("../src/core/llm.js");
+    const { callScopedFetch } = await import("../src/core/call-scope.js");
     const c = getAnthropicClient();
     expect(c).toBeDefined();
     // Includes a bounded per-request timeout + retries so a hung Anthropic
     // call can't stall the agent loop for the SDK's 10-min default. (D2-C2)
+    // Requests go through the call-scoped fetch, so cancelling a tool call
+    // aborts its model requests.
     expect(sdkMock.capture.constructorArgs.at(-1)).toEqual({
       apiKey: "sk-test-abc",
       timeout: 120_000,
       maxRetries: 2,
+      fetch: callScopedFetch,
     });
   });
 

@@ -82,6 +82,18 @@ describe("policy", () => {
   });
 });
 
+describe("NO_PROXY with IPv6", () => {
+  it("matches IPv6 entries, bare or in brackets, with or without a port", () => {
+    const { noProxy } = upstreamFromEnv({ NO_PROXY: "fd00::1, [fd00::2]:8080, [fd00::3], fd00:0:0::4" });
+    expect(bypassesUpstream(noProxy, "[fd00::1]", 443)).toBe(true);
+    expect(bypassesUpstream(noProxy, "[fd00::2]", 8080)).toBe(true);
+    expect(bypassesUpstream(noProxy, "[fd00::2]", 8081)).toBe(false);
+    expect(bypassesUpstream(noProxy, "[fd00::3]", 80)).toBe(true);
+    expect(bypassesUpstream(noProxy, "[fd00::4]", 80)).toBe(true);
+    expect(bypassesUpstream(noProxy, "[fd00::5]", 80)).toBe(false);
+  });
+});
+
 describe("judgeHost", () => {
   it("judges a name by the address it resolves to, and returns that address", async () => {
     expect(await judgeHost(policy(), "public.test", 443)).toEqual({ allow: true, address: "93.184.216.34" });
@@ -318,6 +330,15 @@ describe("assertSafeUrlResolved", () => {
     expect((err as Error).message).toContain("PIXELCHECK_ALLOW_HOSTS=inside.test");
   });
 
+  it("says which PIXELCHECK_ALLOW_HOSTS entries it could not read", async () => {
+    vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", "inside.test/app, 10.0.0.9");
+    const err = await assertSafeUrlResolved("https://inside.test/").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnsafeUrlError);
+    expect((err as Error).message).toContain(
+      'PIXELCHECK_ALLOW_HOSTS has an entry that is not host or host:port and was ignored: "inside.test/app".',
+    );
+  });
+
   it("refuses a name that resolves to metadata even with PIXELCHECK_ALLOW_PRIVATE", async () => {
     vi.stubEnv("PIXELCHECK_ALLOW_PRIVATE", "1");
     const err = await assertSafeUrlResolved("http://meta.test/").catch((e: unknown) => e);
@@ -354,6 +375,12 @@ describe("the reply's notice", () => {
     expect(meta).toContain("a cloud metadata endpoint");
     expect(meta).not.toContain("PIXELCHECK_ALLOW");
     expect(blockedNotice([])).toBeUndefined();
+  });
+
+  it("names PIXELCHECK_ALLOW_HOSTS entries it could not read", () => {
+    const text = blockedNotice([{ target: "http://10.0.0.5/", cls: "private" }], ["staging/internal"])!;
+    expect(text).toContain('PIXELCHECK_ALLOW_HOSTS has an entry that is not host or host:port and was ignored: "staging/internal".');
+    expect(blockedNotice([{ target: "http://10.0.0.5/", cls: "private" }], [])).not.toContain("was ignored");
   });
 
   it("stops at ten lines", () => {
@@ -399,6 +426,33 @@ describe("a tool call through the server", () => {
         s.on("error", reject);
       }),
     ).rejects.toThrow(/ECONNREFUSED/);
+  });
+
+  it("names unreadable PIXELCHECK_ALLOW_HOSTS entries in the reply's notice", async () => {
+    vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", "inside.test:http");
+    const tool = {
+      name: "probe",
+      handler: async () => {
+        const proxy = await startScopedGuardProxy();
+        await viaProxy(proxy!, "http://inside.test/x");
+        return textResult("done");
+      },
+    };
+    const handle = makeCallToolHandler(
+      { get: (n: string) => (n === "probe" ? (tool as never) : undefined) },
+      () => undefined,
+      () => null,
+      () => null,
+    );
+    const reply = (await handle({ method: "tools/call", params: { name: "probe", arguments: {} } }, {
+      signal: new AbortController().signal,
+      requestId: 1,
+      sendNotification: async () => {},
+      sendRequest: async () => ({}) as never,
+    } as never)) as { content: Array<{ type: string; text: string }> };
+    expect(reply.content.map((c) => c.text).join("\n")).toContain(
+      'PIXELCHECK_ALLOW_HOSTS has an entry that is not host or host:port and was ignored: "inside.test:http".',
+    );
   });
 
   it("is outside a scope when called directly, as the CLI and library do", async () => {

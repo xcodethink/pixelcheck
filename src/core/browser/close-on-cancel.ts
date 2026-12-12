@@ -1,0 +1,141 @@
+/**
+ * Closing a one-shot browser the moment its tool call is cancelled.
+ *
+ * `close()` normally takes a fraction of a second. A browser that has
+ * stopped responding can hold it for 30 seconds or more, so after a short
+ * grace the browser's process group is killed. On macOS and Linux
+ * Playwright starts Chromium as the leader of its own process group; the
+ * group is found by a marker switch added to the launch arguments, which
+ * Chromium ignores. Windows has no process groups, so there the close
+ * alone is relied on.
+ */
+
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { promisify } from "node:util";
+
+import { CallCancelledError, callSignal } from "../call-scope.js";
+import { getLogger } from "../logger.js";
+
+const log = getLogger("browser.cancel");
+const execFileAsync = promisify(execFile);
+
+/** How long a cancelled browser gets to close before its process group is killed. */
+export const CLOSE_GRACE_MS = 500;
+
+const MARKER_SWITCH = "--pixelcheck-launch-id";
+
+/** A Chromium switch that names one launch, so its process can be found. */
+export function launchMarkerArg(): string {
+  return `${MARKER_SWITCH}=${randomBytes(8).toString("hex")}`;
+}
+
+interface Closable {
+  close(): Promise<void>;
+  once(event: string, listener: () => void): unknown;
+}
+
+function isClosable(value: unknown): value is Closable {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    typeof (value as Closable).close === "function" &&
+    typeof (value as Closable).once === "function"
+  );
+}
+
+/**
+ * Tie a browser (or persistent context) just launched to the current
+ * call: when the call is cancelled, close it at once. When the call was
+ * already cancelled during the launch, close it and throw
+ * `CallCancelledError`. Outside a call, return it untouched.
+ *
+ * `marker` is the switch from `launchMarkerArg` passed to this launch, if
+ * any; without it a browser that does not close is left to Playwright.
+ */
+export async function closeOnCallCancel<T>(launched: T, marker: string | undefined): Promise<T> {
+  const signal = callSignal();
+  if (!signal || !isClosable(launched)) return launched;
+  if (signal.aborted) {
+    await closeNow(launched, marker);
+    throw new CallCancelledError(signal.reason);
+  }
+  const onAbort = (): void => {
+    void closeNow(launched, marker);
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  // A Browser says "disconnected" when it goes; a persistent context says "close".
+  const gone = typeof (launched as { newContext?: unknown }).newContext === "function"
+    ? "disconnected"
+    : "close";
+  launched.once(gone, () => signal.removeEventListener("abort", onAbort));
+  return launched;
+}
+
+/**
+ * Close `target`; if it has not closed within `graceMs`, kill the process
+ * group of the browser launched with `marker`. Never throws.
+ */
+export async function closeNow(
+  target: { close(): Promise<void> },
+  marker: string | undefined,
+  graceMs: number = CLOSE_GRACE_MS,
+): Promise<void> {
+  let closed = false;
+  const closing = target.close().then(
+    () => {
+      closed = true;
+    },
+    () => {
+      closed = true;
+    },
+  );
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    closing,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, graceMs);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (closed || !marker || process.platform === "win32") return;
+  await killProcessGroup(marker);
+}
+
+/**
+ * Kill, with SIGKILL, the process group led by the process whose command
+ * line carries `marker`. Only a group leader is killed, so a renderer or
+ * any other process that merely mentions the marker is never taken for
+ * the browser. Returns whether a group was killed. Never throws.
+ */
+export async function killProcessGroup(marker: string): Promise<boolean> {
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync("ps", ["-A", "-o", "pid=,pgid=,args="], {
+      maxBuffer: 32 * 1024 * 1024,
+    }));
+  } catch (err) {
+    log.warn({ err: err instanceof Error ? err.message : String(err) }, "could not list processes");
+    return false;
+  }
+  for (const line of stdout.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const pgid = Number(m[2]);
+    if (pid !== pgid || pgid <= 1) continue;
+    if (!m[3]!.split(/\s+/).includes(marker)) continue;
+    try {
+      process.kill(-pgid, "SIGKILL");
+      log.info({ pgid }, "killed a cancelled browser that did not close");
+      return true;
+    } catch (err) {
+      log.warn(
+        { pgid, err: err instanceof Error ? err.message : String(err) },
+        "could not kill a cancelled browser",
+      );
+      return false;
+    }
+  }
+  return false;
+}

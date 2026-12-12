@@ -17,6 +17,7 @@ import { presetFailureFields } from "../preset-failure.js";
 import { requireString, resolvePersonaWithNotice } from "../helpers.js";
 import { withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
+import { throwIfCallCancelled } from "../../core/call-scope.js";
 
 const inputSchema = {
   type: "object",
@@ -102,6 +103,10 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 
   // Written for every run, so a failed or surprising exploration can be
   // inspected the same way as an audit_url run.
+  // A cancelled run stops part-way, and its report would read like a
+  // finished one that found little. Write none; the reply is not sent
+  // either.
+  throwIfCallCancelled();
   const runDir = path.join(outRoot, audit.run_id);
   const jsonPath = writeJsonReport(audit, runDir);
   const spaPath = writeSpaReport(audit, runDir, { warnings });

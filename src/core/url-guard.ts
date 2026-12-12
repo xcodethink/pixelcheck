@@ -15,7 +15,7 @@
  */
 
 import { judgeHost } from "./net-guard/judge.js";
-import { hostAllowed, policyFromEnv } from "./net-guard/policy.js";
+import { hostAllowed, ignoredHostsNote, policyFromEnv } from "./net-guard/policy.js";
 
 const ALLOWED_SCHEMES = new Set(["http:", "https:"]);
 
@@ -306,11 +306,24 @@ export function assertSafeUrl(
  * to, so a public-looking name that points at a private address
  * (`10.0.0.5.nip.io`) is refused before a browser is started. Settings come
  * from the environment: PIXELCHECK_ALLOW_PRIVATE, and PIXELCHECK_ALLOW_HOSTS, which
- * allows named hosts (or host:port) even when private. A name that does not
- * resolve is let through; the browser reports it as it always has.
+ * allows named hosts (or host:port) even when private, and
+ * PIXELCHECK_BLOCK_LOOPBACK. `localhost`, 127.0.0.0/8 and `[::1]` are not
+ * looked up. A name that does not resolve is let through; the browser
+ * reports it as it always has.
  */
 export async function assertSafeUrlResolved(raw: string): Promise<void> {
   const policy = policyFromEnv();
+  try {
+    await checkResolved(raw, policy);
+  } catch (err) {
+    // An entry that could not be read may have been meant to allow this host.
+    const note = ignoredHostsNote(policy.invalidHosts);
+    if (note && err instanceof UnsafeUrlError) err.message += `\n${note}`;
+    throw err;
+  }
+}
+
+async function checkResolved(raw: string, policy: ReturnType<typeof policyFromEnv>): Promise<void> {
   let parsed: URL;
   try {
     parsed = new URL(raw);
