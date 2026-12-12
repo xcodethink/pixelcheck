@@ -139,6 +139,40 @@ describe("a browser launched inside a tool call", () => {
     }
   }, 30_000);
 
+  it.skipIf(!POSIX)("is killed when the cancel lands before the browser process exists", async () => {
+    const controller = new AbortController();
+    let pgid: number | undefined;
+    // The cancel comes first; the marked process starts 300 ms later, as a
+    // browser does when the launch is slow to spawn it.
+    const pending = runInCallScope(controller.signal, () =>
+      launchWithBrowserAutoInstall<never>(
+        (args) =>
+          new Promise<never>((_resolve, reject) => {
+            setTimeout(() => {
+              const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "--", ...args], {
+                detached: true,
+                stdio: "ignore",
+              });
+              pgid = child.pid;
+              child.on("exit", () => reject(new Error("Browser closed before the launch finished.")));
+            }, 300);
+          }),
+      ),
+    );
+    const settled = pending.then(
+      () => "resolved",
+      (err: unknown) => err,
+    );
+    try {
+      controller.abort("cancelled by the test");
+      await within(5000, () => pgid !== undefined);
+      await within(2000, () => !groupAlive(pgid!));
+      expect(await settled).toBeInstanceOf(CallCancelledError);
+    } finally {
+      if (pgid !== undefined && groupAlive(pgid)) process.kill(-pgid, "SIGKILL");
+    }
+  }, 30_000);
+
   it.skipIf(!POSIX)("is killed with its process group when it does not close", async () => {
     const controller = new AbortController();
     let launchArgs: string[] = [];

@@ -636,6 +636,9 @@ export function _setEnsureHeadlessShellForTests(
   _healOverrideForTests = fn;
 }
 
+/** How often a cancelled launch looks again for the browser to kill. */
+const KILL_RETRY_MS = 100;
+
 /**
  * Launch a browser with one-shot self-heal.
  *
@@ -673,10 +676,19 @@ export async function launchWithBrowserAutoInstall<T>(
   const marker = signal ? launchMarkerArg() : undefined;
   const extraArgs = marker ? [marker] : [];
   // Cancelled while Chromium is still starting: kill it, so the pending
-  // launch fails now. Windows has no process groups; there the browser is
-  // closed once the launch returns.
+  // launch fails now. The browser may not have been spawned yet when the
+  // cancel lands, so look again every 100 ms until it is killed or the
+  // launch has settled. Windows has no process groups; there the browser
+  // is closed once the launch returns.
+  let starting = true;
   const killWhileStarting = (): void => {
-    if (marker && process.platform !== "win32") void killProcessGroup(marker);
+    if (!marker || process.platform === "win32") return;
+    void (async () => {
+      while (starting) {
+        if (await killProcessGroup(marker)) return;
+        await new Promise((resolve) => setTimeout(resolve, KILL_RETRY_MS));
+      }
+    })();
   };
   signal?.addEventListener("abort", killWhileStarting, { once: true });
   let launched: T;
@@ -690,6 +702,7 @@ export async function launchWithBrowserAutoInstall<T>(
     if (signal?.aborted) throw new CallCancelledError(signal.reason);
     throw err;
   } finally {
+    starting = false;
     signal?.removeEventListener("abort", killWhileStarting);
   }
   return closeOnCallCancel(launched, marker);
