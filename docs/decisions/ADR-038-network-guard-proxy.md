@@ -62,8 +62,9 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
    class, as before. New: `PIXELCHECK_ALLOW_HOSTS`, a list of `host` or
    `host:port`, allows named hosts (by name or by the address they resolve
    to) for both the given URL and the page's own requests, so an allowed
-   intranet page can load its own resources. Metadata endpoints stay blocked
-   under every setting.
+   intranet page can load its own resources. An entry that is neither is
+   ignored, and every refusal (the error before launch and the reply's
+   notice) names it. Metadata endpoints stay blocked under every setting.
 6. **Upstream proxies.** The proxy forwards through `HTTPS_PROXY` /
    `HTTP_PROXY` (either case, `ALL_PROXY` as fallback), honouring
    `NO_PROXY`, or through a persona's proxy in audits. Only an `http://`

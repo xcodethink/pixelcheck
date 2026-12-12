@@ -15,7 +15,7 @@
  */
 
 import { judgeHost } from "./net-guard/judge.js";
-import { hostAllowed, policyFromEnv } from "./net-guard/policy.js";
+import { hostAllowed, ignoredHostsNote, policyFromEnv } from "./net-guard/policy.js";
 
 const ALLOWED_SCHEMES = new Set(["http:", "https:"]);
 
@@ -280,6 +280,17 @@ export function assertSafeUrl(
  */
 export async function assertSafeUrlResolved(raw: string): Promise<void> {
   const policy = policyFromEnv();
+  try {
+    await checkResolved(raw, policy);
+  } catch (err) {
+    // An entry that could not be read may have been meant to allow this host.
+    const note = ignoredHostsNote(policy.invalidHosts);
+    if (note && err instanceof UnsafeUrlError) err.message += `\n${note}`;
+    throw err;
+  }
+}
+
+async function checkResolved(raw: string, policy: ReturnType<typeof policyFromEnv>): Promise<void> {
   let parsed: URL;
   try {
     parsed = new URL(raw);

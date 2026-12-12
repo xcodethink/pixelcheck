@@ -281,7 +281,7 @@ export function makeCallToolHandler(
       } finally {
         await closeScope(guard.scope);
       }
-      const guarded = withNotice(result, blockedNotice(guard.scope.blocked) ?? null);
+      const guarded = withNotice(result, blockedNotice(guard.scope.blocked, guard.scope.policy.invalidHosts) ?? null);
       return finishReply(name, guarded, dataNotice, installedVersionNotice) as unknown as ServerResult;
     });
   };

@@ -978,7 +978,7 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 | `ANTHROPIC_API_KEY` | unset | Key for the tools and audits that call a model. `see`, `act` with fixed steps, `doctor` and the list tools work without it. |
 | `PIXELCHECK_HOME` | `~/.pixelcheck` | Folder for PixelCheck's own files: caches, the cost ledger, per-call artifacts and notices. |
 | `PIXELCHECK_ALLOW_PRIVATE` | unset | `1` lets the tools open localhost and private network addresses. Restart the MCP server after changing it. |
-| `PIXELCHECK_ALLOW_HOSTS` | unset | Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of `host` or `host:port`, such as `staging.internal, 10.0.0.5:8080`. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it. |
+| `PIXELCHECK_ALLOW_HOSTS` | unset | Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of `host` or `host:port`, such as `staging.internal, 10.0.0.5:8080`. An entry that is neither is ignored, and a refusal names it. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it. |
 | `PIXELCHECK_SKIP_BROWSER_DOWNLOAD` | unset | `1` skips the browser download at install time (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` works too); `pixelcheck install` fetches it later. |
 | `PIXELCHECK_LLM_TIMEOUT_MS` | `120000` | Time limit for one model request. |
 | `PIXELCHECK_STAGEHAND_INIT_TIMEOUT_MS` | `60000` | Time limit for starting the browser agent that `act` steps, `extract` and audits use. |

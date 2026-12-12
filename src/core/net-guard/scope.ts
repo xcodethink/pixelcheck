@@ -9,7 +9,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import type { NetGuardPolicy } from "./policy.js";
+import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
 import { CLASS_TEXT, startGuardProxy, type BlockedRequest, type GuardProxy } from "./proxy.js";
 
 export interface NetGuardScope {
@@ -59,8 +59,13 @@ export async function closeScope(scope: NetGuardScope): Promise<void> {
 
 const MAX_LINES = 10;
 
-/** The reply's notice for requests the guard refused, or undefined when there were none. */
-export function blockedNotice(blocked: readonly BlockedRequest[]): string | undefined {
+/**
+ * The reply's notice for requests the guard refused, or undefined when there
+ * were none. `ignoredHosts` are PIXELCHECK_ALLOW_HOSTS entries that could
+ * not be read; they are named, since one of them may have been meant to
+ * allow a refused host.
+ */
+export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: readonly string[] = []): string | undefined {
   if (blocked.length === 0) return undefined;
   const seen = new Set<string>();
   const lines: string[] = [];
@@ -73,12 +78,14 @@ export function blockedNotice(blocked: readonly BlockedRequest[]): string | unde
   const shown = lines.slice(0, MAX_LINES);
   if (lines.length > MAX_LINES) shown.push(`- and ${lines.length - MAX_LINES} more.`);
   const anyLiftable = blocked.some((b) => b.cls !== "metadata");
+  const ignored = ignoredHostsNote(ignoredHosts);
   return (
     `Network guard: the page tried to reach ${seen.size === 1 ? "an address" : `${seen.size} addresses`} ` +
     `PixelCheck does not open, and ${blocked.length === 1 ? "that request was" : "those requests were"} refused, ` +
     `so anything the page loads from there is missing above:\n${shown.join("\n")}` +
     (anyLiftable
       ? "\nTo allow private hosts, set PIXELCHECK_ALLOW_HOSTS (host or host:port) or PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment and restart it; cloud metadata endpoints stay blocked."
-      : "")
+      : "") +
+    (anyLiftable && ignored ? `\n${ignored}` : "")
   );
 }
