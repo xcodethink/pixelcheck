@@ -19,8 +19,29 @@
 import type { z } from "zod";
 import { attachSchemaVersion, validateResult } from "../core/result-schema.js";
 
-export interface ToolResult {
-  content: Array<{ type: "text"; text: string }>;
+/** A text block in a tool reply. */
+export interface TextContent {
+  type: "text";
+  text: string;
+}
+
+/** An image in a tool reply: its bytes in base64 and their media type. */
+export interface ImageContent {
+  type: "image";
+  data: string;
+  mimeType: string;
+}
+
+export type ToolContent = TextContent | ImageContent;
+
+/**
+ * A tool reply. `C` is the kind of block it may hold: text unless a tool
+ * says otherwise. A tool that can reply with an image declares
+ * `ToolDefinition<ToolContent>` and returns `ToolResult<ToolContent>`; the
+ * server passes either kind through unchanged.
+ */
+export interface ToolResult<C extends ToolContent = TextContent> {
+  content: C[];
   isError?: boolean;
 }
 

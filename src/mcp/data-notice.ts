@@ -19,7 +19,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { pixelcheckHome } from "../core/home-dir.js";
 import type { ToolDefinition } from "./registry.js";
-import type { ToolResult } from "./result.js";
+import type { ToolContent, ToolResult } from "./result.js";
 
 export const DATA_NOTICE =
   "Note, shown once: to answer this call, PixelCheck sent page content " +
@@ -32,7 +32,9 @@ export const DATA_NOTICE =
  * ANTHROPIC_API_KEY in `requires.apiKeys`. Read from the definitions so a
  * new model-backed tool is covered without editing a list here.
  */
-export function modelToolNames(tools: readonly ToolDefinition[]): ReadonlySet<string> {
+export function modelToolNames(
+  tools: readonly ToolDefinition<ToolContent>[],
+): ReadonlySet<string> {
   return new Set(
     tools.filter((t) => t.requires.apiKeys.includes("ANTHROPIC_API_KEY")).map((t) => t.name),
   );
@@ -48,12 +50,13 @@ function positive(v: unknown): boolean {
  */
 export function replyBilledModel(
   name: string,
-  result: ToolResult,
+  result: ToolResult<ToolContent>,
   modelTools: ReadonlySet<string>,
 ): boolean {
   if (result.isError || !modelTools.has(name)) return false;
-  const text = result.content[0]?.text;
-  if (typeof text !== "string") return false;
+  const first = result.content[0];
+  if (first?.type !== "text") return false;
+  const text = first.text;
   try {
     const value = JSON.parse(text) as Record<string, unknown> | null;
     return positive(value?.cost_usd) || positive(value?.total_cost_usd);
@@ -82,7 +85,7 @@ export function makeDataNotice(
   modelTools: ReadonlySet<string>,
   markerPath: string = dataNoticeMarkerPath(),
   fsImpl: FsLike = fs,
-): (name: string, result: ToolResult) => string | null {
+): (name: string, result: ToolResult<ToolContent>) => string | null {
   let settled = false;
   return (name, result) => {
     if (settled || !replyBilledModel(name, result, modelTools)) return null;

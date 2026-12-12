@@ -48,14 +48,20 @@ import { pathToFileURL } from "node:url";
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
+  type CallToolRequest,
+  type Implementation,
+  type ServerNotification,
+  type ServerRequest,
+  type ServerResult,
 } from "@modelcontextprotocol/sdk/types.js";
 import { getLogger, registerSecret } from "../core/logger.js";
 import { buildRedactPatterns } from "../core/secrets.js";
 import { withCostRun } from "../core/cost-guard.js";
-import { errorResult, type ToolResult } from "./result.js";
+import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { clipFirstLine, describeError } from "../core/error-text.js";
 
 /**
@@ -69,7 +75,7 @@ export function thrownToolError(name: string, err: unknown): ToolResult {
 }
 import { getPackageVersion, PACKAGE_JSON_PATH } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
-import { ToolRegistry, type ToolDefinition } from "./registry.js";
+import { ToolRegistry, type ToolCallContext, type ToolDefinition } from "./registry.js";
 import { auditUrlTool } from "./tools/audit-url.js";
 import { exploreUrlTool } from "./tools/explore-url.js";
 import { seeTool } from "./tools/see.js";
@@ -184,14 +190,91 @@ export function installProcessGuards(): void {
  * (only on a reply that billed a model call), then the reconnect notice
  * while the installed version differs from the running one.
  */
-export function finishReply(
+export function finishReply<C extends ToolContent>(
   name: string,
-  result: ToolResult,
-  dataNotice: (name: string, result: ToolResult) => string | null,
+  result: ToolResult<C>,
+  dataNotice: (name: string, result: ToolResult<ToolContent>) => string | null,
   installedVersionNotice: () => string | null,
-): ToolResult {
+): ToolResult<C | TextContent> {
   const withData = withNotice(result, dataNotice(name, result));
   return withNotice(withData, installedVersionNotice());
+}
+
+type CallExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
+
+/**
+ * The context of one tool call, from what the MCP SDK hands a request
+ * handler. `clientInfo` is what the client sent in `initialize`.
+ */
+export function toolCallContext(
+  extra: CallExtra,
+  clientInfo: Implementation | undefined,
+): ToolCallContext {
+  const progressToken = extra._meta?.progressToken;
+  let lastProgress = Number.NEGATIVE_INFINITY;
+  const sendProgress = async (progress: number, total?: number, message?: string) => {
+    if (progressToken === undefined || extra.signal.aborted) return;
+    // MCP requires progress to grow; `!(a > b)` also drops NaN.
+    if (!(progress > lastProgress)) return;
+    lastProgress = progress;
+    try {
+      await extra.sendNotification({
+        method: "notifications/progress",
+        params: {
+          progressToken,
+          progress,
+          ...(total !== undefined ? { total } : {}),
+          ...(message !== undefined ? { message } : {}),
+        },
+      });
+    } catch (err) {
+      log.debug(
+        { err: err instanceof Error ? err.message : String(err) },
+        "progress notification not sent",
+      );
+    }
+  };
+  return {
+    signal: extra.signal,
+    sendProgress,
+    ...(clientInfo ? { clientInfo: { name: clientInfo.name, version: clientInfo.version } } : {}),
+    requestId: extra.requestId,
+    deadline: Number.POSITIVE_INFINITY,
+  };
+}
+
+/**
+ * The `tools/call` handler: runs the named tool with the call's context,
+ * turns a throw into an error reply, and adds the server's notices.
+ *
+ * Every call runs inside its own cost scope (AsyncLocalStorage), so two
+ * calls served at once by this process keep separate per-run counters and
+ * one call's spend never counts against another's run cap. The daily
+ * ledger is still shared (and write-locked).
+ *
+ * The SDK's ServerResult union also covers task and progress shapes that
+ * a tool reply never takes, hence the cast on the way out.
+ */
+export function makeCallToolHandler(
+  registry: Pick<ToolRegistry<ToolContent>, "get">,
+  clientInfo: () => Implementation | undefined,
+  dataNotice: (name: string, result: ToolResult<ToolContent>) => string | null,
+  installedVersionNotice: () => string | null,
+): (req: CallToolRequest, extra: CallExtra) => Promise<ServerResult> {
+  return (req, extra) => {
+    const { name, arguments: args = {} } = req.params;
+    const ctx = toolCallContext(extra, clientInfo());
+    return withCostRun(async () => {
+      let result: ToolResult<ToolContent>;
+      try {
+        const tool = registry.get(name);
+        result = tool ? await tool.handler(args, ctx) : errorResult(`unknown tool: ${name}`);
+      } catch (err) {
+        result = thrownToolError(name, err);
+      }
+      return finishReply(name, result, dataNotice, installedVersionNotice) as unknown as ServerResult;
+    });
+  };
 }
 
 export async function runMcpServer(): Promise<void> {
@@ -221,30 +304,12 @@ export async function runMcpServer(): Promise<void> {
     tools: registry.list().map(toMcpTool),
   }));
 
-  // Dispatch tool calls. Handlers return ToolResult; the SDK's ServerResult
-  // union requires an escape hatch cast because the type includes unrelated
-  // task/progress shapes that aren't relevant to CallToolResult.
-  server.setRequestHandler(CallToolRequestSchema, async (req) => {
-    const { name, arguments: args = {} } = req.params;
-    // Cost guard: every MCP tool invocation runs inside its own
-    // AsyncLocalStorage cost scope. Two parallel tool calls served
-    // by this same MCP server process see independent per-run counters,
-    // so one call's spend never bleeds into another's run-USD cap. The
-    // persistent daily ledger is still shared (and write-locked).
-    return withCostRun(async () => {
-      let result: ToolResult;
-      try {
-        const tool = registry.get(name);
-        result = tool
-          ? await tool.handler(args)
-          : errorResult(`unknown tool: ${name}`);
-      } catch (err) {
-        result = thrownToolError(name, err);
-      }
-      result = finishReply(name, result, dataNotice, installedVersionNotice);
-      return result as unknown as Record<string, unknown>;
-    }) as unknown as Promise<Record<string, unknown>>;
-  });
+  // Dispatch tool calls, each with its own context (cancel signal,
+  // progress, client, request id, deadline).
+  server.setRequestHandler(
+    CallToolRequestSchema,
+    makeCallToolHandler(registry, () => server.getClientVersion(), dataNotice, installedVersionNotice),
+  );
 
   // Lazy prune of stale primitive artifact dirs.
   // At-most-once-per-24h via prune-stamp.json so we don't burn CPU on
