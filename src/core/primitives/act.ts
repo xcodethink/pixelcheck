@@ -34,15 +34,14 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import { type BrowserContext, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
-import { launchWithBrowserAutoInstall } from "../browser-install.js";
+import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
-import { settleAfterLoad } from "../page-settle.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
 import { RESULT_SCHEMA_VERSION } from "../result-schema.js";
@@ -535,7 +534,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
   try {
     switch (ctx.step.type) {
       case "goto": {
-        const wait = normalizeWaitUntil(ctx.step.wait_for);
+        const wait = navigationWaitUntil(ctx.step.wait_for);
         await ctx.page.goto(ctx.step.url, {
           waitUntil: wait,
           timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
@@ -713,77 +712,7 @@ async function openSession(
   return open(cfg);
 }
 
-const defaultOpenPlaywright: PlaywrightOpenFn = async (cfg) => {
-  const browser = await launchWithBrowserAutoInstall(
-    () => chromium.launch({ headless: cfg.headless }),
-    { headless: cfg.headless },
-  );
-  // The caller only gets `close()` once this returns; if navigation times
-  // out (or any other post-launch step throws) Chromium would otherwise
-  // outlive the call inside the long-lived MCP server. Close, then re-throw.
-  try {
-    return await openPlaywrightPage(browser, cfg);
-  } catch (err) {
-    await browser.close().catch(() => {});
-    throw err;
-  }
-};
-
-async function openPlaywrightPage(
-  browser: Browser,
-  cfg: Parameters<PlaywrightOpenFn>[0],
-): Promise<Awaited<ReturnType<PlaywrightOpenFn>>> {
-  const context = await browser.newContext({
-    viewport: cfg.viewport,
-    locale: cfg.locale,
-    timezoneId: cfg.timezone,
-    userAgent: cfg.userAgent,
-  });
-  const page = await context.newPage();
-  // ADR-034 Phase 0 — attach white-box collector AFTER newPage so popup
-  // listener doesn't capture the main page itself, BEFORE goto so popup
-  // / network events on the initial navigation are captured.
-  const { WhiteboxCollector } = await import("../whitebox-collector.js");
-  const whitebox = new WhiteboxCollector(context, page);
-  whitebox.attach();
-  // PR-C: attach existing PerformanceSignalCollector for Web Vitals.
-  // MUST attach before goto so addInitScript injects the
-  // PerformanceObserver before first paint.
-  const { PerformanceSignalCollector } = await import(
-    "../../agent/signals/performance.js"
-  );
-  const performance = new PerformanceSignalCollector(page);
-  await performance.attach();
-  const consoleErrors = wireConsoleListeners(page);
-
-  const waitUntil = normalizeWaitUntil(cfg.waitFor);
-  await page.goto(cfg.url, { waitUntil, timeout: cfg.timeoutMs });
-  if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
-    await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
-  }
-  const settled = cfg.settle ? await settleAfterLoad(page) : undefined;
-
-  return {
-    page,
-    context,
-    ...(settled === undefined ? {} : { settled }),
-    consoleErrors,
-    whitebox,
-    performance,
-    close: async () => {
-      try {
-        await context.close();
-      } catch {
-        /* ignore */
-      }
-      try {
-        await browser.close();
-      } catch {
-        /* ignore */
-      }
-    },
-  };
-}
+const defaultOpenPlaywright: PlaywrightOpenFn = (cfg) => launchAndOpenPage(cfg);
 
 const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
   // Lazy import — keeps the primitive importable in test environments
@@ -814,7 +743,7 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
   // Chromium outlives the call inside the long-lived MCP server.
   let opened: OpenedPlaywright | undefined;
   try {
-    opened = await openPlaywrightPage(browser, cfg);
+    opened = await openPageOnBrowser(browser, cfg);
     const stagehand = await attachStagehandToCdp(
       mod.Stagehand as import("../stagehand-wrapper.js").StagehandCtor,
       cdpWsUrl,
@@ -847,46 +776,6 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
 // ─────────────────────────────────────────────────────────────
 // Internals
 // ─────────────────────────────────────────────────────────────
-
-function wireConsoleListeners(page: Page): ConsoleError[] {
-  const consoleErrors: ConsoleError[] = [];
-  page.on("console", (msg) => {
-    if (msg.type() === "error") {
-      consoleErrors.push({
-        type: "console",
-        text: msg.text(),
-        location: msg.location()?.url,
-        timestamp: new Date().toISOString(),
-      });
-    }
-  });
-  page.on("pageerror", (err) => {
-    consoleErrors.push({
-      type: "pageerror",
-      text: err.message,
-      location: err.stack,
-      timestamp: new Date().toISOString(),
-    });
-  });
-  page.on("requestfailed", (req) => {
-    const failure = req.failure();
-    consoleErrors.push({
-      type: "requestfailed",
-      text: `${failure?.errorText ?? "unknown"} ${req.url()}`,
-      timestamp: new Date().toISOString(),
-    });
-  });
-  return consoleErrors;
-}
-
-function normalizeWaitUntil(
-  waitFor: WaitFor | undefined,
-): "load" | "domcontentloaded" | "networkidle" {
-  if (waitFor === "load" || waitFor === "domcontentloaded" || waitFor === "networkidle") {
-    return waitFor;
-  }
-  return "load";
-}
 
 function safePageUrl(page: Page, fallback: string): string {
   try {
