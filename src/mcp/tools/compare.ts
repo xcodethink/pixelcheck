@@ -29,6 +29,7 @@ import {
   type JudgeRubricKind,
 } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { markPageText } from "../page-text.js";
 import { loadPersonaHints, withPersonaNotice, personaArg } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
@@ -221,7 +222,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   };
 
   const result = await compare(opts);
-  return stampedTextResult("CompareResult", CompareResultSchema, result);
+  return stampedTextResult("CompareResult", CompareResultSchema, markPageText(result));
 }
 
 export const compareTool: ToolDefinition = {

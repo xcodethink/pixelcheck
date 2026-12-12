@@ -77,7 +77,12 @@ describe("see over stdio against a real browser", () => {
       cost_usd: number;
     };
     expect(result.status).toBe("ok");
-    expect(result.title).toBe("AV Fixture — Home");
+    // Page text comes fenced, with the page's origin (src/mcp/page-text.ts).
+    const origin = new URL(fixture.url).origin;
+    const fence = /^<<<UNTRUSTED:([0-9a-f]{8}) from ([^>]+)>>>([\s\S]*)<<<END:\1>>>$/.exec(result.title);
+    expect(fence, result.title).not.toBeNull();
+    expect(fence![2]).toBe(origin);
+    expect(fence![3]).toBe("AV Fixture — Home");
     expect(result.url_final).toBe(`${fixture.url}/index.html`);
     expect(result.dom?.headings.join("\n")).toContain("AV Fixture Site");
     expect(result.screenshot).not.toBeNull();
