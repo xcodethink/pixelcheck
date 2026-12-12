@@ -69,7 +69,8 @@ function fakeOpen(args: {
           textTotal: 11,
           textCapped: false,
         },
-      // Second evaluate call: extractHeadings — return an array
+      // Every later evaluate call gets this array. `dom.headings` comes from
+      // the summary above, not from these calls.
       () => args.headings ?? ["h1: Hi"],
     ];
     const page = {

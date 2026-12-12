@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`dom.headings` lists the same headings as the summary.** `see`, `act`
+  and `extract` collected `dom.headings` on their own: the first ten `h1`–`h3`
+  elements on the page, hidden ones included, so it could name a heading the
+  `[Headings]` section of `dom.summary` leaves out, or miss an `h4`–`h6` it
+  shows. It is now that section's list: visible `h1`–`h6` in page order, at
+  most 20, each as `"<tag>: <text>"`.
+
 ## [3.1.1] - 2026-12-12 — page summaries leave out text a person cannot see
 
 ### Upgrading from 3.1.0
