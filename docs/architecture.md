@@ -245,6 +245,15 @@ That's it — `tools/list` and the dispatcher both pick it up automatically. No 
 
 **What a handler receives.** `handler(args, ctx?)`. Through the server, `ctx` is always set: `signal` (aborted when the client cancels the call or the connection closes), `sendProgress(progress, total?, message?)` (sends `notifications/progress` only when the client asked for progress, drops a report that does not grow, never fails the call), `clientInfo` (the client's name and version from `initialize`), `requestId`, and `deadline` (when the call must be finished by, in `performance.now()` milliseconds; `Infinity` because MCP clients do not say how long they will wait). Tests and the CLI call handlers without it, so a handler treats it as optional.
 
+**Cancellation.** The dispatcher runs each call inside a call scope (`src/core/call-scope.ts`, an `AsyncLocalStorage` like the cost guard's per-call counters) that holds `ctx.signal`, so code deep in a call reacts to a cancel without the signal being passed through every function:
+
+- `launchWithBrowserAutoInstall` launches no browser once the call is cancelled, and ties each browser it launches to the call: on cancel the browser is closed, and if it has not closed within 500 ms its process group is killed (`src/core/browser/close-on-cancel.ts`; macOS and Linux, where Playwright makes Chromium a group leader; the group is found by a `--pixelcheck-launch-id` switch added to the launch).
+- The Anthropic client (and the Ollama provider) fetch through `callScopedFetch`: a request made after the cancel never starts and one in flight is aborted.
+- `withResultCache` does not store a result computed by a cancelled call.
+- `audit_url` and `explore_url` write no report for a cancelled run.
+
+The SDK does not send a reply to a cancelled request, so whatever a cancelled handler returns is dropped.
+
 **Image replies.** `ToolResult` holds text blocks by default. A tool that can reply with an image declares `ToolDefinition<ToolContent>` and returns `ToolResult<ToolContent>`; the dispatcher and the notice helpers pass either kind through unchanged, adding their notices as text blocks after the tool's own.
 
 The `ListTools` response only emits the spec-compliant `{ name, description, inputSchema }` subset; `kind`, `resultSchema`, `cacheable`, `costEstimateUsd`, `sideEffects` and `requires` stay on the registry. The `list_capabilities` meta tool is the proper exit for those richer fields (see [ADR-016](decisions/ADR-016-mcp-self-describe.md)). `tests/mcp-registry.test.ts` enforces that every declared `resultSchema` matches a JSON Schema in [docs/schemas/](schemas/), `network_egress ⇔ apiKeys non-empty`, `browser ⇒ navigation`, the cacheable matrix is preserved, and the cost band is well-formed (`min ≤ typical ≤ max ≥ 0`, unit ∈ {`per_call`, `per_step`, `per_persona_scenario`}). A tool can never ship without consistent metadata.

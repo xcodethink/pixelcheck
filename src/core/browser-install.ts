@@ -29,6 +29,8 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { URL } from "node:url";
 import { getLogger } from "./logger.js";
+import { callSignal, throwIfCallCancelled } from "./call-scope.js";
+import { closeOnCallCancel, launchMarkerArg } from "./browser/close-on-cancel.js";
 
 const log = getLogger("browser-install");
 const esmRequire = createRequire(import.meta.url);
@@ -653,10 +655,27 @@ export function _setEnsureHeadlessShellForTests(
  * missing path show it) and the error says to run
  * `pixelcheck install --headed` instead of repeating Playwright's banner,
  * whose `npx playwright install` can fetch a build that does not match.
+ *
+ * Inside a tool call (see `call-scope.ts`) the browser is also tied to the
+ * call: none is launched once the call is cancelled, and one already
+ * launched is closed the moment it is. `launch` receives extra Chromium
+ * arguments to add (a switch that lets a browser that does not close be
+ * found and killed); a launch that ignores them still gets the close.
  */
 export async function launchWithBrowserAutoInstall<T>(
-  launch: () => Promise<T>,
+  launch: (extraArgs: string[]) => Promise<T>,
   opts: { onProgress?: (line: string) => void; headless?: boolean } = {},
+): Promise<T> {
+  throwIfCallCancelled();
+  const marker = callSignal() ? launchMarkerArg() : undefined;
+  const extraArgs = marker ? [marker] : [];
+  const launched = await launchHealing(() => launch(extraArgs), opts);
+  return closeOnCallCancel(launched, marker);
+}
+
+async function launchHealing<T>(
+  launch: () => Promise<T>,
+  opts: { onProgress?: (line: string) => void; headless?: boolean },
 ): Promise<T> {
   try {
     return await launch();

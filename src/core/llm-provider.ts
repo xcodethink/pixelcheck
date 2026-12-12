@@ -25,6 +25,7 @@ import { callVision, estimateCost, type VisionRequest, type VisionResponse } fro
 import { getAnthropicClient } from "./llm.js";
 import { getCostGuard } from "./cost-guard.js";
 import { getLogger } from "./logger.js";
+import { callScopedFetch, throwIfCallCancelled } from "./call-scope.js";
 
 const log = getLogger("llm-provider");
 
@@ -304,12 +305,13 @@ export class OllamaProvider implements LLMProvider {
     const url = `${this.baseUrl}${path}`;
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = await callScopedFetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
     } catch (err) {
+      throwIfCallCancelled();
       const msg =
         err instanceof Error ? err.message : String(err);
       throw new OllamaConnectionError(

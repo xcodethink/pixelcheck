@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[Headings]` section of `dom.summary` leaves out, or miss an `h4`–`h6` it
   shows. It is now that section's list: visible `h1`–`h6` in page order, at
   most 20, each as `"<tag>: <text>"`.
+- **Cancelling a tool call stops it.** When an MCP client cancels a call
+  (for example the user presses Esc in Claude Code), its browser now closes
+  within a second; before, it ran on until the page answered or timed out,
+  17 seconds or more on a slow page. A browser that does not close within
+  half a second is killed with its process group (macOS and Linux). No
+  model request starts after the cancel and one in flight is aborted, a
+  result computed after the cancel is not cached, and a cancelled
+  `audit_url` or `explore_url` writes no report. Calls made from the CLI or
+  the library are unchanged.
 
 ## [3.1.1] - 2026-12-12 — page summaries leave out text a person cannot see
 
