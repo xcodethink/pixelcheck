@@ -22,6 +22,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is local. New `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's
   addresses whatever else is set. See ADR-038.
 
+- **Page text in tool replies is fenced.** In the replies of `see`, `act`,
+  `extract`, `judge`, `compare` and `diagnose`, each string that comes from
+  the page (the title, `dom.headings`, `dom.summary`, `dom.text_excerpt`,
+  console messages, popup titles and text) is now wrapped as
+  `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>`, with a new random
+  token in every reply and the origin of the page the text came from. A
+  page that writes such a marker into its own text cannot end the fence
+  early. This helps the model treat what a page says as data, not as
+  instructions. The JSON shape is unchanged, but a caller that compares one
+  of these strings exactly (for example `title === "Home"`) must strip the
+  fence first. The library and the CLI are unchanged.
+
 ### Security
 
 - **A page can no longer reach private addresses through the browser.** The

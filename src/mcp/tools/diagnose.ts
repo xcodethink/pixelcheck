@@ -30,6 +30,7 @@ import {
   type JudgeCriterionSpec,
 } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { markPageText } from "../page-text.js";
 import { loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
@@ -183,7 +184,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (w && h) opts.viewport = { width: w, height: h };
 
   const result = await diagnose(opts);
-  return stampedTextResult("DiagnoseResult", DiagnoseResultSchema, result);
+  return stampedTextResult("DiagnoseResult", DiagnoseResultSchema, markPageText(result));
 }
 
 export const diagnoseTool: ToolDefinition = {
