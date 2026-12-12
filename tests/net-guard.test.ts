@@ -265,6 +265,31 @@ describe("the guard proxy", () => {
     }
   });
 
+  it("reaches allowed loopback directly, never through the upstream proxy", async () => {
+    const upstreamSaw: string[] = [];
+    const upstream = http.createServer((req, res) => {
+      upstreamSaw.push(`${req.method} ${req.url}`);
+      res.writeHead(502).end();
+    });
+    upstream.on("connect", (req, socket) => {
+      upstreamSaw.push(`CONNECT ${req.url}`);
+      socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+    });
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", () => r()));
+    try {
+      const up = new URL(`http://127.0.0.1:${(upstream.address() as net.AddressInfo).port}`);
+      g = await startGuardProxy({ policy: policy({ allowPrivate: true, upstream: { http: up, https: up, noProxy: [] } }) });
+      const res = await viaProxy(g, `http://localhost:${t.port}/dev`);
+      expect(res.body).toBe("hello /dev");
+      const { status, socket } = await connectVia(g, `127.0.0.1:${t.port}`);
+      socket.destroy();
+      expect(status).toBe(200);
+      expect(upstreamSaw).toEqual([]);
+    } finally {
+      await new Promise<void>((r) => upstream.close(() => r()));
+    }
+  });
+
   it("refuses to start with an upstream it cannot chain", async () => {
     await expect(
       startGuardProxy({ policy: policy({ upstream: { https: new URL("socks5://127.0.0.1:1080"), noProxy: [] } }) }),

@@ -16,17 +16,18 @@
  * - Judges each target with `judgeHost` and connects to the address it
  *   judged, so DNS cannot answer differently between check and connection.
  * - Forwards through the proxy named by HTTPS_PROXY / HTTP_PROXY (or a
- *   persona's proxy), honouring NO_PROXY. Only an http:// upstream can be
- *   chained; any other scheme fails the launch with a message saying so,
- *   rather than quietly going around the user's proxy.
+ *   persona's proxy), honouring NO_PROXY; loopback is always reached
+ *   directly. Only an http:// upstream can be chained; any other scheme
+ *   fails the launch with a message saying so, rather than quietly going
+ *   around the user's proxy.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import * as http from "node:http";
 import * as net from "node:net";
 import type { Duplex } from "node:stream";
 
-import type { HostClass } from "../url-guard.js";
-import { judgeHost } from "./judge.js";
+import { classifyHost, type HostClass } from "../url-guard.js";
+import { hostOf, judgeHost } from "./judge.js";
 import { bypassesUpstream, type NetGuardPolicy } from "./policy.js";
 
 export interface BlockedRequest {
@@ -165,7 +166,10 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     opts.onBlock?.(entry);
   };
 
-  const upstreamFor = (tunnel: boolean, host: string, port: number): URL | undefined => {
+  // Loopback is always reached directly: an upstream proxy cannot reach
+  // this machine's own services, and Chromium itself never proxies loopback.
+  const upstreamFor = (tunnel: boolean, host: string, port: number, address?: string): URL | undefined => {
+    if (address !== undefined && classifyHost(hostOf(address)) === "loopback") return undefined;
     if (opts.upstream) return opts.upstream;
     const up = tunnel ? (policy.upstream.https ?? policy.upstream.http) : policy.upstream.http;
     if (!up || bypassesUpstream(policy.upstream.noProxy, host, port)) return undefined;
@@ -215,7 +219,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       for (const [k, v] of Object.entries(req.headers)) {
         if (!REQUEST_HOP_HEADERS.has(k) && v !== undefined) headers[k] = v;
       }
-      const up = upstreamFor(false, url.hostname, port);
+      const up = upstreamFor(false, url.hostname, port, verdict.address);
       let target: http.RequestOptions;
       if (up) {
         target = { ...upstreamHost(up), path: url.href, headers: { ...headers, ...upstreamAuth(up) }, agent: false };
@@ -266,7 +270,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         socket.end(`HTTP/1.1 403 Forbidden\r\nX-PixelCheck-Blocked: ${verdict.cls}\r\n\r\n`);
         return;
       }
-      const up = upstreamFor(true, url.hostname, port);
+      const up = upstreamFor(true, url.hostname, port, verdict.address);
       let remote: net.Socket;
       try {
         if (up) remote = await tunnelVia(up, target);

@@ -30,7 +30,10 @@ export function resolveHost(host: string): Promise<string[]> {
 }
 
 export type Verdict =
-  /** `address` is the IP to connect to; absent when the name did not resolve here. */
+  /**
+   * `address` is the IP to connect to (`localhost` for this machine's
+   * names); absent when the name did not resolve here.
+   */
   | { allow: true; address?: string }
   | { allow: false; cls: HostClass; address?: string };
 
@@ -65,6 +68,9 @@ export async function judgeHost(policy: NetGuardPolicy, host: string, port: numb
     return { allow: false, cls: spelled, address: literal };
   }
   if (spelled !== null && !allowed(spelled, name)) return { allow: false, cls: spelled };
+  // `localhost` and `*.localhost` are this machine without asking DNS, as
+  // browsers treat them; connecting by the name lets Node pick IPv4 or IPv6.
+  if (spelled === "loopback") return { allow: true, address: "localhost" };
 
   let addresses: string[];
   try {
