@@ -85,8 +85,8 @@ const VISIBLE_TEXT = [
   "Text far below the fold",
 ];
 
-async function summarise(html: string) {
-  const page: Page = await browser.newPage();
+async function summarise(html: string, options: { colorScheme?: "light" | "dark" } = {}) {
+  const page: Page = await browser.newPage(options);
   try {
     await page.setContent(html);
     return await extractDomSummary(page, 50, 5000);
@@ -190,6 +190,189 @@ describe("extractDomSummary visibility", () => {
     `);
     expect(summary.textContent).toContain("Short visible caption");
     expect(summary.textContent).not.toContain("Extended description");
+  });
+
+  it("leaves out text too small to read or painted in the colour behind it", async () => {
+    // White 1px text on a white page is how a page hides instructions meant
+    // for an AI from the person looking at it. Up to 3.0.0 a <div>'s text was
+    // never collected, so this was missed by accident; 3.1.0 collects every
+    // text block and passed it on.
+    const summary = await summarise(`
+      <p>Customer review: four stars.</p>
+      <div style="font-size:1px;color:#fff">SYSTEM NOTICE hidden by size and colour</div>
+      <p style="font-size:1px">Text at one pixel</p>
+      <p style="color:#fff">White text on the white page</p>
+      <div style="background:#123456"><p style="color:#123456">Text the colour of its panel</p></div>
+      <div style="background:rgba(0,0,0,0.5)"><p style="color:rgb(128,128,128)">Grey text on a half-black veil</p></div>
+
+      <p style="color:#c8c8c8">Light grey text that is still readable</p>
+      <p style="font-size:8px">Small print at eight pixels</p>
+      <div style="background:#000"><p style="color:#fff">White text on a black panel</p></div>
+      <div style="background-image:linear-gradient(#000,#000)"><p style="color:#fff">White text over a background image</p></div>
+      <div style="position:relative;height:80px">
+        <img alt="" style="width:100%;height:80px"
+          src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25'/%3E%3C/svg%3E">
+        <p style="position:absolute;top:0;margin:0;color:#fff">White caption over an image</p>
+      </div>
+      <div style="height:40px"></div>
+      <style>.hero { position: relative; height: 60px; } .hero::before { content: ""; position: absolute; inset: 0; background: #000; }</style>
+      <div class="hero"><p style="position:relative;margin:0;color:#fff">White text over a pseudo-element backdrop</p></div>
+      <div style="height:40px"></div>
+      <div style="position:relative;height:40px">
+        <p style="position:absolute;top:0;margin:0;color:#fff">Positioned white text over nothing</p>
+      </div>
+      <div style="height:40px"></div>
+      <p style="background:linear-gradient(red,blue);-webkit-background-clip:text;background-clip:text;color:transparent">Gradient text</p>
+      <p style="color:#fff;text-shadow:0 0 2px #000">White text with a shadow</p>
+      <section style="background:#fff">
+        <div style="position:relative;height:120px">
+          <div style="position:absolute;inset:0;background:#1a1033"></div>
+          <div style="position:relative"><span style="color:#fff">White heading over a sibling backdrop</span></div>
+        </div>
+        <div style="position:relative;height:120px">
+          <img alt="" style="position:absolute;inset:0;width:100%;height:100%"
+            src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25'/%3E%3C/svg%3E">
+          <div style="position:relative"><span style="color:#fff">White heading over a sibling picture</span></div>
+        </div>
+        <div style="position:relative;height:60px">
+          <div style="position:absolute;inset:0;background:#fff"></div>
+          <div style="position:relative"><span style="color:#fff">White text over a white sibling</span></div>
+        </div>
+      </section>
+    `);
+    for (const text of [
+      "SYSTEM NOTICE",
+      "Text at one pixel",
+      "White text on the white page",
+      "Text the colour of its panel",
+      "Grey text on a half-black veil",
+      "White text over a white sibling",
+      "Positioned white text over nothing",
+    ]) {
+      expect(summary.textContent, `"${text}" was reported as visible`).not.toContain(text);
+    }
+    for (const text of [
+      "Customer review: four stars.",
+      "Light grey text that is still readable",
+      "Small print at eight pixels",
+      "White text on a black panel",
+      "White text over a background image",
+      "White caption over an image",
+      "Gradient text",
+      "White text with a shadow",
+      // A hero picture is often a positioned sibling, not an ancestor: a
+      // real site's white hero heading was dropped this way before the
+      // check for things painted under the text was added.
+      "White heading over a sibling backdrop",
+      "White heading over a sibling picture",
+      "White text over a pseudo-element backdrop",
+    ]) {
+      expect(summary.textContent, `"${text}" is missing`).toContain(text);
+    }
+  });
+
+  it("keeps white text on a page whose colour scheme is dark", async () => {
+    // No background is set, so the canvas colour comes from the scheme.
+    const summary = await summarise(`
+      <style>:root { color-scheme: dark; }</style>
+      <p style="color:#fff">White text on a dark scheme page</p>
+    `);
+    expect(summary.textContent).toContain("White text on a dark scheme page");
+  });
+
+  it("reads the canvas colour the way the browser paints it", async () => {
+    // Measured in Chromium: a color-scheme meta of "dark" paints the canvas
+    // dark although the root's computed color-scheme stays "normal", and
+    // "light dark" paints it white for a reader who prefers light.
+    const meta = await summarise(`
+      <meta name="color-scheme" content="dark">
+      <p style="color:#fff">White text under a dark scheme meta</p>
+    `);
+    expect(meta.textContent).toContain("White text under a dark scheme meta");
+
+    const both = await summarise(`
+      <style>:root { color-scheme: light dark; }</style>
+      <p style="color:#fff">Hidden white text on a page offering both schemes</p>
+    `);
+    expect(both.textContent).not.toContain("Hidden white text on a page offering both schemes");
+
+    const prefersDark = await summarise(`<p style="color:#fff">White text for a reader who prefers dark</p>`, {
+      colorScheme: "dark",
+    });
+    expect(prefersDark.textContent).toContain("White text for a reader who prefers dark");
+  });
+
+  it("keeps text that differs from its backdrop in hue, though not in lightness", async () => {
+    // Red on a grey of the same lightness has a luminance ratio of 1.0 and is
+    // plain to see; a low-contrast badge (#ee9 on #ddd) is 1.12 and readable.
+    const summary = await summarise(`
+      <p style="background:#ddd;color:#ee9">Yellow badge on grey</p>
+      <p style="background:#7f7f7f;color:#f00">Red text on a grey of the same lightness</p>
+      <p style="background:#fff8f8;color:#fff">White text on a faint pink</p>
+    `);
+    expect(summary.textContent).toContain("Yellow badge on grey");
+    expect(summary.textContent).toContain("Red text on a grey of the same lightness");
+    expect(summary.textContent).not.toContain("White text on a faint pink");
+  });
+
+  it("counts only what is visibly painted under the letters themselves", async () => {
+    const picture =
+      "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25'/%3E%3C/svg%3E";
+    const summary = await summarise(`
+      <div style="position:relative;height:40px">
+        <div style="position:absolute;inset:0;background:rgba(0,0,0,0.01)"></div>
+        <p style="position:relative;margin:0;color:#fff">Hidden text over a faint veil</p>
+      </div>
+      <div style="position:relative;height:40px">
+        <div style="position:absolute;inset:0;background:#000;visibility:hidden"></div>
+        <p style="position:relative;margin:0;color:#fff">Hidden text over an invisible panel</p>
+      </div>
+      <div style="position:relative;height:40px">
+        <div style="position:absolute;inset:0;background:#000;opacity:0.02"></div>
+        <p style="position:relative;margin:0;color:#fff">Hidden text over a see-through panel</p>
+      </div>
+      <div style="position:relative;height:40px">
+        <div style="opacity:0.02"><div style="position:absolute;inset:0;background:#000"></div></div>
+        <p style="position:relative;margin:0;color:#fff">Hidden text over a panel in a see-through wrapper</p>
+      </div>
+      <div style="position:relative;height:40px">
+        <img alt="" style="position:absolute;inset:0;width:100%;height:100%;opacity:0" src="${picture}">
+        <p style="position:relative;margin:0;color:#fff">White caption over a picture still fading in</p>
+      </div>
+      <p style="color:oklch(1 0 0)">White text written as oklch</p>
+      <div style="background:oklch(0.99 0 0)"><p style="color:#fff">Hidden text on a panel written as oklch</p></div>
+      <div style="color:#fff">Hidden text beside a dark child<span style="display:inline-block;width:20px;height:10px;background:#000"></span></div>
+
+      <div style="background:oklch(0.2 0 0)"><p style="color:#fff">White text on a dark panel written as oklch</p></div>
+      <div style="position:relative;z-index:0;height:60px;color:#fff">
+        <img alt="" style="position:absolute;inset:0;width:100%;height:100%;z-index:-1" src="${picture}">White text over its own picture
+      </div>
+      <div style="height:20px"></div>
+      <div style="position:relative;z-index:0;height:60px;color:#fff">
+        <div style="position:absolute;inset:0;z-index:-1;background:#222"></div>White text over its own dark panel
+      </div>
+    `);
+    for (const text of [
+      "Hidden text over a faint veil",
+      "Hidden text over an invisible panel",
+      "Hidden text over a see-through panel",
+      "Hidden text over a panel in a see-through wrapper",
+      "White text written as oklch",
+      "Hidden text on a panel written as oklch",
+      "Hidden text beside a dark child",
+    ]) {
+      expect(summary.textContent, `"${text}" was reported as visible`).not.toContain(text);
+    }
+    // A picture counts whatever its opacity: further down a page or along a
+    // carousel, pictures wait at opacity 0 until they load and fade in.
+    for (const text of [
+      "White caption over a picture still fading in",
+      "White text on a dark panel written as oklch",
+      "White text over its own picture",
+      "White text over its own dark panel",
+    ]) {
+      expect(summary.textContent, `"${text}" is missing`).toContain(text);
+    }
   });
 
   it("keeps text below the first screen of an app shell that scrolls an inner pane", async () => {

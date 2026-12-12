@@ -56,6 +56,30 @@ const HREF_MAX = 300;
  * full. Past it, the reported total is a lower bound.
  */
 const TEXT_NODE_CAP = 20_000;
+/**
+ * Text set smaller than this (CSS px) cannot be read and counts as hidden.
+ * Ordinary small print is 8px and up.
+ */
+const MIN_FONT_PX = 4;
+/**
+ * Text whose contrast with what is behind it (WCAG ratio, 1 = identical
+ * colours) is below this counts as hidden. Light grey #c8c8c8 on white is
+ * 1.67 and still readable, so it stays in.
+ */
+const MIN_CONTRAST = 1.2;
+/**
+ * Text below MIN_CONTRAST still counts as seen when its hue or saturation
+ * differs from what is behind it by at least this much (distance in a*, b* of
+ * CIELAB). Red on a grey of the same lightness has a luminance ratio of 1.0
+ * and a gap of 105; #ee9 on #ddd, a low-contrast badge, has 43; white on a
+ * faint pink #fff8f8 has 2.5.
+ */
+const MIN_CHROMA_GAP = 10;
+/**
+ * Elements scanned for something painted under near-invisible text. On a
+ * larger page that text is kept rather than judged.
+ */
+const PAINTER_SCAN_CAP = 20_000;
 
 /** A control as collected in the page, before formatting. */
 interface RawControl {
@@ -106,7 +130,7 @@ export async function extractDomSummary(
   // the page, and the whole evaluate would throw. Loops stand in for helpers.
   const raw: RawSummary | null = await page
     .evaluate(
-      ({ maxEl, maxText, lineMax, headingMax, headingsMax, nodeCap }) => {
+      ({ maxEl, maxText, lineMax, headingMax, headingsMax, nodeCap, minFontPx, minContrast, minChromaGap, painterCap }) => {
         const root = document.body;
         const SKIP = "script,style,noscript,template,textarea,select,datalist,svg title,svg desc";
 
@@ -162,15 +186,104 @@ export async function extractDomSummary(
         // it also covers a display:contents holder whose box belongs to an
         // ancestor), opacity on it or an ancestor, an empty or 1px box,
         // clipping by clip, clip-path or overflow, and a position past the
-        // page's top or left edge. Not judged: transparent text colour
-        // (gradient text uses it and is visible), font-size 0 or text-indent
-        // inside a box that is itself shown, and text covered by another
-        // element.
+        // page's top or left edge, text set below a readable size, and text
+        // in nearly the colour of the backdrop where that backdrop is known.
+        // Not judged: transparent text colour (gradient text uses it and is
+        // visible), text-indent inside a box that is itself shown, text
+        // covered by another element, text over a picture, which counts
+        // whatever the picture's opacity, and paint order: something under
+        // the letters counts even when a negative z-index puts it behind an
+        // opaque background above it.
         const jobs: Array<[Element, boolean]> = [];
         for (const o of owners) jobs.push([o, true]);
         for (const c of controls) jobs.push([c, false]);
         const shownText = new Set<Element>();
         const usable = new Set<Element>();
+        // Things that may paint under text without being its ancestor (a hero
+        // picture is usually a positioned sibling), with their boxes. Built on
+        // first need, which is rare.
+        let underlays: Array<[Element, DOMRect]> | null = null;
+        let underlaysOverCap = false;
+        // The canvas is white unless the page asks for dark: the root's
+        // color-scheme, or while that is "normal", the color-scheme meta
+        // (Chromium honours one anywhere in the document). For a reader who
+        // prefers dark the canvas can be dark whatever the page says.
+        let scheme = getComputedStyle(document.documentElement).colorScheme;
+        if (scheme === "normal") {
+          for (const meta of Array.from(document.querySelectorAll('meta[name="color-scheme" i]'))) {
+            const content = (meta.getAttribute("content") ?? "").trim();
+            if (content) {
+              scheme = content;
+              break;
+            }
+          }
+        }
+        const schemeWords = scheme.toLowerCase().split(/\s+/);
+        const whiteCanvas =
+          !matchMedia("(prefers-color-scheme: dark)").matches &&
+          !(schemeWords.includes("dark") && !schemeWords.includes("light"));
+        // Two helpers, held in an array so that no name is bound to them (see
+        // the note at the top of this callback). toRgba reads any computed
+        // colour, oklch() and color() included, as [r, g, b, alpha] through a
+        // 1×1 canvas that is never attached to the page; null when it cannot.
+        // readable says whether a colour painted over an opaque one can be
+        // told apart from it: by the WCAG luminance ratio, or failing that by
+        // hue and saturation (a*, b* in CIELAB).
+        let probe: CanvasRenderingContext2D | null | undefined;
+        // Linear sRGB to CIE XYZ (D65); the middle row is luminance.
+        const XYZ = [
+          [0.4124, 0.3576, 0.1805],
+          [0.2126, 0.7152, 0.0722],
+          [0.0193, 0.1192, 0.9505],
+        ];
+        const WHITE = [0.95047, 1, 1.08883];
+        const [toRgba, readable] = [
+          (value: string): number[] | null => {
+            const m = /^rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\s*\)$/.exec(value);
+            if (m) return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+            if (probe === undefined) {
+              probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+            }
+            if (!probe) return null;
+            probe.fillStyle = "#010203";
+            probe.fillStyle = value;
+            if (probe.fillStyle === "#010203") return null;
+            probe.clearRect(0, 0, 1, 1);
+            probe.fillRect(0, 0, 1, 1);
+            const px = probe.getImageData(0, 0, 1, 1).data;
+            return [px[0]!, px[1]!, px[2]!, px[3]! / 255];
+          },
+          (fg: number[], bg: number[]): boolean => {
+            const xyz = [
+              [0, 0, 0],
+              [0, 0, 0],
+            ];
+            for (let ch = 0; ch < 3; ch++) {
+              const pair = [(fg[3]! * fg[ch]! + (1 - fg[3]!) * bg[ch]!) / 255, bg[ch]! / 255];
+              for (let k = 0; k < 2; k++) {
+                const v = pair[k]!;
+                const lin = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                for (let row = 0; row < 3; row++) xyz[k]![row]! += XYZ[row]![ch]! * lin;
+              }
+            }
+            const y0 = xyz[0]![1]!;
+            const y1 = xyz[1]![1]!;
+            if ((Math.max(y0, y1) + 0.05) / (Math.min(y0, y1) + 0.05) >= minContrast) return true;
+            const ab = [
+              [0, 0],
+              [0, 0],
+            ];
+            for (let k = 0; k < 2; k++) {
+              const f = [0, 0, 0];
+              for (let row = 0; row < 3; row++) {
+                const t = xyz[k]![row]! / WHITE[row]!;
+                f[row] = t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+              }
+              ab[k] = [500 * (f[0]! - f[1]!), 200 * (f[1]! - f[2]!)];
+            }
+            return Math.hypot(ab[0]![0]! - ab[1]![0]!, ab[0]![1]! - ab[1]![1]!) >= minChromaGap;
+          },
+        ] as const;
         for (const [target, strict] of jobs) {
           const ownVisibility = getComputedStyle(target).visibility;
           if (ownVisibility === "hidden" || ownVisibility === "collapse") continue;
@@ -272,6 +385,144 @@ export async function extractDomSummary(
             // (text nested inside it has a box of its own).
             if (right - left <= 1 && bottom - top <= 1) clipped = true;
             if (clipped) continue;
+
+            // Too small to read, or painted in the colour of what is behind
+            // it. White 1px text on a white page is how a page hides
+            // instructions meant for an AI from the person looking at it.
+            // The colour is only judged where the backdrop is known: a
+            // background image, filter or blend mode on the way up, a ::before
+            // or ::after backdrop there, or a canvas that may be dark, leaves
+            // the text in. So does anything else visibly painted under its
+            // letters (a picture, a background image, a panel of a contrasting
+            // colour: a hero picture is usually a positioned sibling, not an
+            // ancestor). Text with a shadow or an outline is left in too.
+            const ts = getComputedStyle(target);
+            if (parseFloat(ts.fontSize) < minFontPx) continue;
+            const fill = toRgba(ts.getPropertyValue("-webkit-text-fill-color") || ts.color);
+            const outlined =
+              ts.textShadow !== "none" || parseFloat(ts.getPropertyValue("-webkit-text-stroke-width") || "0") > 0;
+            if (fill && fill[3]! > 0 && !outlined) {
+              // Background colours from the text outwards, down to the first
+              // opaque one.
+              const layers: number[][] = [];
+              let known = true;
+              let opaque = false;
+              for (let a: Element | null = box; a; a = a.parentElement) {
+                const s = getComputedStyle(a);
+                const backdrop = s.getPropertyValue("backdrop-filter");
+                const bg = toRgba(s.backgroundColor);
+                if (
+                  !bg ||
+                  s.backgroundImage !== "none" ||
+                  s.filter !== "none" ||
+                  s.mixBlendMode !== "normal" ||
+                  (backdrop !== "" && backdrop !== "none")
+                ) {
+                  known = false;
+                  break;
+                }
+                // A ::before or ::after with a background paints between this
+                // box's own background and its content.
+                for (const pseudo of ["::before", "::after"]) {
+                  const ps = getComputedStyle(a, pseudo);
+                  if (ps.content === "none" || ps.content === "normal") continue;
+                  const pb = toRgba(ps.backgroundColor);
+                  if (ps.backgroundImage !== "none" || !pb || pb[3]! > 0) known = false;
+                }
+                if (!known) break;
+                if (bg[3]! > 0) layers.push(bg);
+                if (bg[3]! >= 1) {
+                  opaque = true;
+                  break;
+                }
+              }
+              if (known && (opaque || whiteCanvas)) {
+                // The layers painted over a white canvas.
+                const under = [255, 255, 255, 1];
+                for (let i = layers.length - 1; i >= 0; i--) {
+                  const l = layers[i]!;
+                  for (let ch = 0; ch < 3; ch++) under[ch] = l[3]! * l[ch]! + (1 - l[3]!) * under[ch]!;
+                }
+                if (!readable(fill, under)) {
+                  // Nearly the colour of its ancestors' background. It still
+                  // shows where something else is visibly painted under its
+                  // letters: only the text's own line boxes count, so a dark
+                  // child beside the text does not rescue it.
+                  if (underlays === null) {
+                    underlays = [];
+                    const all = root ? root.getElementsByTagName("*") : [];
+                    if (all.length > painterCap) underlaysOverCap = true;
+                    else {
+                      for (const el of Array.from(all)) {
+                        const er = el.getBoundingClientRect();
+                        if (er.width > 1 && er.height > 1) underlays.push([el, er]);
+                      }
+                    }
+                  }
+                  const letters: DOMRect[] = [];
+                  for (const child of Array.from(target.childNodes)) {
+                    if (child.nodeType !== Node.TEXT_NODE || !(child.nodeValue ?? "").trim()) continue;
+                    const range = document.createRange();
+                    range.selectNodeContents(child);
+                    for (const r of Array.from(range.getClientRects())) {
+                      if (r.width > 0 && r.height > 0) letters.push(r);
+                    }
+                  }
+                  let underlaid = underlaysOverCap;
+                  for (const [el, er] of underlays) {
+                    if (underlaid) break;
+                    // The box and its ancestors are the layers already counted.
+                    if (el === box || el.contains(box)) continue;
+                    let over = false;
+                    for (const r of letters) {
+                      if (er.right > r.left && er.left < r.right && er.bottom > r.top && er.top < r.bottom) over = true;
+                    }
+                    if (!over) continue;
+                    // A picture, a background image or a pseudo-element
+                    // backdrop counts whatever its opacity: pictures fade in
+                    // as they load, and one further down the page or along a
+                    // carousel has often not loaded yet.
+                    const es = getComputedStyle(el);
+                    if (/^(img|picture|video|canvas|svg|iframe|object|embed)$/i.test(el.tagName) || es.backgroundImage !== "none") {
+                      underlaid = true;
+                      continue;
+                    }
+                    let flat = toRgba(es.backgroundColor);
+                    for (const pseudo of ["::before", "::after"]) {
+                      const pp = getComputedStyle(el, pseudo);
+                      if (pp.content === "none" || pp.content === "normal") continue;
+                      const ppb = toRgba(pp.backgroundColor);
+                      if (pp.backgroundImage !== "none" || !ppb || ppb[3]! > 0) flat = null;
+                    }
+                    if (!flat) {
+                      underlaid = true;
+                      continue;
+                    }
+                    // A flat colour counts as far as it shows: not when hidden,
+                    // and weakened by its alpha and every opacity above it.
+                    const elCheck = (el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+                    const elShown = elCheck
+                      ? elCheck.call(el, {
+                          checkOpacity: true,
+                          opacityProperty: true,
+                          checkVisibilityCSS: true,
+                          visibilityProperty: true,
+                        })
+                      : getComputedStyle(el).visibility === "visible";
+                    if (!elShown) continue;
+                    let alpha = flat[3]!;
+                    for (let a: Element | null = el; a; a = a.parentElement) {
+                      alpha *= parseFloat(getComputedStyle(a).opacity);
+                    }
+                    if (alpha <= 0) continue;
+                    const shown = [0, 0, 0, 1];
+                    for (let ch = 0; ch < 3; ch++) shown[ch] = alpha * flat[ch]! + (1 - alpha) * under[ch]!;
+                    if (readable(fill, shown)) underlaid = true;
+                  }
+                  if (!underlaid) continue;
+                }
+              }
+            }
           }
           (strict ? shownText : usable).add(target);
         }
@@ -483,6 +734,10 @@ export async function extractDomSummary(
         headingMax: HEADING_MAX,
         headingsMax: HEADINGS_MAX,
         nodeCap: TEXT_NODE_CAP,
+        minFontPx: MIN_FONT_PX,
+        minContrast: MIN_CONTRAST,
+        minChromaGap: MIN_CHROMA_GAP,
+        painterCap: PAINTER_SCAN_CAP,
       },
     )
     .catch(() => null);

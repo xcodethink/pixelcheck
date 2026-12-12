@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **Page summaries leave out text a person cannot see because of its size or
+  colour.** Text set below 4px, or in the colour of what is behind it, no
+  longer reaches the AI through `dom.summary`, `dom.text_excerpt` or the
+  agent's prompt. 3.1.0 began collecting every text block, `<div>`s included,
+  so white 1px text on a white page — a way to hide instructions meant for an
+  AI — was passed on; earlier versions had missed it only because they never
+  read a `<div>`'s text. Colour counts as hidden when both the contrast ratio
+  is below 1.2 and the hue barely differs, so red on a grey of the same
+  lightness stays in. The backdrop is worked out from the background colours
+  behind the text, any colour syntax included, over a canvas that is white
+  unless the page's color-scheme (property or meta) or the reader's
+  preference may make it dark. Text is kept over a picture or background
+  image whatever its opacity, over a `::before`/`::after` backdrop, and over a
+  visible panel of a contrasting colour under its letters; gradient text and
+  text with a shadow or outline are kept too.
+
 ## [3.1.0] - 2026-12-10 — failures say so and say why; `see` results pass strict validation
 
 ### Upgrading from 3.0
