@@ -108,6 +108,10 @@ for instance), it gets through only to the scheme and port of the page the
 tool was asked to open. If your app sends the browser to a second local port,
 add that port to `PIXELCHECK_ALLOW_HOSTS`, such as `localhost:8080`.
 
+When `PIXELCHECK_BLOCK_LOOPBACK=1` is set, the notice says so. No allow
+setting lifts it; remove it from the server's environment and restart the
+server to open this machine's pages again.
+
 ### `The browser is not installed`
 
 Ask the agent to call the `doctor` tool with `fix: true`, or run

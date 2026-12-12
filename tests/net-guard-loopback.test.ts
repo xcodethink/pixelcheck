@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _setResolverForTests, judgeHost } from "../src/core/net-guard/judge.js";
 import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
 import { startGuardProxy, type GuardProxy } from "../src/core/net-guard/proxy.js";
-import { beginChainFor, registerGuard } from "../src/core/net-guard/scope.js";
+import { beginChainFor, blockedNotice, registerGuard } from "../src/core/net-guard/scope.js";
 import { assertSafeUrl, assertSafeUrlResolved, isExplicitLoopback, UnsafeUrlError } from "../src/core/url-guard.js";
 
 const policy = (over: Partial<NetGuardPolicy> = {}): NetGuardPolicy => ({
@@ -419,5 +419,34 @@ describe("beginChainFor", () => {
     expect(() => beginChainFor({}, "http://localhost/")).not.toThrow();
     expect(() => beginChainFor({ context: () => ({}) }, "http://localhost/")).not.toThrow();
     registerGuard({}, undefined);
+  });
+});
+
+describe("the reply's notice under PIXELCHECK_BLOCK_LOOPBACK", () => {
+  it("names the setting that refused this machine instead of suggesting settings that cannot lift it", () => {
+    vi.stubEnv("PIXELCHECK_BLOCK_LOOPBACK", "1");
+    const text = blockedNotice([
+      { target: "http://localhost:3000/a.png", cls: "loopback" },
+      { target: "http://0.0.0.0:3000/", cls: "unspecified" },
+    ])!;
+    expect(text).toContain("- http://localhost:3000/a.png (");
+    expect(text).toContain("PIXELCHECK_BLOCK_LOOPBACK=1");
+    expect(text).not.toMatch(/PIXELCHECK_ALLOW_PRIVATE|PIXELCHECK_ALLOW_HOSTS/);
+  });
+
+  it("still suggests the allow settings for a private address refused in the same call", () => {
+    vi.stubEnv("PIXELCHECK_BLOCK_LOOPBACK", "1");
+    const text = blockedNotice([
+      { target: "http://localhost:3000/a.png", cls: "loopback" },
+      { target: "http://10.0.0.5/", cls: "private" },
+    ])!;
+    expect(text).toContain("PIXELCHECK_BLOCK_LOOPBACK=1");
+    expect(text).toMatch(/PIXELCHECK_ALLOW_PRIVATE=1/);
+  });
+
+  it("suggests the allow settings for this machine when PIXELCHECK_BLOCK_LOOPBACK is not set", () => {
+    const text = blockedNotice([{ target: "http://localhost:3000/a.png", cls: "loopback" }])!;
+    expect(text).toMatch(/PIXELCHECK_ALLOW_PRIVATE=1/);
+    expect(text).not.toContain("PIXELCHECK_BLOCK_LOOPBACK");
   });
 });

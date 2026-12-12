@@ -9,6 +9,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import { loopbackBlocked, reachesThisMachine } from "../url-guard.js";
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
 import { CLASS_TEXT, startGuardProxy, type BlockedRequest, type GuardProxy } from "./proxy.js";
 
@@ -80,7 +81,9 @@ const MAX_LINES = 10;
  * The reply's notice for requests the guard refused, or undefined when there
  * were none. `ignoredHosts` are PIXELCHECK_ALLOW_HOSTS entries that could
  * not be read; they are named, since one of them may have been meant to
- * allow a refused host.
+ * allow a refused host. Under PIXELCHECK_BLOCK_LOOPBACK=1 the notice says
+ * that setting refused this machine's addresses, and suggests the allow
+ * settings only for other refused hosts, since they cannot lift it.
  */
 export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: readonly string[] = []): string | undefined {
   if (blocked.length === 0) return undefined;
@@ -94,12 +97,17 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
   }
   const shown = lines.slice(0, MAX_LINES);
   if (lines.length > MAX_LINES) shown.push(`- and ${lines.length - MAX_LINES} more.`);
-  const anyLiftable = blocked.some((b) => b.cls !== "metadata");
+  // Under PIXELCHECK_BLOCK_LOOPBACK no allow setting lifts this machine's addresses.
+  const thisMachineBlocked = loopbackBlocked();
+  const fixed = (b: BlockedRequest): boolean => b.cls === "metadata" || (thisMachineBlocked && reachesThisMachine(b.cls));
+  const anyLiftable = blocked.some((b) => !fixed(b));
+  const anyThisMachine = thisMachineBlocked && blocked.some((b) => reachesThisMachine(b.cls));
   const ignored = ignoredHostsNote(ignoredHosts);
   return (
     `Network guard: the page tried to reach ${seen.size === 1 ? "an address" : `${seen.size} addresses`} ` +
     `PixelCheck does not open, and ${blocked.length === 1 ? "that request was" : "those requests were"} refused, ` +
     `so anything the page loads from there is missing above:\n${shown.join("\n")}` +
+    (anyThisMachine ? "\nThis machine's addresses are refused because PIXELCHECK_BLOCK_LOOPBACK=1 is set in the server's environment." : "") +
     (anyLiftable
       ? "\nTo allow private hosts, set PIXELCHECK_ALLOW_HOSTS (host or host:port) or PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment and restart it; cloud metadata endpoints stay blocked."
       : "") +
