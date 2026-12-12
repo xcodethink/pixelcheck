@@ -32,22 +32,44 @@ const MAX_LISTED = 10;
 const WAIT_LITERALS = ["load", "domcontentloaded", "networkidle"];
 
 /**
- * Element names a bare-word `wait_for` may legitimately select. A bare word
- * that is none of these (and has no hyphen, so is no custom element)
- * matches nothing on an ordinary page.
+ * Element names a bare-word `wait_for` may legitimately select: HTML
+ * (current and obsolete names browsers still parse), SVG and MathML, in
+ * lower case. A bare word that is none of these (and has no hyphen, so is no
+ * custom element) matches nothing on an ordinary page. MathML's `<none>` is
+ * left out on purpose: it only appears inside `<mmultiscripts>`, and "none"
+ * is how a caller says "no wait", which is worth reporting.
  */
 const ELEMENT_NAMES = new Set(
-  (
+  [
+    // HTML
     "a abbr address area article aside audio b base bdi bdo blockquote body br button canvas " +
-    "caption center cite code col colgroup data datalist dd del details dfn dialog div dl dt em " +
-    "embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head " +
-    "header hgroup hr html i iframe img input ins kbd label legend li link main map mark marquee " +
-    "math menu meta meter nav noscript object ol optgroup option output p picture pre progress q " +
-    "rp rt ruby s samp script search section select slot small source span strong style sub " +
-    "summary sup svg table tbody td template textarea tfoot th thead time title tr track u ul " +
-    "var video wbr g path circle rect line polyline polygon ellipse text tspan use defs symbol " +
-    "image foreignobject"
-  ).split(" "),
+      "caption cite code col colgroup data datalist dd del details dfn dialog div dl dt em embed " +
+      "fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html i " +
+      "iframe img input ins kbd label legend li link main map mark menu meta meter nav noscript " +
+      "object ol optgroup option output p param picture pre progress q rb rp rt rtc ruby s samp " +
+      "script search section select selectedcontent slot small source span strong style sub " +
+      "summary sup table tbody td template textarea tfoot th thead time title tr track u ul var " +
+      "video wbr",
+    // Obsolete HTML that browsers still parse into elements
+    "acronym applet basefont bgsound big blink center dir fencedframe font frame frameset " +
+      "isindex keygen listing marquee menuitem multicol nextid nobr noembed noframes plaintext " +
+      "portal spacer strike tt xmp",
+    // SVG, including SVG 1.1 names some pages still carry
+    "svg animate animatemotion animatetransform circle clippath defs desc discard ellipse " +
+      "feblend fecolormatrix fecomponenttransfer fecomposite feconvolvematrix fediffuselighting " +
+      "fedisplacementmap fedistantlight fedropshadow feflood fefunca fefuncb fefuncg fefuncr " +
+      "fegaussianblur feimage femerge femergenode femorphology feoffset fepointlight " +
+      "fespecularlighting fespotlight fetile feturbulence filter foreignobject g image line " +
+      "lineargradient marker mask metadata mpath path pattern polygon polyline radialgradient " +
+      "rect set stop switch symbol text textpath tspan use view altglyph altglyphdef " +
+      "altglyphitem animatecolor cursor glyph glyphref hkern tref vkern",
+    // MathML
+    "math maction annotation menclose merror mfenced mfrac mi mmultiscripts mn mo mover " +
+      "mpadded mphantom mprescripts mroot mrow ms mspace msqrt mstyle msub msubsup msup mtable " +
+      "mtd mtext mtr munder munderover semantics",
+  ]
+    .join(" ")
+    .split(" "),
 );
 
 let ajv: Ajv | undefined;
@@ -278,8 +300,10 @@ function walk(
   const props = propertiesOf(schema);
   if (!isPlainObject(value) || Object.keys(props).length === 0) return;
   if ("viewport_width" in props && "viewport_height" in props) checkViewport(value, path, out);
-  // Of act's steps only `goto` reads `wait_for`; top-level objects have no `type`.
-  if ("wait_for" in props && (value.type === undefined || value.type === "goto")) {
+  // Of act's steps only `goto` reads `wait_for`. An object whose schema has
+  // no `type` (a tool's top-level arguments) always reads it, even beside a
+  // stray `type` the caller added.
+  if ("wait_for" in props && (!("type" in props) || value.type === undefined || value.type === "goto")) {
     checkWaitFor(value.wait_for, joinPath(path, "wait_for"), out);
   }
   for (const [key, sub] of Object.entries(props)) {

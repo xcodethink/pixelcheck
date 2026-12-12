@@ -171,6 +171,21 @@ describe("argProblems on the real tools", () => {
     ]);
   });
 
+  it("checks a top-level wait_for even next to a stray type argument", () => {
+    const got = problems("see", { url: "u", type: "page", wait_for: "networkIdle" });
+    expect(got).toContain(
+      '`wait_for` "networkIdle" is not one of load, domcontentloaded, networkidle, so it was used as a CSS selector. Did you mean "networkidle"?',
+    );
+    expect(got.some((p) => p.startsWith("`type` is not a parameter of see"))).toBe(true);
+  });
+
+  it("knows SVG, MathML and less common HTML element names", () => {
+    const names = ["filter", "mask", "desc", "marker", "pattern", "rb", "rtc", "clipPath", "linearGradient", "feGaussianBlur", "stop", "mi", "mrow", "big", "tt", "param", "dir"];
+    for (const sel of names) {
+      expect({ sel, problems: problems("see", { url: "u", wait_for: sel }) }).toEqual({ sel, problems: [] });
+    }
+  });
+
   it("leaves real selectors and real element names alone", () => {
     for (const sel of ["main", "footer", "H1", "#app.ready", ".done", "[data-ready]", "div > a", "my-widget"]) {
       expect({ sel, problems: problems("see", { url: "u", wait_for: sel }) }).toEqual({ sel, problems: [] });
