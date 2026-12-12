@@ -66,7 +66,10 @@ async function see(args: Record<string, unknown>): Promise<Block[]> {
 
 /** The result without what differs from run to run (times, paths, hashes, timings). */
 function stable(block: Block): Record<string, unknown> {
-  const result = JSON.parse(block.text!) as Record<string, unknown>;
+  // Page text is fenced with a token that is new in every reply; the origin
+  // and the text inside the fence must still match exactly.
+  const text = block.text!.replace(/<<<(UNTRUSTED|END):[0-9a-f]{8}\b/g, "<<<$1:token");
+  const result = JSON.parse(text) as Record<string, unknown>;
   const screenshot = result.screenshot as Record<string, unknown>;
   delete result.loaded_at;
   delete result.artifacts_dir;
