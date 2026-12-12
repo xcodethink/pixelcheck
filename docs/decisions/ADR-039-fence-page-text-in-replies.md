@@ -40,7 +40,10 @@ fresh random token, and markers inside the content are defused.
    cannot close the fence early even by guessing the token.
 4. **Say where the text came from.** The fence names the origin of the page
    the text came from; a popup's title and text carry the popup's own
-   origin.
+   origin. A URL without an origin is named by its scheme alone
+   (`about:blank`, `data:`) and one that does not parse as `unknown`, so
+   nothing else the page wrote, such as a fragment, reaches the header, and
+   `<`, `>` and white space never do.
 5. **Keep the shape.** Strings stay strings and an empty string stays
    empty, so the result still validates against its JSON Schema. The
    server's instructions describe the fence.

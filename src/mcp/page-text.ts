@@ -48,14 +48,24 @@ function defuse(text: string): string {
   return text.replace(/<<<(untrusted|end)/gi, (_m, word: string) => `<<<${word}-REDACTED`);
 }
 
-/** The origin of `url`, or `url` itself when it has none (about:blank, a bad URL). */
+/**
+ * The fence header's name for where text came from: the origin of `url`.
+ * A URL without an origin is named by its scheme alone (`about:blank`,
+ * `about:srcdoc`, `data:`), and one that does not parse as `unknown`, so
+ * nothing else the page wrote (a fragment, a data: body) reaches the header;
+ * `<`, `>` and white space never do, so the header cannot end early.
+ */
 function originOf(url: string): string {
+  let label: string;
   try {
-    const origin = new URL(url).origin;
-    return origin === "null" ? url || "unknown" : origin;
+    const u = new URL(url);
+    if (u.origin !== "null") label = u.origin;
+    else if (u.protocol === "about:" && /^(blank|srcdoc)$/.test(u.pathname)) label = `about:${u.pathname}`;
+    else label = u.protocol;
   } catch {
-    return url || "unknown";
+    label = "unknown";
   }
+  return label.replace(/[<>\s]/g, "") || "unknown";
 }
 
 /**
