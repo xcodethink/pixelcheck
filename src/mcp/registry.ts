@@ -154,6 +154,12 @@ export interface ToolDefinition<C extends ToolContent = TextContent> {
   /** Static dependencies — see `ToolRequirements`. */
   requires: ToolRequirements;
   /**
+   * Refuse a call whose arguments do not match `inputSchema`, instead of
+   * running it. The original tools leave this unset: they run as before and
+   * the reply lists the problems (arg-check.ts). New tools set it.
+   */
+  strictArgs?: boolean;
+  /**
    * Tool body. Receives the raw MCP arguments and, when called through the
    * server, the call's context; returns a ToolResult.
    */

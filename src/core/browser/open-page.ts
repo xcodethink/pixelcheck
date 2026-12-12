@@ -52,7 +52,7 @@ export async function launchAndOpenPage(
   cfg: OpenPageConfig & { headless: boolean },
 ): Promise<OpenedPage> {
   const browser = await launchWithBrowserAutoInstall(
-    () => chromium.launch({ headless: cfg.headless }),
+    (args) => chromium.launch({ headless: cfg.headless, args }),
     { headless: cfg.headless },
   );
   return openPageOnBrowser(browser, cfg);
