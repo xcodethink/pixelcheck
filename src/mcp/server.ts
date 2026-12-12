@@ -62,6 +62,7 @@ import { getLogger, registerSecret } from "../core/logger.js";
 import { buildRedactPatterns } from "../core/secrets.js";
 import { withCostRun } from "../core/cost-guard.js";
 import { runInCallScope } from "../core/call-scope.js";
+import { argNotice, argProblems, argRefusal } from "./arg-check.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { clipFirstLine, describeError } from "../core/error-text.js";
 
@@ -267,17 +268,27 @@ export function makeCallToolHandler(
     const ctx = toolCallContext(extra, clientInfo());
     return withCostRun(async () => {
       let result: ToolResult<ToolContent>;
+      let problems: string[] = [];
       try {
         const tool = registry.get(name);
-        // The call scope carries the cancel signal to the browser launcher,
-        // the model client and the result cache (see call-scope.ts).
-        result = tool
-          ? await runInCallScope(ctx.signal, () => tool.handler(args, ctx))
-          : errorResult(`unknown tool: ${name}`);
+        const refusal = tool?.strictArgs ? argRefusal(tool, args) : null;
+        if (tool && !tool.strictArgs) problems = argProblems(tool, args);
+        if (refusal) {
+          result = errorResult(refusal);
+        } else {
+          // The call scope carries the cancel signal to the browser launcher,
+          // the model client and the result cache (see call-scope.ts).
+          result = tool
+            ? await runInCallScope(ctx.signal, () => tool.handler(args, ctx))
+            : errorResult(`unknown tool: ${name}`);
+        }
       } catch (err) {
         result = thrownToolError(name, err);
       }
-      return finishReply(name, result, dataNotice, installedVersionNotice) as unknown as ServerResult;
+      // Arguments the tool could not use: listed after its own blocks and
+      // before the server's notices, never corrected (arg-check.ts).
+      const checked = withNotice(result, argNotice(name, problems));
+      return finishReply(name, checked, dataNotice, installedVersionNotice) as unknown as ServerResult;
     });
   };
 }

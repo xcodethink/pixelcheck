@@ -73,6 +73,7 @@ export default defineConfig({
       "tests/integration/mcp-stdio-see.test.ts",
       "tests/integration/cancel-browser.test.ts",
       "tests/integration/mcp-cancel.test.ts",
+      "tests/integration/mcp-arg-check.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
     // skip when neither AUDIT_E2E_REPLAY=1 nor AUDIT_E2E_RECORD=1 is
