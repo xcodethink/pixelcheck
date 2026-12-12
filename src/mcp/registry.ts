@@ -24,7 +24,7 @@
  */
 
 import type { ToolAnnotations } from "./annotations.js";
-import type { ToolResult } from "./result.js";
+import type { TextContent, ToolContent, ToolResult } from "./result.js";
 
 /**
  * `preset`: a curated combination of primitives shipped as one tool
@@ -77,7 +77,46 @@ export interface ToolRequirements {
   scenariosDir?: boolean;
 }
 
-export interface ToolDefinition {
+/**
+ * What the server knows about one tool call besides its arguments.
+ *
+ * Every call that arrives through the MCP server gets one. A handler
+ * called directly (by a test or the CLI) may get none, so handlers treat
+ * it as optional.
+ */
+export interface ToolCallContext {
+  /**
+   * Aborted when the client cancels this call (`notifications/cancelled`)
+   * or the connection to the client closes.
+   */
+  signal: AbortSignal;
+  /**
+   * Report how far the call has got. Sends `notifications/progress` when
+   * the client asked for progress (its request carried a `progressToken`)
+   * and does nothing otherwise. `progress` must grow from one report to
+   * the next, as MCP requires; a report that does not grow is dropped. A
+   * report that cannot be sent is dropped too: progress never fails a call.
+   */
+  sendProgress: (progress: number, total?: number, message?: string) => Promise<void>;
+  /** The client's name and version from `initialize`, when it sent them. */
+  clientInfo?: { name: string; version: string };
+  /** The JSON-RPC id of this call. */
+  requestId: string | number;
+  /**
+   * When the call must be finished by, on the monotonic clock
+   * (`performance.now()` milliseconds), so a sleep or a wall-clock change
+   * does not move it. `Infinity` when no limit is known: MCP clients do not
+   * tell the server how long they will wait.
+   */
+  deadline: number;
+}
+
+/**
+ * One tool. `C` is the kind of block its replies may hold: text unless the
+ * tool declares `ToolDefinition<ToolContent>` because it can reply with an
+ * image.
+ */
+export interface ToolDefinition<C extends ToolContent = TextContent> {
   /** Tool name as exposed over MCP `tools/list`. */
   name: string;
   /** One-line human description. Shown in MCP clients. */
@@ -114,25 +153,32 @@ export interface ToolDefinition {
   annotations?: Partial<ToolAnnotations>;
   /** Static dependencies — see `ToolRequirements`. */
   requires: ToolRequirements;
-  /** Tool body. Receives raw MCP arguments, returns a ToolResult. */
-  handler: (args: Record<string, unknown>) => Promise<ToolResult>;
+  /**
+   * Tool body. Receives the raw MCP arguments and, when called through the
+   * server, the call's context; returns a ToolResult.
+   */
+  handler: (args: Record<string, unknown>, ctx?: ToolCallContext) => Promise<ToolResult<C>>;
 }
 
-export class ToolRegistry {
-  private readonly tools = new Map<string, ToolDefinition>();
+/**
+ * The tools a server offers. `C` is the kind of block their replies may
+ * hold: text unless a registered tool can reply with an image.
+ */
+export class ToolRegistry<C extends ToolContent = TextContent> {
+  private readonly tools = new Map<string, ToolDefinition<C>>();
 
-  register(def: ToolDefinition): void {
+  register(def: ToolDefinition<C>): void {
     if (this.tools.has(def.name)) {
       throw new Error(`tool already registered: ${def.name}`);
     }
     this.tools.set(def.name, def);
   }
 
-  registerAll(defs: readonly ToolDefinition[]): void {
+  registerAll(defs: readonly ToolDefinition<C>[]): void {
     for (const d of defs) this.register(d);
   }
 
-  get(name: string): ToolDefinition | undefined {
+  get(name: string): ToolDefinition<C> | undefined {
     return this.tools.get(name);
   }
 
@@ -141,7 +187,7 @@ export class ToolRegistry {
   }
 
   /** Stable insertion-ordered list. */
-  list(): ToolDefinition[] {
+  list(): ToolDefinition<C>[] {
     return Array.from(this.tools.values());
   }
 

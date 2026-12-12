@@ -224,9 +224,9 @@ All report formats pass through the redaction layer (`secrets.redactDeep`) befor
 
 | File | Responsibility |
 |---|---|
-| `server.ts` | Transport lifecycle, secret bootstrap, ALL_TOOLS catalog, ListTools mapping, CallTool dispatcher (wraps each call in `withCostRun` + try/catch). |
-| `registry.ts` | `ToolDefinition` record + `ToolRegistry` class (register / get / has / list / size / describe). Side-effect-free, trivially unit-testable. |
-| `result.ts` | `ToolResult` shape + `textResult` / `errorResult` / `stampedTextResult`. Last one stamps `schema_version` and runs `validateResult` per [ADR-007](decisions/ADR-007-result-schema-versioning.md). |
+| `server.ts` | Transport lifecycle, secret bootstrap, ALL_TOOLS catalog, ListTools mapping, CallTool dispatcher (`makeCallToolHandler`: builds each call's context, wraps the call in `withCostRun` + try/catch, adds the server's notices). |
+| `registry.ts` | `ToolDefinition` record, `ToolCallContext` (what a handler gets besides its arguments) + `ToolRegistry` class (register / get / has / list / size / describe). Side-effect-free, trivially unit-testable. |
+| `result.ts` | `ToolResult` shape (text blocks, or text and image blocks for a tool that declares it) + `textResult` / `errorResult` / `stampedTextResult`. Last one stamps `schema_version` and runs `validateResult` per [ADR-007](decisions/ADR-007-result-schema-versioning.md). |
 | `helpers.ts` | `requireString` (argument coercion) + `resolvePersona` (id → persona with sensible fallback). |
 | `tools/<name>.ts` | One file per tool. Exports a `ToolDefinition` with `name` / `description` / `inputSchema` / `kind` / optional `resultSchema` / `handler`. |
 
@@ -242,6 +242,10 @@ All report formats pass through the redaction layer (`secrets.redactDeep`) befor
 2. Push it into `ALL_TOOLS` in `server.ts`.
 
 That's it — `tools/list` and the dispatcher both pick it up automatically. No switch-case edit, no inline JSON Schema in `server.ts`.
+
+**What a handler receives.** `handler(args, ctx?)`. Through the server, `ctx` is always set: `signal` (aborted when the client cancels the call or the connection closes), `sendProgress(progress, total?, message?)` (sends `notifications/progress` only when the client asked for progress, drops a report that does not grow, never fails the call), `clientInfo` (the client's name and version from `initialize`), `requestId`, and `deadline` (when the call must be finished by, in `performance.now()` milliseconds; `Infinity` because MCP clients do not say how long they will wait). Tests and the CLI call handlers without it, so a handler treats it as optional.
+
+**Image replies.** `ToolResult` holds text blocks by default. A tool that can reply with an image declares `ToolDefinition<ToolContent>` and returns `ToolResult<ToolContent>`; the dispatcher and the notice helpers pass either kind through unchanged, adding their notices as text blocks after the tool's own.
 
 The `ListTools` response only emits the spec-compliant `{ name, description, inputSchema }` subset; `kind`, `resultSchema`, `cacheable`, `costEstimateUsd`, `sideEffects` and `requires` stay on the registry. The `list_capabilities` meta tool is the proper exit for those richer fields (see [ADR-016](decisions/ADR-016-mcp-self-describe.md)). `tests/mcp-registry.test.ts` enforces that every declared `resultSchema` matches a JSON Schema in [docs/schemas/](schemas/), `network_egress ⇔ apiKeys non-empty`, `browser ⇒ navigation`, the cacheable matrix is preserved, and the cost band is well-formed (`min ≤ typical ≤ max ≥ 0`, unit ∈ {`per_call`, `per_step`, `per_persona_scenario`}). A tool can never ship without consistent metadata.
 

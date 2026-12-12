@@ -13,7 +13,7 @@
  */
 
 import * as fs from "node:fs";
-import type { ToolResult } from "./result.js";
+import type { TextContent, ToolContent, ToolResult } from "./result.js";
 
 const SETUP_URL = "https://github.com/xcodethink/pixelcheck#mcp-server";
 
@@ -92,7 +92,10 @@ export function makeInstalledVersionCheck(
 }
 
 /** The reply with `notice` added as its last text block. */
-export function withNotice(result: ToolResult, notice: string | null): ToolResult {
+export function withNotice<C extends ToolContent>(
+  result: ToolResult<C>,
+  notice: string | null,
+): ToolResult<C | TextContent> {
   if (!notice) return result;
   return { ...result, content: [...result.content, { type: "text", text: notice }] };
 }
