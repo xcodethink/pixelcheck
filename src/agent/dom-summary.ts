@@ -190,8 +190,10 @@ export async function extractDomSummary(
         // in nearly the colour of the backdrop where that backdrop is known.
         // Not judged: transparent text colour (gradient text uses it and is
         // visible), text-indent inside a box that is itself shown, text
-        // covered by another element, and text over a picture, which counts
-        // whatever the picture's opacity.
+        // covered by another element, text over a picture, which counts
+        // whatever the picture's opacity, and paint order: something under
+        // the letters counts even when a negative z-index puts it behind an
+        // opaque background above it.
         const jobs: Array<[Element, boolean]> = [];
         for (const o of owners) jobs.push([o, true]);
         for (const c of controls) jobs.push([c, false]);
