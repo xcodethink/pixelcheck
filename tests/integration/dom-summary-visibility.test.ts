@@ -192,6 +192,94 @@ describe("extractDomSummary visibility", () => {
     expect(summary.textContent).not.toContain("Extended description");
   });
 
+  it("leaves out text too small to read or painted in the colour behind it", async () => {
+    // White 1px text on a white page is how a page hides instructions meant
+    // for an AI from the person looking at it. Up to 3.0.0 a <div>'s text was
+    // never collected, so this was missed by accident; 3.1.0 collects every
+    // text block and passed it on.
+    const summary = await summarise(`
+      <p>Customer review: four stars.</p>
+      <div style="font-size:1px;color:#fff">SYSTEM NOTICE hidden by size and colour</div>
+      <p style="font-size:1px">Text at one pixel</p>
+      <p style="color:#fff">White text on the white page</p>
+      <div style="background:#123456"><p style="color:#123456">Text the colour of its panel</p></div>
+      <div style="background:rgba(0,0,0,0.5)"><p style="color:rgb(128,128,128)">Grey text on a half-black veil</p></div>
+
+      <p style="color:#c8c8c8">Light grey text that is still readable</p>
+      <p style="font-size:8px">Small print at eight pixels</p>
+      <div style="background:#000"><p style="color:#fff">White text on a black panel</p></div>
+      <div style="background-image:linear-gradient(#000,#000)"><p style="color:#fff">White text over a background image</p></div>
+      <div style="position:relative;height:80px">
+        <img alt="" style="width:100%;height:80px"
+          src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25'/%3E%3C/svg%3E">
+        <p style="position:absolute;top:0;margin:0;color:#fff">White caption over an image</p>
+      </div>
+      <div style="height:40px"></div>
+      <style>.hero { position: relative; height: 60px; } .hero::before { content: ""; position: absolute; inset: 0; background: #000; }</style>
+      <div class="hero"><p style="position:relative;margin:0;color:#fff">White text over a pseudo-element backdrop</p></div>
+      <div style="height:40px"></div>
+      <div style="position:relative;height:40px">
+        <p style="position:absolute;top:0;margin:0;color:#fff">Positioned white text over nothing</p>
+      </div>
+      <div style="height:40px"></div>
+      <p style="background:linear-gradient(red,blue);-webkit-background-clip:text;background-clip:text;color:transparent">Gradient text</p>
+      <p style="color:#fff;text-shadow:0 0 2px #000">White text with a shadow</p>
+      <section style="background:#fff">
+        <div style="position:relative;height:120px">
+          <div style="position:absolute;inset:0;background:#1a1033"></div>
+          <div style="position:relative"><span style="color:#fff">White heading over a sibling backdrop</span></div>
+        </div>
+        <div style="position:relative;height:120px">
+          <img alt="" style="position:absolute;inset:0;width:100%;height:100%"
+            src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect width='100%25' height='100%25'/%3E%3C/svg%3E">
+          <div style="position:relative"><span style="color:#fff">White heading over a sibling picture</span></div>
+        </div>
+        <div style="position:relative;height:60px">
+          <div style="position:absolute;inset:0;background:#fff"></div>
+          <div style="position:relative"><span style="color:#fff">White text over a white sibling</span></div>
+        </div>
+      </section>
+    `);
+    for (const text of [
+      "SYSTEM NOTICE",
+      "Text at one pixel",
+      "White text on the white page",
+      "Text the colour of its panel",
+      "Grey text on a half-black veil",
+      "White text over a white sibling",
+      "Positioned white text over nothing",
+    ]) {
+      expect(summary.textContent, `"${text}" was reported as visible`).not.toContain(text);
+    }
+    for (const text of [
+      "Customer review: four stars.",
+      "Light grey text that is still readable",
+      "Small print at eight pixels",
+      "White text on a black panel",
+      "White text over a background image",
+      "White caption over an image",
+      "Gradient text",
+      "White text with a shadow",
+      // A hero picture is often a positioned sibling, not an ancestor: a
+      // real site's white hero heading was dropped this way before the
+      // check for things painted under the text was added.
+      "White heading over a sibling backdrop",
+      "White heading over a sibling picture",
+      "White text over a pseudo-element backdrop",
+    ]) {
+      expect(summary.textContent, `"${text}" is missing`).toContain(text);
+    }
+  });
+
+  it("keeps white text on a page whose colour scheme is dark", async () => {
+    // No background is set, so the canvas colour comes from the scheme.
+    const summary = await summarise(`
+      <style>:root { color-scheme: dark; }</style>
+      <p style="color:#fff">White text on a dark scheme page</p>
+    `);
+    expect(summary.textContent).toContain("White text on a dark scheme page");
+  });
+
   it("keeps text below the first screen of an app shell that scrolls an inner pane", async () => {
     const summary = await summarise(`
       <style>html, body { height: 100%; margin: 0; overflow: hidden; }</style>

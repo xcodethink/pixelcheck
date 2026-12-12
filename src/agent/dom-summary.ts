@@ -56,6 +56,22 @@ const HREF_MAX = 300;
  * full. Past it, the reported total is a lower bound.
  */
 const TEXT_NODE_CAP = 20_000;
+/**
+ * Text set smaller than this (CSS px) cannot be read and counts as hidden.
+ * Ordinary small print is 8px and up.
+ */
+const MIN_FONT_PX = 4;
+/**
+ * Text whose contrast with what is behind it (WCAG ratio, 1 = identical
+ * colours) is below this counts as hidden. Light grey #c8c8c8 on white is
+ * 1.67 and still readable, so it stays in.
+ */
+const MIN_CONTRAST = 1.2;
+/**
+ * Elements scanned for something painted under near-invisible text. On a
+ * larger page that text is kept rather than judged.
+ */
+const PAINTER_SCAN_CAP = 20_000;
 
 /** A control as collected in the page, before formatting. */
 interface RawControl {
@@ -106,7 +122,7 @@ export async function extractDomSummary(
   // the page, and the whole evaluate would throw. Loops stand in for helpers.
   const raw: RawSummary | null = await page
     .evaluate(
-      ({ maxEl, maxText, lineMax, headingMax, headingsMax, nodeCap }) => {
+      ({ maxEl, maxText, lineMax, headingMax, headingsMax, nodeCap, minFontPx, minContrast, painterCap }) => {
         const root = document.body;
         const SKIP = "script,style,noscript,template,textarea,select,datalist,svg title,svg desc";
 
@@ -162,15 +178,22 @@ export async function extractDomSummary(
         // it also covers a display:contents holder whose box belongs to an
         // ancestor), opacity on it or an ancestor, an empty or 1px box,
         // clipping by clip, clip-path or overflow, and a position past the
-        // page's top or left edge. Not judged: transparent text colour
-        // (gradient text uses it and is visible), font-size 0 or text-indent
-        // inside a box that is itself shown, and text covered by another
-        // element.
+        // page's top or left edge, text set below a readable size, and text
+        // in nearly the colour of the backdrop where that backdrop is known.
+        // Not judged: transparent text colour (gradient text uses it and is
+        // visible), text-indent inside a box that is itself shown, and text
+        // covered by another element.
         const jobs: Array<[Element, boolean]> = [];
         for (const o of owners) jobs.push([o, true]);
         for (const c of controls) jobs.push([c, false]);
         const shownText = new Set<Element>();
         const usable = new Set<Element>();
+        // Elements that may paint behind text without being its ancestor
+        // (a hero picture is usually a positioned sibling): media, background
+        // images, and background colours with their luminance (-1 = not a
+        // flat colour). Built on first need, which is rare.
+        let painters: Array<[Element, number]> | null = null;
+        let paintersOverCap = false;
         for (const [target, strict] of jobs) {
           const ownVisibility = getComputedStyle(target).visibility;
           if (ownVisibility === "hidden" || ownVisibility === "collapse") continue;
@@ -272,6 +295,159 @@ export async function extractDomSummary(
             // (text nested inside it has a box of its own).
             if (right - left <= 1 && bottom - top <= 1) clipped = true;
             if (clipped) continue;
+
+            // Too small to read, or painted in the colour of what is behind
+            // it. White 1px text on a white page is how a page hides
+            // instructions meant for an AI from the person looking at it.
+            // The colour is only judged where the backdrop is known: a
+            // background image (also on a ::before or ::after), a filter or
+            // blend mode on the way up, or a dark colour scheme with no opaque
+            // background, leaves the text in, and so does anything else
+            // painted under it (a picture, a background image, a panel of a
+            // contrasting colour: a hero picture is usually a positioned
+            // sibling, not an ancestor). Text with a shadow or an outline is
+            // left in too.
+            const ts = getComputedStyle(target);
+            if (parseFloat(ts.fontSize) < minFontPx) continue;
+            const RGBA = /^rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\s*\)$/;
+            const fill = RGBA.exec(ts.getPropertyValue("-webkit-text-fill-color") || ts.color);
+            const outlined =
+              ts.textShadow !== "none" || parseFloat(ts.getPropertyValue("-webkit-text-stroke-width") || "0") > 0;
+            const fillAlpha = fill ? (fill[4] === undefined ? 1 : Number(fill[4])) : 0;
+            if (fill && fillAlpha > 0 && !outlined) {
+              // Background colours from the text outwards, down to the first
+              // opaque one.
+              const layers: Array<[number, number, number, number]> = [];
+              let known = true;
+              let opaque = false;
+              for (let a: Element | null = box; a; a = a.parentElement) {
+                const s = getComputedStyle(a);
+                const backdrop = s.getPropertyValue("backdrop-filter");
+                if (
+                  s.backgroundImage !== "none" ||
+                  s.filter !== "none" ||
+                  s.mixBlendMode !== "normal" ||
+                  (backdrop !== "" && backdrop !== "none")
+                ) {
+                  known = false;
+                  break;
+                }
+                const bg = RGBA.exec(s.backgroundColor);
+                if (!bg) {
+                  known = false;
+                  break;
+                }
+                // A ::before or ::after with a background paints between this
+                // box's own background and its content.
+                for (const pseudo of ["::before", "::after"]) {
+                  const ps = getComputedStyle(a, pseudo);
+                  if (ps.content === "none" || ps.content === "normal") continue;
+                  const pb = RGBA.exec(ps.backgroundColor);
+                  if (ps.backgroundImage !== "none" || !pb || (pb[4] === undefined ? 1 : Number(pb[4])) > 0) {
+                    known = false;
+                  }
+                }
+                if (!known) break;
+                const bgAlpha = bg[4] === undefined ? 1 : Number(bg[4]);
+                if (bgAlpha > 0) layers.push([Number(bg[1]), Number(bg[2]), Number(bg[3]), bgAlpha]);
+                if (bgAlpha >= 1) {
+                  opaque = true;
+                  break;
+                }
+              }
+              if (known && !opaque && /dark/.test(getComputedStyle(document.documentElement).colorScheme)) {
+                known = false;
+              }
+              if (known) {
+                // Paint the layers over a white canvas, then the text over them.
+                let r = 255;
+                let g = 255;
+                let b = 255;
+                for (let i = layers.length - 1; i >= 0; i--) {
+                  const [lr, lg, lb, la] = layers[i] as [number, number, number, number];
+                  r = la * lr + (1 - la) * r;
+                  g = la * lg + (1 - la) * g;
+                  b = la * lb + (1 - la) * b;
+                }
+                const colours = [
+                  [
+                    fillAlpha * Number(fill[1]) + (1 - fillAlpha) * r,
+                    fillAlpha * Number(fill[2]) + (1 - fillAlpha) * g,
+                    fillAlpha * Number(fill[3]) + (1 - fillAlpha) * b,
+                  ],
+                  [r, g, b],
+                ];
+                // WCAG relative luminance of text and backdrop.
+                const WEIGHTS = [0.2126, 0.7152, 0.0722];
+                const lum = [0, 0];
+                for (let k = 0; k < 2; k++) {
+                  for (let ch = 0; ch < 3; ch++) {
+                    const v = (colours[k] as number[])[ch]! / 255;
+                    const linear = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                    lum[k]! += WEIGHTS[ch]! * linear;
+                  }
+                }
+                const ratio = (Math.max(lum[0]!, lum[1]!) + 0.05) / (Math.min(lum[0]!, lum[1]!) + 0.05);
+                if (ratio < minContrast) {
+                  // Nearly the colour of its ancestors' background. It still
+                  // shows if something else is painted under it.
+                  if (painters === null) {
+                    painters = [];
+                    const all = root ? root.getElementsByTagName("*") : [];
+                    if (all.length > painterCap) paintersOverCap = true;
+                    else {
+                      for (const el of Array.from(all)) {
+                        if (/^(img|picture|video|canvas|svg|iframe|object|embed)$/i.test(el.tagName)) {
+                          painters.push([el, -1]);
+                          continue;
+                        }
+                        const ps = getComputedStyle(el);
+                        let pseudoPaint = false;
+                        for (const pseudo of ["::before", "::after"]) {
+                          const pp = getComputedStyle(el, pseudo);
+                          if (pp.content === "none" || pp.content === "normal") continue;
+                          const ppb = RGBA.exec(pp.backgroundColor);
+                          if (pp.backgroundImage !== "none" || !ppb || (ppb[4] === undefined ? 1 : Number(ppb[4])) > 0) {
+                            pseudoPaint = true;
+                          }
+                        }
+                        if (ps.backgroundImage !== "none" || pseudoPaint) {
+                          painters.push([el, -1]);
+                          continue;
+                        }
+                        const pb = RGBA.exec(ps.backgroundColor);
+                        if (!pb) {
+                          painters.push([el, -1]);
+                          continue;
+                        }
+                        if (pb[4] !== undefined && Number(pb[4]) === 0) continue;
+                        let pl = 0;
+                        for (let ch = 0; ch < 3; ch++) {
+                          const v = Number(pb[ch + 1]) / 255;
+                          pl += WEIGHTS[ch]! * (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+                        }
+                        painters.push([el, pl]);
+                      }
+                    }
+                  }
+                  let underlaid = paintersOverCap;
+                  for (const [el, pl] of painters) {
+                    if (underlaid) break;
+                    if (el === box || el.contains(box) || target.contains(el)) continue;
+                    if (pl >= 0) {
+                      const pr = (Math.max(lum[0]!, pl) + 0.05) / (Math.min(lum[0]!, pl) + 0.05);
+                      if (pr < minContrast) continue;
+                    }
+                    const er = el.getBoundingClientRect();
+                    if (er.width <= 1 || er.height <= 1) continue;
+                    if (er.right > rect.left && er.left < rect.right && er.bottom > rect.top && er.top < rect.bottom) {
+                      underlaid = true;
+                    }
+                  }
+                  if (!underlaid) continue;
+                }
+              }
+            }
           }
           (strict ? shownText : usable).add(target);
         }
@@ -483,6 +659,9 @@ export async function extractDomSummary(
         headingMax: HEADING_MAX,
         headingsMax: HEADINGS_MAX,
         nodeCap: TEXT_NODE_CAP,
+        minFontPx: MIN_FONT_PX,
+        minContrast: MIN_CONTRAST,
+        painterCap: PAINTER_SCAN_CAP,
       },
     )
     .catch(() => null);
