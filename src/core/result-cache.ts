@@ -64,6 +64,7 @@ import type Database from "better-sqlite3";
 import { openManagedDatabase, type Migration } from "./db-migrate.js";
 import { pixelcheckHome } from "./home-dir.js";
 import { getLogger } from "./logger.js";
+import { isCallCancelled } from "./call-scope.js";
 import { RESULT_SCHEMA_VERSION, type ResultCacheMeta } from "./result-schema.js";
 import { getPackageVersion } from "./version.js";
 
@@ -600,7 +601,10 @@ function defaultApplyCacheMeta<T>(result: T, meta: ResultCacheMeta, hit: boolean
  *   `cost_usd` zeroed.
  *
  * On miss: computes via `compute(key)` and persists the result before
- *   returning it with `cache.hit=false`.
+ *   returning it with `cache.hit=false`. A result is not persisted when it
+ *   failed (see `isCacheableResult`) or when its tool call was cancelled
+ *   while it was computed: a cancelled call can stop part-way through and
+ *   still return something that looks complete.
  *
  * Disabled: bypass entirely; computes and returns without touching the
  *   DB. The result still has `cache: undefined` so the schema sees a
@@ -634,7 +638,7 @@ export async function withResultCache<T>(args: WithResultCacheArgs<T>): Promise<
   }
 
   const fresh = await args.compute(key);
-  if (isCacheableResult(fresh)) {
+  if (isCacheableResult(fresh) && !isCallCancelled()) {
     storeCache({ key, primitive: args.primitive, value: fresh });
   }
   const meta: ResultCacheMeta = { hit: false, age_ms: 0, key };

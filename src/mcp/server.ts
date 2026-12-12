@@ -61,6 +61,8 @@ import {
 import { getLogger, registerSecret } from "../core/logger.js";
 import { buildRedactPatterns } from "../core/secrets.js";
 import { withCostRun } from "../core/cost-guard.js";
+import { runInCallScope } from "../core/call-scope.js";
+import { argNotice, argProblems, argRefusal } from "./arg-check.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { clipFirstLine, describeError } from "../core/error-text.js";
 
@@ -268,11 +270,19 @@ export function makeCallToolHandler(
     const ctx = toolCallContext(extra, clientInfo());
     return withCostRun(async () => {
       let result: ToolResult<ToolContent>;
+      let problems: string[] = [];
       // Every browser context the call opens goes through the network guard
       // (src/core/net-guard), and what it refused is said in the reply.
-      const guard = runWithNetGuard(policyFromEnv(), async () => {
+      const guard = runWithNetGuard(policyFromEnv(), async (): Promise<ToolResult<ToolContent>> => {
         const tool = registry.get(name);
-        return tool ? await tool.handler(args, ctx) : errorResult(`unknown tool: ${name}`);
+        const refusal = tool?.strictArgs ? argRefusal(tool, args) : null;
+        if (tool && !tool.strictArgs) problems = argProblems(tool, args);
+        if (refusal) return errorResult(refusal);
+        // The call scope carries the cancel signal to the browser launcher,
+        // the model client and the result cache (see call-scope.ts).
+        return tool
+          ? await runInCallScope(ctx.signal, () => tool.handler(args, ctx))
+          : errorResult(`unknown tool: ${name}`);
       });
       try {
         result = await guard.result;
@@ -281,7 +291,10 @@ export function makeCallToolHandler(
       } finally {
         await closeScope(guard.scope);
       }
-      const guarded = withNotice(result, blockedNotice(guard.scope.blocked, guard.scope.policy.invalidHosts) ?? null);
+      // Arguments the tool could not use: listed after its own blocks and
+      // before the server's notices, never corrected (arg-check.ts).
+      const checked = withNotice(result, argNotice(name, problems));
+      const guarded = withNotice(checked, blockedNotice(guard.scope.blocked, guard.scope.policy.invalidHosts) ?? null);
       return finishReply(name, guarded, dataNotice, installedVersionNotice) as unknown as ServerResult;
     });
   };
