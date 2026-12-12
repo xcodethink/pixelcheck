@@ -8,7 +8,8 @@
  *
  * 1. `initialize` answers with the expected version.
  * 2. `see` on a page served from 127.0.0.1 is not an error, and returns the
- *    page title and a screenshot that exists on disk.
+ *    page title, fenced as page text from that origin, and a screenshot that
+ *    exists on disk.
  * 3. `audit_url` with a fake key, against a stand-in for the model API that
  *    answers every request with 401, is an error that names the rejected key,
  *    not a missing browser or ffmpeg. The stand-in must have been called.
@@ -166,11 +167,15 @@ try {
       fail(`see: the first content block is not JSON:\n${text.slice(0, 2000)}`);
     }
     if (result.status !== "ok") fail(`see: status ${result.status}: ${result.error ?? ""}`);
-    if (result.title !== PAGE_TITLE) fail(`see: title ${JSON.stringify(result.title)}, expected ${JSON.stringify(PAGE_TITLE)}`);
+    // Page text in a reply is fenced: <<<UNTRUSTED:token from origin>>>text<<<END:token>>>.
+    const fence = /^<<<UNTRUSTED:([0-9a-f]{8}) from (\S+)>>>([\s\S]*)<<<END:\1>>>$/.exec(String(result.title));
+    if (!fence) fail(`see: title ${JSON.stringify(result.title)} is not fenced as page text`);
+    if (fence[2] !== new URL(pageUrl).origin) fail(`see: title fenced as from ${fence[2]}, expected ${new URL(pageUrl).origin}`);
+    if (fence[3] !== PAGE_TITLE) fail(`see: title ${JSON.stringify(fence[3])}, expected ${JSON.stringify(PAGE_TITLE)}`);
     if (!result.screenshot?.path || !fs.existsSync(result.screenshot.path)) {
       fail(`see: no screenshot on disk (${result.screenshot?.path ?? "none"})`);
     }
-    console.log(`see: ok, title "${result.title}", screenshot ${result.screenshot.width}x${result.screenshot.height}`);
+    console.log(`see: ok, title "${fence[3]}", screenshot ${result.screenshot.width}x${result.screenshot.height}`);
     await server.close();
   }
 
