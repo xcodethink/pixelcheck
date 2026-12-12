@@ -93,6 +93,8 @@ import { calibrateCriticTool } from "./tools/calibrate-critic.js";
 import { getLastReportTool } from "./tools/get-last-report.js";
 import { doctorTool } from "./tools/doctor.js";
 import { toMcpTool } from "./annotations.js";
+import { policyFromEnv } from "../core/net-guard/policy.js";
+import { blockedNotice, closeScope, runWithNetGuard } from "../core/net-guard/scope.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { makeDataNotice, modelToolNames } from "./data-notice.js";
 import {
@@ -269,26 +271,31 @@ export function makeCallToolHandler(
     return withCostRun(async () => {
       let result: ToolResult<ToolContent>;
       let problems: string[] = [];
-      try {
+      // Every browser context the call opens goes through the network guard
+      // (src/core/net-guard), and what it refused is said in the reply.
+      const guard = runWithNetGuard(policyFromEnv(), async (): Promise<ToolResult<ToolContent>> => {
         const tool = registry.get(name);
         const refusal = tool?.strictArgs ? argRefusal(tool, args) : null;
         if (tool && !tool.strictArgs) problems = argProblems(tool, args);
-        if (refusal) {
-          result = errorResult(refusal);
-        } else {
-          // The call scope carries the cancel signal to the browser launcher,
-          // the model client and the result cache (see call-scope.ts).
-          result = tool
-            ? await runInCallScope(ctx.signal, () => tool.handler(args, ctx))
-            : errorResult(`unknown tool: ${name}`);
-        }
+        if (refusal) return errorResult(refusal);
+        // The call scope carries the cancel signal to the browser launcher,
+        // the model client and the result cache (see call-scope.ts).
+        return tool
+          ? await runInCallScope(ctx.signal, () => tool.handler(args, ctx))
+          : errorResult(`unknown tool: ${name}`);
+      });
+      try {
+        result = await guard.result;
       } catch (err) {
         result = thrownToolError(name, err);
+      } finally {
+        await closeScope(guard.scope);
       }
       // Arguments the tool could not use: listed after its own blocks and
       // before the server's notices, never corrected (arg-check.ts).
       const checked = withNotice(result, argNotice(name, problems));
-      return finishReply(name, checked, dataNotice, installedVersionNotice) as unknown as ServerResult;
+      const guarded = withNotice(checked, blockedNotice(guard.scope.blocked, guard.scope.policy.invalidHosts) ?? null);
+      return finishReply(name, guarded, dataNotice, installedVersionNotice) as unknown as ServerResult;
     });
   };
 }

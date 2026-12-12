@@ -1,0 +1,177 @@
+/**
+ * What the network guard lets a page reach, read from the MCP server's
+ * environment once per tool call.
+ *
+ * - `PIXELCHECK_ALLOW_PRIVATE=1` allows every private network and every
+ *   spelling of this machine.
+ * - `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's addresses, whatever
+ *   else is set.
+ * - `PIXELCHECK_ALLOW_HOSTS` allows named hosts even when they are private:
+ *   a comma- or space-separated list of `host` or `host:port` entries, such
+ *   as `staging.internal, 10.0.0.5:8080, [fd00::1]:3000`.
+ * - `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (either case) name the proxy
+ *   the guard forwards through, as most command-line tools read them.
+ *
+ * Cloud metadata endpoints stay blocked under every setting.
+ */
+
+export interface HostRule {
+  /** Lower-case hostname, IPv4 address, or bracketed IPv6 address, as `URL.hostname` gives it. */
+  host: string;
+  /** Only this port, when given. */
+  port?: number;
+}
+
+export interface UpstreamProxies {
+  /** For `https://` and `wss://` targets (CONNECT). */
+  https?: URL;
+  /** For `http://` and `ws://` targets. */
+  http?: URL;
+  /** NO_PROXY entries, lower case: `host`, `.domain`, `host:port`, or `*`. */
+  noProxy: string[];
+}
+
+export interface NetGuardPolicy {
+  allowPrivate: boolean;
+  /** PIXELCHECK_BLOCK_LOOPBACK=1: this machine's addresses (loopback, 0.0.0.0/8, `[::]`) are refused even where other settings allow them. */
+  blockLoopback?: boolean;
+  /** PIXELCHECK_ALLOW_HOSTS entries that are not `host` or `host:port`; ignored, and named in refusals. */
+  invalidHosts?: string[];
+  allowHosts: HostRule[];
+  upstream: UpstreamProxies;
+}
+
+/** Normalise a host the way `URL.hostname` does, or null when it is not a host. */
+export function normalHost(raw: string): string | null {
+  const text = raw.trim();
+  if (text === "") return null;
+  try {
+    const host = new URL(`http://${text.includes(":") && !text.startsWith("[") ? `[${text}]` : text}/`).hostname;
+    return host.replace(/\.+$/, "") || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Parse one PIXELCHECK_ALLOW_HOSTS entry, or null when it is not `host` or `host:port`. */
+export function parseHostRule(entry: string): HostRule | null {
+  const text = entry.trim();
+  if (text === "" || /[/?#@\s]/.test(text)) return null;
+  let url: URL;
+  try {
+    url = new URL(`http://${text}/`);
+  } catch {
+    // A bare IPv6 address without brackets.
+    const host = normalHost(text);
+    return host ? { host } : null;
+  }
+  const host = url.hostname.replace(/\.+$/, "");
+  if (!host) return null;
+  // `URL` drops port 80 as the http default; keep it when it was written.
+  const written = /:(\d{1,5})$/.exec(text);
+  const port = url.port ? Number(url.port) : written ? Number(written[1]) : undefined;
+  return port === undefined ? { host } : { host, port };
+}
+
+export function parseAllowHosts(value: string | undefined): { rules: HostRule[]; invalid: string[] } {
+  const rules: HostRule[] = [];
+  const invalid: string[] = [];
+  for (const entry of (value ?? "").split(/[,\s]+/)) {
+    if (entry === "") continue;
+    const rule = parseHostRule(entry);
+    if (rule) rules.push(rule);
+    else invalid.push(entry);
+  }
+  return { rules, invalid };
+}
+
+/** Whether `host` (as `URL.hostname` gives it) on `port` is named by a rule. */
+export function hostAllowed(rules: readonly HostRule[], host: string, port: number): boolean {
+  const h = host.toLowerCase().replace(/\.+$/, "");
+  return rules.some((r) => r.host === h && (r.port === undefined || r.port === port));
+}
+
+/** A proxy address as URL; a bare `host:port` is taken as http://. Undefined when empty or not a URL. */
+export function proxyUrl(value: string | undefined): URL | undefined {
+  if (!value || value.trim() === "") return undefined;
+  const text = value.trim();
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`);
+  } catch {
+    return undefined;
+  }
+}
+
+export function upstreamFromEnv(env: NodeJS.ProcessEnv): UpstreamProxies {
+  const pick = (name: string): string | undefined => env[name] ?? env[name.toLowerCase()];
+  const https = proxyUrl(pick("HTTPS_PROXY")) ?? proxyUrl(pick("ALL_PROXY"));
+  const http = proxyUrl(pick("HTTP_PROXY")) ?? proxyUrl(pick("ALL_PROXY"));
+  const noProxy = (pick("NO_PROXY") ?? "")
+    .split(/[,\s]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return { https, http, noProxy };
+}
+
+/** An IPv6 address in the form `URL.hostname` gives it, without brackets; the text itself when it is not one. */
+function canonicalIPv6(text: string): string {
+  try {
+    return new URL(`http://[${text}]/`).hostname.slice(1, -1);
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * A NO_PROXY entry's host and port: `[v6]:port`, `[v6]` and a bare IPv6
+ * address (more than one colon, so no port) as well as `host` and `host:port`.
+ */
+function noProxyEntry(raw: string): { host: string; port?: number } {
+  const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(raw);
+  if (bracketed) return { host: canonicalIPv6(bracketed[1]!), ...(bracketed[2] ? { port: Number(bracketed[2]) } : {}) };
+  if ((raw.match(/:/g) ?? []).length > 1) return { host: canonicalIPv6(raw) };
+  const m = /^(.*?)(?::(\d+))?$/.exec(raw);
+  return { host: m?.[1] ?? "", ...(m?.[2] ? { port: Number(m[2]) } : {}) };
+}
+
+/** Whether NO_PROXY says to reach `host:port` directly. */
+export function bypassesUpstream(noProxy: readonly string[], host: string, port: number): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, "");
+  for (const raw of noProxy) {
+    if (raw === "*") return true;
+    const entry = noProxyEntry(raw);
+    const entryHost = entry.host.replace(/^\*?\./, ".");
+    const entryPort = entry.port;
+    if (entryPort !== undefined && entryPort !== port) continue;
+    if (entryHost.startsWith(".")) {
+      if (h.endsWith(entryHost) || h === entryHost.slice(1)) return true;
+    } else if (h === entryHost || h.endsWith(`.${entryHost}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A line naming the PIXELCHECK_ALLOW_HOSTS entries that were ignored, or undefined when there are none. */
+export function ignoredHostsNote(invalid: readonly string[] | undefined): string | undefined {
+  if (!invalid || invalid.length === 0) return undefined;
+  const one = invalid.length === 1;
+  const shown = invalid.slice(0, 5).map((e) => JSON.stringify(e.length > 60 ? `${e.slice(0, 59)}…` : e));
+  const more = invalid.length > 5 ? ` and ${invalid.length - 5} more` : "";
+  return (
+    `PIXELCHECK_ALLOW_HOSTS has ${one ? "an entry" : "entries"} that ${one ? "is" : "are"} not host or host:port ` +
+    `and ${one ? "was" : "were"} ignored: ${shown.join(", ")}${more}.`
+  );
+}
+
+/** The policy for this process's environment, read afresh on every call. */
+export function policyFromEnv(): NetGuardPolicy & { invalidHosts: string[] } {
+  const { rules, invalid } = parseAllowHosts(process.env.PIXELCHECK_ALLOW_HOSTS);
+  return {
+    allowPrivate: process.env.PIXELCHECK_ALLOW_PRIVATE === "1",
+    blockLoopback: process.env.PIXELCHECK_BLOCK_LOOPBACK === "1",
+    allowHosts: rules,
+    upstream: upstreamFromEnv(process.env),
+    invalidHosts: invalid,
+  };
+}

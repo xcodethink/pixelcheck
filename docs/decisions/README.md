@@ -93,6 +93,7 @@ v1.x work.
 |---|---|---|
 | 036 | First-run browser reliability (self-heal + honest doctor) | first-run-browser-reliability |
 | 037 | Default page wait: `load`, then a bounded settle step (amends 011) | default-wait-load |
+| 038 | Network guard: judge resolved addresses, and send each tool call's browser through an in-process proxy | network-guard |
 | 039 | Fence the text a page puts into a tool reply | page-text-markers |
 
 ---

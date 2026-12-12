@@ -57,7 +57,7 @@ describe("every URL tool: first line of a rejected call", () => {
   const CASES: Array<[string, unknown]> = [
     ["a long file:// address", LONG_FILE_URL],
     ["a javascript: address", "javascript:alert(document.cookie)"],
-    ["localhost", "http://localhost:3000/admin"],
+    ["another spelling of this machine", "http://app.localhost:3000/admin"],
     ["a private address", "http://10.0.0.5/internal"],
     ["a cloud metadata address", "http://169.254.169.254/latest/meta-data/"],
     ["an unparseable address", "not a url at all"],
@@ -80,13 +80,12 @@ describe("every URL tool: first line of a rejected call", () => {
 describe("what the reply says", () => {
   const see = URL_TOOLS[0]!;
 
-  it("file://: a command to serve the folder, the address to open, and the restart", async () => {
+  it("file://: a command to serve the folder and the address to open, which needs no setting", async () => {
     const r = await reply(see, "file:///Users/someone/site/index.html");
     expect(firstLineOf(r.text)).toMatch(/local files are not opened; a retry fails the same way\. Serve the folder over http/);
     expect(r.text).toContain("python3 -m http.server 8000 --bind 127.0.0.1");
     expect(r.text).toContain("http://127.0.0.1:8000/index.html");
-    expect(r.text).toContain("PIXELCHECK_ALLOW_PRIVATE=1");
-    expect(r.text).toMatch(/restart the MCP client/);
+    expect(r.text).not.toMatch(/PIXELCHECK_ALLOW_PRIVATE/);
   });
 
   it("another scheme: no local-file advice", async () => {
@@ -95,9 +94,15 @@ describe("what the reply says", () => {
     expect(r.text).not.toMatch(/local file|http\.server/);
   });
 
-  it("localhost: the setting, and that the client must restart for it", async () => {
-    const r = await reply(see, "http://localhost:3000/");
-    expect(firstLineOf(r.text)).toMatch(/localhost is blocked by default; a retry fails until it is allowed/);
+  it("another spelling of this machine: the address that works, and no setting", async () => {
+    const r = await reply(see, "http://0.0.0.0:3000/");
+    expect(firstLineOf(r.text)).toMatch(/0\.0\.0\.0 and \[::\] are not opened as a page address; use 127\.0\.0\.1 with the same port/);
+    expect(r.text).not.toMatch(/PIXELCHECK_ALLOW_PRIVATE/);
+  });
+
+  it("a private address: the setting, and that the client must restart for it", async () => {
+    const r = await reply(see, "http://10.0.0.5/");
+    expect(firstLineOf(r.text)).toMatch(/private network addresses are blocked by default; a retry fails until allowed/);
     expect(r.text.split("\n")[1]).toMatch(/PIXELCHECK_ALLOW_PRIVATE=1[\s\S]*restart the MCP client/);
   });
 
