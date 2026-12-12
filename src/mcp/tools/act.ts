@@ -261,13 +261,12 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
 
 async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const url = requireString(args.url, "url");
-  const { assertSafeUrl } = await import("../../core/url-guard.js");
-  const allowPrivate = process.env.PIXELCHECK_ALLOW_PRIVATE === "1";
-  assertSafeUrl(url, { allowPrivate });
+  const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
+  await assertSafeUrlResolved(url);
   const steps = coerceSteps(args.steps);
   // Validate goto step URLs too
   for (const step of steps) {
-    if (step.type === "goto") assertSafeUrl(step.url, { allowPrivate });
+    if (step.type === "goto") await assertSafeUrlResolved(step.url);
   }
   const personaId =
     typeof args.persona === "string" && args.persona.length > 0 ? args.persona : undefined;

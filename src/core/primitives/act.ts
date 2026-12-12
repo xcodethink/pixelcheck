@@ -38,6 +38,7 @@ import { type BrowserContext, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
+import { beginChainFor } from "../net-guard/scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
@@ -535,6 +536,8 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
     switch (ctx.step.type) {
       case "goto": {
         const wait = navigationWaitUntil(ctx.step.wait_for);
+        // A goto step is a URL the caller gave: the network guard starts a new chain.
+        beginChainFor(ctx.page, ctx.step.url);
         await ctx.page.goto(ctx.step.url, {
           waitUntil: wait,
           timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,

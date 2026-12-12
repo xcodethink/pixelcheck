@@ -38,23 +38,35 @@ const URL_TOOLS: Array<{ name: string; tool: ToolDefinition; args: (url: string)
 
 const BLOCKED = [
   "http://169.254.169.254/latest/meta-data/", // AWS IMDS (link-local)
-  "http://localhost:3000/admin",
+  "http://app.localhost:3000/admin", // this machine, by a spelling that is not opened
   "http://10.0.0.5/internal",
-  "http://127.0.0.1/",
+  "http://[::ffff:127.0.0.1]/",
 ];
+
+/** Opened by default, refused with PIXELCHECK_BLOCK_LOOPBACK=1. */
+const LOOPBACK = ["http://localhost:3000/admin", "http://127.0.0.1/"];
 
 describe("MCP URL tools — SSRF guard", () => {
   beforeEach(() => {
     delete process.env.PIXELCHECK_ALLOW_PRIVATE;
+    delete process.env.PIXELCHECK_BLOCK_LOOPBACK;
   });
   afterEach(() => {
     delete process.env.PIXELCHECK_ALLOW_PRIVATE;
+    delete process.env.PIXELCHECK_BLOCK_LOOPBACK;
   });
 
   for (const { name, tool, args } of URL_TOOLS) {
     describe(name, () => {
       for (const url of BLOCKED) {
         it(`rejects ${url}`, async () => {
+          await expect(tool.handler(args(url))).rejects.toThrow(UnsafeUrlError);
+        });
+      }
+
+      for (const url of LOOPBACK) {
+        it(`rejects ${url} with PIXELCHECK_BLOCK_LOOPBACK=1`, async () => {
+          process.env.PIXELCHECK_BLOCK_LOOPBACK = "1";
           await expect(tool.handler(args(url))).rejects.toThrow(UnsafeUrlError);
         });
       }

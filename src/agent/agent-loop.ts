@@ -9,6 +9,7 @@
  */
 
 import type { Page } from "playwright";
+import { beginChainFor } from "../core/net-guard/scope.js";
 import type {
   Scenario,
   Persona,
@@ -181,6 +182,7 @@ export async function runAutonomousLoop(
   try {
     // ── Step 1: Navigate to start URL ────────────────────────────
     const startUrl = scenario.start_url!;
+    beginChainFor(page, startUrl);
     await page.goto(startUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await waitForPageStable(page, { timeout: 6000 });
     preActionSnapshot = await takeSnapshot(page);

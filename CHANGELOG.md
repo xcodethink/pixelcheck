@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Pages on this machine open without a setting.** `localhost`,
+  `127.0.0.1` (any 127.0.0.0/8 address) and `[::1]` used to need
+  `PIXELCHECK_ALLOW_PRIVATE=1`, which also opened every private network.
+  They now open by default; other private addresses still need a setting.
+  Other spellings of this machine (`0.0.0.0`, `[::]`, `app.localhost`,
+  `[::ffff:127.0.0.1]`) are still refused, and the error names the three
+  that work. Inside an MCP tool call, a page from elsewhere cannot reach
+  this machine: a local page's own requests pass, and a navigation that
+  comes back from another site (a sign-in callback) reaches only the scheme
+  and port the tool was asked to open; a WebSocket passes when its `Origin`
+  is local. New `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's
+  addresses whatever else is set. See ADR-038.
+
 - **Page text in tool replies is fenced.** In the replies of `see`, `act`,
   `extract`, `judge`, `compare` and `diagnose`, each string that comes from
   the page (the title, `dom.headings`, `dom.summary`, `dom.text_excerpt`,
@@ -20,6 +33,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instructions. The JSON shape is unchanged, but a caller that compares one
   of these strings exactly (for example `title === "Home"`) must strip the
   fence first. The library and the CLI are unchanged.
+
+### Security
+
+- **A page can no longer reach private addresses through the browser.** The
+  URL guard checked only the URL a tool was given, by its spelling. Now a
+  host name is judged by the addresses it resolves to, so a public-looking
+  name that points at a private address is refused before a browser starts.
+  Inside an MCP tool call, the browser also sends every request through a
+  proxy in the PixelCheck process (127.0.0.1 only, a random port and a
+  password made up for that browser), which refuses a redirect, iframe,
+  image, `fetch`, WebSocket or Service Worker request to a private or cloud
+  metadata address before it is made, and connects to the address it
+  judged. The reply lists what was refused. New `PIXELCHECK_ALLOW_HOSTS`
+  allows named hosts (`host` or `host:port`) even when private, for the
+  given URL and the page's own requests; metadata stays blocked. The proxy
+  forwards through `HTTPS_PROXY` / `HTTP_PROXY` (honouring `NO_PROXY`); only
+  an `http://` upstream can be chained, and a proxy set only in the
+  operating system's settings is not used for tool calls. The CLI and the
+  library are unchanged. See ADR-038.
 
 ### Fixed
 

@@ -1,0 +1,476 @@
+/**
+ * The network guard: an HTTP proxy inside the PixelCheck process that a
+ * browser context sends every request through, so a page cannot reach an
+ * address PixelCheck would refuse to open.
+ *
+ * Checking the URL a tool is given is not enough. The page it loads can
+ * redirect, embed an iframe, load an image, open a WebSocket or register a
+ * Service Worker, and any of those can point at the machine's other
+ * services or the cloud metadata endpoint. `context.route` sees neither a
+ * redirect's target nor a WebSocket, so the check sits in a proxy, which
+ * sees every connection before it is made.
+ *
+ * - Listens on 127.0.0.1 only, on a random port, and asks for a user name
+ *   and password made up for this proxy, so another process on the machine
+ *   cannot use it as an open relay (or borrow the upstream proxy's login).
+ * - Judges each target with `judgeHost` and connects to the address it
+ *   judged, so DNS cannot answer differently between check and connection.
+ * - Forwards through the proxy named by HTTPS_PROXY / HTTP_PROXY (or a
+ *   persona's proxy), honouring NO_PROXY; loopback is always reached
+ *   directly. Only an http:// upstream can be chained; any other scheme
+ *   fails the launch with a message saying so, rather than quietly going
+ *   around the user's proxy.
+ */
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import * as http from "node:http";
+import * as net from "node:net";
+import type { Duplex } from "node:stream";
+
+import { classifyHost, isExplicitLoopback, type HostClass } from "../url-guard.js";
+import { hostOf, judgeHost } from "./judge.js";
+import { bypassesUpstream, type NetGuardPolicy } from "./policy.js";
+
+export interface BlockedRequest {
+  /** `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss, ws). */
+  target: string;
+  cls: HostClass;
+  /** The address the name resolved to, when that is what was refused. */
+  address?: string;
+}
+
+export interface GuardProxy {
+  /** For Playwright's `proxy` option. */
+  proxy: { server: string; username: string; password: string };
+  /**
+   * Start a new chain at a URL the caller gave explicitly (a tool's `url`,
+   * an `act` goto step, a scenario's visit). Until the next one, a
+   * navigation that is not the page's own may return to this loopback
+   * origin, and to no other.
+   */
+  beginChain(url: string): void;
+  /** Requests refused so far, oldest first. */
+  readonly blocked: readonly BlockedRequest[];
+  /** Stop listening and drop every open connection. Never throws. */
+  close(): Promise<void>;
+}
+
+export interface GuardProxyOptions {
+  policy: NetGuardPolicy;
+  /** Forward through this proxy instead of the environment's (a persona's proxy). */
+  upstream?: URL;
+  onBlock?: (blocked: BlockedRequest) => void;
+}
+
+/** How a refused class reads in a 403 and in the reply's notice. */
+export const CLASS_TEXT: Record<HostClass, string> = {
+  metadata: "a cloud metadata endpoint",
+  loopback: "this machine (loopback)",
+  unspecified: "an address of this machine",
+  private: "a private network address",
+  "link-local": "a link-local address",
+  shared: "a carrier-grade NAT or VPN address",
+};
+
+const CONNECT_TIMEOUT_MS = 30_000;
+/** How long, and how many bytes, a loopback tunnel may take to show what it carries. */
+const PEEK_TIMEOUT_MS = 10_000;
+const PEEK_MAX_BYTES = 16 * 1024;
+
+type Headers = Record<string, string | string[] | undefined>;
+
+function header(headers: Headers, name: string): string {
+  const v = headers[name];
+  return (Array.isArray(v) ? v[0] : v) ?? "";
+}
+
+/** Where to connect for an explicit loopback host: Node picks IPv4 or IPv6 for `localhost`. */
+function loopbackAddress(host: string): string {
+  return host.startsWith("[") ? host.slice(1, -1) : host;
+}
+
+/** Whether the request's Origin header names an explicit loopback host. The browser sets it; a page cannot. */
+function originIsLoopback(headers: Headers): boolean {
+  try {
+    return isExplicitLoopback(new URL(header(headers, "origin")).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** The request line and headers at the start of a plain tunnel, or null when there are none yet. */
+function parseHead(buf: Buffer): Headers | null {
+  const text = buf.toString("latin1");
+  const end = text.indexOf("\r\n\r\n");
+  if (end < 0) return null;
+  const headers: Headers = {};
+  for (const line of text.slice(0, end).split("\r\n").slice(1)) {
+    const i = line.indexOf(":");
+    if (i > 0) headers[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+  }
+  return headers;
+}
+
+/**
+ * Read the first bytes a client sends into a tunnel: enough to tell TLS
+ * (first byte 0x16) from a plain request head. Null when the client went
+ * away, took too long or sent too much without finishing its head.
+ */
+function peek(socket: Duplex, head: Buffer): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    let buf = head;
+    const done = (value: Buffer | null): void => {
+      clearTimeout(timer);
+      socket.off("data", onData);
+      socket.off("close", onClose);
+      socket.pause();
+      resolve(value);
+    };
+    const ready = (): boolean => buf.length > 0 && (buf[0] === 0x16 || parseHead(buf) !== null);
+    const onData = (chunk: Buffer): void => {
+      buf = Buffer.concat([buf, chunk]);
+      if (ready()) done(buf);
+      else if (buf.length > PEEK_MAX_BYTES) done(null);
+    };
+    const onClose = (): void => done(null);
+    const timer = setTimeout(() => done(null), PEEK_TIMEOUT_MS);
+    if (ready()) {
+      done(buf);
+      return;
+    }
+    socket.on("data", onData);
+    socket.once("close", onClose);
+    socket.resume();
+  });
+}
+
+const REQUEST_HOP_HEADERS = new Set([
+  "proxy-authorization",
+  "proxy-connection",
+  "connection",
+  "keep-alive",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
+const RESPONSE_HOP_HEADERS = new Set(["connection", "keep-alive", "transfer-encoding", "proxy-authenticate"]);
+
+export class UnsupportedUpstreamError extends Error {
+  constructor(upstream: URL) {
+    super(
+      `PixelCheck's network guard can forward only through an http:// proxy, and the proxy set ` +
+        `for this run uses ${upstream.protocol}//. Set HTTPS_PROXY / HTTP_PROXY (or the persona's ` +
+        `proxy) to an http:// proxy address, then retry.`,
+    );
+    this.name = "UnsupportedUpstreamError";
+  }
+}
+
+function basicAuth(user: string, pass: string): string {
+  return `Basic ${Buffer.from(`${user}:${pass}`).toString("base64")}`;
+}
+
+function upstreamAuth(up: URL): Record<string, string> {
+  if (!up.username) return {};
+  return {
+    "proxy-authorization": basicAuth(decodeURIComponent(up.username), decodeURIComponent(up.password)),
+  };
+}
+
+function upstreamHost(up: URL): { host: string; port: number } {
+  return { host: up.hostname.replace(/^\[|\]$/g, ""), port: Number(up.port || 80) };
+}
+
+/** Open a tunnel to `target` (`host:port`) through an http:// proxy. */
+function tunnelVia(up: URL, target: string): Promise<net.Socket> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      ...upstreamHost(up),
+      method: "CONNECT",
+      path: target,
+      headers: { host: target, ...upstreamAuth(up) },
+      agent: false,
+    });
+    const timer = setTimeout(() => req.destroy(new Error("the upstream proxy did not answer")), CONNECT_TIMEOUT_MS);
+    req.once("connect", (res, socket, head) => {
+      clearTimeout(timer);
+      if (res.statusCode !== 200) {
+        socket.destroy();
+        reject(new Error(`the upstream proxy answered ${res.statusCode}`));
+        return;
+      }
+      if (head.length > 0) socket.unshift(head);
+      resolve(socket);
+    });
+    req.once("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    req.end();
+  });
+}
+
+function connectDirect(address: string, port: number): Promise<net.Socket> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host: address, port });
+    socket.setTimeout(CONNECT_TIMEOUT_MS, () => socket.destroy(new Error("connection timed out")));
+    socket.once("connect", () => {
+      socket.setTimeout(0);
+      resolve(socket);
+    });
+    socket.once("error", reject);
+  });
+}
+
+/** Start a guard proxy for one browser context. */
+export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardProxy> {
+  const { policy } = opts;
+  for (const up of [opts.upstream, policy.upstream.https, policy.upstream.http]) {
+    if (up && up.protocol !== "http:") throw new UnsupportedUpstreamError(up);
+  }
+
+  const username = `pc-${randomBytes(6).toString("hex")}`;
+  const password = randomBytes(18).toString("base64url");
+  const expected = Buffer.from(basicAuth(username, password));
+  const authorized = (req: http.IncomingMessage): boolean => {
+    const got = Buffer.from(String(req.headers["proxy-authorization"] ?? ""));
+    return got.length === expected.length && timingSafeEqual(got, expected);
+  };
+
+  const blocked: BlockedRequest[] = [];
+
+  // Loopback origins ("scheme:port") the caller gave in the current chain.
+  // localhost, 127.0.0.0/8 and [::1] count as the same host.
+  let chain = new Set<string>();
+  const beginChain = (raw: string): void => {
+    chain = new Set();
+    try {
+      const u = new URL(raw);
+      if (isExplicitLoopback(u.hostname)) {
+        chain.add(`${u.protocol.slice(0, -1)}:${u.port || (u.protocol === "https:" ? "443" : "80")}`);
+      }
+    } catch {
+      // Not a URL: the chain stays empty.
+    }
+  };
+
+  /**
+   * A plain request to an explicit loopback host. The page's own requests
+   * (Sec-Fetch-Site same-origin or same-site) pass, and so does a request
+   * whose Origin is an explicit loopback host: a page on this machine under
+   * another spelling (localhost calling 127.0.0.1), which a page elsewhere
+   * cannot claim. A top-level navigation that is not the page's own (none or
+   * cross-site) passes only back to a loopback origin the caller gave in
+   * this chain. Anything else, including a request without Fetch Metadata,
+   * is refused.
+   */
+  const loopbackRequestAllowed = (headers: Headers, scheme: "http" | "https", port: number): boolean => {
+    const site = header(headers, "sec-fetch-site");
+    if (site === "same-origin" || site === "same-site") return true;
+    if (site === "cross-site" && originIsLoopback(headers)) return true;
+    const topLevel = header(headers, "sec-fetch-mode") === "navigate" && header(headers, "sec-fetch-dest") === "document";
+    return (site === "none" || site === "cross-site") && topLevel && chain.has(`${scheme}:${port}`);
+  };
+
+  /** What a tunnel to an explicit loopback host carries decides it: TLS by chain, a WebSocket by its Origin. */
+  const loopbackTunnelAllowed = (first: Buffer, port: number): boolean => {
+    if (first[0] === 0x16) return chain.has(`https:${port}`);
+    const headers = parseHead(first);
+    if (!headers) return false;
+    if (/^websocket$/i.test(header(headers, "upgrade"))) return originIsLoopback(headers);
+    return loopbackRequestAllowed(headers, "http", port);
+  };
+  const chainRules = (host: string, verdict: { allow: boolean; cls?: HostClass }): boolean =>
+    !verdict.allow && verdict.cls === "loopback" && !policy.blockLoopback && isExplicitLoopback(host);
+  const block = (entry: BlockedRequest): void => {
+    blocked.push(entry);
+    opts.onBlock?.(entry);
+  };
+
+  // Loopback is always reached directly: an upstream proxy cannot reach
+  // this machine's own services, and Chromium itself never proxies loopback.
+  const upstreamFor = (tunnel: boolean, host: string, port: number, address?: string): URL | undefined => {
+    if (address !== undefined && classifyHost(hostOf(address)) === "loopback") return undefined;
+    if (opts.upstream) return opts.upstream;
+    const up = tunnel ? (policy.upstream.https ?? policy.upstream.http) : policy.upstream.http;
+    if (!up || bypassesUpstream(policy.upstream.noProxy, host, port)) return undefined;
+    return up;
+  };
+
+  const sockets = new Set<Duplex>();
+  const track = (s: Duplex): void => {
+    sockets.add(s);
+    s.once("close", () => sockets.delete(s));
+  };
+  const agent = new http.Agent({ keepAlive: true });
+
+  const server = http.createServer();
+  server.on("connection", track);
+  server.on("clientError", (_err, socket) => socket.destroy());
+
+  // Plain HTTP, in absolute form: GET http://host/path.
+  server.on("request", (req: http.IncomingMessage, res: http.ServerResponse) => {
+    void (async () => {
+      if (!authorized(req)) {
+        res.writeHead(407, { "proxy-authenticate": 'Basic realm="pixelcheck"' }).end();
+        return;
+      }
+      let url: URL;
+      try {
+        url = new URL(req.url ?? "");
+      } catch {
+        res.writeHead(400, { "content-type": "text/plain" }).end("This is a proxy; send an absolute URL.");
+        return;
+      }
+      if (url.protocol !== "http:") {
+        res.writeHead(400, { "content-type": "text/plain" }).end("Only http:// is proxied in plain form.");
+        return;
+      }
+      const port = Number(url.port || 80);
+      let verdict = await judgeHost(policy, url.hostname, port);
+      if (chainRules(url.hostname, verdict) && loopbackRequestAllowed(req.headers, "http", port)) {
+        verdict = { allow: true, address: loopbackAddress(url.hostname) };
+      }
+      if (!verdict.allow) {
+        const target = `${url.origin}${url.pathname}`;
+        block({ target, cls: verdict.cls, ...(verdict.address ? { address: verdict.address } : {}) });
+        res
+          .writeHead(403, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-blocked": verdict.cls })
+          .end(`PixelCheck blocked this request: ${url.host} is ${CLASS_TEXT[verdict.cls]}.`);
+        return;
+      }
+      const headers: http.OutgoingHttpHeaders = {};
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (!REQUEST_HOP_HEADERS.has(k) && v !== undefined) headers[k] = v;
+      }
+      const up = upstreamFor(false, url.hostname, port, verdict.address);
+      let target: http.RequestOptions;
+      if (up) {
+        target = { ...upstreamHost(up), path: url.href, headers: { ...headers, ...upstreamAuth(up) }, agent: false };
+      } else if (verdict.address) {
+        target = { host: verdict.address, port, path: `${url.pathname}${url.search}`, headers, agent };
+      } else {
+        res.writeHead(502, { "content-type": "text/plain" }).end(`Could not resolve ${url.hostname}.`);
+        return;
+      }
+      const out = http.request({ ...target, method: req.method, setHost: false }, (upRes) => {
+        const back: http.OutgoingHttpHeaders = {};
+        for (const [k, v] of Object.entries(upRes.headers)) {
+          if (!RESPONSE_HOP_HEADERS.has(k) && v !== undefined) back[k] = v;
+        }
+        res.writeHead(upRes.statusCode ?? 502, upRes.statusMessage, back);
+        upRes.pipe(res);
+      });
+      out.setTimeout(CONNECT_TIMEOUT_MS, () => out.destroy(new Error("timed out")));
+      out.on("error", () => {
+        if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
+        res.end();
+      });
+      req.pipe(out);
+    })();
+  });
+
+  // Tunnels: https and wss, and ws, which Chromium also sends as CONNECT.
+  server.on("connect", (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+    track(socket);
+    socket.on("error", () => socket.destroy());
+    void (async () => {
+      if (!authorized(req)) {
+        socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="pixelcheck"\r\n\r\n');
+        return;
+      }
+      let url: URL;
+      try {
+        url = new URL(`https://${req.url ?? ""}`);
+      } catch {
+        socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+        return;
+      }
+      const port = Number(url.port || 443);
+      const target = `${url.hostname}:${port}`;
+      const verdict = await judgeHost(policy, url.hostname, port);
+      if (chainRules(url.hostname, verdict)) {
+        // Answer first: the client says what the tunnel is for only once it is open.
+        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        const first = await peek(socket, head);
+        if (!first || !loopbackTunnelAllowed(first, port)) {
+          if (first) block({ target, cls: "loopback" });
+          socket.destroy();
+          return;
+        }
+        let remote: net.Socket;
+        try {
+          remote = await connectDirect(loopbackAddress(url.hostname), port);
+        } catch {
+          socket.destroy();
+          return;
+        }
+        if (socket.destroyed) {
+          remote.destroy();
+          return;
+        }
+        track(remote);
+        remote.on("error", () => socket.destroy());
+        socket.on("close", () => remote.destroy());
+        remote.on("close", () => socket.destroy());
+        remote.write(first);
+        remote.pipe(socket);
+        socket.pipe(remote);
+        return;
+      }
+      if (!verdict.allow) {
+        block({ target, cls: verdict.cls, ...(verdict.address ? { address: verdict.address } : {}) });
+        socket.end(`HTTP/1.1 403 Forbidden\r\nX-PixelCheck-Blocked: ${verdict.cls}\r\n\r\n`);
+        return;
+      }
+      const up = upstreamFor(true, url.hostname, port, verdict.address);
+      let remote: net.Socket;
+      try {
+        if (up) remote = await tunnelVia(up, target);
+        else if (verdict.address) remote = await connectDirect(verdict.address, port);
+        else throw new Error(`could not resolve ${url.hostname}`);
+      } catch {
+        socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+        return;
+      }
+      if (socket.destroyed) {
+        remote.destroy();
+        return;
+      }
+      track(remote);
+      remote.on("error", () => socket.destroy());
+      socket.on("close", () => remote.destroy());
+      remote.on("close", () => socket.destroy());
+      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (head.length > 0) remote.write(head);
+      remote.pipe(socket);
+      socket.pipe(remote);
+    })();
+  });
+
+  // An upgrade sent to the proxy in plain form; Chromium tunnels WebSockets instead.
+  server.on("upgrade", (_req, socket: Duplex) => {
+    socket.end("HTTP/1.1 501 Not Implemented\r\n\r\n");
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const { port } = server.address() as net.AddressInfo;
+
+  let closing: Promise<void> | undefined;
+  return {
+    proxy: { server: `http://127.0.0.1:${port}`, username, password },
+    beginChain,
+    blocked,
+    close() {
+      closing ??= new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        for (const s of sockets) s.destroy();
+        agent.destroy();
+      });
+      return closing;
+    },
+  };
+}

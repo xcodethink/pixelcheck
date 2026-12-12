@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { createRequire } from "node:module";
 import type { Page } from "playwright";
+import { beginChainFor } from "../core/net-guard/scope.js";
 import type {
   Step,
   StepResult,
@@ -175,6 +176,8 @@ async function handleVisit(
   ctx: StepContext,
 ): Promise<Partial<StepResult>> {
   const url = substituteTemplate(step.url, tplCtx(ctx));
+  // A scenario's visit starts a new chain for the network guard.
+  beginChainFor(ctx.page, url);
   await ctx.page.goto(url, {
     waitUntil: step.wait_until,
     timeout: step.timeout ?? 30_000,

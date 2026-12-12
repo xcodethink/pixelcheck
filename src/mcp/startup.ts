@@ -41,8 +41,10 @@ Options:
   --help      print this help and exit
 
 Environment:
-  ANTHROPIC_API_KEY           enables the tools that use a model
-  PIXELCHECK_ALLOW_PRIVATE=1  lets it open localhost and private addresses
+  ANTHROPIC_API_KEY            enables the tools that use a model
+  PIXELCHECK_ALLOW_PRIVATE=1   lets it open private network addresses
+  PIXELCHECK_ALLOW_HOSTS       hosts it may open even when private (host or host:port)
+  PIXELCHECK_BLOCK_LOOPBACK=1  refuses localhost and the rest of this machine's addresses
 `;
 }
 

@@ -14,6 +14,9 @@
  * any IPv4 address embedded in them is classified as IPv4.
  */
 
+import { judgeHost } from "./net-guard/judge.js";
+import { hostAllowed, ignoredHostsNote, policyFromEnv } from "./net-guard/policy.js";
+
 const ALLOWED_SCHEMES = new Set(["http:", "https:"]);
 
 /**
@@ -202,14 +205,44 @@ export function classifyHost(hostname: string): HostClass | null {
  * relay the setting to its user, or switch to a URL that needs none.
  */
 const ALLOW_PRIVATE_HINT =
-  "To allow it, set PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment, then restart the MCP client (or the server) so the setting takes effect; this allows localhost and every private network. Otherwise use a public URL for the page, such as a deployed preview.";
+  "To allow it, set PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment, then restart the MCP client (or the server) so the setting takes effect; this allows every private network. Otherwise use a public URL for the page, such as a deployed preview.";
+
+/**
+ * The loopback spellings opened by default: `localhost`, a literal
+ * 127.0.0.0/8 address and `[::1]`. Other spellings that reach this machine
+ * (`localhost.`, `app.localhost`, `[::ffff:127.0.0.1]`, `0.0.0.0`, `[::]`)
+ * are not, so an unusual form cannot stand in for one of these.
+ */
+export function isExplicitLoopback(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (host === "localhost" || host === "[::1]") return true;
+  const v4 = parseIPv4(host);
+  return v4 !== null && v4[0] === 127;
+}
+
+/** PIXELCHECK_BLOCK_LOOPBACK=1 refuses this machine's addresses, whatever else is set. */
+export function loopbackBlocked(): boolean {
+  return process.env.PIXELCHECK_BLOCK_LOOPBACK === "1";
+}
+
+/**
+ * Whether a host of this class connects to this machine: loopback, and
+ * 0.0.0.0/8 and `[::]`, which the operating system sends to it as well.
+ * These are what PIXELCHECK_BLOCK_LOOPBACK refuses.
+ */
+export function reachesThisMachine(cls: HostClass): boolean {
+  return cls === "loopback" || cls === "unspecified";
+}
+
+const BLOCKED_LOOPBACK =
+  "this machine's addresses are refused because PIXELCHECK_BLOCK_LOOPBACK=1 is set in the server's environment.";
 
 /** The reasons a setting can lift end by pointing at the steps on the next line. */
 const REASONS: Record<HostClass, string> = {
   metadata:
     "cloud metadata endpoints hand out the machine's cloud credentials, and no setting allows it.",
-  loopback: "localhost is blocked by default; a retry fails until it is allowed (next line).",
-  unspecified: "an address of this machine is blocked by default; a retry fails until it is allowed (next line).",
+  loopback: "this spelling of a local address is not opened; use localhost, 127.0.0.1 or [::1] with the same port.",
+  unspecified: "0.0.0.0 and [::] are not opened as a page address; use 127.0.0.1 with the same port.",
   private: "private network addresses are blocked by default; a retry fails until allowed (next line).",
   "link-local": "link-local addresses are blocked by default; a retry fails until allowed (next line).",
   shared: "carrier-grade NAT and VPN addresses are blocked by default; a retry fails until allowed (next line).",
@@ -217,17 +250,19 @@ const REASONS: Record<HostClass, string> = {
 
 /**
  * How to look at a local file without `file://`: serve its folder on the
- * loopback interface only, and allow localhost. The setting is read when the
- * server starts, so the client has to restart it.
+ * loopback interface only. 127.0.0.1 is opened by default.
  */
 function localFileSteps(parsed: URL): string {
   const name = parsed.pathname.split("/").pop() ?? "";
   return (
     "In the file's folder run `python3 -m http.server 8000 --bind 127.0.0.1`, " +
-    `then open http://127.0.0.1:8000/${name}. That address needs ` +
-    "PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment; " +
-    "restart the MCP client after setting it."
+    `then open http://127.0.0.1:8000/${name}.`
   );
+}
+
+/** What follows a refusal: how to lift it, where a setting can. */
+function hintFor(cls: HostClass): string | undefined {
+  return cls === "metadata" || cls === "loopback" || cls === "unspecified" ? undefined : ALLOW_PRIVATE_HINT;
 }
 
 /**
@@ -235,8 +270,13 @@ function localFileSteps(parsed: URL): string {
  * Throws UnsafeUrlError if the URL uses a disallowed scheme or targets a private network.
  *
  * @param raw - The URL string to validate
- * @param opts.allowPrivate - If true, allow loopback and private networks (for
- *   local development). Cloud metadata endpoints stay blocked.
+ * `localhost`, literal 127.0.0.0/8 addresses and `[::1]` are allowed unless
+ * PIXELCHECK_BLOCK_LOOPBACK=1 is set.
+ *
+ * @param opts.allowPrivate - If true, allow private networks and the other
+ *   spellings of this machine (for local development). Cloud metadata
+ *   endpoints stay blocked, and PIXELCHECK_BLOCK_LOOPBACK=1 still refuses
+ *   every address of this machine (loopback, 0.0.0.0/8 and `[::]`).
  */
 export function assertSafeUrl(
   raw: string,
@@ -263,6 +303,56 @@ export function assertSafeUrl(
 
   const cls = classifyHost(parsed.hostname);
   if (cls === null) return;
+  if (reachesThisMachine(cls) && loopbackBlocked()) throw new UnsafeUrlError(raw, BLOCKED_LOOPBACK);
+  // A page on this machine, named the usual way, opens without a setting.
+  if (cls === "loopback" && isExplicitLoopback(parsed.hostname)) return;
   if (cls !== "metadata" && opts.allowPrivate) return;
-  throw new UnsafeUrlError(raw, REASONS[cls], cls === "metadata" ? undefined : ALLOW_PRIVATE_HINT);
+  throw new UnsafeUrlError(raw, REASONS[cls], hintFor(cls));
+}
+
+/**
+ * `assertSafeUrl`, then the same check on the addresses the host resolves
+ * to, so a public-looking name that points at a private address
+ * (`10.0.0.5.nip.io`) is refused before a browser is started. Settings come
+ * from the environment: PIXELCHECK_ALLOW_PRIVATE, and PIXELCHECK_ALLOW_HOSTS, which
+ * allows named hosts (or host:port) even when private, and
+ * PIXELCHECK_BLOCK_LOOPBACK. `localhost`, 127.0.0.0/8 and `[::1]` are not
+ * looked up. A name that does not resolve is let through; the browser
+ * reports it as it always has.
+ */
+export async function assertSafeUrlResolved(raw: string): Promise<void> {
+  const policy = policyFromEnv();
+  try {
+    await checkResolved(raw, policy);
+  } catch (err) {
+    // An entry that could not be read may have been meant to allow this host.
+    const note = ignoredHostsNote(policy.invalidHosts);
+    if (note && err instanceof UnsafeUrlError) err.message += `\n${note}`;
+    throw err;
+  }
+}
+
+async function checkResolved(raw: string, policy: ReturnType<typeof policyFromEnv>): Promise<void> {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    assertSafeUrl(raw);
+    return;
+  }
+  const port = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
+  const named = hostAllowed(policy.allowHosts, parsed.hostname, port);
+  assertSafeUrl(raw, { allowPrivate: policy.allowPrivate || named });
+  if (isExplicitLoopback(parsed.hostname)) return;
+  const verdict = await judgeHost(policy, parsed.hostname, port);
+  if (verdict.allow) return;
+  const via = verdict.address && classifyHost(parsed.hostname) === null ? `resolves to ${verdict.address.slice(0, 39)}: ` : "";
+  const thisMachineBlocked = policy.blockLoopback === true && reachesThisMachine(verdict.cls);
+  throw new UnsafeUrlError(
+    raw,
+    `${via}${thisMachineBlocked ? BLOCKED_LOOPBACK : REASONS[verdict.cls]}`,
+    verdict.cls === "metadata" || thisMachineBlocked
+      ? undefined
+      : `${ALLOW_PRIVATE_HINT} PIXELCHECK_ALLOW_HOSTS=${parsed.host} allows only this host.`,
+  );
 }

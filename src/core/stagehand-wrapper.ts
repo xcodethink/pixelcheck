@@ -8,6 +8,8 @@ import {
   findProfileByUaClass,
   type DeviceFingerprint,
 } from "../vendor/stealth-core/index.js";
+import { proxyUrl as parseProxyUrl } from "./net-guard/policy.js";
+import { registerGuard, startScopedGuardProxy } from "./net-guard/scope.js";
 import {
   chromium,
   type Browser,
@@ -461,6 +463,14 @@ export async function createStagehandWrapper(
 
   const proxyEnv = opts.persona.proxy_env;
   const proxyUrl = proxyEnv ? process.env[proxyEnv] : undefined;
+  // Inside an MCP tool call the browser goes through the network guard
+  // (src/core/net-guard), which forwards through the persona's proxy, if
+  // any. The server closes the guard when the call ends.
+  const personaProxy = proxyUrl ? parseProxyUrl(proxyUrl) : undefined;
+  if (proxyUrl && !personaProxy) {
+    throw new Error(`The persona's proxy (${proxyEnv}) is not a proxy address. Set it to one such as http://host:port.`);
+  }
+  const guard = await startScopedGuardProxy(personaProxy);
 
   const stealthOpts = buildStealthLaunchOptions({
     fingerprint,
@@ -469,7 +479,7 @@ export async function createStagehandWrapper(
     timezone: opts.persona.timezone,
     viewport: opts.persona.viewport,
     headless: opts.headless ?? true,
-    proxy: proxyUrl ? { server: proxyUrl } : undefined,
+    proxy: guard ? guard.proxy : proxyUrl ? { server: proxyUrl } : undefined,
     recordHarPath: rawHarPath,
     recordVideoDir: recordVideo ? videoDir : undefined,
     tracesDir,
@@ -563,6 +573,8 @@ export async function createStagehandWrapper(
       throw err;
     }
   }
+
+  registerGuard(context, guard);
 
   // From here until we return the wrapper, the caller has no `close()` to
   // call — any setup step that throws must tear down what we launched, or

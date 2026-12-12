@@ -71,6 +71,8 @@ export default defineConfig({
       "tests/integration/mcp-failure-replies.test.ts",
       "tests/integration/audit-without-ffmpeg.test.ts",
       "tests/integration/mcp-stdio-see.test.ts",
+      "tests/integration/net-guard.test.ts",
+      "tests/integration/net-guard-loopback.test.ts",
       "tests/integration/mcp-page-text.test.ts",
       "tests/integration/cancel-browser.test.ts",
       "tests/integration/mcp-cancel.test.ts",
