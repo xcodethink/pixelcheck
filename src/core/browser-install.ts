@@ -29,8 +29,8 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { URL } from "node:url";
 import { getLogger } from "./logger.js";
-import { callSignal, throwIfCallCancelled } from "./call-scope.js";
-import { closeOnCallCancel, launchMarkerArg } from "./browser/close-on-cancel.js";
+import { CallCancelledError, callSignal, throwIfCallCancelled } from "./call-scope.js";
+import { closeOnCallCancel, killProcessGroup, launchMarkerArg } from "./browser/close-on-cancel.js";
 
 const log = getLogger("browser-install");
 const esmRequire = createRequire(import.meta.url);
@@ -657,19 +657,41 @@ export function _setEnsureHeadlessShellForTests(
  * whose `npx playwright install` can fetch a build that does not match.
  *
  * Inside a tool call (see `call-scope.ts`) the browser is also tied to the
- * call: none is launched once the call is cancelled, and one already
+ * call: none is launched once the call is cancelled, one still starting
+ * when it is has its process group killed (so a launch that hangs does not
+ * keep Chromium until Playwright's launch timeout), and one already
  * launched is closed the moment it is. `launch` receives extra Chromium
- * arguments to add (a switch that lets a browser that does not close be
- * found and killed); a launch that ignores them still gets the close.
+ * arguments to add (a switch that lets the browser's process be found and
+ * killed); a launch that ignores them still gets the close.
  */
 export async function launchWithBrowserAutoInstall<T>(
   launch: (extraArgs: string[]) => Promise<T>,
   opts: { onProgress?: (line: string) => void; headless?: boolean } = {},
 ): Promise<T> {
   throwIfCallCancelled();
-  const marker = callSignal() ? launchMarkerArg() : undefined;
+  const signal = callSignal();
+  const marker = signal ? launchMarkerArg() : undefined;
   const extraArgs = marker ? [marker] : [];
-  const launched = await launchHealing(() => launch(extraArgs), opts);
+  // Cancelled while Chromium is still starting: kill it, so the pending
+  // launch fails now. Windows has no process groups; there the browser is
+  // closed once the launch returns.
+  const killWhileStarting = (): void => {
+    if (marker && process.platform !== "win32") void killProcessGroup(marker);
+  };
+  signal?.addEventListener("abort", killWhileStarting, { once: true });
+  let launched: T;
+  try {
+    // Checked again before the retry that follows an install.
+    launched = await launchHealing(() => {
+      throwIfCallCancelled();
+      return launch(extraArgs);
+    }, opts);
+  } catch (err) {
+    if (signal?.aborted) throw new CallCancelledError(signal.reason);
+    throw err;
+  } finally {
+    signal?.removeEventListener("abort", killWhileStarting);
+  }
   return closeOnCallCancel(launched, marker);
 }
 

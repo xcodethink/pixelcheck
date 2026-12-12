@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (for example the user presses Esc in Claude Code), its browser now closes
   within a second; before, it ran on until the page answered or timed out,
   17 seconds or more on a slow page. A browser that does not close within
-  half a second is killed with its process group (macOS and Linux). No
+  half a second is killed with its process group, and so is one still
+  starting when the call is cancelled (macOS and Linux). No
   model request starts after the cancel and one in flight is aborted, a
   result computed after the cancel is not cached, and a cancelled
   `audit_url` or `explore_url` writes no report. Calls made from the CLI or
