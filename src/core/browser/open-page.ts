@@ -16,6 +16,8 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 
 import type { PerformanceSignalCollector } from "../../agent/signals/performance.js";
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
+import type { GuardProxy } from "../net-guard/proxy.js";
+import { startScopedGuardProxy } from "../net-guard/scope.js";
 import { settleAfterLoad } from "../page-settle.js";
 import type { WaitFor } from "../primitives/see.js";
 import type { ConsoleError } from "../types.js";
@@ -85,12 +87,33 @@ export function navigationWaitUntil(
   return "load";
 }
 
+/**
+ * Inside an MCP tool call the context goes through the network guard
+ * (src/core/net-guard): a proxy that refuses connections to private and
+ * metadata addresses, whatever on the page asked for them. Outside one
+ * (CLI, library, tests) the context is opened as before.
+ */
 async function openPage(browser: Browser, cfg: OpenPageConfig): Promise<OpenedPage> {
+  const guard = await startScopedGuardProxy();
+  try {
+    return await openGuardedPage(browser, cfg, guard);
+  } catch (err) {
+    await guard?.close();
+    throw err;
+  }
+}
+
+async function openGuardedPage(
+  browser: Browser,
+  cfg: OpenPageConfig,
+  guard: GuardProxy | undefined,
+): Promise<OpenedPage> {
   const context = await browser.newContext({
     viewport: cfg.viewport,
     locale: cfg.locale,
     timezoneId: cfg.timezone,
     userAgent: cfg.userAgent,
+    ...(guard ? { proxy: guard.proxy } : {}),
   });
   const page = await context.newPage();
 
@@ -132,6 +155,7 @@ async function openPage(browser: Browser, cfg: OpenPageConfig): Promise<OpenedPa
     close: async () => {
       await context.close().catch(() => {});
       await browser.close().catch(() => {});
+      await guard?.close();
     },
   };
 }

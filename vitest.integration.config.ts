@@ -53,6 +53,7 @@ export default defineConfig({
         "tests/integration/mcp-failure-replies.test.ts",
         "tests/integration/audit-without-ffmpeg.test.ts",
         "tests/integration/mcp-stdio-see.test.ts",
+        "tests/integration/net-guard.test.ts",
     ],
     // Forks pool — fresh Node process per file.
     // vitest 4+ moved poolOptions to top-level `forks` / `threads` keys.

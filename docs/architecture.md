@@ -251,6 +251,12 @@ The `ListTools` response only emits the spec-compliant `{ name, description, inp
 
 Per-tool dynamic imports keep the cold-start path lean: heavy modules (`runner`, `reporter-spa`, `calibration/runner`, `history`) are only loaded when their tool is invoked. `list_personas` / `list_scenarios` cost a couple of milliseconds.
 
+### Network guard
+
+The URL guard (`src/core/url-guard.ts`) refuses non-http(s) schemes and classifies a host as loopback, private, link-local, shared (100.64/10), unspecified or cloud metadata. `assertSafeUrlResolved`, which the eight URL tools call, also judges a host name by the addresses it resolves to (`src/core/net-guard/judge.ts`): a metadata address refuses it under every setting; otherwise the first address that passes is used.
+
+What the page does after that goes through the network guard (`src/core/net-guard/`, ADR-038). The dispatcher runs each tool call in a guard scope (an `AsyncLocalStorage`) holding the policy read from the environment (`PIXELCHECK_ALLOW_PRIVATE`, `PIXELCHECK_ALLOW_HOSTS`, `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`). When the page factory or the audit session launcher finds a scope, it starts a guard proxy for that browser context: an HTTP proxy in this process on 127.0.0.1, a random port, with a user name and password made up for it. Every plain request and every `CONNECT` tunnel (https, wss, and ws, which Chromium also tunnels) is judged before it is made, and the proxy connects to the address it judged, directly or through an `http://` upstream proxy. Refused requests are recorded in the scope; the dispatcher adds a notice listing them to the reply and closes every proxy the call started. Outside a scope (CLI, library, tests that drive a browser directly) no proxy is started.
+
 ### Primitives
 
 Primitives live under `src/core/primitives/<name>.ts` and are intentionally **decoupled from `runAudit` and Stagehand**. They use raw Playwright, expose simple `(opts) => Promise<Result>` signatures, and integrate with the existing cross-cutting concerns (cost guard, schema versioning, concurrency safety) without dragging in scenario YAML, persona files, or the reporter pipeline.

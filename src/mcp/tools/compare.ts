@@ -150,8 +150,8 @@ async function asSideInput(v: unknown, label: string): Promise<CompareSideInput>
     throw new Error(`compare: side ${label} requires either url or capture`);
   }
   if (url) {
-    const { assertSafeUrl } = await import("../../core/url-guard.js");
-    assertSafeUrl(url, { allowPrivate: process.env.PIXELCHECK_ALLOW_PRIVATE === "1" });
+    const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
+    await assertSafeUrlResolved(url);
   }
   const personaId = asString(o.persona);
   const { hints: persona } = await loadPersonaHints(personaId);

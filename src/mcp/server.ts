@@ -91,6 +91,8 @@ import { calibrateCriticTool } from "./tools/calibrate-critic.js";
 import { getLastReportTool } from "./tools/get-last-report.js";
 import { doctorTool } from "./tools/doctor.js";
 import { toMcpTool } from "./annotations.js";
+import { policyFromEnv } from "../core/net-guard/policy.js";
+import { blockedNotice, closeScope, runWithNetGuard } from "../core/net-guard/scope.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { makeDataNotice, modelToolNames } from "./data-notice.js";
 import {
@@ -266,13 +268,21 @@ export function makeCallToolHandler(
     const ctx = toolCallContext(extra, clientInfo());
     return withCostRun(async () => {
       let result: ToolResult<ToolContent>;
-      try {
+      // Every browser context the call opens goes through the network guard
+      // (src/core/net-guard), and what it refused is said in the reply.
+      const guard = runWithNetGuard(policyFromEnv(), async () => {
         const tool = registry.get(name);
-        result = tool ? await tool.handler(args, ctx) : errorResult(`unknown tool: ${name}`);
+        return tool ? await tool.handler(args, ctx) : errorResult(`unknown tool: ${name}`);
+      });
+      try {
+        result = await guard.result;
       } catch (err) {
         result = thrownToolError(name, err);
+      } finally {
+        await closeScope(guard.scope);
       }
-      return finishReply(name, result, dataNotice, installedVersionNotice) as unknown as ServerResult;
+      const guarded = withNotice(result, blockedNotice(guard.scope.blocked) ?? null);
+      return finishReply(name, guarded, dataNotice, installedVersionNotice) as unknown as ServerResult;
     });
   };
 }

@@ -1,0 +1,84 @@
+/**
+ * Which tool calls get the network guard.
+ *
+ * The MCP server runs each tool call inside a guard scope (an
+ * `AsyncLocalStorage`, like the call scope and the cost guard's counters),
+ * and the places that open a browser context start a guard proxy only when
+ * they find one. The CLI, the library and tests that drive a real browser
+ * at 127.0.0.1 run outside a scope and are unchanged.
+ */
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import type { NetGuardPolicy } from "./policy.js";
+import { CLASS_TEXT, startGuardProxy, type BlockedRequest, type GuardProxy } from "./proxy.js";
+
+export interface NetGuardScope {
+  policy: NetGuardPolicy;
+  /** Every request a guard proxy refused during the call, oldest first. */
+  blocked: BlockedRequest[];
+  /** Every guard proxy started during the call; `closeScope` closes them all. */
+  proxies: GuardProxy[];
+}
+
+const storage = new AsyncLocalStorage<NetGuardScope>();
+
+export function runWithNetGuard<T>(policy: NetGuardPolicy, fn: () => T): { scope: NetGuardScope; result: T } {
+  const scope: NetGuardScope = { policy, blocked: [], proxies: [] };
+  return { scope, result: storage.run(scope, fn) };
+}
+
+export function currentNetGuard(): NetGuardScope | undefined {
+  return storage.getStore();
+}
+
+/**
+ * Start a guard proxy for one browser context when the current call has a
+ * guard; undefined outside a guard scope. `upstream` is a persona's proxy,
+ * used in place of the environment's.
+ */
+export async function startScopedGuardProxy(upstream?: URL): Promise<GuardProxy | undefined> {
+  const scope = currentNetGuard();
+  if (!scope) return undefined;
+  const proxy = await startGuardProxy({
+    policy: scope.policy,
+    ...(upstream ? { upstream } : {}),
+    onBlock: (b) => scope.blocked.push(b),
+  });
+  scope.proxies.push(proxy);
+  return proxy;
+}
+
+/**
+ * Close every guard proxy the call started. The server calls this when the
+ * call ends, so a proxy is never left listening, whichever path the call
+ * took; the places that open a context also close theirs earlier.
+ */
+export async function closeScope(scope: NetGuardScope): Promise<void> {
+  await Promise.all(scope.proxies.map((p) => p.close()));
+}
+
+const MAX_LINES = 10;
+
+/** The reply's notice for requests the guard refused, or undefined when there were none. */
+export function blockedNotice(blocked: readonly BlockedRequest[]): string | undefined {
+  if (blocked.length === 0) return undefined;
+  const seen = new Set<string>();
+  const lines: string[] = [];
+  for (const b of blocked) {
+    if (seen.has(b.target)) continue;
+    seen.add(b.target);
+    const via = b.address && !b.target.includes(b.address) ? `, resolved to ${b.address}` : "";
+    lines.push(`- ${b.target} (${CLASS_TEXT[b.cls]}${via})`);
+  }
+  const shown = lines.slice(0, MAX_LINES);
+  if (lines.length > MAX_LINES) shown.push(`- and ${lines.length - MAX_LINES} more.`);
+  const anyLiftable = blocked.some((b) => b.cls !== "metadata");
+  return (
+    `Network guard: the page tried to reach ${seen.size === 1 ? "an address" : `${seen.size} addresses`} ` +
+    `PixelCheck does not open, and ${blocked.length === 1 ? "that request was" : "those requests were"} refused, ` +
+    `so anything the page loads from there is missing above:\n${shown.join("\n")}` +
+    (anyLiftable
+      ? "\nTo allow private hosts, set PIXELCHECK_ALLOW_HOSTS (host or host:port) or PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment and restart it; cloud metadata endpoints stay blocked."
+      : "")
+  );
+}

@@ -14,6 +14,9 @@
  * any IPv4 address embedded in them is classified as IPv4.
  */
 
+import { judgeHost } from "./net-guard/judge.js";
+import { hostAllowed, policyFromEnv } from "./net-guard/policy.js";
+
 const ALLOWED_SCHEMES = new Set(["http:", "https:"]);
 
 /**
@@ -265,4 +268,36 @@ export function assertSafeUrl(
   if (cls === null) return;
   if (cls !== "metadata" && opts.allowPrivate) return;
   throw new UnsafeUrlError(raw, REASONS[cls], cls === "metadata" ? undefined : ALLOW_PRIVATE_HINT);
+}
+
+/**
+ * `assertSafeUrl`, then the same check on the addresses the host resolves
+ * to, so a public-looking name that points at a private address
+ * (`10.0.0.5.nip.io`) is refused before a browser is started. Settings come
+ * from the environment: PIXELCHECK_ALLOW_PRIVATE, and PIXELCHECK_ALLOW_HOSTS, which
+ * allows named hosts (or host:port) even when private. A name that does not
+ * resolve is let through; the browser reports it as it always has.
+ */
+export async function assertSafeUrlResolved(raw: string): Promise<void> {
+  const policy = policyFromEnv();
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    assertSafeUrl(raw);
+    return;
+  }
+  const port = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
+  const named = hostAllowed(policy.allowHosts, parsed.hostname, port);
+  assertSafeUrl(raw, { allowPrivate: policy.allowPrivate || named });
+  const verdict = await judgeHost(policy, parsed.hostname, port);
+  if (verdict.allow) return;
+  const via = verdict.address && classifyHost(parsed.hostname) === null ? `resolves to ${verdict.address.slice(0, 39)}: ` : "";
+  throw new UnsafeUrlError(
+    raw,
+    `${via}${REASONS[verdict.cls]}`,
+    verdict.cls === "metadata"
+      ? undefined
+      : `${ALLOW_PRIVATE_HINT} PIXELCHECK_ALLOW_HOSTS=${parsed.host} allows only this host.`,
+  );
 }

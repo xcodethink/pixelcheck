@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A page can no longer reach private addresses through the browser.** The
+  URL guard checked only the URL a tool was given, by its spelling. Now a
+  host name is judged by the addresses it resolves to, so a public-looking
+  name that points at a private address is refused before a browser starts.
+  Inside an MCP tool call, the browser also sends every request through a
+  proxy in the PixelCheck process (127.0.0.1 only, a random port and a
+  password made up for that browser), which refuses a redirect, iframe,
+  image, `fetch`, WebSocket or Service Worker request to a private or cloud
+  metadata address before it is made, and connects to the address it
+  judged. The reply lists what was refused. New `PIXELCHECK_ALLOW_HOSTS`
+  allows named hosts (`host` or `host:port`) even when private, for the
+  given URL and the page's own requests; metadata stays blocked. The proxy
+  forwards through `HTTPS_PROXY` / `HTTP_PROXY` (honouring `NO_PROXY`); only
+  an `http://` upstream can be chained, and a proxy set only in the
+  operating system's settings is not used for tool calls. The CLI and the
+  library are unchanged. See ADR-038.
+
 ### Fixed
 
 - **`dom.headings` lists the same headings as the summary.** `see`, `act`
