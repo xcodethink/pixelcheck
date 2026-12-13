@@ -269,12 +269,23 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     if (site === "same-origin" || site === "same-site") return true;
     if (site === "cross-site" && originIsLoopback(headers)) return true;
     const topLevel = header(headers, "sec-fetch-mode") === "navigate" && header(headers, "sec-fetch-dest") === "document";
-    return (site === "none" || site === "cross-site") && topLevel && chain.has(`${scheme}:${port}`);
+    return (site === "none" || site === "cross-site") && topLevel && navigableBack(scheme, port);
   };
+
+  /**
+   * A local port a navigation may come back to: one the caller gave in this
+   * chain, or one a PIXELCHECK_ALLOW_HOSTS entry names under any of
+   * localhost, 127.0.0.0/8 or [::1] (a sign-in callback to a second local
+   * port). Such an entry lets navigations in; it does not open the port to
+   * other requests from other sites.
+   */
+  const navigableBack = (scheme: "http" | "https", port: number): boolean =>
+    chain.has(`${scheme}:${port}`) ||
+    policy.allowHosts.some((r) => isExplicitLoopback(r.host) && (r.port === undefined || r.port === port));
 
   /** What a tunnel to an explicit loopback host carries decides it: TLS by chain, a WebSocket by its Origin. */
   const loopbackTunnelAllowed = (first: Buffer, port: number): boolean => {
-    if (first[0] === 0x16) return chain.has(`https:${port}`);
+    if (first[0] === 0x16) return navigableBack("https", port);
     const headers = parseHead(first);
     if (!headers) return false;
     if (/^websocket$/i.test(header(headers, "upgrade"))) return originIsLoopback(headers);

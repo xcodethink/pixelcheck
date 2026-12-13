@@ -10,7 +10,7 @@
  */
 import { promises as dns } from "node:dns";
 
-import { classifyHost, reachesThisMachine, type HostClass } from "../url-guard.js";
+import { classifyHost, isExplicitLoopback, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostAllowed, type NetGuardPolicy } from "./policy.js";
 
 export type Resolver = (host: string) => Promise<string[]>;
@@ -52,14 +52,18 @@ function ipLiteral(host: string): string | null {
  * Judge `host` (lower case, as `URL.hostname` gives it) on `port`.
  * Metadata is refused under every setting; any other non-public class is
  * allowed by `allowPrivate` or by a PIXELCHECK_ALLOW_HOSTS rule naming the
- * host or the address.
+ * host or the address. Two exceptions keep this machine behind its chain
+ * rules: a rule naming `localhost`, 127.0.0.0/8 or `[::1]` does not allow
+ * here (the proxy lets navigations back to that port instead), and a rule
+ * naming an address of this machine does not let in other names that
+ * resolve to it, which is how DNS rebinding would reach a local server.
  */
 export async function judgeHost(policy: NetGuardPolicy, host: string, port: number): Promise<Verdict> {
   const name = host.toLowerCase().replace(/\.+$/, "");
   const allowed = (cls: HostClass, ...names: string[]): boolean =>
     cls !== "metadata" &&
     !(policy.blockLoopback && reachesThisMachine(cls)) &&
-    (policy.allowPrivate || names.some((n) => hostAllowed(policy.allowHosts, n, port)));
+    (policy.allowPrivate || names.some((n) => !isExplicitLoopback(n) && hostAllowed(policy.allowHosts, n, port)));
 
   const spelled = classifyHost(name);
   if (spelled === "metadata") return { allow: false, cls: "metadata" };
@@ -86,7 +90,8 @@ export async function judgeHost(policy: NetGuardPolicy, host: string, port: numb
   let refused: { cls: HostClass; address: string } | undefined;
   for (const address of addresses) {
     const cls = classifyHost(hostOf(address));
-    if (cls === null || allowed(cls, name, hostOf(address))) return { allow: true, address };
+    const byAddress = reachesThisMachine(cls ?? "private") ? [] : [hostOf(address)];
+    if (cls === null || allowed(cls, name, ...byAddress)) return { allow: true, address };
     refused ??= { cls, address };
   }
   return { allow: false, ...refused! };

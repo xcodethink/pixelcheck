@@ -46,9 +46,13 @@ const METADATA_HOSTNAMES = new Set([
   "metadata.google.internal",
   "metadata.google.com",
   "metadata", // GCP resolves the bare name through its search domain
+  "metadata.tencentyun.com", // Tencent Cloud
 ]);
-/** AWS IMDS over IPv6, fd00:ec2::254, as eight 16-bit groups. */
-const METADATA_IPV6_AWS = [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
+/** Metadata over IPv6, as eight 16-bit groups. */
+const METADATA_IPV6 = [
+  [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254], // AWS IMDS, fd00:ec2::254
+  [0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254], // GCP, fd20:ce::254 (IPv6-only instances)
+];
 
 /**
  * A blocked address. The first line names the address (cut to 50
@@ -134,7 +138,7 @@ function embeddedIPv4(hi: number, lo: number): [number, number, number, number] 
 }
 
 function classifyIPv6(g: number[]): HostClass | null {
-  if (g.every((x, i) => x === METADATA_IPV6_AWS[i])) return "metadata";
+  if (METADATA_IPV6.some((m) => g.every((x, i) => x === m[i]))) return "metadata";
   const zeros = (from: number, to: number): boolean =>
     g.slice(from, to).every((x) => x === 0);
 
