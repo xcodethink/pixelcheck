@@ -1,0 +1,49 @@
+/**
+ * The check on a visit the agent's model wrote.
+ *
+ * The model reads the page, so a page can steer where it goes next. A visit
+ * the model writes is checked like a tool's `url`: http and https only, and
+ * no private, link-local or cloud metadata address unless the settings allow
+ * it. It does not start a new chain for the network guard, so on this
+ * machine it may only return to the scheme and port the run started on. The
+ * guard's proxy enforces the same inside an MCP tool call; this check also
+ * covers runs from the command line, which have no proxy.
+ */
+
+import {
+  assertSafeUrlResolved,
+  classifyHost,
+  reachesThisMachine,
+  UnsafeUrlError,
+} from "../core/url-guard.js";
+
+function onThisMachine(u: URL): boolean {
+  const cls = classifyHost(u.hostname);
+  return cls !== null && reachesThisMachine(cls);
+}
+
+function schemeAndPort(u: URL): string {
+  return `${u.protocol}${u.port || (u.protocol === "https:" ? "443" : "80")}`;
+}
+
+/** Throws UnsafeUrlError when a model-written visit may not open `url`. */
+export async function assertModelVisitAllowed(url: string, startUrl: string | undefined): Promise<void> {
+  await assertSafeUrlResolved(url);
+  const target = new URL(url);
+  if (!onThisMachine(target)) return;
+
+  let start: URL | undefined;
+  try {
+    start = startUrl ? new URL(startUrl) : undefined;
+  } catch {
+    start = undefined;
+  }
+  if (start && onThisMachine(start)) {
+    if (schemeAndPort(start) === schemeAndPort(target)) return;
+    throw new UnsafeUrlError(
+      url,
+      `a step the agent wrote may open only ${start.protocol}//${start.host} on this machine, where the run started.`,
+    );
+  }
+  throw new UnsafeUrlError(url, "a step the agent wrote may not open this machine; the run did not start on it.");
+}
