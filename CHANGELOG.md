@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading from 3.1.2
+
+- **CLI and library users:** unchanged, except that a page on this machine
+  opens without a setting.
+- **MCP users with a local app on a second port** (an auth server on
+  `:8080`): add that port to `PIXELCHECK_ALLOW_HOSTS` in the MCP server's
+  environment, such as `localhost:8080`.
+- **MCP users whose pages resolve to private addresses** (an internal
+  preview domain, a Tailscale name in 100.64.0.0/10): add the host to
+  `PIXELCHECK_ALLOW_HOSTS`.
+- **MCP users behind a proxy:** set `HTTPS_PROXY` / `HTTP_PROXY` (and
+  `NO_PROXY`) in the MCP server's environment. The operating system's proxy
+  settings and PAC files are not used inside tool calls. Only an `http://`
+  proxy can be chained.
+- **Code that compares page text from MCP replies exactly:** strip the
+  fence first (docs/contracts/RESULT_SCHEMA.md).
+- **Clients that act on `isError`:** a call whose page the network guard
+  refused now sets it.
+- Tool names, arguments and the result contract (2.1.0) are unchanged.
+
 ### Changed
 
 - **Pages on this machine open without a setting.** `localhost`,
@@ -62,7 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `${store.x}` substitution as a scenario's own steps: a page that told
   the model to type `${env.ANTHROPIC_API_KEY}` into a form got the key,
   in 3.1.1 and earlier. A step the model writes is now used as written; a
-  scenario's own steps still fill their templates. A visit the model writes
+  scenario's own steps still fill their templates. 3.1.2 already carries
+  this part; what follows is new here. A visit the model writes
   is checked like a tool's `url` (http and https only; no `file://`,
   private or metadata address unless allowed), and on this machine it may
   only return to the scheme and port the run started on. Inside an MCP
@@ -76,6 +97,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the browser looks it up again, so a name whose DNS answer changes in
   between is not caught either. Run sites you do not trust through the MCP
   server.
+- **A call fails, and says which address, when the network guard refused
+  the page it opened.** That covers a redirect and the page sending the
+  browser there itself (a meta refresh, a script). Before, the guard's own
+  403 text came back as the page's content with `status: ok`. Only a
+  refusal on the navigation's own top-level hops counts; a refused image or
+  `fetch` on the page does not fail the call.
+- **The network guard's notice lists where a refused request went, not
+  what it asked for.** Each line shows the scheme, host and port, without
+  the path or query, which the page chooses. The notice sits outside the
+  page-text fence, so a page could otherwise write lines that read as
+  PixelCheck's. A long host is cut at 60 characters, and each place is
+  listed once.
+- **`PIXELCHECK_ALLOW_HOSTS` entries for this machine open less.** An entry
+  naming a local port (`localhost:8080`) lets navigations come back to that
+  port, as a sign-in callback does. For plain http it no longer opens the
+  port to every request from every site; an https port still takes any
+  connection, because the guard cannot read inside the TLS tunnel. An entry
+  naming a local address no longer lets in other names that resolve to it
+  (DNS rebinding). GCP's IPv6 metadata
+  address (`fd20:ce::254`) and Tencent Cloud's metadata name
+  (`metadata.tencentyun.com`) are refused like the other metadata
+  endpoints, `PIXELCHECK_ALLOW_PRIVATE` included.
 
 ### Fixed
 
@@ -118,6 +161,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   taken over at once. The install keeps its lock fresh while it works, so
   a slow download is not taken for abandoned, and a download that sends
   nothing for 30 seconds now fails instead of hanging.
+- **A proxy the guard cannot chain no longer stops every tool call.** With
+  a `socks5://` or `https://` proxy in `HTTPS_PROXY` or `ALL_PROXY`, the
+  network guard refused to start, so every MCP tool call failed, a page on
+  this machine included. The guard now starts; pages on this machine and
+  `NO_PROXY` hosts open, and a page that would need the proxy fails with a
+  message that names it, says where it was set and what to do. A proxy that
+  is down, does not answer, or asks for a login (407) is named the same
+  way, instead of the browser's "tunnel connection failed" or an empty page
+  with `status: ok`. The proxy's login is never shown.
+- **A step whose address PixelCheck refused is not retried.** A scenario
+  step with `retry` sent a request the URL check or the network guard had
+  refused again on every attempt, with backoff, and failed the same way
+  each time. The policy does not change between attempts, so these
+  failures now end the step at once.
+
+### Known limits
+
+- A local page that loads an image or script from the other spelling of
+  this machine (`localhost` to `127.0.0.1`) is refused inside tool calls;
+  such a request carries no `Origin`. `fetch` and XHR carry one and pass.
+- A local `https` or `wss` page that talks to a second local `https` port
+  is refused unless that port is in `PIXELCHECK_ALLOW_HOSTS`: the guard
+  cannot read inside the TLS tunnel.
+- A page on this machine can reach every port on this machine. The caller
+  chose to open it; a page from elsewhere cannot.
+- Proxy tools that answer DNS with fake addresses (198.18.0.0/15, the
+  "fake-IP" or TUN mode of Clash, Surge and others) decide the real
+  destination themselves; the guard cannot see it.
+- The command line and the library run without the network guard. For an
+  AI-driven run from the command line (`audit`, `explore`, an autonomous
+  scenario), a visit the model writes is checked by its URL and by the
+  page the browser is on when the navigation ends (also in a timeout), and
+  nothing after that. A page that arrives after the timeout is not
+  checked, the page can still send the browser elsewhere with a meta
+  refresh or a script, and the requests it makes go out unchecked.
+  PixelCheck looks the name up itself and the browser looks it up again,
+  so a name whose DNS answer changes in between reaches what the second
+  answer says. In practice: from the command line, a page you open can
+  show the agent a service on this machine or your network. Run sites you
+  do not trust through the MCP server.
+- Inside tool calls, a page is checked for a refused or failed top-level
+  navigation once it has settled, before it is read. A page that sends the
+  browser elsewhere after that is not caught: during a later `act` step,
+  during a later turn of `explore_url` or `audit_url`, or while PixelCheck
+  reads it. The reply can then carry the guard's refusal text as the page,
+  or an empty page text, with `status: ok`. When the wait for a `wait_for`
+  selector times out on a refused page, the call reports the timeout
+  rather than the refusal. The guard still refuses the request and lists
+  it in its notice.
+- A refusal is matched to the navigation by its address. A page that gets
+  the same address refused in another request (a frame, a WebSocket,
+  another page in the same `compare`), or that sends the browser to a
+  refused address and then elsewhere, can make its own call fail with the
+  guard named as the cause.
+- Through an `http://` proxy, a plain-http page whose proxy answers 502,
+  503 or 504 is passed on as the page: the guard cannot tell the proxy's
+  answer from the site's.
+- Not fenced in replies: `extract`'s `data`, model-written notes and
+  verdicts, `audit_url` and `explore_url` replies, `url_final` and request
+  URLs.
+- A click inside `act` that navigates to a refused address does not fail
+  the step; the guard's notice names the address.
 
 ## [3.1.1] - 2026-12-12 — page summaries leave out text a person cannot see
 
