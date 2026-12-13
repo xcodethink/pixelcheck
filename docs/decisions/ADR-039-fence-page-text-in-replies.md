@@ -76,9 +76,10 @@ fresh random token, and markers inside the content are defused.
 - **Not fenced yet.** `extract`'s `data`, the model-written notes and
   verdicts, and the replies of `audit_url` and `explore_url`. Some
   page-chosen text reaches a reply outside a fence too: `url_final`, the
-  request URLs under `diagnostics.network`, and the paths a page asked for
-  in the network guard's notice. They are addresses, not prose, but a page
-  picks them.
+  request URLs under `diagnostics.network`, and the host names in the
+  network guard's notice. They are addresses, not prose, but a page picks
+  them. The notice leaves out paths and queries and cuts a host at 60
+  characters.
 
 ## Files changed
 

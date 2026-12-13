@@ -39,7 +39,8 @@ a page on this machine opens without a setting.
   origin.
 - **A local app that sends the browser to a second local port** (an auth
   server on `:8080`) is refused there. Add that port to
-  `PIXELCHECK_ALLOW_HOSTS`, such as `localhost:8080`.
+  `PIXELCHECK_ALLOW_HOSTS`, such as `localhost:8080`. That lets navigations
+  back to it; it does not open the port to requests from other sites.
 - **Proxies.** Tool calls use `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` and
   `NO_PROXY` from the MCP server's environment, not the operating system's
   proxy settings or a PAC file. Only an `http://` proxy can be chained; with
