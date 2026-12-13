@@ -100,12 +100,16 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
      calling the other spelling arrives as `cross-site`, and a page elsewhere
      cannot claim a loopback `Origin`. A top-level document navigation that is not the page's own
      (`none` or `cross-site`, such as a sign-in callback after an external
-     provider) passes only to a remembered origin. Anything else, including
+     provider) passes only to a remembered origin, or to a local port that a
+     `PIXELCHECK_ALLOW_HOSTS` entry names under `localhost`, 127.0.0.0/8 or
+     `[::1]`. Such an entry does not open the port to other plain requests.
+     Anything else, including
      a request without Fetch Metadata, is refused. Chromium sends Fetch
      Metadata to loopback, which it treats as potentially trustworthy.
    - A `CONNECT` tunnel is answered first and decided on its first bytes,
      read for at most 10 seconds or 16 KB: TLS passes only to a remembered
-     `https` origin (the request inside cannot be read); a WebSocket
+     `https` origin or a local port an allow entry names (the request inside
+     cannot be read, so such a port takes any TLS connection); a WebSocket
      handshake, which carries no Fetch Metadata, passes when its `Origin` is
      an explicit loopback host; a plain request follows the rules above.
    - `compare` runs two pages at once, each with its own proxy and chain.
