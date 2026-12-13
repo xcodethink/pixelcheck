@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.2] - 2026-12-13 — steps the agent writes no longer read the server's environment
+
+### Upgrading from 3.1.1
+
+- **MCP and CLI users:** no configuration changes. Tool names, arguments and
+  the result contract (2.1.0) are unchanged.
+- **Scenarios:** a scenario's own steps still fill `${env.X}`, `${persona.x}`,
+  `${stripe.x}` and `${store.x}`. Only steps the agent's model writes, in
+  `audit_url`, `explore_url` and autonomous scenarios, are now used as
+  written.
+- **Result cache:** entries written by 3.1.1 are not reused and are pruned,
+  so the first calls after upgrading run uncached.
+
+### Security
+
+- **Steps the agent writes no longer read the server's environment.** In
+  `audit_url`, `explore_url` and autonomous scenarios, the agent's model
+  writes each step after reading the page, so a page can put words in it.
+  Its steps went through the same `${env.X}`, `${persona.x}`, `${stripe.x}`
+  and `${store.x}` substitution as a scenario's own steps: a page that told
+  the model to type `${env.ANTHROPIC_API_KEY}` into a form got the key, in
+  3.1.1 and earlier. A step the model writes (act, extract, observe,
+  assert_visual, computer_use, check_email, visit) is now used as written.
+
 ## [3.1.1] - 2026-12-12 — page summaries leave out text a person cannot see
 
 ### Upgrading from 3.1.0
