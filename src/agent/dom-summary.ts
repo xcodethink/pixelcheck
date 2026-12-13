@@ -643,15 +643,32 @@ export async function extractDomSummary(
           }
 
           const heading = block.closest("h1, h2, h3, h4, h5, h6");
+          // A heading drawn inline or inline-block is not a block, so its
+          // block is the box around it, and its words are part of that line.
+          // They stay there, where the page shows them, and the heading is
+          // listed as well.
+          const inlineHeading = heading ? null : piece.owner.closest("h1, h2, h3, h4, h5, h6");
           const cell = heading ? null : block.closest("td, th");
           const accKey = heading ?? cell ?? block;
 
           if (piece.text === null) {
-            const entry = acc.get(accKey);
-            if (entry) entry.text += " ";
+            for (const key of inlineHeading ? [accKey, inlineHeading] : [accKey]) {
+              const entry = acc.get(key);
+              if (entry) entry.text += " ";
+            }
             continue;
           }
           if (!shownText.has(piece.owner)) continue;
+
+          if (inlineHeading) {
+            if (!lineSeen.has(inlineHeading)) {
+              lineSeen.add(inlineHeading);
+              lineOrder.push({ key: inlineHeading, kind: "heading" });
+            }
+            const own = acc.get(inlineHeading);
+            if (own) own.text += piece.text;
+            else acc.set(inlineHeading, { text: piece.text, last: block });
+          }
 
           const lineKey = heading ?? (cell ? (cell.parentElement ?? cell) : block);
           if (!lineSeen.has(lineKey)) {

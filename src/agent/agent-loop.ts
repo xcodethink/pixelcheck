@@ -9,6 +9,7 @@
  */
 
 import type { Page } from "playwright";
+import { gotoChecked, throwIfGuardRefused } from "../core/net-guard/navigation.js";
 import { beginChainFor } from "../core/net-guard/scope.js";
 import type {
   Scenario,
@@ -183,8 +184,9 @@ export async function runAutonomousLoop(
     // ── Step 1: Navigate to start URL ────────────────────────────
     const startUrl = scenario.start_url!;
     beginChainFor(page, startUrl);
-    await page.goto(startUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    await gotoChecked(page, startUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await waitForPageStable(page, { timeout: 6000 });
+    await throwIfGuardRefused(page);
     preActionSnapshot = await takeSnapshot(page);
 
     // ── Step 2: Initial observation ──────────────────────────────
@@ -391,7 +393,8 @@ export async function runAutonomousLoop(
         instruction: decision.instruction,
       });
 
-      const result = await executeStep(step, ctx);
+      // The model wrote this step: its text is used as written.
+      const result = await executeStep(step, ctx, "model");
       // Snapshot signals captured during this action and reset per-action collectors.
       const postSnapshot = await takeSnapshot(page);
       const interactionSignal =

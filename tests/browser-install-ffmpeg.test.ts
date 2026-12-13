@@ -43,11 +43,10 @@ function shippedRevision(): string {
 
 /** A fake `https.get` reply: status, headers, and an optional body. */
 function reply(status: number, headers: Record<string, string>, body?: Buffer) {
-  return (_url: URL, cb: (res: Readable & { statusCode: number; headers: Record<string, string> }) => void) => {
-    const res = Readable.from(body ? [body] : []) as Readable & {
-      statusCode: number;
-      headers: Record<string, string>;
-    };
+  type Reply = Readable & { statusCode: number; headers: Record<string, string> };
+  return (_url: URL, optsOrCb: unknown, maybeCb?: unknown) => {
+    const cb = (typeof optsOrCb === "function" ? optsOrCb : maybeCb) as (res: Reply) => void;
+    const res = Readable.from(body ? [body] : []) as Reply;
     res.statusCode = status;
     res.headers = headers;
     process.nextTick(() => cb(res));
