@@ -55,6 +55,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an `http://` upstream can be chained, and a proxy set only in the
   operating system's settings is not used for tool calls. The CLI and the
   library are unchanged. See ADR-038.
+- **Steps the agent writes no longer read the server's environment.** In
+  `audit_url`, `explore_url` and autonomous scenarios, the agent's model
+  writes each step after reading the page, so a page can put words in it.
+  Its steps went through the same `${env.X}`, `${persona.x}`, `${stripe.x}`
+  and `${store.x}` substitution as a scenario's own steps: a page that told
+  the model to type `${env.ANTHROPIC_API_KEY}` into a form got the key,
+  in 3.1.1 and earlier. A step the model writes is now used as written; a
+  scenario's own steps still fill their templates. A visit the model writes
+  is checked like a tool's `url` (http and https only; no `file://`,
+  private or metadata address unless allowed), and on this machine it may
+  only return to the scheme and port the run started on. Inside an MCP
+  call the network guard also judges each redirect. From the command line,
+  which has no guard proxy, two things are checked: the URL, and the page
+  the browser is on when the navigation ends, also when it ends in a
+  timeout. A refused page is left at once. Nothing is checked after that:
+  a page that arrives after the timeout is not checked, the page can still
+  send the browser elsewhere with a meta refresh or a script, and the
+  requests it makes go out unchecked. PixelCheck looks the name up itself
+  and the browser looks it up again, so a name whose DNS answer changes in
+  between is not caught either. Run sites you do not trust through the MCP
+  server.
 
 ### Fixed
 
