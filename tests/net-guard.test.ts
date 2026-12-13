@@ -14,7 +14,7 @@ import {
   upstreamFromEnv,
   type NetGuardPolicy,
 } from "../src/core/net-guard/policy.js";
-import { startGuardProxy, UnsupportedUpstreamError, type GuardProxy } from "../src/core/net-guard/proxy.js";
+import { startGuardProxy, UNSUPPORTED_UPSTREAM, type GuardProxy } from "../src/core/net-guard/proxy.js";
 import { blockedNotice, currentNetGuard, startScopedGuardProxy } from "../src/core/net-guard/scope.js";
 import { assertSafeUrlResolved, UnsafeUrlError } from "../src/core/url-guard.js";
 import { makeCallToolHandler } from "../src/mcp/server.js";
@@ -302,10 +302,14 @@ describe("the guard proxy", () => {
     }
   });
 
-  it("refuses to start with an upstream it cannot chain", async () => {
-    await expect(
-      startGuardProxy({ policy: policy({ upstream: { https: new URL("socks5://127.0.0.1:1080"), noProxy: [] } }) }),
-    ).rejects.toBeInstanceOf(UnsupportedUpstreamError);
+  it("starts with an upstream it cannot chain, and refuses what would need it", async () => {
+    g = await startGuardProxy({ policy: policy({ upstream: { https: new URL("socks5://127.0.0.1:1080"), noProxy: [] } }) });
+    const { status, socket } = await connectVia(g, "public.test:443");
+    socket.destroy();
+    expect(status).toBe(502);
+    expect(g.failed).toEqual([
+      { target: "public.test:443", via: "socks5://127.0.0.1:1080", from: "environment", reason: UNSUPPORTED_UPSTREAM },
+    ]);
   });
 
   it("stops listening on close", async () => {
