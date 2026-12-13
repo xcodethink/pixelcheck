@@ -5,9 +5,12 @@
  * the model writes is checked like a tool's `url`: http and https only, and
  * no private, link-local or cloud metadata address unless the settings allow
  * it. It does not start a new chain for the network guard, so on this
- * machine it may only return to the scheme and port the run started on. The
- * guard's proxy enforces the same inside an MCP tool call; this check also
- * covers runs from the command line, which have no proxy.
+ * machine it may only return to the scheme and port the run started on.
+ *
+ * Inside an MCP tool call the guard's proxy also judges every redirect and
+ * the address each name resolves to. From the command line there is no
+ * proxy: the visit's URL and the page it lands on are checked here, but
+ * not the addresses in between or the requests the page makes.
  */
 
 import {

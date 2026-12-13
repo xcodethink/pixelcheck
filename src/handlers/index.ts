@@ -205,6 +205,21 @@ async function handleVisit(
     waitUntil: step.wait_until,
     timeout: step.timeout ?? 30_000,
   });
+  if (origin === "model") {
+    // A redirect can land somewhere the URL check refused. Inside an MCP
+    // call the guard's proxy judged every hop; from the command line there
+    // is no proxy, so check where the page ended up, and leave it before
+    // anything reads it.
+    const landed = ctx.page.url();
+    if (landed !== url) {
+      try {
+        await assertModelVisitAllowed(landed, ctx.scenario.start_url);
+      } catch (err) {
+        await ctx.page.goto("about:blank").catch(() => undefined);
+        throw err;
+      }
+    }
+  }
   await ctx.page.waitForTimeout(800);
   return { status: "pass", output: { url } };
 }

@@ -62,8 +62,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scenario's own steps still fill their templates. A visit the model writes
   is checked like a tool's `url` (http and https only; no `file://`,
   private or metadata address unless allowed), and on this machine it may
-  only return to the scheme and port the run started on. This holds from
-  the command line too.
+  only return to the scheme and port the run started on. Inside an MCP
+  call the network guard also judges each redirect. From the command line,
+  which has no guard proxy, the URL and the page it lands on are checked,
+  and a page that lands somewhere refused is left before anything reads
+  it; the requests the page itself makes are not checked there.
 
 ### Fixed
 

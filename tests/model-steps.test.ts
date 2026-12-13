@@ -37,19 +37,24 @@ import { executeStep, type StepContext } from "../src/handlers/index.js";
 
 const SECRET = "value-from-the-server-env";
 
-function makeCtx(startUrl = "https://shop.example/"): {
+function makeCtx(startUrl = "https://shop.example/", landsOn?: string): {
   ctx: StepContext;
   goto: ReturnType<typeof vi.fn>;
   act: ReturnType<typeof vi.fn>;
   extract: ReturnType<typeof vi.fn>;
   observe: ReturnType<typeof vi.fn>;
 } {
-  const goto = vi.fn(async () => undefined);
+  let current = startUrl;
+  const goto = vi.fn(async (u: string) => {
+    // A redirect: the page ends up somewhere other than the URL it was given.
+    current = u === "about:blank" ? u : (landsOn ?? u);
+    return undefined;
+  });
   const act = vi.fn(async () => ({ success: true }));
   const extract = vi.fn(async () => ({}));
   const observe = vi.fn(async () => []);
   const ctx = {
-    page: { goto, waitForTimeout: vi.fn(async () => undefined), url: () => startUrl },
+    page: { goto, waitForTimeout: vi.fn(async () => undefined), url: () => current },
     stagehand: { act, extract, observe },
     recorder: {
       screenshot: vi.fn(async () => ({ filepath: "x.png", sha256: "0" })),
@@ -197,6 +202,28 @@ describe("a model-written visit", () => {
     const result = await executeStep(visit("http://localhost:3000/pricing"), ctx, "model");
     expect(result.status).toBe("pass");
     expect(goto).toHaveBeenCalledWith("http://localhost:3000/pricing", expect.anything());
+  });
+
+  it("leaves a page it was redirected to on a metadata endpoint, before anything reads it", async () => {
+    const { ctx, goto } = makeCtx("https://shop.example/", "http://169.254.169.254/latest/meta-data/");
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("169.254.169.254");
+    expect(goto.mock.calls.at(-1)![0]).toBe("about:blank");
+  });
+
+  it("leaves a page it was redirected to on another port of this machine", async () => {
+    const { ctx, goto } = makeCtx("http://127.0.0.1:3000/", "http://127.0.0.1:6379/");
+    const result = await executeStep(visit("http://127.0.0.1:3000/out"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(goto.mock.calls.at(-1)![0]).toBe("about:blank");
+  });
+
+  it("keeps a page it was redirected to on another public site", async () => {
+    const { ctx, goto } = makeCtx("https://shop.example/", "https://93.184.215.15/landing");
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.status).toBe("pass");
+    expect(goto).toHaveBeenCalledTimes(1);
   });
 
   it("a scenario's own visit still starts a new chain", async () => {
