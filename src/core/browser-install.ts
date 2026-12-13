@@ -29,6 +29,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { URL } from "node:url";
 import { getLogger } from "./logger.js";
+import { withFileLock } from "./file-lock.js";
 import { CallCancelledError, callSignal, throwIfCallCancelled } from "./call-scope.js";
 import { closeOnCallCancel, killProcessGroup, launchMarkerArg } from "./browser/close-on-cancel.js";
 
@@ -346,6 +347,36 @@ export interface HealResult {
   executablePath?: string;
 }
 
+// ── one install at a time ────────────────────────────────────────
+//
+// An MCP client may send several tool calls at once, and each open client
+// session runs its own MCP server. On a machine without the browser, every
+// one of those calls used to start its own download into the same temp file
+// and unpack into the same folder; the first to finish deleted the zip the
+// others were still reading. Now every install, in this process or another,
+// first takes a lock file next to the install folder, and looks again once it
+// has it: a caller that waited finds the install done and downloads nothing.
+
+/**
+ * A download can take minutes on a slow connection, so a lock held by a live
+ * process is not judged abandoned by age until well after that; a lock whose
+ * process has exited is taken over at once.
+ */
+const INSTALL_LOCK_WAIT_MS = 10 * 60_000;
+const INSTALL_LOCK_STALE_MS = 15 * 60_000;
+
+/** Run `install` while holding the lock for `installDir`, shared by every process. */
+function withInstallLock(
+  installDir: string,
+  install: () => Promise<HealResult>,
+): Promise<HealResult> {
+  return withFileLock(`${installDir}.lock`, install, {
+    timeoutMs: INSTALL_LOCK_WAIT_MS,
+    staleAfterMs: INSTALL_LOCK_STALE_MS,
+    maxBackoffMs: 500,
+  });
+}
+
 /**
  * Self-heal a missing headless-shell binary by downloading the
  * Chrome-for-Testing zip and unpacking it with the system archiver —
@@ -381,10 +412,38 @@ export async function ensureHeadlessShell(opts: {
         "Run `npx playwright install chromium-headless-shell` instead.",
     };
   }
+  const platform = info.platform;
+  try {
+    return await withInstallLock(info.installDir, () =>
+      installHeadlessShell(info, platform, progress),
+    );
+  } catch (err) {
+    // Only the lock can throw here: waiting for another install timed out.
+    return {
+      status: "error",
+      message: `self-heal failed: ${err instanceof Error ? err.message : String(err)}. ` +
+        "Fallback: `npx playwright install chromium-headless-shell`.",
+    };
+  }
+}
 
+/** Download and unpack the headless shell. Runs with the install lock held. */
+async function installHeadlessShell(
+  info: HeadlessShellInfo,
+  platform: string,
+  progress: (line: string) => void,
+): Promise<HealResult> {
+  // Another process may have installed it while this one waited for the lock.
+  if (fs.existsSync(info.executablePath)) {
+    return {
+      status: "already-present",
+      message: `headless-shell already installed at ${info.executablePath}`,
+      executablePath: info.executablePath,
+    };
+  }
   const url =
     `https://cdn.playwright.dev/builds/cft/${info.browserVersion}/` +
-    `${info.platform}/chrome-headless-shell-${info.platform}.zip`;
+    `${platform}/chrome-headless-shell-${platform}.zip`;
   const tmpZip = path.join(
     os.tmpdir(),
     `pixelcheck-headless-shell-${info.revision}-${process.pid}.zip`,
@@ -534,7 +593,33 @@ export async function ensureFfmpeg(opts: {
         "audits run without video.",
     };
   }
+  const archive = info.archive;
+  try {
+    return await withInstallLock(info.installDir, () => installFfmpeg(info, archive, progress));
+  } catch (err) {
+    // Only the lock can throw here: waiting for another install timed out.
+    return {
+      status: "error",
+      message: `ffmpeg install failed: ${err instanceof Error ? err.message : String(err)}. ` +
+        "Fallback: `npx playwright install ffmpeg`.",
+    };
+  }
+}
 
+/** Download and unpack ffmpeg. Runs with the install lock held. */
+async function installFfmpeg(
+  info: FfmpegInfo,
+  archive: string,
+  progress: (line: string) => void,
+): Promise<HealResult> {
+  // Another process may have installed it while this one waited for the lock.
+  if (fs.existsSync(info.executablePath)) {
+    return {
+      status: "already-present",
+      message: `ffmpeg already installed at ${info.executablePath}`,
+      executablePath: info.executablePath,
+    };
+  }
   const tmpZip = path.join(os.tmpdir(), `pixelcheck-ffmpeg-${info.revision}-${process.pid}.zip`);
   const staging = `${info.installDir}.partial-${process.pid}`;
   const errors: string[] = [];
@@ -542,7 +627,7 @@ export async function ensureFfmpeg(opts: {
     progress(`Downloading ffmpeg for video recording (v${info.revision}) ...`);
     let downloaded = false;
     for (const mirror of PLAYWRIGHT_BUILD_MIRRORS) {
-      const url = `${mirror}/builds/ffmpeg/${info.revision}/${info.archive}`;
+      const url = `${mirror}/builds/ffmpeg/${info.revision}/${archive}`;
       try {
         log.info({ url, dest: tmpZip }, "browser-install: downloading ffmpeg");
         await downloadToFile(url, tmpZip);
