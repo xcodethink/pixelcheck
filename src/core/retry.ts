@@ -61,6 +61,13 @@ const NON_RETRYABLE_NAMES = new Set([
   // `maxRetriesCeiling: 0`, so PIXELCHECK_MAX_RETRIES cannot lift its zero
   // cap; this entry covers any other caller that reaches Stagehand's act.
   "StagehandActFailedError",
+  // An address PixelCheck refused: the URL check (UnsafeUrlError), or the
+  // network guard refusing the page a navigation landed on
+  // (GuardRefusedPageError). The policy does not change between attempts,
+  // so a retry fails the same way, and each attempt sends the refused
+  // request again.
+  "UnsafeUrlError",
+  "GuardRefusedPageError",
 ]);
 
 /**
