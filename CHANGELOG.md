@@ -62,8 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows. It is now that section's list: visible `h1`–`h6` in page order, at
   most 20, each as `"<tag>: <text>"`. Both lists include headings styled
   `display: inline` or `inline-block`, as Wikipedia styles its section
-  headings; the summary used to miss them. Their words also stay in the
-  text line around them, where the page shows them.
+  headings; the summary used to miss them. When such a heading holds only
+  text, its words also stay in the text line around them, where the page
+  shows them. One that holds a block element, such as a `div`, is listed
+  as before, but its words are not yet kept in that line.
 - **Cancelling a tool call stops it.** When an MCP client cancels a call
   (for example the user presses Esc in Claude Code), its browser now closes
   within a second; before, it ran on until the page answered or timed out,
