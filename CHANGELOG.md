@@ -68,7 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on are checked, even when it times out there, and a refused page is left
   at once. Nothing is checked after that: the page can still send the
   browser elsewhere with a meta refresh or a script, and the requests it
-  makes go out unchecked.
+  makes go out unchecked. PixelCheck looks the name up itself and the
+  browser looks it up again, so a name whose DNS answer changes in between
+  is not caught either. Run sites you do not trust through the MCP server.
 
 ### Fixed
 

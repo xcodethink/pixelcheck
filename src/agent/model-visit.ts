@@ -12,7 +12,8 @@
  * proxy: the visit's URL and the page its navigation ends on are checked
  * here, and nothing after that. The page can still send the browser
  * elsewhere with a meta refresh or a script, and the requests it makes are
- * not checked.
+ * not checked. The name is looked up here and again by the browser, so a
+ * name whose DNS answer changes in between is not caught either.
  */
 
 import {
