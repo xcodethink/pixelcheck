@@ -60,7 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   elements on the page, hidden ones included, so it could name a heading the
   `[Headings]` section of `dom.summary` leaves out, or miss an `h4`–`h6` it
   shows. It is now that section's list: visible `h1`–`h6` in page order, at
-  most 20, each as `"<tag>: <text>"`.
+  most 20, each as `"<tag>: <text>"`. Both lists include headings styled
+  `display: inline` or `inline-block`, as Wikipedia styles its section
+  headings; the summary used to miss them.
 - **Cancelling a tool call stops it.** When an MCP client cancels a call
   (for example the user presses Esc in Claude Code), its browser now closes
   within a second; before, it ran on until the page answered or timed out,

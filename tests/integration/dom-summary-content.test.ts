@@ -351,3 +351,49 @@ describe("see and act list the same headings as the summary", () => {
     expect(headingSection(r.dom?.summary)).toEqual(r.dom?.headings);
   }, 60_000);
 });
+
+// ─────────────────────────────────────────────────────────────
+// Headings drawn inline. The summary gave each piece of text to its nearest
+// block-level ancestor and asked whether that block sat inside a heading. A
+// heading styled `display: inline` or `inline-block` is not a block, so its
+// text went to the box around it and the heading was never seen: on a
+// Wikipedia article, whose section headings are inline inside a wrapper,
+// the summary and `dom.headings` listed 1 heading instead of 10.
+// ─────────────────────────────────────────────────────────────
+
+describe("headings that are not blocks", () => {
+  it("lists an inline heading inside a wrapper, as Wikipedia draws its sections", async () => {
+    const s = await summarise(`
+      <h1>Article title</h1>
+      <p>Lead paragraph of the article.</p>
+      <div class="mw-heading"><h2 style="display:inline">History</h2><span> [edit]</span></div>
+      <p>Text of the history section.</p>
+      <div class="mw-heading"><h3 style="display:inline">Early years</h3><span> [edit]</span></div>
+      <p>Text of the early years.</p>
+    `);
+    expect(s.elements).toContain("h2: History");
+    expect(s.elements).toContain("h3: Early years");
+    // The heading is listed once, under the headings, not again as text.
+    expect(s.textContent).not.toContain("History");
+    // The wrapper's other text is still a line of its own.
+    expect(s.textContent).toContain("[edit]");
+  });
+
+  it("lists an inline-block heading", async () => {
+    const s = await summarise(`
+      <div><h3 style="display:inline-block">Pricing</h3> <a href="/plans">See plans</a></div>
+      <p>Plans start at four dollars.</p>
+    `);
+    expect(s.elements).toContain("h3: Pricing");
+  });
+
+  it("still lists a block heading and one with a block inside it", async () => {
+    const s = await summarise(`
+      <h2>Plain heading</h2>
+      <h2><div>Heading with a block inside</div></h2>
+      <p>Body text.</p>
+    `);
+    expect(s.elements).toContain("h2: Plain heading");
+    expect(s.elements).toContain("h2: Heading with a block inside");
+  });
+});

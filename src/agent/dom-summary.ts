@@ -642,7 +642,9 @@ export async function extractDomSummary(
             for (const e of path) blockOf.set(e, block);
           }
 
-          const heading = block.closest("h1, h2, h3, h4, h5, h6");
+          // From the text's own element: a heading drawn inline or
+          // inline-block is not a block, so the block can be the box around it.
+          const heading = piece.owner.closest("h1, h2, h3, h4, h5, h6");
           const cell = heading ? null : block.closest("td, th");
           const accKey = heading ?? cell ?? block;
 
