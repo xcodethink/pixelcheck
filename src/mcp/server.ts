@@ -94,7 +94,7 @@ import { getLastReportTool } from "./tools/get-last-report.js";
 import { doctorTool } from "./tools/doctor.js";
 import { toMcpTool } from "./annotations.js";
 import { policyFromEnv } from "../core/net-guard/policy.js";
-import { blockedNotice, closeScope, runWithNetGuard } from "../core/net-guard/scope.js";
+import { blockedNotice, closeScope, failedNotice, runWithNetGuard } from "../core/net-guard/scope.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { makeDataNotice, modelToolNames } from "./data-notice.js";
 import {
@@ -294,7 +294,9 @@ export function makeCallToolHandler(
       // Arguments the tool could not use: listed after its own blocks and
       // before the server's notices, never corrected (arg-check.ts).
       const checked = withNotice(result, argNotice(name, problems));
-      const guarded = withNotice(checked, blockedNotice(guard.scope.blocked, guard.scope.policy.invalidHosts) ?? null);
+      const refused = withNotice(checked, blockedNotice(guard.scope.blocked, guard.scope.policy.invalidHosts) ?? null);
+      // What the upstream proxy could not carry, naming the proxy, not the page.
+      const guarded = withNotice(refused, failedNotice(guard.scope.failed) ?? null);
       return finishReply(name, guarded, dataNotice, installedVersionNotice) as unknown as ServerResult;
     });
   };

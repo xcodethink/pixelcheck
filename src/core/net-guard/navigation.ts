@@ -17,21 +17,24 @@
  * {@link GuardRefusedPageError} that says which address was refused:
  * `gotoChecked` itself for a refusal during the navigation, and
  * {@link throwIfGuardRefused} for one while the page settles, which the
- * callers run before they read the page. Outside a guard scope
- * `gotoChecked` is `page.goto`.
+ * callers run before they read the page. When the upstream proxy could not
+ * carry the document (it is down, or the guard cannot chain it), they throw
+ * an {@link UpstreamProxyError} that names the proxy, instead of the
+ * browser's tunnel error or an empty 502 page that blamed the address.
+ * Outside a guard scope `gotoChecked` is `page.goto`.
  *
  * Only the guard's own records count, matched to the page's own top-level
- * navigation: a site that sends the guard's header itself changes nothing,
- * because the guard has no record of refusing it, and a refusal of
- * something else the page asked for (a fetch, an image) is not blamed for a
- * navigation that failed for its own reasons.
+ * navigation: a site that sends the guard's headers itself changes nothing,
+ * because the guard has no record of refusing it, and a refusal or failure
+ * of something else the page asked for (a fetch, an image) is not blamed
+ * for a navigation that failed for its own reasons.
  */
 import type { Page, Request, Response } from "playwright";
 
-import { CLASS_TEXT, type BlockedRequest } from "./proxy.js";
+import { CLASS_TEXT, UNSUPPORTED_UPSTREAM, type BlockedRequest, type FailedRequest } from "./proxy.js";
 import { currentNetGuard, type NetGuardScope } from "./scope.js";
 
-/** How a refused tunnel shows up in the browser: the guard answered 403, or closed it. */
+/** How a refused or failed tunnel shows up in the browser: the guard answered 403 or 502, or closed it. */
 const REFUSED_TUNNEL = /net::ERR_(TUNNEL_CONNECTION_FAILED|EMPTY_RESPONSE|CONNECTION_CLOSED|CONNECTION_RESET|SSL_PROTOCOL_ERROR)\b/;
 
 const MAX_PLACE_CHARS = 60;
@@ -46,32 +49,49 @@ export class GuardRefusedPageError extends Error {
   }
 }
 
+export class UpstreamProxyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UpstreamProxyError";
+  }
+}
+
 /** The page methods the watch uses; a Playwright `Page` has them all. */
 type WatchedPage = Pick<Page, "goto" | "on" | "mainFrame">;
 
-interface Refusal {
-  entry: BlockedRequest;
-  detail: string;
-}
+/** Why a top-level navigation did not open: the guard refused it, or the upstream proxy could not carry it. */
+type Stop =
+  | { kind: "refused"; entry: BlockedRequest; detail: string }
+  | { kind: "failed"; entry: FailedRequest; detail: string };
 
 /** The page's navigation since the last `gotoChecked`. */
 interface Landing {
   scope: NetGuardScope;
   /** The URL the caller asked to open. */
   url: string;
-  /** How many refusals the scope held when it began: older ones are not this navigation's. */
+  /** How many refusals and failures the scope held when it began: older ones are not this navigation's. */
   from: number;
+  fromFailed: number;
   /** Top-level requests since it began: the URL, each redirect, and any navigation the page made. */
   hops: string[];
-  refusal?: Refusal;
+  stop?: Stop;
 }
 
+type Route = "self" | "redirect" | "sent";
+
 /** How the page got to a refused place, as the start of the error's detail line. */
-const ROUTE = {
+const ROUTE: Record<Route, string> = {
   self: "",
   redirect: "the page redirected there, and ",
   sent: "the page sent the browser there, and ",
-} as const;
+};
+
+/** How the page got to a place the proxy could not reach, after the fix in the detail line. */
+const ROUTE_TO: Record<Route, string> = {
+  self: "",
+  redirect: "The page redirected to ",
+  sent: "The page sent the browser to ",
+};
 
 const landings = new WeakMap<object, Landing>();
 const watched = new WeakSet<object>();
@@ -127,6 +147,21 @@ function refusal(url: string, entry: BlockedRequest, detail: string): GuardRefus
   return new GuardRefusedPageError(`${head}\nDetail: ${detail}`);
 }
 
+function proxyFailure(url: string, entry: FailedRequest, detail: string): UpstreamProxyError {
+  const head = `Could not open ${clip(url, MAX_URL_CHARS)}: the proxy ${entry.via} ${entry.reason}.`;
+  const setBy = entry.from === "persona" ? "the persona's proxy" : "HTTPS_PROXY, HTTP_PROXY or ALL_PROXY";
+  const fix =
+    entry.reason === UNSUPPORTED_UPSTREAM
+      ? `Set ${setBy} to an http:// proxy${entry.from === "persona" ? ", or none" : ", or name the host in NO_PROXY"}.`
+      : `Check that the proxy (${setBy}) is running and reachable from this machine, then retry.`;
+  return new UpstreamProxyError(`${head}\nDetail: ${fix} ${detail}`.trimEnd());
+}
+
+/** The error for a stop; `detail` replaces the stop's own, as the browser's error line does. */
+function errorFor(url: string, stop: Stop, detail = stop.detail): Error {
+  return stop.kind === "refused" ? refusal(url, stop.entry, detail) : proxyFailure(url, stop.entry, detail);
+}
+
 async function leave(page: Pick<Page, "goto">): Promise<void> {
   await page.goto("about:blank").catch(() => {});
 }
@@ -135,25 +170,49 @@ function since(landing: Landing): BlockedRequest[] {
   return landing.scope.blocked.slice(landing.from);
 }
 
-function route(landing: Landing, to: string, redirected: boolean): keyof typeof ROUTE {
+function failedSince(landing: Landing): FailedRequest[] {
+  return landing.scope.failed.slice(landing.fromFailed);
+}
+
+function route(landing: Landing, to: string, redirected: boolean): Route {
   if (targetOf(to) === targetOf(landing.url)) return "self";
   return redirected ? "redirect" : "sent";
 }
 
-/** The guard's 403 in place of a top-level document, when the guard has a record of refusing it. */
-function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redirected: boolean): Refusal | undefined {
-  const headers = typeof res.headers === "function" ? res.headers() : {};
-  if (headers["x-pixelcheck-blocked"] === undefined) return undefined;
-  const key = targetOf(res.url());
-  const entry = since(landing).find((b) => b.target === key);
-  if (!entry) return undefined;
-  return { entry, detail: `${ROUTE[route(landing, res.url(), redirected)]}the guard answered 403 in its place.` };
+/** What the proxy could not reach, for the detail line, when it was not the URL itself. */
+function reaching(r: Route, entry: FailedRequest): string {
+  return r === "self" ? "" : `${ROUTE_TO[r]}${placeOf(entry.target)}.`;
 }
 
-/** The guard's record of refusing the tunnel a top-level https request opens. */
-function tunnelRefused(landing: Landing, url: string): BlockedRequest | undefined {
+/**
+ * The guard's own answer in place of a top-level document: its 403 when it
+ * refused it, or its 502 when the upstream proxy could not carry it, and
+ * only when the guard has a record of that.
+ */
+function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redirected: boolean): Stop | undefined {
+  const headers = typeof res.headers === "function" ? res.headers() : {};
+  const key = targetOf(res.url());
+  const r = route(landing, res.url(), redirected);
+  if (headers["x-pixelcheck-blocked"] !== undefined) {
+    const entry = since(landing).find((b) => b.target === key);
+    if (entry) return { kind: "refused", entry, detail: `${ROUTE[r]}the guard answered 403 in its place.` };
+  }
+  if (headers["x-pixelcheck-failed"] !== undefined) {
+    const entry = failedSince(landing).find((f) => f.target === key);
+    if (entry) return { kind: "failed", entry, detail: reaching(r, entry) };
+  }
+  return undefined;
+}
+
+/** The guard's record of refusing, or of failing to carry, the tunnel a top-level https request opens. */
+function tunnelStop(landing: Landing, url: string, r: Route, text: string): Stop | undefined {
   const key = tunnelOf(url);
-  return key === undefined ? undefined : since(landing).find((b) => b.target === key);
+  if (key === undefined) return undefined;
+  const refused = since(landing).find((b) => b.target === key);
+  if (refused) return { kind: "refused", entry: refused, detail: `${ROUTE[r]}the browser reported ${text}.` };
+  const failed = failedSince(landing).find((f) => f.target === key);
+  if (failed) return { kind: "failed", entry: failed, detail: `${reaching(r, failed)} The browser reported ${text}.`.trim() };
+  return undefined;
 }
 
 function isTopLevel(page: WatchedPage, req: Request): boolean {
@@ -174,18 +233,26 @@ function watch(page: WatchedPage): void {
   });
   page.on("response", (res) => {
     const landing = landings.get(page);
-    if (!landing || landing.refusal || !isTopLevel(page, res.request())) return;
-    landing.refusal = answered(landing, res, res.request().redirectedFrom() !== null);
+    if (!landing || landing.stop || !isTopLevel(page, res.request())) return;
+    landing.stop = answered(landing, res, res.request().redirectedFrom() !== null);
   });
   page.on("requestfailed", (req) => {
     const landing = landings.get(page);
-    if (!landing || landing.refusal || !isTopLevel(page, req)) return;
+    if (!landing || landing.stop || !isTopLevel(page, req)) return;
     const text = req.failure()?.errorText ?? "";
-    const entry = REFUSED_TUNNEL.test(text) ? tunnelRefused(landing, req.url()) : undefined;
-    if (!entry) return;
-    const lead = ROUTE[route(landing, req.url(), req.redirectedFrom() !== null)];
-    landing.refusal = { entry, detail: `${lead}the browser reported ${text}.` };
+    if (!REFUSED_TUNNEL.test(text)) return;
+    landing.stop = tunnelStop(landing, req.url(), route(landing, req.url(), req.redirectedFrom() !== null), text);
   });
+}
+
+/**
+ * For a failed https navigation whose failure event has not arrived: the
+ * first of its own hops the guard refused, or else one the proxy could not
+ * carry.
+ */
+function hopStop(landing: Landing, text: string): Stop | undefined {
+  const stops = landing.hops.map((hop) => tunnelStop(landing, hop, "self", text)).filter((s) => s !== undefined);
+  return stops.find((s) => s.kind === "refused") ?? stops[0];
 }
 
 /** `page.goto`, failing with {@link GuardRefusedPageError} when the guard refused the document. */
@@ -197,7 +264,7 @@ export async function gotoChecked(
   const scope = currentNetGuard();
   if (!scope) return page.goto(url, options);
   watch(page);
-  const landing: Landing = { scope, url, from: scope.blocked.length, hops: [] };
+  const landing: Landing = { scope, url, from: scope.blocked.length, fromFailed: scope.failed.length, hops: [] };
   landings.set(page, landing);
   let response: Response | null;
   try {
@@ -208,30 +275,28 @@ export async function gotoChecked(
     // A refused top-level request explains the failure, whatever the browser
     // called it (a timeout, an interrupted navigation). For a refused tunnel,
     // only a hop of this navigation counts, never another request's refusal.
-    const entry =
-      landing.refusal?.entry ??
-      (tunnel ? landing.hops.map((hop) => tunnelRefused(landing, hop)).find((e) => e !== undefined) : undefined);
-    if (!entry) throw err;
+    const stop = landing.stop ?? (tunnel ? hopStop(landing, firstLine(message)) : undefined);
+    if (!stop) throw err;
     landings.delete(page);
     await leave(page);
-    throw refusal(url, entry, tunnel ? firstLine(message) : (landing.refusal?.detail ?? firstLine(message)));
+    throw tunnel ? errorFor(url, stop, firstLine(message)) : errorFor(url, stop);
   }
   // The navigation's final response; a URL other than the one asked for was a redirect.
-  if (!landing.refusal && response) landing.refusal = answered(landing, response, true);
+  if (!landing.stop && response) landing.stop = answered(landing, response, true);
   await throwIfGuardRefused(page);
   return response;
 }
 
 /**
- * Throw when the guard refused a top-level navigation of `page` since its
- * last `gotoChecked`: a redirect, or the page sending the browser somewhere
- * the guard refuses while it settled. Leaves the page first. Callers run it
- * once the page has settled, before they read it.
+ * Throw when the guard refused, or the upstream proxy could not carry, a
+ * top-level navigation of `page` since its last `gotoChecked`: a redirect,
+ * or the page sending the browser somewhere while it settled. Leaves the
+ * page first. Callers run it once the page has settled, before they read it.
  */
 export async function throwIfGuardRefused(page: Pick<Page, "goto">): Promise<void> {
   const landing = landings.get(page);
-  if (!landing?.refusal) return;
+  if (!landing?.stop) return;
   landings.delete(page);
   await leave(page);
-  throw refusal(landing.url, landing.refusal.entry, landing.refusal.detail);
+  throw errorFor(landing.url, landing.stop);
 }
