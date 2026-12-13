@@ -27,8 +27,12 @@
  *  - Wait: if the lock is held by a live process, sleep with
  *    exponential backoff up to `timeoutMs`. Throw on timeout.
  *
- *  - Release: unlink the lockfile in finally. Errors are swallowed
- *    (someone else may have deleted it as stale; harmless).
+ *  - Hold: with `refreshMs`, rewrite the lockfile's timestamp that often
+ *    while `fn` runs, so a holder that runs longer than `staleAfterMs` is
+ *    not taken for abandoned.
+ *
+ *  - Release: unlink the lockfile in finally, if it is still ours. A lock
+ *    another caller took over as stale is theirs now and is left alone.
  *
  * No external deps. Pure Node fs + setTimeout.
  *
@@ -46,6 +50,12 @@ export interface FileLockOptions {
   maxBackoffMs?: number;
   /** Lock is considered abandoned if older than this. Default: 30000 ms. */
   staleAfterMs?: number;
+  /**
+   * While `fn` runs, rewrite the lock's timestamp this often, so a holder
+   * that runs longer than `staleAfterMs` keeps its lock. Off by default; set
+   * it well below `staleAfterMs` when `fn` may run that long.
+   */
+  refreshMs?: number;
 }
 
 export class FileLockTimeout extends Error {
@@ -63,6 +73,8 @@ export class FileLockTimeout extends Error {
 interface LockHolder {
   pid: number;
   acquiredAt: string;
+  /** Tells apart two holders in one process. Older lockfiles have none. */
+  id?: string;
 }
 
 let _clockForTests: (() => number) | null = null;
@@ -94,7 +106,9 @@ function readLock(lockPath: string): LockRead {
   try {
     const parsed = JSON.parse(raw) as Partial<LockHolder>;
     if (typeof parsed.pid === "number" && typeof parsed.acquiredAt === "string") {
-      return { kind: "held", holder: { pid: parsed.pid, acquiredAt: parsed.acquiredAt } };
+      const holder: LockHolder = { pid: parsed.pid, acquiredAt: parsed.acquiredAt };
+      if (typeof parsed.id === "string") holder.id = parsed.id;
+      return { kind: "held", holder };
     }
   } catch {
     // unparseable
@@ -155,17 +169,61 @@ function reclaimIfUnchanged(lockPath: string, expected: LockHolder | null): void
     // Reclaiming an unparseable lockfile. If it parses now, a healthy holder
     // owns it — leave it alone.
     if (current.kind !== "corrupt") return;
-  } else if (
-    current.kind !== "held" ||
-    current.holder.pid !== expected.pid ||
-    current.holder.acquiredAt !== expected.acquiredAt
-  ) {
+  } else if (current.kind !== "held" || !sameHolder(current.holder, expected)) {
     return;
   }
   try {
     fs.unlinkSync(lockPath);
   } catch {
     // Someone else cleared it first; the retry loop sorts it out.
+  }
+}
+
+function sameHolder(a: LockHolder, b: LockHolder): boolean {
+  return a.pid === b.pid && a.acquiredAt === b.acquiredAt && a.id === b.id;
+}
+
+function tmpPathFor(lockPath: string): string {
+  return `${lockPath}.${process.pid}.${Date.now()}.${Math.random()
+    .toString(36)
+    .slice(2, 10)}.tmp`;
+}
+
+/**
+ * Rewrite our lockfile with a fresh timestamp, if it is still ours, and
+ * return the holder now on disk. The new contents replace the old in one
+ * rename, so a reader never sees a half-written lock. A lock that is gone or
+ * belongs to someone else is left alone.
+ */
+function refreshIfOurs(lockPath: string, ours: LockHolder): LockHolder {
+  const current = readLock(lockPath);
+  if (current.kind !== "held" || !sameHolder(current.holder, ours)) return ours;
+  const next: LockHolder = { ...ours, acquiredAt: new Date(now()).toISOString() };
+  const tmp = tmpPathFor(lockPath);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(next), { encoding: "utf-8" });
+    fs.renameSync(tmp, lockPath);
+    return next;
+  } catch {
+    // Windows refuses the rename while a reader has the file open; the next
+    // refresh tries again.
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      // tmp gone — fine
+    }
+    return ours;
+  }
+}
+
+/** Remove our lockfile, but not one another caller took over as stale. */
+function releaseIfOurs(lockPath: string, ours: LockHolder): void {
+  const current = readLock(lockPath);
+  if (current.kind !== "held" || !sameHolder(current.holder, ours)) return;
+  try {
+    fs.unlinkSync(lockPath);
+  } catch {
+    // Already gone — fine.
   }
 }
 
@@ -177,7 +235,8 @@ function isStale(holder: LockHolder | null, staleAfterMs: number): boolean {
   return !isProcessAlive(holder.pid);
 }
 
-function tryAcquire(lockPath: string): boolean {
+/** Our holder record when the lock was taken, null when someone else holds it. */
+function tryAcquire(lockPath: string): LockHolder | null {
   const dir = path.dirname(lockPath);
   fs.mkdirSync(dir, { recursive: true });
   // Write our identity to a per-process temp file FIRST, then atomically
@@ -189,17 +248,16 @@ function tryAcquire(lockPath: string): boolean {
   const payload: LockHolder = {
     pid: process.pid,
     acquiredAt: new Date(now()).toISOString(),
+    id: Math.random().toString(36).slice(2, 12),
   };
-  const tmp = `${lockPath}.${process.pid}.${Date.now()}.${Math.random()
-    .toString(36)
-    .slice(2, 10)}.tmp`;
+  const tmp = tmpPathFor(lockPath);
   fs.writeFileSync(tmp, JSON.stringify(payload), { encoding: "utf-8" });
   try {
     fs.linkSync(tmp, lockPath);
-    return true;
+    return payload;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === "EEXIST") return false;
+    if (code === "EEXIST") return null;
     throw err;
   } finally {
     try {
@@ -230,9 +288,14 @@ export async function withFileLock<T>(
   const start = now();
   let backoff = 5;
   let lastHolder: LockHolder | null;
+  let ours: LockHolder;
 
   while (true) {
-    if (tryAcquire(lockPath)) break;
+    const acquired = tryAcquire(lockPath);
+    if (acquired) {
+      ours = acquired;
+      break;
+    }
 
     lastHolder = readHolder(lockPath);
 
@@ -266,14 +329,18 @@ export async function withFileLock<T>(
     backoff = Math.min(maxBackoffMs, backoff * 2);
   }
 
+  const refresh =
+    opts.refreshMs !== undefined && opts.refreshMs > 0
+      ? setInterval(() => {
+          ours = refreshIfOurs(lockPath, ours);
+        }, opts.refreshMs)
+      : undefined;
+  refresh?.unref();
   try {
     return await fn();
   } finally {
-    try {
-      fs.unlinkSync(lockPath);
-    } catch {
-      // Already gone — fine.
-    }
+    if (refresh) clearInterval(refresh);
+    releaseIfOurs(lockPath, ours);
   }
 }
 
@@ -292,9 +359,14 @@ export function withFileLockSync<T>(
   const staleAfterMs = opts.staleAfterMs ?? 30_000;
   const start = now();
   let backoff = 5;
+  let ours: LockHolder;
 
   while (true) {
-    if (tryAcquire(lockPath)) break;
+    const acquired = tryAcquire(lockPath);
+    if (acquired) {
+      ours = acquired;
+      break;
+    }
     const holder = readHolder(lockPath);
     if (holder === null) {
       // See withFileLock above: a missing lockfile is contention, not
@@ -317,11 +389,7 @@ export function withFileLockSync<T>(
   try {
     return fn();
   } finally {
-    try {
-      fs.unlinkSync(lockPath);
-    } catch {
-      // ignore
-    }
+    releaseIfOurs(lockPath, ours);
   }
 }
 

@@ -17,6 +17,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import type { PerformanceSignalCollector } from "../../agent/signals/performance.js";
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
 import type { GuardProxy } from "../net-guard/proxy.js";
+import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
 import { settleAfterLoad } from "../page-settle.js";
 import type { WaitFor } from "../primitives/see.js";
@@ -141,11 +142,13 @@ async function openGuardedPage(
   await performance.attach();
   const consoleErrors = recordConsoleErrors(page);
 
-  await page.goto(cfg.url, { waitUntil: navigationWaitUntil(cfg.waitFor), timeout: cfg.timeoutMs });
+  await gotoChecked(page, cfg.url, { waitUntil: navigationWaitUntil(cfg.waitFor), timeout: cfg.timeoutMs });
   if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
     await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
   }
   const settled = cfg.settle ? await settleAfterLoad(page) : undefined;
+  // The page may have sent the browser somewhere the guard refuses while it settled.
+  await throwIfGuardRefused(page);
 
   return {
     context,

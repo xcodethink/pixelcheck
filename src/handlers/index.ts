@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { createRequire } from "node:module";
 import type { Page } from "playwright";
+import { gotoChecked, throwIfGuardRefused } from "../core/net-guard/navigation.js";
 import { beginChainFor } from "../core/net-guard/scope.js";
 import { assertModelVisitAllowed } from "../agent/model-visit.js";
 import type {
@@ -202,7 +203,7 @@ async function handleVisit(
     beginChainFor(ctx.page, url);
   }
   try {
-    await ctx.page.goto(url, {
+    await gotoChecked(ctx.page, url, {
       waitUntil: step.wait_until,
       timeout: step.timeout ?? 30_000,
     });
@@ -212,6 +213,7 @@ async function handleVisit(
     if (origin === "model") await leaveIfRefused(ctx, url);
   }
   await ctx.page.waitForTimeout(800);
+  await throwIfGuardRefused(ctx.page);
   return { status: "pass", output: { url } };
 }
 
