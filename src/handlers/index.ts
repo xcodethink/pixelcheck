@@ -201,27 +201,38 @@ async function handleVisit(
     // A scenario's visit starts a new chain for the network guard.
     beginChainFor(ctx.page, url);
   }
-  await ctx.page.goto(url, {
-    waitUntil: step.wait_until,
-    timeout: step.timeout ?? 30_000,
-  });
-  if (origin === "model") {
-    // A redirect can land somewhere the URL check refused. Inside an MCP
-    // call the guard's proxy judged every hop; from the command line there
-    // is no proxy, so check where the page ended up, and leave it before
-    // anything reads it.
-    const landed = ctx.page.url();
-    if (landed !== url) {
-      try {
-        await assertModelVisitAllowed(landed, ctx.scenario.start_url);
-      } catch (err) {
-        await ctx.page.goto("about:blank").catch(() => undefined);
-        throw err;
-      }
-    }
+  try {
+    await ctx.page.goto(url, {
+      waitUntil: step.wait_until,
+      timeout: step.timeout ?? 30_000,
+    });
+  } finally {
+    // Also when the navigation failed: it can time out on the page it was
+    // redirected to.
+    if (origin === "model") await leaveIfRefused(ctx, url);
   }
   await ctx.page.waitForTimeout(800);
   return { status: "pass", output: { url } };
+}
+
+/**
+ * A redirect can land a model-written visit somewhere the URL check
+ * refuses. Inside an MCP call the guard's proxy judged every hop; from the
+ * command line there is no proxy, so check where the navigation ended, and
+ * leave a refused page at once. This is the only check there: a page can
+ * still send the browser elsewhere after it, with a meta refresh or a
+ * script.
+ */
+async function leaveIfRefused(ctx: StepContext, url: string): Promise<void> {
+  const landed = ctx.page.url();
+  // about:blank or the browser's error page is not a place on the network.
+  if (landed === url || !/^https?:/i.test(landed)) return;
+  try {
+    await assertModelVisitAllowed(landed, ctx.scenario.start_url);
+  } catch (err) {
+    await ctx.page.goto("about:blank").catch(() => undefined);
+    throw err;
+  }
 }
 
 /**

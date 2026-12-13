@@ -64,9 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   private or metadata address unless allowed), and on this machine it may
   only return to the scheme and port the run started on. Inside an MCP
   call the network guard also judges each redirect. From the command line,
-  which has no guard proxy, the URL and the page it lands on are checked,
-  and a page that lands somewhere refused is left before anything reads
-  it; the requests the page itself makes are not checked there.
+  which has no guard proxy, only the URL and the page the navigation ends
+  on are checked, even when it times out there, and a refused page is left
+  at once. Nothing is checked after that: the page can still send the
+  browser elsewhere with a meta refresh or a script, and the requests it
+  makes go out unchecked.
 
 ### Fixed
 

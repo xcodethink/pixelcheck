@@ -9,8 +9,10 @@
  *
  * Inside an MCP tool call the guard's proxy also judges every redirect and
  * the address each name resolves to. From the command line there is no
- * proxy: the visit's URL and the page it lands on are checked here, but
- * not the addresses in between or the requests the page makes.
+ * proxy: the visit's URL and the page its navigation ends on are checked
+ * here, and nothing after that. The page can still send the browser
+ * elsewhere with a meta refresh or a script, and the requests it makes are
+ * not checked.
  */
 
 import {

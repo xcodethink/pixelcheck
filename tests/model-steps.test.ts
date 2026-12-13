@@ -37,7 +37,7 @@ import { executeStep, type StepContext } from "../src/handlers/index.js";
 
 const SECRET = "value-from-the-server-env";
 
-function makeCtx(startUrl = "https://shop.example/", landsOn?: string): {
+function makeCtx(startUrl = "https://shop.example/", landsOn?: string, fails?: Error): {
   ctx: StepContext;
   goto: ReturnType<typeof vi.fn>;
   act: ReturnType<typeof vi.fn>;
@@ -48,6 +48,7 @@ function makeCtx(startUrl = "https://shop.example/", landsOn?: string): {
   const goto = vi.fn(async (u: string) => {
     // A redirect: the page ends up somewhere other than the URL it was given.
     current = u === "about:blank" ? u : (landsOn ?? u);
+    if (fails && u !== "about:blank") throw fails;
     return undefined;
   });
   const act = vi.fn(async () => ({ success: true }));
@@ -217,6 +218,24 @@ describe("a model-written visit", () => {
     const result = await executeStep(visit("http://127.0.0.1:3000/out"), ctx, "model");
     expect(result.status).not.toBe("pass");
     expect(goto.mock.calls.at(-1)![0]).toBe("about:blank");
+  });
+
+  it("leaves a refused page even when the navigation timed out on it", async () => {
+    const timeout = new Error("page.goto: Timeout 30000ms exceeded.");
+    const { ctx, goto } = makeCtx("https://shop.example/", "http://169.254.169.254/latest/meta-data/", timeout);
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("169.254.169.254");
+    expect(goto.mock.calls.at(-1)![0]).toBe("about:blank");
+  });
+
+  it("keeps the navigation's own error when it failed on the browser's error page", async () => {
+    const failed = new Error("page.goto: net::ERR_NAME_NOT_RESOLVED at https://nowhere.example/");
+    const { ctx, goto } = makeCtx("https://shop.example/", "chrome-error://chromewebdata/", failed);
+    const result = await executeStep(visit("https://nowhere.example/"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("ERR_NAME_NOT_RESOLVED");
+    expect(goto.mock.calls.map((c) => c[0])).not.toContain("about:blank");
   });
 
   it("keeps a page it was redirected to on another public site", async () => {
