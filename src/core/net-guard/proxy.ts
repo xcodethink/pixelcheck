@@ -39,8 +39,13 @@ export interface BlockedRequest {
 }
 
 export interface GuardProxy {
-  /** For Playwright's `proxy` option. */
-  proxy: { server: string; username: string; password: string };
+  /**
+   * For Playwright's `proxy` option. `bypass` subtracts Chromium's built-in
+   * loopback bypass, so this machine's addresses go through the guard too.
+   * Playwright adds the same rule itself, but not when
+   * PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK is set.
+   */
+  proxy: { server: string; username: string; password: string; bypass: string };
   /**
    * Start a new chain at a URL the caller gave explicitly (a tool's `url`,
    * an `act` goto step, a scenario's visit). Until the next one, a
@@ -461,7 +466,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
 
   let closing: Promise<void> | undefined;
   return {
-    proxy: { server: `http://127.0.0.1:${port}`, username, password },
+    proxy: { server: `http://127.0.0.1:${port}`, username, password, bypass: "<-loopback>" },
     beginChain,
     blocked,
     close() {

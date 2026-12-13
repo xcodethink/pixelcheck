@@ -45,7 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   password made up for that browser), which refuses a redirect, iframe,
   image, `fetch`, WebSocket or Service Worker request to a private or cloud
   metadata address before it is made, and connects to the address it
-  judged. The reply lists what was refused. New `PIXELCHECK_ALLOW_HOSTS`
+  judged. WebRTC is kept to what the proxy carries, so a page cannot send
+  UDP past it, and this machine's addresses go through the proxy even when
+  `PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK` is set. The reply
+  lists what was refused. New `PIXELCHECK_ALLOW_HOSTS`
   allows named hosts (`host` or `host:port`) even when private, for the
   given URL and the page's own requests; metadata stays blocked. The proxy
   forwards through `HTTPS_PROXY` / `HTTP_PROXY` (honouring `NO_PROXY`); only
@@ -82,6 +85,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lists each one, with the likely intended name where there is one, in a
   text block after the tool's own. The call itself runs exactly as before:
   nothing is corrected.
+- **Several tool calls at once on a machine without the browser no longer
+  fail.** Each call started its own download of the browser into the same
+  temp file and unpacked it into the same folder, so the first to finish
+  deleted the archive the others were still reading. With three `see` calls
+  sent together, two failed with "The browser is not installed and
+  installing it failed". Installs of the browser and of ffmpeg now take a
+  lock file next to the install folder, shared by every PixelCheck process,
+  and look again once they hold it: a call that waited finds the install
+  done and downloads nothing. A lock left by a process that has exited is
+  taken over at once. The install keeps its lock fresh while it works, so
+  a slow download is not taken for abandoned, and a download that sends
+  nothing for 30 seconds now fails instead of hanging.
 
 ## [3.1.1] - 2026-12-12 — page summaries leave out text a person cannot see
 
