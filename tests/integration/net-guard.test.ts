@@ -127,16 +127,16 @@ describe("the network guard in a real browser", () => {
     expect(r.isError, r.text).toBe(false);
     expect(pageHits).toContain("/ok.png");
     expect(secretHits).toEqual([]);
-    for (const target of [
-      `http://127.0.0.1:${SECRET}/img`,
-      `http://127.0.0.1:${SECRET}/frame`,
-      `http://127.0.0.1:${SECRET}/fetch`,
-      `http://evil.test:${SECRET}/named`,
-      "http://10.0.0.1/lan.png",
+    // The notice names where each refused request went, not its path.
+    for (const place of [
+      `http://127.0.0.1:${SECRET}`,
+      `http://evil.test:${SECRET}`,
+      "http://10.0.0.1",
       `127.0.0.1:${SECRET}`,
     ]) {
-      expect(r.text, target).toContain(`- ${target} (`);
+      expect(r.text, place).toContain(`- ${place} (`);
     }
+    expect(r.text).not.toMatch(/- http:\/\/127\.0\.0\.1:\d+\/(img|frame|fetch) \(/);
     expect(r.text).toContain("resolved to 127.0.0.1");
   }, 90_000);
 
@@ -144,7 +144,7 @@ describe("the network guard in a real browser", () => {
     secretHits.length = 0;
     const r = await call("see", { url: `http://site.test:${PAGE}/go` });
     expect(secretHits).toEqual([]);
-    expect(r.text).toContain(`- http://127.0.0.1:${SECRET}/top (this machine (loopback))`);
+    expect(r.text).toContain(`- http://127.0.0.1:${SECRET} (this machine (loopback))`);
   }, 90_000);
 
   it("covers a goto step in act the same way", async () => {
@@ -154,7 +154,7 @@ describe("the network guard in a real browser", () => {
       steps: [{ type: "goto", url: `http://site.test:${PAGE}/go` }],
     });
     expect(secretHits).toEqual([]);
-    expect(r.text).toContain(`- http://127.0.0.1:${SECRET}/top (`);
+    expect(r.text).toContain(`- http://127.0.0.1:${SECRET} (`);
   }, 90_000);
 
   it("refuses a URL whose name resolves to a private address before starting a browser", async () => {
@@ -185,7 +185,7 @@ describe("browser settings inside a guarded call", () => {
       const r = await call("see", { url: `http://site.test:${PAGE}/`, wait_for: "networkidle" });
       expect(r.isError, r.text).toBe(false);
       expect(secretHits).toEqual([]);
-      expect(r.text).toContain(`- http://127.0.0.1:${SECRET}/img (`);
+      expect(r.text).toContain(`- http://127.0.0.1:${SECRET} (`);
     } finally {
       vi.stubEnv("PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK", "");
     }

@@ -133,7 +133,7 @@ describe("loopback in a real browser, with no setting", () => {
   it("refuses a callback to a different local port", async () => {
     const r = await call("see", { url: `http://localhost:${APP}/login-elsewhere` });
     expect(secretHits).toEqual([]);
-    expect(r.text).toContain(`- http://localhost:${SECRET}/callback (`);
+    expect(r.text).toContain(`- http://localhost:${SECRET} (`);
   }, 90_000);
 
   it("starts a new chain at each goto step in act", async () => {
@@ -143,7 +143,7 @@ describe("loopback in a real browser, with no setting", () => {
       steps: [{ type: "goto", url: `http://site.test:${PUB}/bounce` }],
     });
     expect(appHits).not.toContain("/again");
-    expect(back.text).toContain(`- http://localhost:${APP}/again (`);
+    expect(back.text).toContain(`- http://localhost:${APP} (`);
     appHits.length = 0;
     // Public first, then a local page by goto.
     const forward = await call("act", {
