@@ -368,7 +368,7 @@ describe("the reply's notice", () => {
       { target: "inside.test:443", cls: "private", address: "10.0.0.5" },
     ])!;
     expect(text).toContain("2 addresses");
-    expect(text).toContain("- http://10.0.0.5/a.png (a private network address)");
+    expect(text).toContain("- http://10.0.0.5 (a private network address)");
     expect(text).toContain("- inside.test:443 (a private network address, resolved to 10.0.0.5)");
     expect(text).toContain("PIXELCHECK_ALLOW_HOSTS");
     const meta = blockedNotice([{ target: "169.254.169.254:80", cls: "metadata", address: "169.254.169.254" }])!;
@@ -418,7 +418,7 @@ describe("a tool call through the server", () => {
     } as never)) as { content: Array<{ type: string; text: string }> };
     expect(scoped).toBe(true);
     expect(reply.content[0]!.text).toBe("done");
-    expect(reply.content.map((c) => c.text).join("\n")).toContain("- http://inside.test/x (a private network address, resolved to 10.0.0.5)");
+    expect(reply.content.map((c) => c.text).join("\n")).toContain("- http://inside.test (a private network address, resolved to 10.0.0.5)");
     const port = Number(new URL(proxy!.proxy.server).port);
     await expect(
       new Promise((resolve, reject) => {

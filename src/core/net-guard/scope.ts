@@ -76,6 +76,26 @@ export function beginChainFor(page: { context?: () => object }, url: string): vo
 }
 
 const MAX_LINES = 10;
+const MAX_HOST_CHARS = 60;
+
+/**
+ * Where a refused request went, as the notice shows it: scheme, host and
+ * port, never the path or query, which the page chose. The notice sits
+ * outside the fence that marks page text, so a page must not be able to
+ * write into it; a host can be the page's choice too, so a long one is cut.
+ */
+function placeOf(target: string): string {
+  let place = target;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) {
+    try {
+      const u = new URL(target);
+      place = `${u.protocol}//${u.host}`;
+    } catch {
+      place = target.split(/[/?#]/, 3).slice(0, 3).join("/");
+    }
+  }
+  return place.length > MAX_HOST_CHARS ? `${place.slice(0, MAX_HOST_CHARS - 1)}…` : place;
+}
 
 /**
  * The reply's notice for requests the guard refused, or undefined when there
@@ -90,10 +110,11 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
   const seen = new Set<string>();
   const lines: string[] = [];
   for (const b of blocked) {
-    if (seen.has(b.target)) continue;
-    seen.add(b.target);
-    const via = b.address && !b.target.includes(b.address) ? `, resolved to ${b.address}` : "";
-    lines.push(`- ${b.target} (${CLASS_TEXT[b.cls]}${via})`);
+    const place = placeOf(b.target);
+    if (seen.has(place)) continue;
+    seen.add(place);
+    const via = b.address && !place.includes(b.address) ? `, resolved to ${b.address}` : "";
+    lines.push(`- ${place} (${CLASS_TEXT[b.cls]}${via})`);
   }
   const shown = lines.slice(0, MAX_LINES);
   if (lines.length > MAX_LINES) shown.push(`- and ${lines.length - MAX_LINES} more.`);
