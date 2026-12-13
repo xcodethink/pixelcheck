@@ -1,6 +1,6 @@
 # ADR-039 — Fence the text a page puts into a tool reply
 
-- Status: Proposed
+- Status: Accepted (4.0.0)
 - Date: 2026-12-12
 - Task: page-text-markers
 - Related: the audit prompts' fence (`src/agent/untrusted-content.ts`)
@@ -74,7 +74,11 @@ fresh random token, and markers inside the content are defused.
   text as data; a model that follows the text anyway is not stopped. The
   network guard (ADR-038) is what limits what a steered model could reach.
 - **Not fenced yet.** `extract`'s `data`, the model-written notes and
-  verdicts, and the replies of `audit_url` and `explore_url`.
+  verdicts, and the replies of `audit_url` and `explore_url`. Some
+  page-chosen text reaches a reply outside a fence too: `url_final`, the
+  request URLs under `diagnostics.network`, and the paths a page asked for
+  in the network guard's notice. They are addresses, not prose, but a page
+  picks them.
 
 ## Files changed
 

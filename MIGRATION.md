@@ -8,8 +8,76 @@ breaking changes only land in major version bumps.
 
 ## Table of contents
 
+- [v3.x → v4.0.0](#v3x--v400)
+- [v2.x → v3.0.0](#v2x--v300)
+- [v1.x → v2.0.0](#v1x--v200)
 - [v0.3.x → v1.0.0](#v03x--v100)
 - [General upgrade tips](#general-upgrade-tips)
+
+---
+
+## v3.x → v4.0.0
+
+4.0.0 changes what a tool call may reach and how page text appears in MCP
+replies. Tool names, arguments and the result contract (2.1.0) are
+unchanged. The command line and the library behave as in 3.x, except that
+a page on this machine opens without a setting.
+
+- **Pages on this machine open without a setting.** `localhost`,
+  `127.0.0.1` and `[::1]` no longer need `PIXELCHECK_ALLOW_PRIVATE=1`.
+  Other spellings (`0.0.0.0`, `[::]`, `app.localhost`) are refused; use one
+  of the three with the same port. `PIXELCHECK_BLOCK_LOOPBACK=1` refuses
+  them all.
+- **Inside an MCP tool call, what the page reaches is checked too.** A host
+  name is judged by the addresses it resolves to, so a name that points at a
+  private address (an internal preview domain, a Tailscale machine name) is
+  refused where it used to open. Add it to `PIXELCHECK_ALLOW_HOSTS`
+  (`host` or `host:port`) in the MCP server's environment. A redirect,
+  iframe, image, `fetch` or WebSocket to a private or metadata address is
+  refused, and the reply lists it. If the page itself is refused (its URL
+  redirects to such an address), the call fails and names the refused
+  origin.
+- **A local app that sends the browser to a second local port** (an auth
+  server on `:8080`) is refused there. Add that port to
+  `PIXELCHECK_ALLOW_HOSTS`, such as `localhost:8080`.
+- **Proxies.** Tool calls use `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` and
+  `NO_PROXY` from the MCP server's environment, not the operating system's
+  proxy settings or a PAC file. Only an `http://` proxy can be chained; with
+  a `socks5://` or `https://` proxy, pages on this machine still open and
+  other pages fail with an error that names the proxy.
+- **Page text in MCP replies is fenced.** In the replies of `see`, `act`,
+  `extract`, `judge`, `compare` and `diagnose`, the title, headings,
+  summary, text excerpt, console messages and popup text are wrapped as
+  `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>`. Code that compares
+  one of these strings exactly must strip the fence first; see
+  [`docs/contracts/RESULT_SCHEMA.md`](docs/contracts/RESULT_SCHEMA.md#page-text-in-mcp-replies-is-fenced).
+
+---
+
+## v2.x → v3.0.0
+
+- **MCP and CLI users:** no configuration changes. Tool names and arguments
+  are unchanged.
+- **Code that reads results:** result contract 2.0.0.
+  `DiagnoseResult.overall_health_score` can be `null` when no score could be
+  computed (treat it as unknown, not as 100), and `list_capabilities`
+  entries may omit `description`, `input_schema`, `cacheable`,
+  `cost_estimate_usd` and `side_effects`.
+- **Code that imports the zod schemas from the package:** they are zod 4
+  schemas now, so calls to zod 3-only APIs on them need updating.
+- **Installing:** a new release is published under the `next` dist-tag
+  first and reaches `latest` after it has been checked. To try one early,
+  install `pixelcheck@next`.
+- **Result cache:** entries written by 2.x are not reused, so the first
+  calls after upgrading run uncached.
+
+---
+
+## v1.x → v2.0.0
+
+- **Node 22 or later.** Node 20 is no longer supported (`engines.node` is
+  `>=22.0.0`). Move to Node 22 or 24; `pixelcheck doctor` reports the
+  version it needs.
 
 ---
 
