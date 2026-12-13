@@ -29,6 +29,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { URL } from "node:url";
 import { getLogger } from "./logger.js";
+import { withFileLock } from "./file-lock.js";
 import { CallCancelledError, callSignal, throwIfCallCancelled } from "./call-scope.js";
 import { closeOnCallCancel, killProcessGroup, launchMarkerArg } from "./browser/close-on-cancel.js";
 
@@ -241,8 +242,12 @@ export function assertTrustedDownloadUrl(rawUrl: string): URL {
  * URL + each redirect target) is validated against {@link assertTrustedDownloadUrl}
  * so the streamed-and-later-executed payload can only come from a pinned,
  * HTTPS, trusted origin. Verifies the byte count against Content-Length when the
- * server provides it.
+ * server provides it. A connection that sends nothing for
+ * {@link DOWNLOAD_IDLE_MS} fails the download, as in Playwright's own
+ * installer, so a stalled download does not hold the install lock for good.
  */
+const DOWNLOAD_IDLE_MS = 30_000;
+
 function downloadToFile(url: string, dest: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const visit = (current: string, redirectsLeft: number): void => {
@@ -253,52 +258,61 @@ function downloadToFile(url: string, dest: string): Promise<void> {
         reject(err);
         return;
       }
-      https
-        .get(validated, (res) => {
-          const status = res.statusCode ?? 0;
-          if (
-            status >= 300 &&
-            status < 400 &&
-            res.headers.location &&
-            redirectsLeft > 0
-          ) {
-            res.resume();
-            // Resolve relative redirects against the current (already-trusted)
-            // URL; the next hop is re-validated at the top of visit().
-            const next = new URL(res.headers.location, current).toString();
-            visit(next, redirectsLeft - 1);
-            return;
-          }
-          if (status !== 200) {
-            res.resume();
-            reject(
-              new Error(`download failed: HTTP ${status} for ${current}`),
-            );
-            return;
-          }
-          const expected = Number(res.headers["content-length"]) || 0;
-          let written = 0;
-          res.on("data", (chunk: Buffer) => {
-            written += chunk.length;
-          });
-          const out = fs.createWriteStream(dest);
-          res.pipe(out);
-          out.on("finish", () =>
-            out.close(() => {
-              if (expected > 0 && written !== expected) {
-                reject(
-                  new Error(
-                    `download size mismatch: expected ${expected} bytes, got ${written} (possible truncation/tampering)`,
-                  ),
-                );
-                return;
-              }
-              resolve();
-            }),
+      const req = https.get(validated, { timeout: DOWNLOAD_IDLE_MS }, (res) => {
+        const status = res.statusCode ?? 0;
+        if (
+          status >= 300 &&
+          status < 400 &&
+          res.headers.location &&
+          redirectsLeft > 0
+        ) {
+          res.resume();
+          // Resolve relative redirects against the current (already-trusted)
+          // URL; the next hop is re-validated at the top of visit().
+          const next = new URL(res.headers.location, current).toString();
+          visit(next, redirectsLeft - 1);
+          return;
+        }
+        if (status !== 200) {
+          res.resume();
+          reject(
+            new Error(`download failed: HTTP ${status} for ${current}`),
           );
-          out.on("error", reject);
-        })
-        .on("error", reject);
+          return;
+        }
+        const expected = Number(res.headers["content-length"]) || 0;
+        let written = 0;
+        res.on("data", (chunk: Buffer) => {
+          written += chunk.length;
+        });
+        const out = fs.createWriteStream(dest);
+        res.pipe(out);
+        out.on("finish", () =>
+          out.close(() => {
+            if (expected > 0 && written !== expected) {
+              reject(
+                new Error(
+                  `download size mismatch: expected ${expected} bytes, got ${written} (possible truncation/tampering)`,
+                ),
+              );
+              return;
+            }
+            resolve();
+          }),
+        );
+        out.on("error", reject);
+        // A stalled body destroys the response; close the file so it can be removed.
+        res.on("error", (err) => {
+          out.destroy();
+          reject(err);
+        });
+      });
+      req.on("timeout", () => {
+        const stalled = new Error(`download stalled: no data for ${DOWNLOAD_IDLE_MS / 1000} s from ${validated.host}`);
+        reject(stalled);
+        req.destroy(stalled);
+      });
+      req.on("error", reject);
     };
     visit(url, 5);
   });
@@ -346,6 +360,40 @@ export interface HealResult {
   executablePath?: string;
 }
 
+// ── one install at a time ────────────────────────────────────────
+//
+// An MCP client may send several tool calls at once, and each open client
+// session runs its own MCP server. On a machine without the browser, every
+// one of those calls used to start its own download into the same temp file
+// and unpack into the same folder; the first to finish deleted the zip the
+// others were still reading. Now every install, in this process or another,
+// first takes a lock file next to the install folder, and looks again once it
+// has it: a caller that waited finds the install done and downloads nothing.
+
+/**
+ * A download can take many minutes on a slow connection. The holder rewrites
+ * the lock's timestamp every 30 s while it works, so a lock is judged
+ * abandoned only when nothing has refreshed it for 5 minutes (unpacking
+ * blocks the event loop for seconds, not minutes). A lock whose process has
+ * exited is taken over at once.
+ */
+const INSTALL_LOCK_WAIT_MS = 10 * 60_000;
+const INSTALL_LOCK_STALE_MS = 5 * 60_000;
+const INSTALL_LOCK_REFRESH_MS = 30_000;
+
+/** Run `install` while holding the lock for `installDir`, shared by every process. */
+function withInstallLock(
+  installDir: string,
+  install: () => Promise<HealResult>,
+): Promise<HealResult> {
+  return withFileLock(`${installDir}.lock`, install, {
+    timeoutMs: INSTALL_LOCK_WAIT_MS,
+    staleAfterMs: INSTALL_LOCK_STALE_MS,
+    refreshMs: INSTALL_LOCK_REFRESH_MS,
+    maxBackoffMs: 500,
+  });
+}
+
 /**
  * Self-heal a missing headless-shell binary by downloading the
  * Chrome-for-Testing zip and unpacking it with the system archiver —
@@ -381,10 +429,38 @@ export async function ensureHeadlessShell(opts: {
         "Run `npx playwright install chromium-headless-shell` instead.",
     };
   }
+  const platform = info.platform;
+  try {
+    return await withInstallLock(info.installDir, () =>
+      installHeadlessShell(info, platform, progress),
+    );
+  } catch (err) {
+    // Only the lock can throw here: waiting for another install timed out.
+    return {
+      status: "error",
+      message: `self-heal failed: ${err instanceof Error ? err.message : String(err)}. ` +
+        "Fallback: `npx playwright install chromium-headless-shell`.",
+    };
+  }
+}
 
+/** Download and unpack the headless shell. Runs with the install lock held. */
+async function installHeadlessShell(
+  info: HeadlessShellInfo,
+  platform: string,
+  progress: (line: string) => void,
+): Promise<HealResult> {
+  // Another process may have installed it while this one waited for the lock.
+  if (fs.existsSync(info.executablePath)) {
+    return {
+      status: "already-present",
+      message: `headless-shell already installed at ${info.executablePath}`,
+      executablePath: info.executablePath,
+    };
+  }
   const url =
     `https://cdn.playwright.dev/builds/cft/${info.browserVersion}/` +
-    `${info.platform}/chrome-headless-shell-${info.platform}.zip`;
+    `${platform}/chrome-headless-shell-${platform}.zip`;
   const tmpZip = path.join(
     os.tmpdir(),
     `pixelcheck-headless-shell-${info.revision}-${process.pid}.zip`,
@@ -534,7 +610,33 @@ export async function ensureFfmpeg(opts: {
         "audits run without video.",
     };
   }
+  const archive = info.archive;
+  try {
+    return await withInstallLock(info.installDir, () => installFfmpeg(info, archive, progress));
+  } catch (err) {
+    // Only the lock can throw here: waiting for another install timed out.
+    return {
+      status: "error",
+      message: `ffmpeg install failed: ${err instanceof Error ? err.message : String(err)}. ` +
+        "Fallback: `npx playwright install ffmpeg`.",
+    };
+  }
+}
 
+/** Download and unpack ffmpeg. Runs with the install lock held. */
+async function installFfmpeg(
+  info: FfmpegInfo,
+  archive: string,
+  progress: (line: string) => void,
+): Promise<HealResult> {
+  // Another process may have installed it while this one waited for the lock.
+  if (fs.existsSync(info.executablePath)) {
+    return {
+      status: "already-present",
+      message: `ffmpeg already installed at ${info.executablePath}`,
+      executablePath: info.executablePath,
+    };
+  }
   const tmpZip = path.join(os.tmpdir(), `pixelcheck-ffmpeg-${info.revision}-${process.pid}.zip`);
   const staging = `${info.installDir}.partial-${process.pid}`;
   const errors: string[] = [];
@@ -542,7 +644,7 @@ export async function ensureFfmpeg(opts: {
     progress(`Downloading ffmpeg for video recording (v${info.revision}) ...`);
     let downloaded = false;
     for (const mirror of PLAYWRIGHT_BUILD_MIRRORS) {
-      const url = `${mirror}/builds/ffmpeg/${info.revision}/${info.archive}`;
+      const url = `${mirror}/builds/ffmpeg/${info.revision}/${archive}`;
       try {
         log.info({ url, dest: tmpZip }, "browser-install: downloading ffmpeg");
         await downloadToFile(url, tmpZip);
