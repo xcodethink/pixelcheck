@@ -16,7 +16,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _setResolverForTests } from "../src/core/net-guard/judge.js";
 import { gotoChecked, GuardRefusedPageError, UpstreamProxyError } from "../src/core/net-guard/navigation.js";
 import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
-import { startGuardProxy, UNSUPPORTED_UPSTREAM, type BlockedRequest, type FailedRequest, type GuardProxy } from "../src/core/net-guard/proxy.js";
+import {
+  _setRequestTimeoutForTests,
+  startGuardProxy,
+  UNSUPPORTED_UPSTREAM,
+  type BlockedRequest,
+  type FailedRequest,
+  type GuardProxy,
+} from "../src/core/net-guard/proxy.js";
 import { currentNetGuard, failedNotice, runWithNetGuard, startScopedGuardProxy } from "../src/core/net-guard/scope.js";
 import { textResult } from "../src/mcp/result.js";
 import { makeCallToolHandler } from "../src/mcp/server.js";
@@ -177,6 +184,55 @@ describe("an upstream that fails", () => {
         { target: "public.test:443", via: `http://127.0.0.1:${port}`, from: "environment", reason: "answered 407 instead of connecting" },
       ]);
     } finally {
+      await close(upstream);
+    }
+  });
+
+  it("records a proxy that answers 407 to a plain request, and does not pass its page on", async () => {
+    const upstream = http.createServer((_req, res) => {
+      res
+        .writeHead(407, { "proxy-authenticate": 'Basic realm="corp"', "content-type": "text/html" })
+        .end("<h1>Corporate proxy login</h1>");
+    });
+    const port = await listen(upstream);
+    try {
+      const up = new URL(`http://127.0.0.1:${port}`);
+      g = await startGuardProxy({ policy: policy({ upstream: { http: up, noProxy: [] } }) });
+      const plain = await viaProxy(g, "http://public.test/x");
+      expect(plain.status).toBe(502);
+      expect(plain.headers["x-pixelcheck-failed"]).toBe("upstream");
+      expect(plain.headers["proxy-authenticate"]).toBeUndefined();
+      expect(plain.body).not.toContain("Corporate proxy login");
+      expect(g.failed).toEqual([
+        {
+          target: "http://public.test/x",
+          via: `http://127.0.0.1:${port}`,
+          from: "environment",
+          reason: "answered 407 instead of fetching the page",
+        },
+      ]);
+    } finally {
+      await close(upstream);
+    }
+  });
+
+  it("does not blame the proxy when the page's answer stalls after it began", async () => {
+    const upstream = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.write("partial");
+    });
+    const port = await listen(upstream);
+    _setRequestTimeoutForTests(200);
+    try {
+      const up = new URL(`http://127.0.0.1:${port}`);
+      g = await startGuardProxy({ policy: policy({ upstream: { http: up, noProxy: [] } }) });
+      const plain = await viaProxy(g, "http://public.test/x");
+      expect(plain.status).toBe(200);
+      expect(plain.body).toBe("partial");
+      expect(g.failed).toEqual([]);
+    } finally {
+      _setRequestTimeoutForTests(null);
+      upstream.closeAllConnections();
       await close(upstream);
     }
   });

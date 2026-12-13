@@ -95,6 +95,11 @@ export const CLASS_TEXT: Record<HostClass, string> = {
 };
 
 const CONNECT_TIMEOUT_MS = 30_000;
+/** How long a plain request may sit idle; tests shorten it. */
+let requestTimeoutMs = CONNECT_TIMEOUT_MS;
+export function _setRequestTimeoutForTests(ms: number | null): void {
+  requestTimeoutMs = ms ?? CONNECT_TIMEOUT_MS;
+}
 /** How long, and how many bytes, a loopback tunnel may take to show what it carries. */
 const PEEK_TIMEOUT_MS = 10_000;
 const PEEK_MAX_BYTES = 16 * 1024;
@@ -405,6 +410,16 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       const out = http.request({ ...target, method: req.method, setHost: false }, (upRes) => {
+        if (up && upRes.statusCode === 407) {
+          // The proxy wants a login: its own answer, not the page's.
+          upRes.resume();
+          const reason = "answered 407 instead of fetching the page";
+          fail(asked, up, reason);
+          res
+            .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
+            .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${reason}.`);
+          return;
+        }
         const back: http.OutgoingHttpHeaders = {};
         for (const [k, v] of Object.entries(upRes.headers)) {
           if (!RESPONSE_HOP_HEADERS.has(k) && v !== undefined) back[k] = v;
@@ -412,10 +427,12 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         res.writeHead(upRes.statusCode ?? 502, upRes.statusMessage, back);
         upRes.pipe(res);
       });
-      out.setTimeout(CONNECT_TIMEOUT_MS, () => out.destroy(new Error("timed out")));
+      out.setTimeout(requestTimeoutMs, () => out.destroy(new Error("timed out")));
       out.on("error", (err) => {
-        if (up) fail(asked, up, upstreamReason(err));
+        // Once the answer has begun, the proxy did its part; what breaks
+        // later is not recorded as its failure.
         if (!res.headersSent) {
+          if (up) fail(asked, up, upstreamReason(err));
           res.writeHead(502, { "content-type": "text/plain", ...(up ? { "x-pixelcheck-failed": "upstream" } : {}) });
         }
         res.end();
