@@ -236,10 +236,12 @@ describe("failedNotice", () => {
 
 describe("a tool call through the server", () => {
   it("says which proxy could not carry the page's requests", async () => {
-    vi.stubEnv("ALL_PROXY", "socks5://127.0.0.1:1080");
+    // Clear first, then set: on Windows environment names ignore case, so
+    // clearing all_proxy after setting ALL_PROXY would clear it too.
     for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "all_proxy"]) {
       vi.stubEnv(name, "");
     }
+    vi.stubEnv("ALL_PROXY", "socks5://127.0.0.1:1080");
     const tool = {
       name: "probe",
       handler: async () => {
