@@ -12,6 +12,7 @@ import {
 import { BudgetExceededError } from "../src/core/cost-guard.js";
 import { ConsentDeclinedError } from "../src/core/consent.js";
 import { StagehandActFailedError } from "../src/core/stagehand-act-result.js";
+import { UnsafeUrlError } from "../src/core/url-guard.js";
 
 // Stub sleep so tests run instantly.
 const sleepFn = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue(undefined);
@@ -143,6 +144,24 @@ describe("withRetry", () => {
     await expect(
       withRetry(fn, {}, "consent", { sleepFn }),
     ).rejects.toBe(err);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(sleepFn).not.toHaveBeenCalled();
+  });
+
+  it("does not retry an address the URL check refused", async () => {
+    const err = new UnsafeUrlError("http://10.0.0.5/", "private network addresses are blocked by default.");
+    const fn = vi.fn().mockRejectedValue(err);
+    await expect(withRetry(fn, { maxRetries: 2 }, "unsafe-url", { sleepFn })).rejects.toBe(err);
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(sleepFn).not.toHaveBeenCalled();
+  });
+
+  it("does not retry a page the network guard refused", async () => {
+    // Named, as the retry module matches it, so this test does not need the guard.
+    const err = new Error("Could not open http://127.0.0.1:3000/go: PixelCheck's network guard refused http://169.254.169.254");
+    err.name = "GuardRefusedPageError";
+    const fn = vi.fn().mockRejectedValue(err);
+    await expect(withRetry(fn, { maxRetries: 2 }, "guard-refused", { sleepFn })).rejects.toBe(err);
     expect(fn).toHaveBeenCalledTimes(1);
     expect(sleepFn).not.toHaveBeenCalled();
   });

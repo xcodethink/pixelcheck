@@ -10,6 +10,7 @@
  * and the reply must say what was refused. (A page on 127.0.0.1 itself may
  * reach the machine's other ports; see net-guard-loopback.test.ts.)
  */
+import * as dgram from "node:dgram";
 import * as http from "node:http";
 import type * as net from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -23,6 +24,9 @@ let PAGE = 0;
 let SECRET = 0;
 const secretHits: string[] = [];
 const pageHits: string[] = [];
+let udp: dgram.Socket;
+let UDP = 0;
+const udpHits: string[] = [];
 
 function listen(server: http.Server): Promise<number> {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as net.AddressInfo).port)));
@@ -39,10 +43,36 @@ beforeAll(async () => {
   });
   SECRET = await listen(secret);
 
+  udp = dgram.createSocket("udp4");
+  udp.on("message", (msg, from) => udpHits.push(`${from.address}:${from.port} ${msg.length} bytes`));
+  await new Promise<void>((resolve) => udp.bind(0, "127.0.0.1", () => resolve()));
+  UDP = udp.address().port;
+
   page = http.createServer((req, res) => {
     pageHits.push(req.url ?? "");
     if (req.url === "/go") {
       res.writeHead(302, { location: `http://127.0.0.1:${SECRET}/top` }).end();
+      return;
+    }
+    if (req.url === "/rtc") {
+      // WebRTC sends STUN and TURN over UDP, which no HTTP proxy carries.
+      res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>RTC page</title>
+<h1>RTC page</h1>
+<img src="/slow.png">
+<script>
+  for (const urls of ["stun:127.0.0.1:${UDP}", "turn:127.0.0.1:${UDP}?transport=udp"]) {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls, username: "u", credential: "p" }] });
+    pc.createDataChannel("x");
+    pc.createOffer().then((offer) => pc.setLocalDescription(offer));
+  }
+</script>`);
+      return;
+    }
+    if (req.url === "/slow.png") {
+      // Keeps the page loading while ICE gathering runs.
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "image/svg+xml" }).end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+      }, 3000);
       return;
     }
     if (req.url === "/ok.png") {
@@ -74,6 +104,7 @@ afterAll(async () => {
   vi.unstubAllEnvs();
   await new Promise<void>((r) => page.close(() => r()));
   await new Promise<void>((r) => secret.close(() => r()));
+  await new Promise<void>((r) => udp.close(() => r()));
 });
 
 const handle = makeCallToolHandler(buildDefaultRegistry(), () => undefined, () => null, () => null);
@@ -133,4 +164,30 @@ describe("the network guard in a real browser", () => {
     expect(r.text).toContain("resolves to 127.0.0.1");
     expect(secretHits).toEqual([]);
   }, 30_000);
+});
+
+describe("browser settings inside a guarded call", () => {
+  it("sends no WebRTC UDP to this machine", async () => {
+    udpHits.length = 0;
+    const r = await call("see", { url: `http://site.test:${PAGE}/rtc` });
+    expect(r.isError, r.text).toBe(false);
+    // Give ICE gathering time to send anything it was going to send.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(udpHits).toEqual([]);
+  }, 90_000);
+
+  it("keeps this machine behind the guard when Playwright is told not to proxy loopback", async () => {
+    // Playwright routes loopback through a context's proxy unless this is set;
+    // a page from elsewhere must not reach this machine either way.
+    vi.stubEnv("PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK", "1");
+    try {
+      secretHits.length = 0;
+      const r = await call("see", { url: `http://site.test:${PAGE}/`, wait_for: "networkidle" });
+      expect(r.isError, r.text).toBe(false);
+      expect(secretHits).toEqual([]);
+      expect(r.text).toContain(`- http://127.0.0.1:${SECRET}/img (`);
+    } finally {
+      vi.stubEnv("PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK", "");
+    }
+  }, 90_000);
 });
