@@ -642,24 +642,33 @@ export async function extractDomSummary(
             for (const e of path) blockOf.set(e, block);
           }
 
-          // From the text's own element: a heading drawn inline or
-          // inline-block is not a block, so the block can be the box around it.
-          const heading = piece.owner.closest("h1, h2, h3, h4, h5, h6");
+          const heading = block.closest("h1, h2, h3, h4, h5, h6");
+          // A heading drawn inline or inline-block is not a block, so its
+          // block is the box around it, and its words are part of that line.
+          // They stay there, where the page shows them, and the heading is
+          // listed as well.
+          const inlineHeading = heading ? null : piece.owner.closest("h1, h2, h3, h4, h5, h6");
           const cell = heading ? null : block.closest("td, th");
           const accKey = heading ?? cell ?? block;
-          // An inline heading's text leaves its block's line; the words on
-          // either side of it are still two words.
-          if (heading && !heading.contains(block)) {
-            const around = acc.get(block);
-            if (around) around.text += " ";
-          }
 
           if (piece.text === null) {
-            const entry = acc.get(accKey);
-            if (entry) entry.text += " ";
+            for (const key of inlineHeading ? [accKey, inlineHeading] : [accKey]) {
+              const entry = acc.get(key);
+              if (entry) entry.text += " ";
+            }
             continue;
           }
           if (!shownText.has(piece.owner)) continue;
+
+          if (inlineHeading) {
+            if (!lineSeen.has(inlineHeading)) {
+              lineSeen.add(inlineHeading);
+              lineOrder.push({ key: inlineHeading, kind: "heading" });
+            }
+            const own = acc.get(inlineHeading);
+            if (own) own.text += piece.text;
+            else acc.set(inlineHeading, { text: piece.text, last: block });
+          }
 
           const lineKey = heading ?? (cell ? (cell.parentElement ?? cell) : block);
           if (!lineSeen.has(lineKey)) {

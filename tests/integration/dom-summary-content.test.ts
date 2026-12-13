@@ -358,7 +358,9 @@ describe("see and act list the same headings as the summary", () => {
 // heading styled `display: inline` or `inline-block` is not a block, so its
 // text went to the box around it and the heading was never seen: on a
 // Wikipedia article, whose section headings are inline inside a wrapper,
-// the summary and `dom.headings` listed 1 heading instead of 10.
+// the summary and `dom.headings` listed 1 heading instead of 10. Its words
+// stay in the line around it, where the page shows them, and the heading is
+// listed as well.
 // ─────────────────────────────────────────────────────────────
 
 describe("headings that are not blocks", () => {
@@ -373,10 +375,9 @@ describe("headings that are not blocks", () => {
     `);
     expect(s.elements).toContain("h2: History");
     expect(s.elements).toContain("h3: Early years");
-    // The heading is listed once, under the headings, not again as text.
-    expect(s.textContent).not.toContain("History");
-    // The wrapper's other text is still a line of its own.
-    expect(s.textContent).toContain("[edit]");
+    // The wrapper's line keeps all of its words, as it did before.
+    expect(textLines(s.textContent)).toContain("History [edit]");
+    expect(textLines(s.textContent)).toContain("Early years [edit]");
   });
 
   it("lists an inline-block heading", async () => {
@@ -387,12 +388,37 @@ describe("headings that are not blocks", () => {
     expect(s.elements).toContain("h3: Pricing");
   });
 
-  it("keeps a word break where an inline heading sat between two pieces of text", async () => {
+  it("keeps an inline heading's words in the sentence around it", async () => {
     const s = await summarise(`
-      <div>Text before<h2 style="display:inline">Middle heading</h2>text after</div>
+      <div>Plan <h3 style="display:inline">Pro</h3> costs 25 dollars per month</div>
     `);
-    expect(s.elements).toContain("h2: Middle heading");
-    expect(s.textContent).toContain("Text before text after");
+    expect(s.elements).toContain("h3: Pro");
+    expect(textLines(s.textContent)).toContain("Plan Pro costs 25 dollars per month");
+  });
+
+  it("keeps a line break inside an inline heading as a space", async () => {
+    const s = await summarise(`<div><h2 style="display:inline">Prices<br>and plans</h2> for teams</div>`);
+    expect(s.elements).toContain("h2: Prices and plans");
+  });
+
+  it("keeps an inline heading's words in its table row", async () => {
+    const s = await summarise(`
+      <table><tr><td>Basic</td><td>From <h4 style="display:inline">4</h4> dollars</td></tr></table>
+    `);
+    expect(s.elements).toContain("h4: 4");
+    expect(textLines(s.textContent)).toContain("Basic | From 4 dollars");
+  });
+
+  it("keeps the words of inline headings past the 20 it lists", async () => {
+    const rows = Array.from(
+      { length: 25 },
+      (_, i) => `<div>Plan ${i + 1} costs <h5 style="display:inline">$${100 + i}</h5> per month</div>`,
+    );
+    const s = await summarise(rows.join(""));
+    expect(s.headings).toHaveLength(20);
+    expect(s.elements).toContain("(+5 more headings)");
+    const lines = textLines(s.textContent);
+    for (let i = 0; i < 25; i++) expect(lines).toContain(`Plan ${i + 1} costs $${100 + i} per month`);
   });
 
   it("still lists a block heading and one with a block inside it", async () => {
