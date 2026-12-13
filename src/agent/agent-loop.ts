@@ -393,7 +393,8 @@ export async function runAutonomousLoop(
         instruction: decision.instruction,
       });
 
-      const result = await executeStep(step, ctx);
+      // The model wrote this step: its text is used as written.
+      const result = await executeStep(step, ctx, "model");
       // Snapshot signals captured during this action and reset per-action collectors.
       const postSnapshot = await takeSnapshot(page);
       const interactionSignal =
