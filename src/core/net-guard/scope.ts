@@ -11,12 +11,21 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import { loopbackBlocked, reachesThisMachine } from "../url-guard.js";
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
-import { CLASS_TEXT, startGuardProxy, type BlockedRequest, type GuardProxy } from "./proxy.js";
+import {
+  CLASS_TEXT,
+  startGuardProxy,
+  UNSUPPORTED_UPSTREAM,
+  type BlockedRequest,
+  type FailedRequest,
+  type GuardProxy,
+} from "./proxy.js";
 
 export interface NetGuardScope {
   policy: NetGuardPolicy;
   /** Every request a guard proxy refused during the call, oldest first. */
   blocked: BlockedRequest[];
+  /** Every request the upstream proxy could not carry during the call, oldest first. */
+  failed: FailedRequest[];
   /** Every guard proxy started during the call; `closeScope` closes them all. */
   proxies: GuardProxy[];
 }
@@ -24,7 +33,7 @@ export interface NetGuardScope {
 const storage = new AsyncLocalStorage<NetGuardScope>();
 
 export function runWithNetGuard<T>(policy: NetGuardPolicy, fn: () => T): { scope: NetGuardScope; result: T } {
-  const scope: NetGuardScope = { policy, blocked: [], proxies: [] };
+  const scope: NetGuardScope = { policy, blocked: [], failed: [], proxies: [] };
   return { scope, result: storage.run(scope, fn) };
 }
 
@@ -44,6 +53,7 @@ export async function startScopedGuardProxy(upstream?: URL): Promise<GuardProxy 
     policy: scope.policy,
     ...(upstream ? { upstream } : {}),
     onBlock: (b) => scope.blocked.push(b),
+    onFail: (f) => scope.failed.push(f),
   });
   scope.proxies.push(proxy);
   return proxy;
@@ -134,4 +144,54 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
       : "") +
     (anyLiftable && ignored ? `\n${ignored}` : "")
   );
+}
+
+/** Where a failed request went: the origin of a URL, or `host:port` for a tunnel. */
+function placeOfFailed(target: string): string {
+  if (!target.includes("://")) return target;
+  try {
+    const u = new URL(target);
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return target;
+  }
+}
+
+/**
+ * The reply's notice for requests the upstream proxy could not carry, or
+ * undefined when there were none. It names the proxy and where it was set,
+ * so the reply does not leave the page's address to blame. Requests that
+ * failed the same way through the same proxy share one paragraph.
+ */
+export function failedNotice(failed: readonly FailedRequest[]): string | undefined {
+  if (failed.length === 0) return undefined;
+  const groups = new Map<string, { entry: FailedRequest; places: string[] }>();
+  for (const f of failed) {
+    const key = `${f.from} ${f.via} ${f.reason}`;
+    const group = groups.get(key) ?? { entry: f, places: [] };
+    const place = placeOfFailed(f.target);
+    if (!group.places.includes(place)) group.places.push(place);
+    groups.set(key, group);
+  }
+  const paragraphs: string[] = [];
+  for (const { entry, places } of groups.values()) {
+    const setBy =
+      entry.from === "persona"
+        ? "the persona's proxy"
+        : "set by HTTPS_PROXY, HTTP_PROXY or ALL_PROXY in the PixelCheck MCP server's environment";
+    const shown = places.slice(0, MAX_LINES).map((p) => `- ${p}`);
+    if (places.length > MAX_LINES) shown.push(`- and ${places.length - MAX_LINES} more.`);
+    const fix =
+      entry.reason === UNSUPPORTED_UPSTREAM
+        ? entry.from === "persona"
+          ? "Give the persona an http:// proxy, or none."
+          : "Set those to an http:// proxy, or name hosts to reach directly in NO_PROXY, and restart the server."
+        : "Check that the proxy is running and reachable from this machine, then retry.";
+    paragraphs.push(
+      `Network guard: requests to other machines go through the proxy ${entry.via} (${setBy}), ` +
+        `and it ${entry.reason}, so ${places.length === 1 ? "this address was" : "these addresses were"} not reached:\n` +
+        `${shown.join("\n")}\n${fix} Pages on this machine do not go through it.`,
+    );
+  }
+  return paragraphs.join("\n");
 }
