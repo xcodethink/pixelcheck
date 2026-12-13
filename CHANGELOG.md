@@ -64,13 +64,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   private or metadata address unless allowed), and on this machine it may
   only return to the scheme and port the run started on. Inside an MCP
   call the network guard also judges each redirect. From the command line,
-  which has no guard proxy, only the URL and the page the navigation ends
-  on are checked, even when it times out there, and a refused page is left
-  at once. Nothing is checked after that: the page can still send the
-  browser elsewhere with a meta refresh or a script, and the requests it
-  makes go out unchecked. PixelCheck looks the name up itself and the
-  browser looks it up again, so a name whose DNS answer changes in between
-  is not caught either. Run sites you do not trust through the MCP server.
+  which has no guard proxy, two things are checked: the URL, and the page
+  the browser is on when the navigation ends, also when it ends in a
+  timeout. A refused page is left at once. Nothing is checked after that:
+  a page that arrives after the timeout is not checked, the page can still
+  send the browser elsewhere with a meta refresh or a script, and the
+  requests it makes go out unchecked. PixelCheck looks the name up itself
+  and the browser looks it up again, so a name whose DNS answer changes in
+  between is not caught either. Run sites you do not trust through the MCP
+  server.
 
 ### Fixed
 
