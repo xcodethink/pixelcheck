@@ -426,6 +426,18 @@ describe("runAutonomousLoop — goal met path", () => {
   });
 });
 
+describe("runAutonomousLoop — steps the model wrote", () => {
+  it("runs every step as model-written, so its text is used as written", async () => {
+    const conv = await import("../src/agent/convergence.js");
+    (conv.checkDomCriterion as ReturnType<typeof vi.fn>).mockResolvedValue(true);
+
+    await runAutonomousLoop(makeOpts());
+
+    expect(mockExecuteStep).toHaveBeenCalled();
+    for (const call of mockExecuteStep.mock.calls) expect(call[2]).toBe("model");
+  });
+});
+
 // ─────────────────────────────────────────────────────────────
 // Budget exceeded
 // ─────────────────────────────────────────────────────────────

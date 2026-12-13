@@ -1,7 +1,9 @@
 import * as path from "node:path";
 import { createRequire } from "node:module";
 import type { Page } from "playwright";
+import { gotoChecked, throwIfGuardRefused } from "../core/net-guard/navigation.js";
 import { beginChainFor } from "../core/net-guard/scope.js";
+import { assertModelVisitAllowed } from "../agent/model-visit.js";
 import type {
   Step,
   StepResult,
@@ -48,6 +50,15 @@ export interface StepContext {
   diffResults: DiffResult[];
 }
 
+/**
+ * Who wrote a step. A scenario's steps are the caller's own and may use
+ * `${env.X}`, `${persona.x}`, `${stripe.x}` and `${store.x}` templates. A
+ * step the agent's model wrote may carry words a page put there, so its text
+ * is used as written, and a visit it writes is checked and starts no new
+ * chain for the network guard.
+ */
+export type StepOrigin = "scenario" | "model";
+
 export type StepHandlerFn = (
   step: Step,
   ctx: StepContext,
@@ -59,6 +70,7 @@ export type StepHandlerFn = (
 export async function executeStep(
   step: Step,
   ctx: StepContext,
+  origin: StepOrigin = "scenario",
 ): Promise<StepResult> {
   const startedAt = Date.now();
   let result: Partial<StepResult>;
@@ -66,7 +78,7 @@ export async function executeStep(
   const consoleErrors: ConsoleError[] = [];
 
   const runOnce = async () => {
-    return await dispatch(step, ctx);
+    return await dispatch(step, ctx, origin);
   };
 
   try {
@@ -131,30 +143,30 @@ export async function executeStep(
   };
 }
 
-async function dispatch(step: Step, ctx: StepContext): Promise<Partial<StepResult>> {
+async function dispatch(step: Step, ctx: StepContext, origin: StepOrigin): Promise<Partial<StepResult>> {
   switch (step.type) {
     case "visit":
-      return await handleVisit(step, ctx);
+      return await handleVisit(step, ctx, origin);
     case "act":
-      return await handleAct(step, ctx);
+      return await handleAct(step, ctx, origin);
     case "extract":
-      return await handleExtract(step, ctx);
+      return await handleExtract(step, ctx, origin);
     case "observe":
-      return await handleObserve(step, ctx);
+      return await handleObserve(step, ctx, origin);
     case "wait_for":
       return await handleWaitFor(step, ctx);
     case "assert_visual":
-      return await handleAssertVisual(step, ctx);
+      return await handleAssertVisual(step, ctx, origin);
     case "assert_dom":
       return await handleAssertDom(step, ctx);
     case "assert_a11y":
       return await handleAssertA11y(step, ctx);
     case "check_email":
-      return await handleCheckEmail(step, ctx);
+      return await handleCheckEmail(step, ctx, origin);
     case "screenshot":
       return await handleScreenshot(step, ctx);
     case "computer_use":
-      return await handleComputerUse(step, ctx);
+      return await handleComputerUse(step, ctx, origin);
     case "custom":
       return await handleCustom(step, ctx);
     default: {
@@ -171,19 +183,58 @@ const tplCtx = (ctx: StepContext) => ({
   store: ctx.store,
 });
 
+/** A step's text with its templates filled, or as written for a model-written step. */
+function stepText(text: string, ctx: StepContext, origin: StepOrigin): string {
+  return origin === "model" ? text : substituteTemplate(text, tplCtx(ctx));
+}
+
 async function handleVisit(
   step: Extract<Step, { type: "visit" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
-  const url = substituteTemplate(step.url, tplCtx(ctx));
-  // A scenario's visit starts a new chain for the network guard.
-  beginChainFor(ctx.page, url);
-  await ctx.page.goto(url, {
-    waitUntil: step.wait_until,
-    timeout: step.timeout ?? 30_000,
-  });
+  const url = stepText(step.url, ctx, origin);
+  if (origin === "model") {
+    // The model may have been steered by the page: check the URL, and stay
+    // in the chain the run began.
+    await assertModelVisitAllowed(url, ctx.scenario.start_url);
+  } else {
+    // A scenario's visit starts a new chain for the network guard.
+    beginChainFor(ctx.page, url);
+  }
+  try {
+    await gotoChecked(ctx.page, url, {
+      waitUntil: step.wait_until,
+      timeout: step.timeout ?? 30_000,
+    });
+  } finally {
+    // Also when the navigation failed: it can time out on the page it was
+    // redirected to.
+    if (origin === "model") await leaveIfRefused(ctx, url);
+  }
   await ctx.page.waitForTimeout(800);
+  await throwIfGuardRefused(ctx.page);
   return { status: "pass", output: { url } };
+}
+
+/**
+ * A redirect can land a model-written visit somewhere the URL check
+ * refuses. Inside an MCP call the guard's proxy judged every hop; from the
+ * command line there is no proxy, so check where the navigation ended, and
+ * leave a refused page at once. This is the only check there: a page can
+ * still send the browser elsewhere after it, with a meta refresh or a
+ * script.
+ */
+async function leaveIfRefused(ctx: StepContext, url: string): Promise<void> {
+  const landed = ctx.page.url();
+  // about:blank or the browser's error page is not a place on the network.
+  if (landed === url || !/^https?:/i.test(landed)) return;
+  try {
+    await assertModelVisitAllowed(landed, ctx.scenario.start_url);
+  } catch (err) {
+    await ctx.page.goto("about:blank").catch(() => undefined);
+    throw err;
+  }
 }
 
 /**
@@ -202,8 +253,9 @@ async function handleVisit(
 async function handleAct(
   step: Extract<Step, { type: "act" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
-  const instruction = substituteTemplate(step.instruction, tplCtx(ctx));
+  const instruction = stepText(step.instruction, ctx, origin);
 
   // ── Layer 1: Page Stability Gate ─────────────────────────────────
   await waitForPageStable(ctx.page, { timeout: 6000 });
@@ -357,11 +409,12 @@ function actNotPerformed(
 async function handleExtract(
   step: Extract<Step, { type: "extract" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
   // Layer 1: Stability gate
   await waitForPageStable(ctx.page, { timeout: 5000 });
 
-  const instruction = substituteTemplate(step.instruction, tplCtx(ctx));
+  const instruction = stepText(step.instruction, ctx, origin);
   const data = await ctx.stagehand.extract({
     instruction,
     schema: step.schema,
@@ -375,11 +428,12 @@ async function handleExtract(
 async function handleObserve(
   step: Extract<Step, { type: "observe" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
   // Layer 1: Stability gate
   await waitForPageStable(ctx.page, { timeout: 5000 });
 
-  const instruction = substituteTemplate(step.instruction, tplCtx(ctx));
+  const instruction = stepText(step.instruction, ctx, origin);
   const observations = await ctx.stagehand.observe({ instruction });
   if (step.store_as) {
     ctx.store[step.store_as] = observations;
@@ -410,6 +464,7 @@ async function handleWaitFor(
 async function handleAssertVisual(
   step: Extract<Step, { type: "assert_visual" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
   // Capture viewport-segmented screenshots for vision analysis. This avoids
   // the OCR hallucination caused by compressing a 6MB+ full-page screenshot
@@ -420,7 +475,7 @@ async function handleAssertVisual(
   // before drilling into the high-res segments (exact text).
   const captured = await ctx.recorder.screenshotSegments(step.id);
   const diff = await maybeDiff(captured.full.filepath, step.id, ctx);
-  const instruction = substituteTemplate(step.instruction, tplCtx(ctx));
+  const instruction = stepText(step.instruction, ctx, origin);
 
   // Send: thumbnail (macro) + N segments (micro)
   const imageBuffers = [captured.thumbnail, ...captured.segments];
@@ -723,15 +778,16 @@ async function handleAssertA11y(
 async function handleCheckEmail(
   step: Extract<Step, { type: "check_email" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
   if (!ctx.tempInbox) {
     throw new Error("check_email step requires a temp inbox to be initialized in the scenario.");
   }
   const subjectMatch = step.expected_subject_contains
-    ? substituteTemplate(step.expected_subject_contains, tplCtx(ctx))
+    ? stepText(step.expected_subject_contains, ctx, origin)
     : undefined;
   const bodyMatch = step.expected_body_contains
-    ? substituteTemplate(step.expected_body_contains, tplCtx(ctx))
+    ? stepText(step.expected_body_contains, ctx, origin)
     : undefined;
 
   const message = await waitForMessage(
@@ -819,8 +875,9 @@ async function maybeDiff(
 async function handleComputerUse(
   step: Extract<Step, { type: "computer_use" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
-  const task = substituteTemplate(step.task, tplCtx(ctx));
+  const task = stepText(step.task, ctx, origin);
   const result = await runComputerUseTask({
     page: ctx.page,
     task,
