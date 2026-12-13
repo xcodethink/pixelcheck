@@ -17,9 +17,12 @@
  *   judged, so DNS cannot answer differently between check and connection.
  * - Forwards through the proxy named by HTTPS_PROXY / HTTP_PROXY (or a
  *   persona's proxy), honouring NO_PROXY; loopback is always reached
- *   directly. Only an http:// upstream can be chained; any other scheme
- *   fails the launch with a message saying so, rather than quietly going
- *   around the user's proxy.
+ *   directly. Only an http:// upstream can be chained. A request that
+ *   would need another kind (socks5://, https://) is refused and recorded,
+ *   never sent around the user's proxy; pages on this machine and NO_PROXY
+ *   hosts, which do not use the upstream, still open. A request the
+ *   upstream fails (it is down, or refuses) is recorded the same way, so
+ *   the reply can name the proxy instead of blaming the address.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import * as http from "node:http";
@@ -36,6 +39,18 @@ export interface BlockedRequest {
   cls: HostClass;
   /** The address the name resolved to, when that is what was refused. */
   address?: string;
+}
+
+/** A request the upstream proxy could not carry. */
+export interface FailedRequest {
+  /** `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss, ws). */
+  target: string;
+  /** The upstream proxy as `scheme://host:port`, never with its login. */
+  via: string;
+  /** Where that proxy was set. */
+  from: "environment" | "persona";
+  /** What went wrong, completing "the proxy <via> …". */
+  reason: string;
 }
 
 export interface GuardProxy {
@@ -55,6 +70,8 @@ export interface GuardProxy {
   beginChain(url: string): void;
   /** Requests refused so far, oldest first. */
   readonly blocked: readonly BlockedRequest[];
+  /** Requests the upstream proxy could not carry so far, oldest first. */
+  readonly failed: readonly FailedRequest[];
   /** Stop listening and drop every open connection. Never throws. */
   close(): Promise<void>;
 }
@@ -64,6 +81,7 @@ export interface GuardProxyOptions {
   /** Forward through this proxy instead of the environment's (a persona's proxy). */
   upstream?: URL;
   onBlock?: (blocked: BlockedRequest) => void;
+  onFail?: (failed: FailedRequest) => void;
 }
 
 /** How a refused class reads in a 403 and in the reply's notice. */
@@ -77,6 +95,11 @@ export const CLASS_TEXT: Record<HostClass, string> = {
 };
 
 const CONNECT_TIMEOUT_MS = 30_000;
+/** How long a plain request may sit idle; tests shorten it. */
+let requestTimeoutMs = CONNECT_TIMEOUT_MS;
+export function _setRequestTimeoutForTests(ms: number | null): void {
+  requestTimeoutMs = ms ?? CONNECT_TIMEOUT_MS;
+}
 /** How long, and how many bytes, a loopback tunnel may take to show what it carries. */
 const PEEK_TIMEOUT_MS = 10_000;
 const PEEK_MAX_BYTES = 16 * 1024;
@@ -160,15 +183,26 @@ const REQUEST_HOP_HEADERS = new Set([
 ]);
 const RESPONSE_HOP_HEADERS = new Set(["connection", "keep-alive", "transfer-encoding", "proxy-authenticate"]);
 
-export class UnsupportedUpstreamError extends Error {
-  constructor(upstream: URL) {
-    super(
-      `PixelCheck's network guard can forward only through an http:// proxy, and the proxy set ` +
-        `for this run uses ${upstream.protocol}//. Set HTTPS_PROXY / HTTP_PROXY (or the persona's ` +
-        `proxy) to an http:// proxy address, then retry.`,
-    );
-    this.name = "UnsupportedUpstreamError";
-  }
+/** The reason recorded for an upstream the guard cannot chain. */
+export const UNSUPPORTED_UPSTREAM = "is not an http:// proxy, and the network guard can forward only through one";
+
+/** The upstream as the reply names it: scheme, host and port, never the login. */
+function shownUpstream(up: URL): string {
+  return `${up.protocol}//${up.host}`;
+}
+
+/** Why the upstream could not carry a request, completing "the proxy <via> …". */
+function upstreamReason(err: unknown): string {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ECONNREFUSED") return "refused the connection: nothing is listening there";
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "could not be found: its host name does not resolve";
+  if (code === "ECONNRESET" || code === "EPIPE") return "closed the connection";
+  if (code === "ETIMEDOUT") return "did not answer";
+  const message = err instanceof Error ? err.message : String(err);
+  const answered = /^the upstream proxy answered (\d{3})$/.exec(message);
+  if (answered) return `answered ${answered[1]} instead of connecting`;
+  if (/did not answer|timed out/.test(message)) return "did not answer";
+  return `failed: ${message}`;
 }
 
 function basicAuth(user: string, pass: string): string {
@@ -230,9 +264,6 @@ function connectDirect(address: string, port: number): Promise<net.Socket> {
 /** Start a guard proxy for one browser context. */
 export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardProxy> {
   const { policy } = opts;
-  for (const up of [opts.upstream, policy.upstream.https, policy.upstream.http]) {
-    if (up && up.protocol !== "http:") throw new UnsupportedUpstreamError(up);
-  }
 
   const username = `pc-${randomBytes(6).toString("hex")}`;
   const password = randomBytes(18).toString("base64url");
@@ -243,6 +274,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   };
 
   const blocked: BlockedRequest[] = [];
+  const failed: FailedRequest[] = [];
 
   // Loopback origins ("scheme:port") the caller gave in the current chain.
   // localhost, 127.0.0.0/8 and [::1] count as the same host.
@@ -291,6 +323,17 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     blocked.push(entry);
     opts.onBlock?.(entry);
   };
+  const fail = (target: string, up: URL, reason: string): void => {
+    const entry: FailedRequest = {
+      target,
+      via: shownUpstream(up),
+      from: opts.upstream && up === opts.upstream ? "persona" : "environment",
+      reason,
+    };
+    failed.push(entry);
+    opts.onFail?.(entry);
+  };
+  const chainable = (up: URL): boolean => up.protocol === "http:";
 
   // Loopback is always reached directly: an upstream proxy cannot reach
   // this machine's own services, and Chromium itself never proxies loopback.
@@ -349,6 +392,14 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         if (!REQUEST_HOP_HEADERS.has(k) && v !== undefined) headers[k] = v;
       }
       const up = upstreamFor(false, url.hostname, port, verdict.address);
+      const asked = `${url.origin}${url.pathname}`;
+      if (up && !chainable(up)) {
+        fail(asked, up, UNSUPPORTED_UPSTREAM);
+        res
+          .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
+          .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${UNSUPPORTED_UPSTREAM}.`);
+        return;
+      }
       let target: http.RequestOptions;
       if (up) {
         target = { ...upstreamHost(up), path: url.href, headers: { ...headers, ...upstreamAuth(up) }, agent: false };
@@ -359,6 +410,16 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       const out = http.request({ ...target, method: req.method, setHost: false }, (upRes) => {
+        if (up && upRes.statusCode === 407) {
+          // The proxy wants a login: its own answer, not the page's.
+          upRes.resume();
+          const reason = "answered 407 instead of fetching the page";
+          fail(asked, up, reason);
+          res
+            .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
+            .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${reason}.`);
+          return;
+        }
         const back: http.OutgoingHttpHeaders = {};
         for (const [k, v] of Object.entries(upRes.headers)) {
           if (!RESPONSE_HOP_HEADERS.has(k) && v !== undefined) back[k] = v;
@@ -366,9 +427,14 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         res.writeHead(upRes.statusCode ?? 502, upRes.statusMessage, back);
         upRes.pipe(res);
       });
-      out.setTimeout(CONNECT_TIMEOUT_MS, () => out.destroy(new Error("timed out")));
-      out.on("error", () => {
-        if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
+      out.setTimeout(requestTimeoutMs, () => out.destroy(new Error("timed out")));
+      out.on("error", (err) => {
+        // Once the answer has begun, the proxy did its part; what breaks
+        // later is not recorded as its failure.
+        if (!res.headersSent) {
+          if (up) fail(asked, up, upstreamReason(err));
+          res.writeHead(502, { "content-type": "text/plain", ...(up ? { "x-pixelcheck-failed": "upstream" } : {}) });
+        }
         res.end();
       });
       req.pipe(out);
@@ -429,13 +495,19 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       const up = upstreamFor(true, url.hostname, port, verdict.address);
+      if (up && !chainable(up)) {
+        fail(target, up, UNSUPPORTED_UPSTREAM);
+        socket.end("HTTP/1.1 502 Bad Gateway\r\nX-PixelCheck-Failed: upstream\r\n\r\n");
+        return;
+      }
       let remote: net.Socket;
       try {
         if (up) remote = await tunnelVia(up, target);
         else if (verdict.address) remote = await connectDirect(verdict.address, port);
         else throw new Error(`could not resolve ${url.hostname}`);
-      } catch {
-        socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+      } catch (err) {
+        if (up) fail(target, up, upstreamReason(err));
+        socket.end(`HTTP/1.1 502 Bad Gateway\r\n${up ? "X-PixelCheck-Failed: upstream\r\n" : ""}\r\n`);
         return;
       }
       if (socket.destroyed) {
@@ -469,6 +541,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     proxy: { server: `http://127.0.0.1:${port}`, username, password, bypass: "<-loopback>" },
     beginChain,
     blocked,
+    failed,
     close() {
       closing ??= new Promise<void>((resolve) => {
         server.close(() => resolve());
