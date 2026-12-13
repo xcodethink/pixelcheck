@@ -242,8 +242,12 @@ export function assertTrustedDownloadUrl(rawUrl: string): URL {
  * URL + each redirect target) is validated against {@link assertTrustedDownloadUrl}
  * so the streamed-and-later-executed payload can only come from a pinned,
  * HTTPS, trusted origin. Verifies the byte count against Content-Length when the
- * server provides it.
+ * server provides it. A connection that sends nothing for
+ * {@link DOWNLOAD_IDLE_MS} fails the download, as in Playwright's own
+ * installer, so a stalled download does not hold the install lock for good.
  */
+const DOWNLOAD_IDLE_MS = 30_000;
+
 function downloadToFile(url: string, dest: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const visit = (current: string, redirectsLeft: number): void => {
@@ -254,52 +258,61 @@ function downloadToFile(url: string, dest: string): Promise<void> {
         reject(err);
         return;
       }
-      https
-        .get(validated, (res) => {
-          const status = res.statusCode ?? 0;
-          if (
-            status >= 300 &&
-            status < 400 &&
-            res.headers.location &&
-            redirectsLeft > 0
-          ) {
-            res.resume();
-            // Resolve relative redirects against the current (already-trusted)
-            // URL; the next hop is re-validated at the top of visit().
-            const next = new URL(res.headers.location, current).toString();
-            visit(next, redirectsLeft - 1);
-            return;
-          }
-          if (status !== 200) {
-            res.resume();
-            reject(
-              new Error(`download failed: HTTP ${status} for ${current}`),
-            );
-            return;
-          }
-          const expected = Number(res.headers["content-length"]) || 0;
-          let written = 0;
-          res.on("data", (chunk: Buffer) => {
-            written += chunk.length;
-          });
-          const out = fs.createWriteStream(dest);
-          res.pipe(out);
-          out.on("finish", () =>
-            out.close(() => {
-              if (expected > 0 && written !== expected) {
-                reject(
-                  new Error(
-                    `download size mismatch: expected ${expected} bytes, got ${written} (possible truncation/tampering)`,
-                  ),
-                );
-                return;
-              }
-              resolve();
-            }),
+      const req = https.get(validated, { timeout: DOWNLOAD_IDLE_MS }, (res) => {
+        const status = res.statusCode ?? 0;
+        if (
+          status >= 300 &&
+          status < 400 &&
+          res.headers.location &&
+          redirectsLeft > 0
+        ) {
+          res.resume();
+          // Resolve relative redirects against the current (already-trusted)
+          // URL; the next hop is re-validated at the top of visit().
+          const next = new URL(res.headers.location, current).toString();
+          visit(next, redirectsLeft - 1);
+          return;
+        }
+        if (status !== 200) {
+          res.resume();
+          reject(
+            new Error(`download failed: HTTP ${status} for ${current}`),
           );
-          out.on("error", reject);
-        })
-        .on("error", reject);
+          return;
+        }
+        const expected = Number(res.headers["content-length"]) || 0;
+        let written = 0;
+        res.on("data", (chunk: Buffer) => {
+          written += chunk.length;
+        });
+        const out = fs.createWriteStream(dest);
+        res.pipe(out);
+        out.on("finish", () =>
+          out.close(() => {
+            if (expected > 0 && written !== expected) {
+              reject(
+                new Error(
+                  `download size mismatch: expected ${expected} bytes, got ${written} (possible truncation/tampering)`,
+                ),
+              );
+              return;
+            }
+            resolve();
+          }),
+        );
+        out.on("error", reject);
+        // A stalled body destroys the response; close the file so it can be removed.
+        res.on("error", (err) => {
+          out.destroy();
+          reject(err);
+        });
+      });
+      req.on("timeout", () => {
+        const stalled = new Error(`download stalled: no data for ${DOWNLOAD_IDLE_MS / 1000} s from ${validated.host}`);
+        reject(stalled);
+        req.destroy(stalled);
+      });
+      req.on("error", reject);
     };
     visit(url, 5);
   });
@@ -358,12 +371,15 @@ export interface HealResult {
 // has it: a caller that waited finds the install done and downloads nothing.
 
 /**
- * A download can take minutes on a slow connection, so a lock held by a live
- * process is not judged abandoned by age until well after that; a lock whose
- * process has exited is taken over at once.
+ * A download can take many minutes on a slow connection. The holder rewrites
+ * the lock's timestamp every 30 s while it works, so a lock is judged
+ * abandoned only when nothing has refreshed it for 5 minutes (unpacking
+ * blocks the event loop for seconds, not minutes). A lock whose process has
+ * exited is taken over at once.
  */
 const INSTALL_LOCK_WAIT_MS = 10 * 60_000;
-const INSTALL_LOCK_STALE_MS = 15 * 60_000;
+const INSTALL_LOCK_STALE_MS = 5 * 60_000;
+const INSTALL_LOCK_REFRESH_MS = 30_000;
 
 /** Run `install` while holding the lock for `installDir`, shared by every process. */
 function withInstallLock(
@@ -373,6 +389,7 @@ function withInstallLock(
   return withFileLock(`${installDir}.lock`, install, {
     timeoutMs: INSTALL_LOCK_WAIT_MS,
     staleAfterMs: INSTALL_LOCK_STALE_MS,
+    refreshMs: INSTALL_LOCK_REFRESH_MS,
     maxBackoffMs: 500,
   });
 }

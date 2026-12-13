@@ -21,6 +21,19 @@ import { execFileSync } from "node:child_process";
 const httpsGet = vi.hoisted(() => vi.fn());
 vi.mock("node:https", () => ({ get: httpsGet, default: { get: httpsGet } }));
 
+// The real lock, with each call's options recorded.
+const lockOpts = vi.hoisted(() => [] as Array<{ staleAfterMs?: number; refreshMs?: number }>);
+vi.mock("../src/core/file-lock.js", async () => {
+  const actual = await vi.importActual<typeof import("../src/core/file-lock.js")>("../src/core/file-lock.js");
+  return {
+    ...actual,
+    withFileLock: (...args: Parameters<typeof actual.withFileLock>) => {
+      lockOpts.push(args[2] ?? {});
+      return actual.withFileLock(...args);
+    },
+  };
+});
+
 import {
   ensureFfmpeg,
   ensureHeadlessShell,
@@ -34,12 +47,11 @@ import {
  * at the same moment overlap the way real downloads do.
  */
 function slowReply(status: number, body: Buffer | null, delayMs = 30) {
-  return (_url: URL, cb: (res: Readable & { statusCode: number; headers: Record<string, string> }) => void) => {
+  type Reply = Readable & { statusCode: number; headers: Record<string, string> };
+  return (_url: URL, optsOrCb: unknown, maybeCb?: unknown) => {
+    const cb = (typeof optsOrCb === "function" ? optsOrCb : maybeCb) as (res: Reply) => void;
     setTimeout(() => {
-      const res = Readable.from(body ? [body] : []) as Readable & {
-        statusCode: number;
-        headers: Record<string, string>;
-      };
+      const res = Readable.from(body ? [body] : []) as Reply;
       res.statusCode = status;
       res.headers = body ? { "content-length": String(body.length) } : {};
       cb(res);
@@ -175,6 +187,46 @@ describe("ensureHeadlessShell with several callers", () => {
       expect(httpsGet).toHaveBeenCalledTimes(1);
       expect(fs.existsSync(`${info.installDir}.lock`)).toBe(false);
     },
+  );
+});
+
+describe("the install lock", () => {
+  it.skipIf(!headlessShellInstallable)(
+    "is kept fresh while the install works, well inside its stale age",
+    async () => {
+      lockOpts.length = 0;
+      httpsGet.mockImplementation(slowReply(404, null));
+      await ensureHeadlessShell();
+      expect(lockOpts).toHaveLength(1);
+      const { staleAfterMs, refreshMs } = lockOpts[0]!;
+      expect(refreshMs).toBeGreaterThan(0);
+      expect(refreshMs! * 4).toBeLessThanOrEqual(staleAfterMs!);
+    },
+  );
+});
+
+describe("a download that sends nothing", () => {
+  it.skipIf(!headlessShellInstallable)(
+    "gives up after 30 s without data, so it does not hold the install lock for good",
+    async () => {
+      let opts: { timeout?: number } | undefined;
+      httpsGet.mockImplementation((_url: URL, o: unknown) => {
+        opts = typeof o === "function" ? undefined : (o as { timeout?: number });
+        const req = new EventEmitter() as EventEmitter & { destroy: (err?: Error) => void };
+        req.destroy = (err?: Error) => {
+          setImmediate(() => req.emit("error", err ?? new Error("destroyed")));
+        };
+        // What Node does once the socket has been idle for `timeout` ms.
+        setTimeout(() => req.emit("timeout"), 20);
+        return req;
+      });
+      const heal = await ensureHeadlessShell();
+      expect(opts?.timeout).toBe(30_000);
+      expect(heal.status).toBe("error");
+      expect(heal.message).toContain("no data for 30 s");
+      expect(fs.existsSync(`${resolveHeadlessShell()!.installDir}.lock`)).toBe(false);
+    },
+    5000,
   );
 });
 

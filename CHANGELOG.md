@@ -91,7 +91,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lock file next to the install folder, shared by every PixelCheck process,
   and look again once they hold it: a call that waited finds the install
   done and downloads nothing. A lock left by a process that has exited is
-  taken over at once.
+  taken over at once. The install keeps its lock fresh while it works, so
+  a slow download is not taken for abandoned, and a download that sends
+  nothing for 30 seconds now fails instead of hanging.
 
 ## [3.1.1] - 2026-12-12 — page summaries leave out text a person cannot see
 
