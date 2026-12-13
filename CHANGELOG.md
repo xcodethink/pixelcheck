@@ -45,7 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   password made up for that browser), which refuses a redirect, iframe,
   image, `fetch`, WebSocket or Service Worker request to a private or cloud
   metadata address before it is made, and connects to the address it
-  judged. The reply lists what was refused. New `PIXELCHECK_ALLOW_HOSTS`
+  judged. WebRTC is kept to what the proxy carries, so a page cannot send
+  UDP past it, and this machine's addresses go through the proxy even when
+  `PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK` is set. The reply
+  lists what was refused. New `PIXELCHECK_ALLOW_HOSTS`
   allows named hosts (`host` or `host:port`) even when private, for the
   given URL and the page's own requests; metadata stays blocked. The proxy
   forwards through `HTTPS_PROXY` / `HTTP_PROXY` (honouring `NO_PROXY`); only

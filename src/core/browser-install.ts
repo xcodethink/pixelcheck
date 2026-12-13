@@ -32,6 +32,7 @@ import { getLogger } from "./logger.js";
 import { withFileLock } from "./file-lock.js";
 import { CallCancelledError, callSignal, throwIfCallCancelled } from "./call-scope.js";
 import { closeOnCallCancel, killProcessGroup, launchMarkerArg } from "./browser/close-on-cancel.js";
+import { guardLaunchArgs } from "./net-guard/launch-args.js";
 
 const log = getLogger("browser-install");
 const esmRequire = createRequire(import.meta.url);
@@ -776,7 +777,7 @@ export async function launchWithBrowserAutoInstall<T>(
   throwIfCallCancelled();
   const signal = callSignal();
   const marker = signal ? launchMarkerArg() : undefined;
-  const extraArgs = marker ? [marker] : [];
+  const extraArgs = [...(marker ? [marker] : []), ...guardLaunchArgs()];
   // Cancelled while Chromium is still starting: kill it, so the pending
   // launch fails now. The browser may not have been spawned yet when the
   // cancel lands, so look again every 100 ms until it is killed or the
