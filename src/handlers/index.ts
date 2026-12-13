@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import { createRequire } from "node:module";
 import type { Page } from "playwright";
-import { gotoChecked } from "../core/net-guard/navigation.js";
+import { gotoChecked, throwIfGuardRefused } from "../core/net-guard/navigation.js";
 import { beginChainFor } from "../core/net-guard/scope.js";
 import type {
   Step,
@@ -184,6 +184,7 @@ async function handleVisit(
     timeout: step.timeout ?? 30_000,
   });
   await ctx.page.waitForTimeout(800);
+  await throwIfGuardRefused(ctx.page);
   return { status: "pass", output: { url } };
 }
 

@@ -9,7 +9,7 @@
  */
 
 import type { Page } from "playwright";
-import { gotoChecked } from "../core/net-guard/navigation.js";
+import { gotoChecked, throwIfGuardRefused } from "../core/net-guard/navigation.js";
 import { beginChainFor } from "../core/net-guard/scope.js";
 import type {
   Scenario,
@@ -186,6 +186,7 @@ export async function runAutonomousLoop(
     beginChainFor(page, startUrl);
     await gotoChecked(page, startUrl, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await waitForPageStable(page, { timeout: 6000 });
+    await throwIfGuardRefused(page);
     preActionSnapshot = await takeSnapshot(page);
 
     // ── Step 2: Initial observation ──────────────────────────────

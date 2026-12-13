@@ -5,7 +5,9 @@
  * real browser in tests/integration/playwright/guard-refused-page.test.ts.)
  *
  * The fake page records the refusal in the guard scope, as the guard's
- * proxy does before it answers, and answers with the guard's 403.
+ * proxy does before it answers, and answers with the guard's 403: either
+ * for the navigation itself, or for one the page makes while it settles,
+ * which it reports as Playwright's page events do.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -62,6 +64,46 @@ function refusedPage() {
   return page;
 }
 
+const TOP = { frame: "top" };
+
+/**
+ * A page that loads, then sends the browser to the metadata endpoint while
+ * it settles (in `waitForTimeout` or `waitForLoadState`), as a meta refresh
+ * does: the guard records the refusal and answers 403 in its place.
+ */
+function pageThatMovesOn() {
+  const visited: string[] = [];
+  const listeners: Record<string, Array<(x: unknown) => void>> = {};
+  let moved = false;
+  const moveOn = async (): Promise<void> => {
+    if (moved) return;
+    moved = true;
+    currentNetGuard()?.blocked.push({ target: META, cls: "metadata" });
+    const req = { url: () => META, isNavigationRequest: () => true, frame: () => TOP, redirectedFrom: () => null };
+    for (const fn of listeners.request ?? []) fn(req);
+    const res = { url: () => META, headers: () => ({ "x-pixelcheck-blocked": "metadata" }), request: () => req };
+    for (const fn of listeners.response ?? []) fn(res);
+  };
+  const page = {
+    visited,
+    goto: vi.fn(async (url: string) => {
+      visited.push(url);
+      return url === "about:blank" ? null : { url: () => url, headers: () => ({}) };
+    }),
+    url: () => visited.at(-1) ?? "about:blank",
+    mainFrame: () => TOP,
+    on: (event: string, fn: (x: unknown) => void) => {
+      (listeners[event] ??= []).push(fn);
+    },
+    off: vi.fn(),
+    waitForTimeout: vi.fn(moveOn),
+    waitForLoadState: vi.fn(moveOn),
+    screenshot: vi.fn(async () => Buffer.from([1])),
+    evaluate: vi.fn(async () => ({})),
+  };
+  return page;
+}
+
 const recorder = {
   drainConsoleErrors: () => [],
   screenshot: vi.fn(async () => ({ filepath: "/tmp/x.png", sha256: "x" })),
@@ -77,8 +119,11 @@ const persona = {
 } as unknown as Persona;
 
 describe("a navigation the guard refused", () => {
-  it("fails a scenario's visit step", async () => {
-    const page = refusedPage();
+  it.each([
+    ["for the navigation itself", refusedPage],
+    ["for a page the browser was sent to while it settled", pageThatMovesOn],
+  ])("fails a scenario's visit step when the guard answered %s", async (_, makePage) => {
+    const page = makePage();
     const ctx = {
       page,
       stagehand: {},
@@ -99,11 +144,14 @@ describe("a navigation the guard refused", () => {
     expect(page.visited).toEqual([START, "about:blank"]);
   });
 
-  it("stops an autonomous run at its start URL", async () => {
+  it.each([
+    ["for the navigation itself", refusedPage],
+    ["for a page the browser was sent to while it settled", pageThatMovesOn],
+  ])("stops an autonomous run at its start URL when the guard answered %s", async (_, makePage) => {
     vi.stubEnv("AUDIT_PLAN_CACHE_DISABLED", "1");
     vi.stubEnv("AUDIT_MEMORY_DISABLED", "1");
     try {
-      const page = refusedPage();
+      const page = makePage();
       const result = await runWithNetGuard(policy, () =>
         runAutonomousLoop({
           config: {

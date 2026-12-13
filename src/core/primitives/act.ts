@@ -38,7 +38,7 @@ import { type BrowserContext, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
-import { gotoChecked } from "../net-guard/navigation.js";
+import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
@@ -552,6 +552,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
             timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
           });
         }
+        await throwIfGuardRefused(ctx.page);
         return {
           ...base,
           duration_ms: Date.now() - t0,
