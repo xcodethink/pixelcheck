@@ -387,6 +387,14 @@ describe("headings that are not blocks", () => {
     expect(s.elements).toContain("h3: Pricing");
   });
 
+  it("keeps a word break where an inline heading sat between two pieces of text", async () => {
+    const s = await summarise(`
+      <div>Text before<h2 style="display:inline">Middle heading</h2>text after</div>
+    `);
+    expect(s.elements).toContain("h2: Middle heading");
+    expect(s.textContent).toContain("Text before text after");
+  });
+
   it("still lists a block heading and one with a block inside it", async () => {
     const s = await summarise(`
       <h2>Plain heading</h2>

@@ -647,6 +647,12 @@ export async function extractDomSummary(
           const heading = piece.owner.closest("h1, h2, h3, h4, h5, h6");
           const cell = heading ? null : block.closest("td, th");
           const accKey = heading ?? cell ?? block;
+          // An inline heading's text leaves its block's line; the words on
+          // either side of it are still two words.
+          if (heading && !heading.contains(block)) {
+            const around = acc.get(block);
+            if (around) around.text += " ";
+          }
 
           if (piece.text === null) {
             const entry = acc.get(accKey);
