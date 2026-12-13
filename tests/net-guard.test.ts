@@ -229,8 +229,8 @@ describe("the guard proxy", () => {
   });
 
   it("opens an allowed tunnel and carries bytes both ways", async () => {
-    g = await startGuardProxy({ policy: policy({ allowHosts: parseAllowHosts(`127.0.0.1:${t.port}`).rules }) });
-    const { status, socket } = await connectVia(g, `127.0.0.1:${t.port}`);
+    g = await startGuardProxy({ policy: policy({ allowHosts: parseAllowHosts(`loop.test:${t.port}`).rules }) });
+    const { status, socket } = await connectVia(g, `loop.test:${t.port}`);
     expect(status).toBe(200);
     const reply = await new Promise<string>((resolve) => {
       let got = "";
@@ -238,7 +238,7 @@ describe("the guard proxy", () => {
         got += d;
         if (got.includes("hello /tunnel")) resolve(got);
       });
-      socket.write(`GET /tunnel HTTP/1.1\r\nHost: 127.0.0.1:${t.port}\r\nConnection: close\r\n\r\n`);
+      socket.write(`GET /tunnel HTTP/1.1\r\nHost: loop.test:${t.port}\r\nConnection: close\r\n\r\n`);
     });
     socket.destroy();
     expect(reply).toMatch(/^HTTP\/1\.1 200/);
