@@ -133,7 +133,8 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
     const { key, shown } = placeOf(b.target);
     if (seen.has(key)) continue;
     seen.add(key);
-    const via = b.address && !key.includes(b.address) ? `, resolved to ${b.address}` : "";
+    // Named unless the line already shows it: a long host may hold it past the cut.
+    const via = b.address && !shown.includes(b.address) ? `, resolved to ${b.address}` : "";
     lines.push(`- ${shown} (${CLASS_TEXT[b.cls]}${via})`);
   }
   const shown = lines.slice(0, MAX_LINES);
@@ -156,17 +157,6 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
   );
 }
 
-/** Where a failed request went: the origin of a URL, or `host:port` for a tunnel. */
-function placeOfFailed(target: string): string {
-  if (!target.includes("://")) return target;
-  try {
-    const u = new URL(target);
-    return `${u.protocol}//${u.host}`;
-  } catch {
-    return target;
-  }
-}
-
 /**
  * The reply's notice for requests the upstream proxy could not carry, or
  * undefined when there were none. It names the proxy and where it was set,
@@ -175,12 +165,16 @@ function placeOfFailed(target: string): string {
  */
 export function failedNotice(failed: readonly FailedRequest[]): string | undefined {
   if (failed.length === 0) return undefined;
-  const groups = new Map<string, { entry: FailedRequest; places: string[] }>();
+  const groups = new Map<string, { entry: FailedRequest; seen: Set<string>; places: string[] }>();
   for (const f of failed) {
     const key = `${f.from} ${f.via} ${f.reason}`;
-    const group = groups.get(key) ?? { entry: f, places: [] };
-    const place = placeOfFailed(f.target);
-    if (!group.places.includes(place)) group.places.push(place);
+    const group = groups.get(key) ?? { entry: f, seen: new Set<string>(), places: [] };
+    // The same place, cut the same way as in the guard's own notice.
+    const place = placeOf(f.target);
+    if (!group.seen.has(place.key)) {
+      group.seen.add(place.key);
+      group.places.push(place.shown);
+    }
     groups.set(key, group);
   }
   const paragraphs: string[] = [];
