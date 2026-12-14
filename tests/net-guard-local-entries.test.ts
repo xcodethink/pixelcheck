@@ -277,6 +277,23 @@ describe("a name for this machine through the proxy", () => {
     expect(paths).toEqual(["/own", "/callback", "/api"]);
   });
 
+  it("lets the *.localhost page the tool opened call this machine's other addresses, as a localhost page can", async () => {
+    // Chromium counts app.localhost cross-site to localhost and 127.0.0.1.
+    g = await startGuardProxy({ policy: policy({ allowHosts: rules(`app.localhost:${port + 1}`) }) });
+    const fromApp: FetchMeta = { site: "cross-site", mode: "cors", dest: "empty", origin: `http://app.localhost:${port + 1}` };
+    expect(await request(g, `http://localhost:${port}/api`, fromApp)).toBe(200);
+    expect(await request(g, `http://127.0.0.1:${port}/api2`, fromApp)).toBe(200);
+    expect(await request(g, `http://127.0.0.1:${port}/admin`, FROM_ELSEWHERE)).toBe(403);
+    const ws = (origin: string): Buffer =>
+      Buffer.from(
+        `GET /socket HTTP/1.1\r\nHost: localhost:${rawPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+          `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: ${origin}\r\n\r\n`,
+      );
+    expect(await tunnel(g, `localhost:${rawPort}`, ws(`http://app.localhost:${port + 1}`), received)).toBe("through");
+    expect(await tunnel(g, `localhost:${rawPort}`, ws("https://public.test"), received)).toBe("closed");
+    expect(paths).toEqual(["/api", "/api2"]);
+  });
+
   it("does not let an entry for one name open another name on that port", async () => {
     g = await startGuardProxy({ policy: policy({ allowHosts: rules(`lvh.test:${port}`) }) });
     expect(await request(g, `http://app.localhost:${port}/callback`, NAVIGATION_FROM_ELSEWHERE)).toBe(403);
