@@ -100,7 +100,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_PRIVATE",
       description:
-        "Set to 1 to let the tools open private network addresses, which are blocked otherwise. localhost, 127.0.0.1 and [::1] open without it. Restart the MCP server after changing it.",
+        "Set to 1 to let the tools open private network addresses, which are blocked otherwise; link-local addresses (169.254.0.0/16) stay blocked unless PIXELCHECK_ALLOW_HOSTS names them. localhost, 127.0.0.1 and [::1] open without it. Restart the MCP server after changing it.",
       scope: "network",
       default: "",
       required: false,
@@ -108,7 +108,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_HOSTS",
       description:
-        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it.",
+        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it.",
       scope: "network",
       default: "",
       required: false,

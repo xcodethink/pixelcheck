@@ -10,7 +10,7 @@
  */
 import { promises as dns } from "node:dns";
 
-import { classifyHost, isExplicitLoopback, reachesThisMachine, type HostClass } from "../url-guard.js";
+import { classifyHost, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostAllowed, type NetGuardPolicy } from "./policy.js";
 
 export type Resolver = (host: string) => Promise<string[]>;
@@ -35,6 +35,7 @@ export type Verdict =
    * names); absent when the name did not resolve here.
    */
   | { allow: true; address?: string }
+  /** `address` is what the name led to; `localhost` for a `*.localhost` name. */
   | { allow: false; cls: HostClass; address?: string };
 
 /** An address as `URL.hostname` spells it: IPv6 in brackets. */
@@ -50,29 +51,37 @@ function ipLiteral(host: string): string | null {
 
 /**
  * Judge `host` (lower case, as `URL.hostname` gives it) on `port`.
- * Metadata is refused under every setting; any other non-public class is
- * allowed by `allowPrivate` or by a PIXELCHECK_ALLOW_HOSTS rule naming the
- * host or the address. Two exceptions keep this machine behind its chain
- * rules: a rule naming `localhost`, 127.0.0.0/8 or `[::1]` does not allow
- * here (the proxy lets navigations back to that port instead), and a rule
- * naming an address of this machine does not let in other names that
- * resolve to it, which is how DNS rebinding would reach a local server.
+ * Metadata is refused under every setting. This machine's addresses
+ * (loopback, 0.0.0.0/8, `[::]`) are allowed here only by `allowPrivate`:
+ * however a PIXELCHECK_ALLOW_HOSTS rule spells it, the proxy's chain rules
+ * decide what reaches this machine, and a rule naming one of its addresses
+ * does not let in other names that resolve to it, which is how DNS
+ * rebinding would reach a local server. A link-local address is allowed
+ * only by a rule naming the address itself: clouds run internal services
+ * across 169.254.0.0/16, so neither `allowPrivate` nor a rule naming a host
+ * that resolves there opens one. Any other non-public class is allowed by
+ * `allowPrivate` or by a rule naming the host or the address.
  */
 export async function judgeHost(policy: NetGuardPolicy, host: string, port: number): Promise<Verdict> {
   const name = host.toLowerCase().replace(/\.+$/, "");
-  const allowed = (cls: HostClass, ...names: string[]): boolean =>
-    cls !== "metadata" &&
-    !(policy.blockLoopback && reachesThisMachine(cls)) &&
-    (policy.allowPrivate || names.some((n) => !isExplicitLoopback(n) && hostAllowed(policy.allowHosts, n, port)));
+  /** Whether a `cls` address is allowed, reached by `name` (and, for a resolved name, at `address`). */
+  const allowed = (cls: HostClass, address?: string): boolean => {
+    if (cls === "metadata") return false;
+    if (reachesThisMachine(cls)) return !policy.blockLoopback && policy.allowPrivate;
+    const byAddress = address !== undefined && hostAllowed(policy.allowHosts, hostOf(address), port);
+    if (cls === "link-local") return address === undefined ? hostAllowed(policy.allowHosts, name, port) : byAddress;
+    return policy.allowPrivate || byAddress || hostAllowed(policy.allowHosts, name, port);
+  };
 
   const spelled = classifyHost(name);
   if (spelled === "metadata") return { allow: false, cls: "metadata" };
   const literal = ipLiteral(name);
   if (literal !== null) {
-    if (spelled === null || allowed(spelled, name)) return { allow: true, address: literal };
+    if (spelled === null || allowed(spelled)) return { allow: true, address: literal };
     return { allow: false, cls: spelled, address: literal };
   }
-  if (spelled !== null && !allowed(spelled, name)) return { allow: false, cls: spelled };
+  // `localhost` and `*.localhost` lead to this machine without asking DNS.
+  if (spelled !== null && !allowed(spelled)) return { allow: false, cls: spelled, ...(spelled === "loopback" ? { address: "localhost" } : {}) };
   // `localhost` and `*.localhost` are this machine without asking DNS, as
   // browsers treat them; connecting by the name lets Node pick IPv4 or IPv6.
   if (spelled === "loopback") return { allow: true, address: "localhost" };
@@ -90,8 +99,7 @@ export async function judgeHost(policy: NetGuardPolicy, host: string, port: numb
   let refused: { cls: HostClass; address: string } | undefined;
   for (const address of addresses) {
     const cls = classifyHost(hostOf(address));
-    const byAddress = reachesThisMachine(cls ?? "private") ? [] : [hostOf(address)];
-    if (cls === null || allowed(cls, name, ...byAddress)) return { allow: true, address };
+    if (cls === null || allowed(cls, address)) return { allow: true, address };
     refused ??= { cls, address };
   }
   return { allow: false, ...refused! };

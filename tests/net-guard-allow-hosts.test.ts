@@ -66,8 +66,8 @@ describe("an entry naming an address of this machine", () => {
   it("does not let in a name that resolves to 0.0.0.0, which also reaches this machine", async () => {
     const p = policy({ allowHosts: [{ host: "0.0.0.0", port: 3000 }] });
     expect((await judgeHost(p, "zero.test", 3000)).allow).toBe(false);
-    // The address itself, named, still opens.
-    expect((await judgeHost(p, "0.0.0.0", 3000)).allow).toBe(true);
+    // The address itself, named, does not open either: no entry opens 0.0.0.0.
+    expect((await judgeHost(p, "0.0.0.0", 3000)).allow).toBe(false);
   });
 
   it("still lets in a private address's other names", async () => {

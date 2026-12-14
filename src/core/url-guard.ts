@@ -15,14 +15,15 @@
  */
 
 import { judgeHost } from "./net-guard/judge.js";
-import { hostAllowed, ignoredHostsNote, policyFromEnv } from "./net-guard/policy.js";
+import { hostAllowed, ignoredHostsNote, namesPort, policyFromEnv } from "./net-guard/policy.js";
 
 const ALLOWED_SCHEMES = new Set(["http:", "https:"]);
 
 /**
  * What a host refers to, when it is not a public address.
- * `metadata` is blocked under every configuration; the others are allowed by
- * `allowPrivate`.
+ * `metadata` is blocked under every configuration; `link-local` opens only
+ * where PIXELCHECK_ALLOW_HOSTS names the address itself; the others are
+ * allowed by `allowPrivate`.
  */
 export type HostClass =
   | "loopback"
@@ -41,6 +42,10 @@ const METADATA_IPV4 = new Set([
   "169.254.170.2", // AWS ECS task metadata
   "169.254.170.23", // AWS EKS Pod Identity agent
   "100.100.100.200", // Alibaba Cloud
+  "169.254.0.23", // Tencent Cloud (metadata.tencentyun.com)
+  "169.254.10.10", // Tencent Cloud (metadata.tencentyun.com)
+  "168.63.129.16", // Azure WireServer, which the VM agent talks to
+  "192.0.0.192", // Oracle Cloud, the older Compute Classic metadata
 ]);
 const METADATA_HOSTNAMES = new Set([
   "metadata.google.internal",
@@ -52,6 +57,7 @@ const METADATA_HOSTNAMES = new Set([
 const METADATA_IPV6 = [
   [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254], // AWS IMDS, fd00:ec2::254
   [0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254], // GCP, fd20:ce::254 (IPv6-only instances)
+  [0xfd00, 0x00c1, 0, 0, 0, 0, 0xa9fe, 0xa9fe], // Oracle Cloud, fd00:c1::a9fe:a9fe (IPv6-only VNICs)
 ];
 
 /**
@@ -224,6 +230,16 @@ export function isExplicitLoopback(hostname: string): boolean {
   return v4 !== null && v4[0] === 127;
 }
 
+/**
+ * `localhost` or a `*.localhost` name: this machine, and a name the browser
+ * treats as a secure origin, so its requests carry Fetch Metadata even over
+ * plain http. Other names that resolve to this machine do not.
+ */
+export function isLocalhostName(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  return host === "localhost" || host.endsWith(".localhost");
+}
+
 /** PIXELCHECK_BLOCK_LOOPBACK=1 refuses this machine's addresses, whatever else is set. */
 export function loopbackBlocked(): boolean {
   return process.env.PIXELCHECK_BLOCK_LOOPBACK === "1";
@@ -248,7 +264,7 @@ const REASONS: Record<HostClass, string> = {
   loopback: "this spelling of a local address is not opened; use localhost, 127.0.0.1 or [::1] with the same port.",
   unspecified: "0.0.0.0 and [::] are not opened as a page address; use 127.0.0.1 with the same port.",
   private: "private network addresses are blocked by default; a retry fails until allowed (next line).",
-  "link-local": "link-local addresses are blocked by default; a retry fails until allowed (next line).",
+  "link-local": "link-local addresses, where clouds run internal services, are blocked; a retry fails until allowed (next line).",
   shared: "carrier-grade NAT and VPN addresses are blocked by default; a retry fails until allowed (next line).",
 };
 
@@ -264,8 +280,18 @@ function localFileSteps(parsed: URL): string {
   );
 }
 
+/**
+ * How to open a link-local address. PIXELCHECK_ALLOW_PRIVATE does not: clouds
+ * run internal services across 169.254.0.0/16, not only at the metadata
+ * address, so only an entry naming the address itself opens one.
+ */
+function linkLocalHint(host: string): string {
+  return `To allow it, set PIXELCHECK_ALLOW_HOSTS=${host.slice(0, 41)} in the PixelCheck MCP server's environment and restart it; PIXELCHECK_ALLOW_PRIVATE does not open link-local addresses.`;
+}
+
 /** What follows a refusal: how to lift it, where a setting can. */
-function hintFor(cls: HostClass): string | undefined {
+function hintFor(cls: HostClass, host: string): string | undefined {
+  if (cls === "link-local") return linkLocalHint(host);
   return cls === "metadata" || cls === "loopback" || cls === "unspecified" ? undefined : ALLOW_PRIVATE_HINT;
 }
 
@@ -279,12 +305,15 @@ function hintFor(cls: HostClass): string | undefined {
  *
  * @param opts.allowPrivate - If true, allow private networks and the other
  *   spellings of this machine (for local development). Cloud metadata
- *   endpoints stay blocked, and PIXELCHECK_BLOCK_LOOPBACK=1 still refuses
- *   every address of this machine (loopback, 0.0.0.0/8 and `[::]`).
+ *   endpoints stay blocked, link-local addresses too, and
+ *   PIXELCHECK_BLOCK_LOOPBACK=1 still refuses every address of this machine
+ *   (loopback, 0.0.0.0/8 and `[::]`).
+ * @param opts.allowLinkLocal - If true, allow a link-local address: a
+ *   PIXELCHECK_ALLOW_HOSTS entry names it.
  */
 export function assertSafeUrl(
   raw: string,
-  opts: { allowPrivate?: boolean } = {},
+  opts: { allowPrivate?: boolean; allowLinkLocal?: boolean } = {},
 ): void {
   let parsed: URL;
   try {
@@ -310,8 +339,8 @@ export function assertSafeUrl(
   if (reachesThisMachine(cls) && loopbackBlocked()) throw new UnsafeUrlError(raw, BLOCKED_LOOPBACK);
   // A page on this machine, named the usual way, opens without a setting.
   if (cls === "loopback" && isExplicitLoopback(parsed.hostname)) return;
-  if (cls !== "metadata" && opts.allowPrivate) return;
-  throw new UnsafeUrlError(raw, REASONS[cls], hintFor(cls));
+  if (cls === "link-local" ? opts.allowLinkLocal : cls !== "metadata" && opts.allowPrivate) return;
+  throw new UnsafeUrlError(raw, REASONS[cls], hintFor(cls, parsed.hostname));
 }
 
 /**
@@ -345,18 +374,47 @@ async function checkResolved(raw: string, policy: ReturnType<typeof policyFromEn
     return;
   }
   const port = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
+  const spelled = classifyHost(parsed.hostname);
   const named = hostAllowed(policy.allowHosts, parsed.hostname, port);
-  assertSafeUrl(raw, { allowPrivate: policy.allowPrivate || named });
+  // An entry naming this host with its port lets a name that leads to this
+  // machine open, behind the proxy's rules for this machine. No entry opens
+  // 0.0.0.0 or [::], and an entry without a port opens no local name.
+  const localEntry = namesPort(policy.allowHosts, parsed.hostname, port);
+  const thisMachine = spelled !== null && reachesThisMachine(spelled);
+  assertSafeUrl(raw, {
+    allowPrivate: policy.allowPrivate || (named && !thisMachine) || (spelled === "loopback" && localEntry),
+    allowLinkLocal: named,
+  });
   if (isExplicitLoopback(parsed.hostname)) return;
   const verdict = await judgeHost(policy, parsed.hostname, port);
   if (verdict.allow) return;
-  const via = verdict.address && classifyHost(parsed.hostname) === null ? `resolves to ${verdict.address.slice(0, 39)}: ` : "";
+  if (verdict.cls === "loopback" && !policy.blockLoopback && localEntry) {
+    if (parsed.protocol === "https:" || isLocalhostName(parsed.hostname)) return;
+    const label = (parsed.hostname.split(".")[0] ?? "app").slice(0, 30);
+    throw new UnsafeUrlError(
+      raw,
+      `resolves to this machine, and over plain http the guard cannot tell this page's requests from another site's at this name.`,
+      `Open it as http://localhost:${port}/ or http://${label}.localhost:${port}/ (the browser marks requests to those), or over https.`,
+    );
+  }
+  const via = verdict.address && spelled === null ? `resolves to ${verdict.address.slice(0, 39)}: ` : "";
   const thisMachineBlocked = policy.blockLoopback === true && reachesThisMachine(verdict.cls);
   throw new UnsafeUrlError(
     raw,
     `${via}${thisMachineBlocked ? BLOCKED_LOOPBACK : REASONS[verdict.cls]}`,
-    verdict.cls === "metadata" || thisMachineBlocked
-      ? undefined
-      : `${ALLOW_PRIVATE_HINT} PIXELCHECK_ALLOW_HOSTS=${parsed.host} allows only this host.`,
+    resolvedHint(verdict.cls, thisMachineBlocked, parsed, port, verdict.address),
   );
+}
+
+/** What follows a refusal of the address a name resolved to. */
+function resolvedHint(cls: HostClass, thisMachineBlocked: boolean, parsed: URL, port: number, address?: string): string | undefined {
+  if (cls === "metadata" || thisMachineBlocked || cls === "unspecified") return undefined;
+  if (cls === "link-local") return linkLocalHint(address ? (address.includes(":") ? `[${address}]` : address) : parsed.hostname);
+  if (cls === "loopback") {
+    const entry = `PIXELCHECK_ALLOW_HOSTS=${parsed.hostname.slice(0, 41)}:${port}`;
+    if (parsed.protocol === "https:") return `To open it by this name, set ${entry} in the PixelCheck MCP server's environment and restart it.`;
+    const label = (parsed.hostname.split(".")[0] ?? "app").slice(0, 30);
+    return `Open it as http://localhost:${port}/ or http://${label}.localhost:${port}/ instead; by this name it opens only over https, with ${entry} set.`;
+  }
+  return `${ALLOW_PRIVATE_HINT} PIXELCHECK_ALLOW_HOSTS=${parsed.host} allows only this host.`;
 }

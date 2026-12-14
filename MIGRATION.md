@@ -26,8 +26,10 @@ a page on this machine opens without a setting.
 - **Pages on this machine open without a setting.** `localhost`,
   `127.0.0.1` and `[::1]` no longer need `PIXELCHECK_ALLOW_PRIVATE=1`.
   Other spellings (`0.0.0.0`, `[::]`, `app.localhost`) are refused; use one
-  of the three with the same port. `PIXELCHECK_BLOCK_LOOPBACK=1` refuses
-  them all.
+  of the three with the same port, or name a `*.localhost` host with its
+  port in `PIXELCHECK_ALLOW_HOSTS` (`app.localhost:3000`). A name such as
+  `lvh.me` that leads to this machine opens over https only, with
+  `name:port` in that list. `PIXELCHECK_BLOCK_LOOPBACK=1` refuses them all.
 - **Inside an MCP tool call, what the page reaches is checked too.** A host
   name is judged by the addresses it resolves to, so a name that points at a
   private address (an internal preview domain, a Tailscale machine name) is
@@ -42,7 +44,11 @@ a page on this machine opens without a setting.
   `PIXELCHECK_ALLOW_HOSTS`, such as `localhost:8080`. That lets navigations
   back to it. A plain-http port is not opened to requests from other
   sites; an https port takes any connection, since the guard cannot read
-  inside the TLS tunnel.
+  inside the TLS tunnel. An entry for this machine without a port is
+  ignored, and the reply names it.
+- **Link-local addresses** (169.254.0.0/16, fe80::/10), where clouds run
+  internal services, are no longer opened by `PIXELCHECK_ALLOW_PRIVATE=1`.
+  Name the address itself in `PIXELCHECK_ALLOW_HOSTS` to open one.
 - **Proxies.** Tool calls use `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` and
   `NO_PROXY` from the MCP server's environment, not the operating system's
   proxy settings or a PAC file. Only an `http://` proxy can be chained; with
