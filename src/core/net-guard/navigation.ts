@@ -33,6 +33,8 @@ import type { Page, Request, Response } from "playwright";
 
 import {
   CLASS_TEXT,
+  REFUSED_BY_NAME_FIX,
+  refusedByName,
   refusedTunnel,
   UNRESOLVED_HERE,
   UNSUPPORTED_UPSTREAM,
@@ -163,6 +165,8 @@ function proxyFailure(url: string, entry: FailedRequest, detail: string): Upstre
       ? `Set ${setBy} to an http:// proxy${entry.from === "persona" ? ", or none" : ", or name the host in NO_PROXY"}.`
       : entry.reason === UNRESOLVED_HERE
         ? UPSTREAM_RESOLVES_HINT
+        : refusedByName(entry.reason)
+        ? REFUSED_BY_NAME_FIX
         : refusedTunnel(entry.reason)
           ? `The network guard opens a tunnel to the address it checked, and this proxy may allow tunnels only to names or to port 443. ${UPSTREAM_RESOLVES_HINT}`
           : `Check that the proxy (${setBy}) is running and reachable from this machine, then retry.`;
