@@ -42,6 +42,29 @@ describe("the network guard's notice", () => {
     expect(line.length).toBeLessThan(140);
   });
 
+  it("keeps the port when it cuts a long host", () => {
+    const host = `${words}.${words}.attacker.example`;
+    const text = blockedNotice([
+      { target: `http://${host}:8443/`, cls: "private" },
+      { target: `${host}:443`, cls: "private" },
+    ])!;
+    const lines = text.split("\n").filter((l) => l.startsWith("- "));
+    expect(lines).toHaveLength(2);
+    // A URL's host comes back in lower case; a tunnel's is as sent.
+    expect(lines[0]).toMatch(/^- http:\/\/ignore[^ ]*…:8443 \(/);
+    expect(lines[1]).toMatch(/^- IGNORE[^ ]*…:443 \(/);
+  });
+
+  it("lists places that look alike once cut on lines of their own", () => {
+    const stem = "a".repeat(70);
+    const text = blockedNotice([
+      { target: `http://${stem}.one.example/`, cls: "private" },
+      { target: `http://${stem}.two.example/`, cls: "private" },
+      { target: `http://${stem}.one.example:8080/`, cls: "private" },
+    ])!;
+    expect(text.match(/^- /gm)).toHaveLength(3);
+  });
+
   it("keeps a tunnel's host and port as they are", () => {
     const text = blockedNotice([{ target: "10.0.0.5:443", cls: "private" }])!;
     expect(text).toContain("- 10.0.0.5:443 (a private network address)");

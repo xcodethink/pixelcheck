@@ -94,17 +94,25 @@ const MAX_HOST_CHARS = 60;
  * outside the fence that marks page text, so a page must not be able to
  * write into it; a host can be the page's choice too, so a long one is cut.
  */
-function placeOf(target: string): string {
-  let place = target;
+function placeOf(target: string): { key: string; shown: string } {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) {
     try {
       const u = new URL(target);
-      place = `${u.protocol}//${u.host}`;
+      const port = u.port ? `:${u.port}` : "";
+      return { key: `${u.protocol}//${u.host}`, shown: `${u.protocol}//${clipHost(u.hostname)}${port}` };
     } catch {
-      place = target.split(/[/?#]/, 3).slice(0, 3).join("/");
+      const place = target.split(/[/?#]/, 3).slice(0, 3).join("/");
+      return { key: place, shown: clipHost(place) };
     }
   }
-  return place.length > MAX_HOST_CHARS ? `${place.slice(0, MAX_HOST_CHARS - 1)}…` : place;
+  // A tunnel's host:port.
+  const m = /^(.*):(\d+)$/.exec(target);
+  return { key: target, shown: m ? `${clipHost(m[1]!)}:${m[2]}` : clipHost(target) };
+}
+
+/** Only the host is cut, so the port stays readable. */
+function clipHost(host: string): string {
+  return host.length > MAX_HOST_CHARS ? `${host.slice(0, MAX_HOST_CHARS - 1)}…` : host;
 }
 
 /**
@@ -120,11 +128,13 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
   const seen = new Set<string>();
   const lines: string[] = [];
   for (const b of blocked) {
-    const place = placeOf(b.target);
-    if (seen.has(place)) continue;
-    seen.add(place);
-    const via = b.address && !place.includes(b.address) ? `, resolved to ${b.address}` : "";
-    lines.push(`- ${place} (${CLASS_TEXT[b.cls]}${via})`);
+    // Counted by the full place, so two places that look alike once cut
+    // stay two lines.
+    const { key, shown } = placeOf(b.target);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const via = b.address && !key.includes(b.address) ? `, resolved to ${b.address}` : "";
+    lines.push(`- ${shown} (${CLASS_TEXT[b.cls]}${via})`);
   }
   const shown = lines.slice(0, MAX_LINES);
   if (lines.length > MAX_LINES) shown.push(`- and ${lines.length - MAX_LINES} more.`);
