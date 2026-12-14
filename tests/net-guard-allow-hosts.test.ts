@@ -75,9 +75,11 @@ describe("an entry naming an address of this machine", () => {
     expect((await judgeHost(p, "staging.test", 8080)).allow).toBe(true);
   });
 
-  it("still lets in a name that is named", async () => {
+  it("leaves a name that is named, and leads to this machine, to the proxy's rules for this machine", async () => {
+    // The judge alone would open it to every page; the proxy lets it in over
+    // TLS by its entry (tests/net-guard-local-entries.test.ts).
     const p = policy({ allowHosts: [{ host: "rebind.test", port: 3000 }] });
-    expect((await judgeHost(p, "rebind.test", 3000)).allow).toBe(true);
+    expect(await judgeHost(p, "rebind.test", 3000)).toEqual({ allow: false, cls: "loopback", address: "127.0.0.1" });
   });
 });
 

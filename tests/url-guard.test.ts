@@ -55,8 +55,6 @@ const PRIVATE = [
   "http://100.64.0.1/",
   "http://[fd12:3456::1]/",
   "http://[fc00::1]/",
-  "http://[fe80::1]/",
-  "http://[febf::1]/",
   "http://[64:ff9b::a00:1]/",
   // NAT64 local-use (64:ff9b:1::/48) is not globally reachable. The first
   // embeds 127.0.0.1 in the /48 layout and 8.8.8.8 in the last 32 bits,
@@ -70,7 +68,7 @@ const PRIVATE = [
  * Link-local: blocked by default and with allowPrivate, since clouds run
  * internal services there; opened only by an entry naming the address.
  */
-const LINK_LOCAL = ["http://169.254.1.1/"];
+const LINK_LOCAL = ["http://169.254.1.1/", "http://[fe80::1]/", "http://[febf::1]/"];
 
 /** Cloud metadata: blocked under every configuration. */
 const METADATA = [
