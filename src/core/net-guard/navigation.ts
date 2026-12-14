@@ -31,7 +31,15 @@
  */
 import type { Page, Request, Response } from "playwright";
 
-import { CLASS_TEXT, UNSUPPORTED_UPSTREAM, type BlockedRequest, type FailedRequest } from "./proxy.js";
+import {
+  CLASS_TEXT,
+  refusedTunnel,
+  UNRESOLVED_HERE,
+  UNSUPPORTED_UPSTREAM,
+  UPSTREAM_RESOLVES_HINT,
+  type BlockedRequest,
+  type FailedRequest,
+} from "./proxy.js";
 import { currentNetGuard, type NetGuardScope } from "./scope.js";
 
 /** How a refused or failed tunnel shows up in the browser: the guard answered 403 or 502, or closed it. */
@@ -153,7 +161,11 @@ function proxyFailure(url: string, entry: FailedRequest, detail: string): Upstre
   const fix =
     entry.reason === UNSUPPORTED_UPSTREAM
       ? `Set ${setBy} to an http:// proxy${entry.from === "persona" ? ", or none" : ", or name the host in NO_PROXY"}.`
-      : `Check that the proxy (${setBy}) is running and reachable from this machine, then retry.`;
+      : entry.reason === UNRESOLVED_HERE
+        ? UPSTREAM_RESOLVES_HINT
+        : refusedTunnel(entry.reason)
+          ? `The network guard opens a tunnel to the address it checked, and this proxy may allow tunnels only to names or to port 443. ${UPSTREAM_RESOLVES_HINT}`
+          : `Check that the proxy (${setBy}) is running and reachable from this machine, then retry.`;
   return new UpstreamProxyError(`${head}\nDetail: ${fix} ${detail}`.trimEnd());
 }
 

@@ -10,7 +10,13 @@
  *   a comma- or space-separated list of `host` or `host:port` entries, such
  *   as `staging.internal, 10.0.0.5:8080, [fd00::1]:3000`.
  * - `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (either case) name the proxy
- *   the guard forwards through, as most command-line tools read them.
+ *   the guard forwards through, as most command-line tools read them. The
+ *   guard opens a tunnel through it to the address it judged, so the proxy
+ *   never looks a name up again.
+ * - `PIXELCHECK_UPSTREAM_RESOLVES=1` hands that proxy the name instead, so
+ *   it looks the name up itself: for a proxy that allows tunnels only to
+ *   names or to port 443, or a machine that cannot look names up. The
+ *   proxy must then refuse private and local addresses itself.
  *
  * Cloud metadata endpoints stay blocked under every setting.
  */
@@ -39,6 +45,12 @@ export interface NetGuardPolicy {
   invalidHosts?: string[];
   allowHosts: HostRule[];
   upstream: UpstreamProxies;
+  /**
+   * PIXELCHECK_UPSTREAM_RESOLVES=1: send the upstream proxy the name and
+   * let it look the name up. Otherwise the guard tunnels to the address it
+   * judged, and does not send a name this machine could not look up.
+   */
+  upstreamResolves?: boolean;
 }
 
 /** Normalise a host the way `URL.hostname` does, or null when it is not a host. */
@@ -172,6 +184,7 @@ export function policyFromEnv(): NetGuardPolicy & { invalidHosts: string[] } {
     blockLoopback: process.env.PIXELCHECK_BLOCK_LOOPBACK === "1",
     allowHosts: rules,
     upstream: upstreamFromEnv(process.env),
+    upstreamResolves: process.env.PIXELCHECK_UPSTREAM_RESOLVES === "1",
     invalidHosts: invalid,
   };
 }

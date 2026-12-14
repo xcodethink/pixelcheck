@@ -252,7 +252,18 @@ describe("the guard proxy", () => {
     });
     upstream.on("connect", (req, socket) => {
       upstreamSaw.push(`CONNECT ${req.url} ${req.headers["proxy-authorization"] ?? "-"}`);
-      socket.end("HTTP/1.1 200 Connection Established\r\n\r\n");
+      if (!req.url?.endsWith(":80")) {
+        socket.end("HTTP/1.1 200 Connection Established\r\n\r\n");
+        return;
+      }
+      // A plain request comes through a tunnel to the address, with the
+      // page's own Host header inside it.
+      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      socket.once("data", (d: Buffer) => {
+        const [line, ...rest] = d.toString("latin1").split("\r\n");
+        upstreamSaw.push(`inside: ${line} ${rest.find((h) => /^host:/i.test(h)) ?? "-"}`);
+        socket.end("HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nfrom upstream");
+      });
     });
     await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", () => r()));
     const upPort = (upstream.address() as net.AddressInfo).port;
@@ -268,10 +279,15 @@ describe("the guard proxy", () => {
       socket.destroy();
       expect(status).toBe(200);
       const login = `Basic ${Buffer.from("user:pa:ss").toString("base64")}`;
-      expect(upstreamSaw).toEqual([`GET http://public.test/a ${login}`, `CONNECT public.test:443 ${login}`]);
+      // The proxy gets the address the guard judged, never the name.
+      expect(upstreamSaw).toEqual([
+        `CONNECT 93.184.216.34:80 ${login}`,
+        "inside: GET /a HTTP/1.1 host: public.test",
+        `CONNECT 93.184.216.34:443 ${login}`,
+      ]);
       const direct = await viaProxy(g, `http://direct.test:${t.port}/d`);
       expect(direct.body).toBe("hello /d");
-      expect(upstreamSaw).toHaveLength(2);
+      expect(upstreamSaw).toHaveLength(3);
     } finally {
       await new Promise<void>((r) => upstream.close(() => r()));
     }

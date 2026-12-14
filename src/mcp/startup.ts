@@ -45,6 +45,8 @@ Environment:
   PIXELCHECK_ALLOW_PRIVATE=1   lets it open private network addresses
   PIXELCHECK_ALLOW_HOSTS       hosts it may open even when private (host or host:port)
   PIXELCHECK_BLOCK_LOOPBACK=1  refuses localhost and the rest of this machine's addresses
+  PIXELCHECK_UPSTREAM_RESOLVES=1
+                               lets an http:// upstream proxy look names up itself
 `;
 }
 

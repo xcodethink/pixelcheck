@@ -17,7 +17,12 @@
  *   judged, so DNS cannot answer differently between check and connection.
  * - Forwards through the proxy named by HTTPS_PROXY / HTTP_PROXY (or a
  *   persona's proxy), honouring NO_PROXY; loopback is always reached
- *   directly. Only an http:// upstream can be chained. A request that
+ *   directly. Through that proxy it opens a tunnel to the judged address
+ *   (`CONNECT 203.0.113.5:443`, and `:80` for plain http), never to the
+ *   name: a proxy given the name looks it up again and can get another
+ *   answer, a private one. A name this machine cannot look up is not sent
+ *   at all, unless PIXELCHECK_UPSTREAM_RESOLVES=1 hands the proxy names.
+ *   Only an http:// upstream can be chained. A request that
  *   would need another kind (socks5://, https://) is refused and recorded,
  *   never sent around the user's proxy; pages on this machine and NO_PROXY
  *   hosts, which do not use the upstream, still open. A request the
@@ -185,6 +190,19 @@ const RESPONSE_HOP_HEADERS = new Set(["connection", "keep-alive", "transfer-enco
 
 /** The reason recorded for an upstream the guard cannot chain. */
 export const UNSUPPORTED_UPSTREAM = "is not an http:// proxy, and the network guard can forward only through one";
+
+/** The reason recorded for a name the guard would have had to hand the upstream unchecked. */
+export const UNRESOLVED_HERE =
+  "was not asked, because this machine could not look the name up and the network guard sends the proxy only addresses it has checked";
+
+/** How to have the upstream fetch by name, for the notice and the error that follow a refusal it caused. */
+export const UPSTREAM_RESOLVES_HINT =
+  "To have the proxy look names up itself, set PIXELCHECK_UPSTREAM_RESOLVES=1 in the PixelCheck MCP server's environment and restart it; the proxy must then refuse private and local addresses itself, since the guard no longer sees where a name leads.";
+
+/** Whether a failure is the upstream turning down a tunnel to an address (it may take names only, or only port 443). */
+export function refusedTunnel(reason: string): boolean {
+  return /^answered (?!407)\d{3} instead of connecting$/.test(reason);
+}
 
 /** The upstream as the reply names it: scheme, host and port, never the login. */
 function shownUpstream(up: URL): string {
@@ -427,8 +445,34 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
           .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${UNSUPPORTED_UPSTREAM}.`);
         return;
       }
+      // Through an upstream, by name only when PIXELCHECK_UPSTREAM_RESOLVES=1;
+      // otherwise through a tunnel to the judged address, so the upstream
+      // cannot look the name up again and reach another address.
+      const byName = up !== undefined && policy.upstreamResolves === true;
       let target: http.RequestOptions;
-      if (up) {
+      if (up && !byName) {
+        const upstreamFailed = (reason: string): void => {
+          fail(asked, up, reason);
+          res
+            .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
+            .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${reason}.`);
+        };
+        if (!verdict.address) {
+          upstreamFailed(UNRESOLVED_HERE);
+          return;
+        }
+        let tunnel: net.Socket;
+        try {
+          tunnel = await tunnelVia(up, `${hostOf(verdict.address)}:${port}`);
+        } catch (err) {
+          upstreamFailed(upstreamReason(err));
+          return;
+        }
+        track(tunnel);
+        // No `agent`: with one (even `false`), Node ignores createConnection
+        // and connects to the request's host and port itself.
+        target = { createConnection: () => tunnel, path: `${url.pathname}${url.search}`, headers };
+      } else if (up) {
         target = { ...upstreamHost(up), path: url.href, headers: { ...headers, ...upstreamAuth(up) }, agent: false };
       } else if (verdict.address) {
         target = { host: verdict.address, port, path: `${url.pathname}${url.search}`, headers, agent };
@@ -437,14 +481,15 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       const out = http.request({ ...target, method: req.method, setHost: false }, (upRes) => {
-        if (up && upRes.statusCode === 407) {
-          // The proxy wants a login: its own answer, not the page's.
+        if (byName && upRes.statusCode === 407) {
+          // The proxy wants a login: its own answer, not the page's. Through
+          // a tunnel, the proxy has already answered; a 407 now is the site's.
           upRes.resume();
           const reason = "answered 407 instead of fetching the page";
-          fail(asked, up, reason);
+          fail(asked, up!, reason);
           res
             .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
-            .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${reason}.`);
+            .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up!)} ${reason}.`);
           return;
         }
         const back: http.OutgoingHttpHeaders = {};
@@ -472,10 +517,11 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       out.setTimeout(requestTimeoutMs, () => out.destroy(new Error("timed out")));
       out.on("error", (err) => {
         // Once the answer has begun, the proxy did its part; what breaks
-        // later is not recorded as its failure.
+        // later is not recorded as its failure. Through a tunnel, the proxy
+        // did its part once the tunnel opened.
         if (!res.headersSent) {
-          if (up) fail(asked, up, upstreamReason(err));
-          res.writeHead(502, { "content-type": "text/plain", ...(up ? { "x-pixelcheck-failed": "upstream" } : {}) });
+          if (byName) fail(asked, up!, upstreamReason(err));
+          res.writeHead(502, { "content-type": "text/plain", ...(byName ? { "x-pixelcheck-failed": "upstream" } : {}) });
         }
         res.end();
       });
@@ -542,9 +588,17 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         socket.end("HTTP/1.1 502 Bad Gateway\r\nX-PixelCheck-Failed: upstream\r\n\r\n");
         return;
       }
+      // As for plain requests: the upstream gets the judged address, not the
+      // name, unless PIXELCHECK_UPSTREAM_RESOLVES=1.
+      const byName = policy.upstreamResolves === true;
+      if (up && !byName && !verdict.address) {
+        fail(target, up, UNRESOLVED_HERE);
+        socket.end("HTTP/1.1 502 Bad Gateway\r\nX-PixelCheck-Failed: upstream\r\n\r\n");
+        return;
+      }
       let remote: net.Socket;
       try {
-        if (up) remote = await tunnelVia(up, target);
+        if (up) remote = await tunnelVia(up, byName ? target : `${hostOf(verdict.address!)}:${port}`);
         else if (verdict.address) remote = await connectDirect(verdict.address, port);
         else throw new Error(`could not resolve ${url.hostname}`);
       } catch (err) {

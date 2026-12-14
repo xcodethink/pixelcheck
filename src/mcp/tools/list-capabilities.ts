@@ -114,6 +114,14 @@ function envTable(): Array<{
       required: false,
     },
     {
+      name: "PIXELCHECK_UPSTREAM_RESOLVES",
+      description:
+        "Set to 1 when the tools reach the web through an http:// proxy (HTTPS_PROXY or HTTP_PROXY) that must look names up itself, such as a corporate proxy for names this machine cannot resolve. Without it, the network guard sends that proxy only the addresses it checked. With it, the proxy gets the name, and must refuse private and local addresses itself. Restart the MCP server after changing it.",
+      scope: "network",
+      default: "",
+      required: false,
+    },
+    {
       name: "PIXELCHECK_BLOCK_LOOPBACK",
       description:
         "Set to 1 to refuse localhost, 127.0.0.1, [::1] and every other address of this machine, whatever else is set. Restart the MCP server after changing it.",

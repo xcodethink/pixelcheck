@@ -47,7 +47,10 @@ a page on this machine opens without a setting.
   `NO_PROXY` from the MCP server's environment, not the operating system's
   proxy settings or a PAC file. Only an `http://` proxy can be chained; with
   a `socks5://` or `https://` proxy, pages on this machine still open and
-  other pages fail with an error that names the proxy.
+  other pages fail with an error that names the proxy. The proxy is asked
+  for a tunnel to the address PixelCheck checked, not to the name; a proxy
+  that must resolve internal names itself, or tunnels only to names or only
+  to port 443, needs `PIXELCHECK_UPSTREAM_RESOLVES=1`.
 - **Page text in MCP replies is fenced.** In the replies of `see`, `act`,
   `extract`, `judge`, `compare` and `diagnose`, the title, headings,
   summary, text excerpt, console messages and popup text are wrapped as
