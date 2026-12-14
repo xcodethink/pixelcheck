@@ -1,6 +1,6 @@
 # ADR-038 — Network guard: judge resolved addresses, and send each tool call's browser through an in-process proxy
 
-- Status: Proposed
+- Status: Accepted (4.0.0)
 - Date: 2026-12-12
 - Task: network-guard
 - Amends: the URL guard (`src/core/url-guard.ts`)
@@ -100,12 +100,16 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
      calling the other spelling arrives as `cross-site`, and a page elsewhere
      cannot claim a loopback `Origin`. A top-level document navigation that is not the page's own
      (`none` or `cross-site`, such as a sign-in callback after an external
-     provider) passes only to a remembered origin. Anything else, including
+     provider) passes only to a remembered origin, or to a local port that a
+     `PIXELCHECK_ALLOW_HOSTS` entry names under `localhost`, 127.0.0.0/8 or
+     `[::1]`. Such an entry does not open the port to other plain requests.
+     Anything else, including
      a request without Fetch Metadata, is refused. Chromium sends Fetch
      Metadata to loopback, which it treats as potentially trustworthy.
    - A `CONNECT` tunnel is answered first and decided on its first bytes,
      read for at most 10 seconds or 16 KB: TLS passes only to a remembered
-     `https` origin (the request inside cannot be read); a WebSocket
+     `https` origin or a local port an allow entry names (the request inside
+     cannot be read, so such a port takes any TLS connection); a WebSocket
      handshake, which carries no Fetch Metadata, passes when its `Origin` is
      an explicit loopback host; a plain request follows the rules above.
    - `compare` runs two pages at once, each with its own proxy and chain.
@@ -137,8 +141,12 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
   too, since such a request carries no `Origin`; `fetch` and XHR calls carry
   one and pass. A proxy set
   only in the operating system's network settings is not used for tool
-  calls; `HTTPS_PROXY` is. Socks and `https://` upstream proxies are not
-  supported inside tool calls.
+  calls; `HTTPS_PROXY` is. Socks and `https://` upstream proxies cannot be
+  chained: a request that would need one is refused, never sent around it,
+  and the reply names the proxy; pages on this machine and `NO_PROXY` hosts
+  still open. When the guard refuses the document itself (a redirect to a
+  refused address), the call fails and names the refused origin, instead
+  of returning the guard's 403 page as the site's content.
 - **Cost.** One extra local hop per connection and one DNS lookup per new
   connection in the PixelCheck process. Measured on macOS with the result
   cache off, `see` on a local page with 30 images, six runs each: median
@@ -148,7 +156,18 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
   - With an upstream proxy, the check uses this machine's DNS; the upstream
     resolves names on its own network, and a name this machine cannot
     resolve is passed to it unjudged.
-  - WebRTC can send UDP that does not go through an HTTP proxy.
+  - Some proxy tools (Clash, Surge and others in their TUN or fake-IP
+    modes) answer every DNS lookup with an address from `198.18.0.0/15`
+    and decide the real destination themselves. The guard judges the fake
+    address, which is not private, so it cannot see where such a request
+    goes.
+  - Link-local addresses (`169.254.0.0/16`, `fe80::/10`) other than the
+    metadata endpoints can be opened with `PIXELCHECK_ALLOW_PRIVATE=1` or
+    `PIXELCHECK_ALLOW_HOSTS`, like other private addresses; some cloud
+    services answer on link-local addresses besides the metadata ones.
+  - The command line and the library run without the guard: only the URL
+    a command is given is checked, and, for a step an AI agent wrote, the
+    page it lands on.
   - Once the caller opens a local `https` page, anything in that call can
     reach that origin over TLS, including a cross-site frame, because the
     request inside the tunnel cannot be read.
@@ -157,6 +176,13 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
     only that origin, as a sign-in callback does.
   - A local page reaches every local port by `same-site` requests. The
     caller chose to open it; a public page cannot do the same.
+- **Closed since this was proposed.** WebRTC could send UDP that does not
+  go through an HTTP proxy; a browser inside a tool call now starts with
+  `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`. The proxy
+  setting also carries `<-loopback>` itself, so requests to this machine's
+  addresses go through the guard even when
+  `PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK` is set (Playwright
+  adds the same rule only when it is not).
 - **Not covered.** The PDF reporter renders PixelCheck's own HTML with
   `setContent`, and `doctor` opens a `data:` URL; neither navigates to a
   caller's URL.

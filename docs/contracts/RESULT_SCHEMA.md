@@ -107,6 +107,35 @@ They are a model's reading of a screenshot, not a measurement of the page.
 them, so a consumer validating replies against the published JSON Schema,
 which allows no other fields, rejected them.
 
+### Page text in MCP replies is fenced
+
+In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
+`diagnose`, each string the page wrote is wrapped in a fence:
+
+```
+<<<UNTRUSTED:3f9a2c1d from https://example.com>>>Pricing<<<END:3f9a2c1d>>>
+```
+
+- **Fenced fields:** in every page capture (an object with a string
+  `url_final`), `title`, each entry of `dom.headings`, `dom.summary`,
+  `dom.text_excerpt`, the console messages, and the title and text of each
+  popup. The origin is the page the text came from; a popup's is its own.
+- **The token** is random and new in every reply. A `<<<UNTRUSTED` or
+  `<<<END` inside the page's own text is changed to `<<<UNTRUSTED-REDACTED`
+  or `<<<END-REDACTED`, so it cannot close the fence.
+- **The JSON shape is unchanged.** Strings stay strings, an empty string
+  stays empty, and the published JSON Schemas still validate the reply. A
+  consumer that compares one of these strings exactly must strip the fence
+  first, for example with
+  `s.replace(/^<<<UNTRUSTED:([0-9a-f]+) from [^>]*>>>([\s\S]*)<<<END:\1>>>$/, "$2")`.
+- **Not fenced:** library and CLI results; `extract`'s `data`; the notes
+  and verdicts a model wrote; the replies of `audit_url` and
+  `explore_url`; and page-chosen addresses such as `url_final` and the
+  request URLs under `diagnostics.network`.
+
+The fence helps a model keep what a page says as data. It does not stop a
+model that follows the text anyway (ADR-039).
+
 ## 2. The version
 
 ```ts

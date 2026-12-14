@@ -279,8 +279,23 @@ npm config set https-proxy http://proxy.corp.example:8080
 
 `npm install` will route through the proxy. The Anthropic SDK uses
 Node's built-in `https.request`, which honors `HTTPS_PROXY`
-automatically. Playwright's `chromium.launch()` similarly honors it
-for any in-browser navigation.
+automatically.
+
+The browser reaches pages differently in the two ways PixelCheck runs:
+
+- **MCP tool calls** (`see`, `act`, `extract`, audits): the browser sends
+  every request to PixelCheck's network guard, which forwards it through
+  `HTTPS_PROXY` (https and WebSocket) or `HTTP_PROXY` (plain http), with
+  `ALL_PROXY` as the fallback for both, and honours `NO_PROXY`. A persona's
+  own proxy, when it has one, is used instead. Set the variables in the
+  MCP server's `env` in your client's config: a proxy set only in the
+  operating system's network settings, or by a PAC file, is not used.
+  Only an `http://` proxy can be chained. With a `socks5://` or `https://`
+  proxy, pages on this machine and `NO_PROXY` hosts still open, and other
+  pages fail with an error that names the proxy. Pages on this machine
+  never go through the proxy.
+- **The command line:** the browser uses Chromium's own proxy settings, as
+  before; the network guard does not run there.
 
 ### Self-signed certificates / corporate MITM
 
