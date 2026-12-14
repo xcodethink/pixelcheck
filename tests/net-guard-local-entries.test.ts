@@ -325,7 +325,7 @@ describe("a name for this machine through the proxy", () => {
     expect(await tunnel(g, `lvh.test:${rawPort}`, ws(`http://lvh.test:${rawPort + 1}`), received)).toBe("through");
   });
 
-  it("reaches 0.0.0.0 directly, never through an upstream proxy, when PIXELCHECK_ALLOW_PRIVATE opens it", async () => {
+  it("refuses 0.0.0.0 under PIXELCHECK_ALLOW_PRIVATE, and never asks an upstream proxy for it", async () => {
     const upstreamSaw: string[] = [];
     const upstream = http.createServer((req, res) => {
       upstreamSaw.push(`${req.method} ${req.url}`);
@@ -339,7 +339,7 @@ describe("a name for this machine through the proxy", () => {
     try {
       const up = new URL(`http://127.0.0.1:${(upstream.address() as net.AddressInfo).port}`);
       g = await startGuardProxy({ policy: policy({ allowPrivate: true, upstream: { http: up, https: up, noProxy: [] } }) });
-      expect(await request(g, `http://0.0.0.0:${port}/z`, OWN)).toBe(200);
+      expect(await request(g, `http://0.0.0.0:${port}/z`, OWN)).toBe(403);
       expect(upstreamSaw).toEqual([]);
     } finally {
       await new Promise<void>((r) => upstream.close(() => r()));

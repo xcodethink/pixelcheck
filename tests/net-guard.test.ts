@@ -156,11 +156,16 @@ function authHeader(g: GuardProxy): string {
   return `Basic ${Buffer.from(`${g.proxy.username}:${g.proxy.password}`).toString("base64")}`;
 }
 
-function viaProxy(g: GuardProxy, url: string, auth = true): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+function viaProxy(
+  g: GuardProxy,
+  url: string,
+  auth = true,
+  extra: http.OutgoingHttpHeaders = {},
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   const proxy = new URL(g.proxy.server);
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: proxy.hostname, port: Number(proxy.port), path: url, headers: { host: new URL(url).host, ...(auth ? { "proxy-authorization": authHeader(g) } : {}) }, agent: false },
+      { host: proxy.hostname, port: Number(proxy.port), path: url, headers: { host: new URL(url).host, ...(auth ? { "proxy-authorization": authHeader(g) } : {}), ...extra }, agent: false },
       (res) => {
         let body = "";
         res.on("data", (d) => (body += d));
@@ -317,8 +322,9 @@ describe("the guard proxy", () => {
     await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", () => r()));
     try {
       const up = new URL(`http://127.0.0.1:${(upstream.address() as net.AddressInfo).port}`);
-      g = await startGuardProxy({ policy: policy({ allowPrivate: true, upstream: { http: up, https: up, noProxy: [] } }) });
-      const res = await viaProxy(g, `http://localhost:${t.port}/dev`);
+      g = await startGuardProxy({ policy: policy({ upstream: { http: up, https: up, noProxy: [] } }) });
+      // The page's own request, as the browser marks it.
+      const res = await viaProxy(g, `http://localhost:${t.port}/dev`, true, { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" });
       expect(res.body).toBe("hello /dev");
       const { status, socket } = await connectVia(g, `127.0.0.1:${t.port}`);
       socket.destroy();

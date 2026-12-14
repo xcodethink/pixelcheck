@@ -100,7 +100,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_PRIVATE",
       description:
-        "Set to 1 to let the tools open private network addresses, which are blocked otherwise; link-local addresses (169.254.0.0/16) stay blocked unless PIXELCHECK_ALLOW_HOSTS names them. localhost, 127.0.0.1 and [::1] open without it. Restart the MCP server after changing it.",
+        "Set to 1 to let the tools open private network addresses, which are blocked otherwise; link-local addresses (169.254.0.0/16) stay blocked unless PIXELCHECK_ALLOW_HOSTS names them. It does not open this machine: localhost, 127.0.0.1 and [::1] open without it, and other spellings such as 0.0.0.0 stay closed. Restart the MCP server after changing it.",
       scope: "network",
       default: "",
       required: false,

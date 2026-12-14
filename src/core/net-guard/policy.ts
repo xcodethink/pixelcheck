@@ -2,8 +2,9 @@
  * What the network guard lets a page reach, read from the MCP server's
  * environment once per tool call.
  *
- * - `PIXELCHECK_ALLOW_PRIVATE=1` allows every private network and every
- *   spelling of this machine, but not link-local addresses.
+ * - `PIXELCHECK_ALLOW_PRIVATE=1` allows every private network, but not
+ *   link-local addresses and not this machine, which only the proxy's
+ *   rules for this machine open.
  * - `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's addresses, whatever
  *   else is set.
  * - `PIXELCHECK_ALLOW_HOSTS` allows named hosts even when they are private:

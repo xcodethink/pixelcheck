@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MCP users on a cloud machine:** `PIXELCHECK_ALLOW_PRIVATE=1` no longer
   opens link-local addresses (169.254.0.0/16, fe80::/10), where clouds run
   internal services; name the address itself in `PIXELCHECK_ALLOW_HOSTS`.
+- **Users who set `PIXELCHECK_ALLOW_PRIVATE=1`:** in MCP tool calls, and
+  for a visit the model writes in an AI-driven run, it now opens private
+  networks only, not this machine. If you set it to open
+  `localhost`, you can remove it: `localhost`, `127.0.0.1` and `[::1]` open
+  without it. `0.0.0.0` and `[::]` no longer open with it; use `127.0.0.1`
+  with the same port. A page from another site no longer reaches this
+  machine's servers through it.
 - **MCP users whose pages resolve to private addresses** (an internal
   preview domain, a Tailscale name in 100.64.0.0/10): add the host to
   `PIXELCHECK_ALLOW_HOSTS`.
@@ -63,7 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   this machine: a local page's own requests pass, and a navigation that
   comes back from another site (a sign-in callback) reaches only the scheme
   and port the tool was asked to open; a WebSocket passes when its `Origin`
-  is local. New `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's
+  is local. `PIXELCHECK_ALLOW_PRIVATE=1` opens private networks only; it
+  does not open this machine, which follows these rules under every
+  setting. New `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's
   addresses whatever else is set. See ADR-038.
 
 - **Page text in tool replies is fenced.** In the replies of `see`, `act`,
@@ -287,6 +296,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   site that stops answering, is reported as the proxy's failure.
 - The guard keeps every refused and failed request of a call in memory,
   with no cap, until the call ends.
+- When the guard cannot reach a server it allowed (a local port with
+  nothing listening, or a proxy tunnel that closes after it opened), it
+  answers 502 itself, without a mark the reply can read, so such a page
+  can come back empty with `status: ok`.
+- With a proxy set, a name that does not exist can be reported as the
+  proxy's failure, with advice to set `PIXELCHECK_UPSTREAM_RESOLVES=1`.
+- With `PIXELCHECK_UPSTREAM_RESOLVES=1` the proxy looks names up, so the
+  guard's address checks stop there. A proxy on this machine (Clash at
+  `127.0.0.1:7890`, for example) can then take a page to this machine's
+  ports or your network. Set it only for a proxy that refuses private and
+  local addresses itself.
+- Without `PIXELCHECK_UPSTREAM_RESOLVES=1`, a proxy sees addresses, not
+  names (`CONNECT 203.0.113.5:443`), so a proxy that filters or logs by
+  name cannot.
+- The guard's 502 page names the proxy it went through (scheme, host and
+  port, never the login), and the page can read it.
+- An entry in `PIXELCHECK_ALLOW_HOSTS` trusts that name wherever it points
+  later. If its owner points it at this machine, a WebSocket from that site
+  to the same name reaches the port the entry names. A refusal's advice to
+  add a host does not check who owns it; add only names you control.
+- An empty `HTTPS_PROXY` or `HTTP_PROXY` counts as set: the lower-case
+  variable of the same name is then not read.
+- EKS Pod Identity's IPv6 address (`fd00:ec2::23`) is not on the metadata
+  list; it is treated as a private address, so
+  `PIXELCHECK_ALLOW_PRIVATE=1` opens it.
+- Only a user name and password in the proxy's address (Basic) are sent to
+  an upstream proxy. A proxy that signs in with NTLM or Kerberos turns the
+  guard down, and the reply's advice about the 407 may not fit.
 
 ## [3.1.2] - 2026-12-13 — steps the agent writes no longer read the server's environment
 

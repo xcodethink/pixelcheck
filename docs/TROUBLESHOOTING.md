@@ -100,7 +100,8 @@ effect. Cloud metadata endpoints stay blocked. A link-local address
 Pages on this machine open without a setting at `localhost`, `127.0.0.1` or
 `[::1]`. A `*.localhost` name opens with its port in
 `PIXELCHECK_ALLOW_HOSTS`, such as `app.localhost:3000`. Other spellings
-(`0.0.0.0`, `[::]`) are refused: use one of those with the same port. A
+(`0.0.0.0`, `[::]`) are refused, with `PIXELCHECK_ALLOW_PRIVATE=1` too: use
+one of those with the same port. A
 name such as `lvh.me`, or a `.test` name from `/etc/hosts`, that leads to
 this machine opens over https only, with `name:port` in
 `PIXELCHECK_ALLOW_HOSTS`; over plain http, use `localhost:3000` or

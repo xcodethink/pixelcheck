@@ -62,8 +62,9 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
    (`stagehand-wrapper.ts`: `audit_url`, `explore_url`) start a proxy only
    when they find a scope. The CLI, the library, and tests that drive a
    browser directly are unchanged.
-5. **Settings.** `PIXELCHECK_ALLOW_PRIVATE=1` allows every non-metadata
-   class, as before. New: `PIXELCHECK_ALLOW_HOSTS`, a list of `host` or
+5. **Settings.** `PIXELCHECK_ALLOW_PRIVATE=1` allows private networks
+   (and `100.64.0.0/10`), but not this machine (item 8) or link-local
+   addresses. New: `PIXELCHECK_ALLOW_HOSTS`, a list of `host` or
    `host:port`, allows named hosts (by name or by the address they resolve
    to) for both the given URL and the page's own requests, so an allowed
    intranet page can load its own resources. An entry that is neither is
@@ -100,8 +101,8 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
    `[::ffff:127.0.0.1]`, `0.0.0.0`, `[::]`) and names that resolve to
    loopback stay refused, so an unusual form or a rebinding name cannot stand
    in for them. `PIXELCHECK_BLOCK_LOOPBACK=1` refuses all of it, whatever
-   else is set. Inside the proxy, a request to an explicit loopback host that
-   no setting allows is decided by chain rules, so a page from elsewhere
+   else is set. Inside the proxy, a request to an explicit loopback host is
+   decided by chain rules, which no setting skips, so a page from elsewhere
    cannot reach the machine's servers:
    - Each explicit navigation (the tool's `url`, an `act` goto step, a
      scenario's visit, an explore run's start) begins a chain and remembers
@@ -136,12 +137,19 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
      as above (Chromium sends it Fetch Metadata too). A name such as
      `lvh.me` that resolves to loopback and is named with its port goes by
      the chain rules only in a tunnel: TLS by the entry, a WebSocket by its
-     `Origin` (an explicit loopback host or the same name). Over plain http
+     `Origin` (an explicit loopback host, a `*.localhost` name, or the same
+     name). Over plain http
      Chromium sends such a name no Fetch Metadata, so its plain requests
      are refused, and the tool's URL check says to use `localhost` or a
      `*.localhost` name instead. A navigation back in, and TLS, pass only
      to the port an entry names, under the spelling it names (the three
      explicit spellings count as one).
+   - Amended 2026-12-14, second time. `PIXELCHECK_ALLOW_PRIVATE=1` no
+     longer opens this machine. With it set, any page could point a name of
+     its own at 127.0.0.1 and reach every local port (DNS rebinding), and
+     people set it mostly to open `localhost`, which now needs no setting.
+     This machine goes by the chain rules under every setting, and
+     `0.0.0.0` and `[::]` never open.
 
 ## Alternatives rejected
 
