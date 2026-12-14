@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fence first (docs/contracts/RESULT_SCHEMA.md).
 - **Clients that act on `isError`:** a call whose page the network guard
   refused now sets it.
+- **Result cache:** entries written by 3.1.x are not reused and are pruned,
+  so the first calls after upgrading run uncached.
 - Tool names, arguments and the result contract (2.1.0) are unchanged.
 
 ### Changed
