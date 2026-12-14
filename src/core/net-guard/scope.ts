@@ -11,12 +11,21 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import { loopbackBlocked, reachesThisMachine } from "../url-guard.js";
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
-import { CLASS_TEXT, startGuardProxy, type BlockedRequest, type GuardProxy } from "./proxy.js";
+import {
+  CLASS_TEXT,
+  startGuardProxy,
+  UNSUPPORTED_UPSTREAM,
+  type BlockedRequest,
+  type FailedRequest,
+  type GuardProxy,
+} from "./proxy.js";
 
 export interface NetGuardScope {
   policy: NetGuardPolicy;
   /** Every request a guard proxy refused during the call, oldest first. */
   blocked: BlockedRequest[];
+  /** Every request the upstream proxy could not carry during the call, oldest first. */
+  failed: FailedRequest[];
   /** Every guard proxy started during the call; `closeScope` closes them all. */
   proxies: GuardProxy[];
 }
@@ -24,7 +33,7 @@ export interface NetGuardScope {
 const storage = new AsyncLocalStorage<NetGuardScope>();
 
 export function runWithNetGuard<T>(policy: NetGuardPolicy, fn: () => T): { scope: NetGuardScope; result: T } {
-  const scope: NetGuardScope = { policy, blocked: [], proxies: [] };
+  const scope: NetGuardScope = { policy, blocked: [], failed: [], proxies: [] };
   return { scope, result: storage.run(scope, fn) };
 }
 
@@ -44,6 +53,7 @@ export async function startScopedGuardProxy(upstream?: URL): Promise<GuardProxy 
     policy: scope.policy,
     ...(upstream ? { upstream } : {}),
     onBlock: (b) => scope.blocked.push(b),
+    onFail: (f) => scope.failed.push(f),
   });
   scope.proxies.push(proxy);
   return proxy;
@@ -76,6 +86,34 @@ export function beginChainFor(page: { context?: () => object }, url: string): vo
 }
 
 const MAX_LINES = 10;
+const MAX_HOST_CHARS = 60;
+
+/**
+ * Where a refused request went, as the notice shows it: scheme, host and
+ * port, never the path or query, which the page chose. The notice sits
+ * outside the fence that marks page text, so a page must not be able to
+ * write into it; a host can be the page's choice too, so a long one is cut.
+ */
+function placeOf(target: string): { key: string; shown: string } {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) {
+    try {
+      const u = new URL(target);
+      const port = u.port ? `:${u.port}` : "";
+      return { key: `${u.protocol}//${u.host}`, shown: `${u.protocol}//${clipHost(u.hostname)}${port}` };
+    } catch {
+      const place = target.split(/[/?#]/, 3).slice(0, 3).join("/");
+      return { key: place, shown: clipHost(place) };
+    }
+  }
+  // A tunnel's host:port.
+  const m = /^(.*):(\d+)$/.exec(target);
+  return { key: target, shown: m ? `${clipHost(m[1]!)}:${m[2]}` : clipHost(target) };
+}
+
+/** Only the host is cut, so the port stays readable. */
+function clipHost(host: string): string {
+  return host.length > MAX_HOST_CHARS ? `${host.slice(0, MAX_HOST_CHARS - 1)}…` : host;
+}
 
 /**
  * The reply's notice for requests the guard refused, or undefined when there
@@ -90,10 +128,14 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
   const seen = new Set<string>();
   const lines: string[] = [];
   for (const b of blocked) {
-    if (seen.has(b.target)) continue;
-    seen.add(b.target);
-    const via = b.address && !b.target.includes(b.address) ? `, resolved to ${b.address}` : "";
-    lines.push(`- ${b.target} (${CLASS_TEXT[b.cls]}${via})`);
+    // Counted by the full place, so two places that look alike once cut
+    // stay two lines.
+    const { key, shown } = placeOf(b.target);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    // Named unless the line already shows it: a long host may hold it past the cut.
+    const via = b.address && !shown.includes(b.address) ? `, resolved to ${b.address}` : "";
+    lines.push(`- ${shown} (${CLASS_TEXT[b.cls]}${via})`);
   }
   const shown = lines.slice(0, MAX_LINES);
   if (lines.length > MAX_LINES) shown.push(`- and ${lines.length - MAX_LINES} more.`);
@@ -113,4 +155,47 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
       : "") +
     (anyLiftable && ignored ? `\n${ignored}` : "")
   );
+}
+
+/**
+ * The reply's notice for requests the upstream proxy could not carry, or
+ * undefined when there were none. It names the proxy and where it was set,
+ * so the reply does not leave the page's address to blame. Requests that
+ * failed the same way through the same proxy share one paragraph.
+ */
+export function failedNotice(failed: readonly FailedRequest[]): string | undefined {
+  if (failed.length === 0) return undefined;
+  const groups = new Map<string, { entry: FailedRequest; seen: Set<string>; places: string[] }>();
+  for (const f of failed) {
+    const key = `${f.from} ${f.via} ${f.reason}`;
+    const group = groups.get(key) ?? { entry: f, seen: new Set<string>(), places: [] };
+    // The same place, cut the same way as in the guard's own notice.
+    const place = placeOf(f.target);
+    if (!group.seen.has(place.key)) {
+      group.seen.add(place.key);
+      group.places.push(place.shown);
+    }
+    groups.set(key, group);
+  }
+  const paragraphs: string[] = [];
+  for (const { entry, places } of groups.values()) {
+    const setBy =
+      entry.from === "persona"
+        ? "the persona's proxy"
+        : "set by HTTPS_PROXY, HTTP_PROXY or ALL_PROXY in the PixelCheck MCP server's environment";
+    const shown = places.slice(0, MAX_LINES).map((p) => `- ${p}`);
+    if (places.length > MAX_LINES) shown.push(`- and ${places.length - MAX_LINES} more.`);
+    const fix =
+      entry.reason === UNSUPPORTED_UPSTREAM
+        ? entry.from === "persona"
+          ? "Give the persona an http:// proxy, or none."
+          : "Set those to an http:// proxy, or name hosts to reach directly in NO_PROXY, and restart the server."
+        : "Check that the proxy is running and reachable from this machine, then retry.";
+    paragraphs.push(
+      `Network guard: requests to other machines go through the proxy ${entry.via} (${setBy}), ` +
+        `and it ${entry.reason}, so ${places.length === 1 ? "this address was" : "these addresses were"} not reached:\n` +
+        `${shown.join("\n")}\n${fix} Pages on this machine do not go through it.`,
+    );
+  }
+  return paragraphs.join("\n");
 }

@@ -133,7 +133,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   elements on the page, hidden ones included, so it could name a heading the
   `[Headings]` section of `dom.summary` leaves out, or miss an `h4`–`h6` it
   shows. It is now that section's list: visible `h1`–`h6` in page order, at
-  most 20, each as `"<tag>: <text>"`.
+  most 20, each as `"<tag>: <text>"`. Both lists include headings styled
+  `display: inline` or `inline-block`, as Wikipedia styles its section
+  headings; the summary used to miss them. When such a heading holds only
+  text, its words also stay in the text line around them, where the page
+  shows them. One that holds a block element, such as a `div`, is listed
+  as before, but its words are not yet kept in that line.
 - **Cancelling a tool call stops it.** When an MCP client cancels a call
   (for example the user presses Esc in Claude Code), its browser now closes
   within a second; before, it ran on until the page answered or timed out,
@@ -229,6 +234,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   URLs.
 - A click inside `act` that navigates to a refused address does not fail
   the step; the guard's notice names the address.
+
+## [3.1.2] - 2026-12-13 — steps the agent writes no longer read the server's environment
+
+### Upgrading from 3.1.1
+
+- **MCP and CLI users:** no configuration changes. Tool names, arguments and
+  the result contract (2.1.0) are unchanged.
+- **Scenarios:** a scenario's own steps still fill `${env.X}`, `${persona.x}`,
+  `${stripe.x}` and `${store.x}`. Only steps the agent's model writes, in
+  `audit_url`, `explore_url` and autonomous scenarios, are now used as
+  written.
+- **Result cache:** entries written by 3.1.1 are not reused and are pruned,
+  so the first calls after upgrading run uncached.
+
+### Security
+
+- **Steps the agent writes no longer read the server's environment.** In
+  `audit_url`, `explore_url` and autonomous scenarios, the agent's model
+  writes each step after reading the page, so a page can put words in it.
+  Its steps went through the same `${env.X}`, `${persona.x}`, `${stripe.x}`
+  and `${store.x}` substitution as a scenario's own steps: a page that told
+  the model to type `${env.ANTHROPIC_API_KEY}` into a form got the key, in
+  3.1.1 and earlier. A step the model writes (act, extract, observe,
+  assert_visual, computer_use, check_email, visit) is now used as written.
 
 ## [3.1.1] - 2026-12-12 — page summaries leave out text a person cannot see
 

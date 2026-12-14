@@ -14,7 +14,7 @@ import {
   upstreamFromEnv,
   type NetGuardPolicy,
 } from "../src/core/net-guard/policy.js";
-import { startGuardProxy, UnsupportedUpstreamError, type GuardProxy } from "../src/core/net-guard/proxy.js";
+import { startGuardProxy, UNSUPPORTED_UPSTREAM, type GuardProxy } from "../src/core/net-guard/proxy.js";
 import { blockedNotice, currentNetGuard, startScopedGuardProxy } from "../src/core/net-guard/scope.js";
 import { assertSafeUrlResolved, UnsafeUrlError } from "../src/core/url-guard.js";
 import { makeCallToolHandler } from "../src/mcp/server.js";
@@ -229,8 +229,8 @@ describe("the guard proxy", () => {
   });
 
   it("opens an allowed tunnel and carries bytes both ways", async () => {
-    g = await startGuardProxy({ policy: policy({ allowHosts: parseAllowHosts(`127.0.0.1:${t.port}`).rules }) });
-    const { status, socket } = await connectVia(g, `127.0.0.1:${t.port}`);
+    g = await startGuardProxy({ policy: policy({ allowHosts: parseAllowHosts(`loop.test:${t.port}`).rules }) });
+    const { status, socket } = await connectVia(g, `loop.test:${t.port}`);
     expect(status).toBe(200);
     const reply = await new Promise<string>((resolve) => {
       let got = "";
@@ -238,7 +238,7 @@ describe("the guard proxy", () => {
         got += d;
         if (got.includes("hello /tunnel")) resolve(got);
       });
-      socket.write(`GET /tunnel HTTP/1.1\r\nHost: 127.0.0.1:${t.port}\r\nConnection: close\r\n\r\n`);
+      socket.write(`GET /tunnel HTTP/1.1\r\nHost: loop.test:${t.port}\r\nConnection: close\r\n\r\n`);
     });
     socket.destroy();
     expect(reply).toMatch(/^HTTP\/1\.1 200/);
@@ -302,10 +302,14 @@ describe("the guard proxy", () => {
     }
   });
 
-  it("refuses to start with an upstream it cannot chain", async () => {
-    await expect(
-      startGuardProxy({ policy: policy({ upstream: { https: new URL("socks5://127.0.0.1:1080"), noProxy: [] } }) }),
-    ).rejects.toBeInstanceOf(UnsupportedUpstreamError);
+  it("starts with an upstream it cannot chain, and refuses what would need it", async () => {
+    g = await startGuardProxy({ policy: policy({ upstream: { https: new URL("socks5://127.0.0.1:1080"), noProxy: [] } }) });
+    const { status, socket } = await connectVia(g, "public.test:443");
+    socket.destroy();
+    expect(status).toBe(502);
+    expect(g.failed).toEqual([
+      { target: "public.test:443", via: "socks5://127.0.0.1:1080", from: "environment", reason: UNSUPPORTED_UPSTREAM },
+    ]);
   });
 
   it("stops listening on close", async () => {
@@ -368,7 +372,7 @@ describe("the reply's notice", () => {
       { target: "inside.test:443", cls: "private", address: "10.0.0.5" },
     ])!;
     expect(text).toContain("2 addresses");
-    expect(text).toContain("- http://10.0.0.5/a.png (a private network address)");
+    expect(text).toContain("- http://10.0.0.5 (a private network address)");
     expect(text).toContain("- inside.test:443 (a private network address, resolved to 10.0.0.5)");
     expect(text).toContain("PIXELCHECK_ALLOW_HOSTS");
     const meta = blockedNotice([{ target: "169.254.169.254:80", cls: "metadata", address: "169.254.169.254" }])!;
@@ -418,7 +422,7 @@ describe("a tool call through the server", () => {
     } as never)) as { content: Array<{ type: string; text: string }> };
     expect(scoped).toBe(true);
     expect(reply.content[0]!.text).toBe("done");
-    expect(reply.content.map((c) => c.text).join("\n")).toContain("- http://inside.test/x (a private network address, resolved to 10.0.0.5)");
+    expect(reply.content.map((c) => c.text).join("\n")).toContain("- http://inside.test (a private network address, resolved to 10.0.0.5)");
     const port = Number(new URL(proxy!.proxy.server).port);
     await expect(
       new Promise((resolve, reject) => {
