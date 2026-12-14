@@ -136,14 +136,16 @@ function loopbackAddress(host: string): string {
 
 /**
  * Whether the request's Origin header names a page on this machine: an
- * explicit loopback host, or `host` itself when that is a name an entry
- * opened (a page at `app.localhost:3000` calling `app.localhost:4000`). The
- * browser sets it; a page cannot.
+ * explicit loopback host, a `*.localhost` name (the browser sends those to
+ * this machine without asking DNS, so a page there was served from here,
+ * and it counts `app.localhost` cross-site to `localhost`), or `host` itself
+ * when that is a name an entry opened (a page at `lvh.me:3000` calling
+ * `lvh.me:4000`). The browser sets it; a page cannot.
  */
 function originIsLoopback(headers: Headers, host: string): boolean {
   try {
     const origin = new URL(header(headers, "origin")).hostname;
-    return isExplicitLoopback(origin) || origin === host.toLowerCase();
+    return isExplicitLoopback(origin) || isLocalhostName(origin) || origin === host.toLowerCase();
   } catch {
     return false;
   }
