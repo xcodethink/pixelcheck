@@ -11,21 +11,25 @@
  *   local page reached by goto opens.
  * - PIXELCHECK_BLOCK_LOOPBACK=1 refuses the local page before a browser starts.
  *
- * "site.test" plays a site elsewhere: the test resolver points it at a
- * server on 127.0.0.1, and PIXELCHECK_ALLOW_HOSTS allows it by name on its
- * port. The browser never resolves it; the guard proxy does.
+ * "site.test" plays a site elsewhere: the test resolver gives it a public
+ * address, which the guard judges as public, and the test's dial hook has
+ * the guard reach that address on a server on 127.0.0.1. The browser never
+ * resolves it; the guard proxy does.
  */
 import * as http from "node:http";
 import type * as net from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { _setResolverForTests } from "../../src/core/net-guard/judge.js";
+import { _setDialForTests } from "../../src/core/net-guard/proxy.js";
 import { buildDefaultRegistry, makeCallToolHandler } from "../../src/mcp/server.js";
 
 let APP = 0;
 let SIB = 0;
 let SECRET = 0;
 let PUB = 0;
+/** site.test's address: public as the guard judges it, served from 127.0.0.1. */
+const SITE_ADDRESS = "203.0.113.10";
 const appHits: string[] = [];
 const sibHits: string[] = [];
 const secretHits: string[] = [];
@@ -82,8 +86,9 @@ beforeAll(async () => {
         );
     }
   });
-  _setResolverForTests(async (host) => (host === "site.test" ? ["127.0.0.1"] : ["93.184.216.34"]));
-  vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", `site.test:${PUB}`);
+  _setResolverForTests(async (host) => (host === "site.test" ? [SITE_ADDRESS] : ["93.184.216.34"]));
+  _setDialForTests((address) => (address === SITE_ADDRESS ? "127.0.0.1" : address));
+  vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", "");
   vi.stubEnv("PIXELCHECK_ALLOW_PRIVATE", "");
   vi.stubEnv("PIXELCHECK_BLOCK_LOOPBACK", "");
 });
@@ -96,6 +101,7 @@ afterEach(() => {
 
 afterAll(async () => {
   _setResolverForTests(null);
+  _setDialForTests(null);
   vi.unstubAllEnvs();
   await Promise.all(servers.map((s) => new Promise<void>((r) => s.close(() => r()))));
 });

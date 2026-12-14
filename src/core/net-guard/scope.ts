@@ -144,21 +144,34 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
   }
   const shown = lines.slice(0, MAX_LINES);
   if (lines.length > MAX_LINES) shown.push(`- and ${lines.length - MAX_LINES} more.`);
-  // Under PIXELCHECK_BLOCK_LOOPBACK no allow setting lifts this machine's addresses.
+  // Under PIXELCHECK_BLOCK_LOOPBACK no allow setting lifts this machine's
+  // addresses. Otherwise this machine is not a private network to open: its
+  // servers open to the page the tool opened, and a sign-in callback needs
+  // its port named. Link-local addresses open only by an entry naming them.
   const thisMachineBlocked = loopbackBlocked();
-  const fixed = (b: BlockedRequest): boolean => b.cls === "metadata" || (thisMachineBlocked && reachesThisMachine(b.cls));
-  const anyLiftable = blocked.some((b) => !fixed(b));
-  const anyThisMachine = thisMachineBlocked && blocked.some((b) => reachesThisMachine(b.cls));
+  const anyThisMachine = blocked.some((b) => reachesThisMachine(b.cls));
+  const anyLocal = !thisMachineBlocked && anyThisMachine;
+  const anyLinkLocal = blocked.some((b) => b.cls === "link-local");
+  const anyPrivate = blocked.some((b) => b.cls === "private" || b.cls === "shared");
   const ignored = ignoredHostsNote(ignoredHosts);
   return (
     `Network guard: the page tried to reach ${seen.size === 1 ? "an address" : `${seen.size} addresses`} ` +
     `PixelCheck does not open, and ${blocked.length === 1 ? "that request was" : "those requests were"} refused, ` +
     `so anything the page loads from there is missing above:\n${shown.join("\n")}` +
-    (anyThisMachine ? "\nThis machine's addresses are refused because PIXELCHECK_BLOCK_LOOPBACK=1 is set in the server's environment." : "") +
-    (anyLiftable
+    (thisMachineBlocked && anyThisMachine
+      ? "\nThis machine's addresses are refused because PIXELCHECK_BLOCK_LOOPBACK=1 is set in the server's environment."
+      : "") +
+    (anyLocal
+      ? "\nThis machine's servers answer the page the tool opened and other pages on this machine, not pages from elsewhere. " +
+        "If a sign-in on another site sends the browser back to a second local port, add that port to PIXELCHECK_ALLOW_HOSTS, such as localhost:8080, and restart the server."
+      : "") +
+    (anyPrivate
       ? "\nTo allow private hosts, set PIXELCHECK_ALLOW_HOSTS (host or host:port) or PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment and restart it; cloud metadata endpoints stay blocked."
       : "") +
-    (anyLiftable && ignored ? `\n${ignored}` : "")
+    (anyLinkLocal
+      ? "\nA link-local address opens only when PIXELCHECK_ALLOW_HOSTS names the address itself; PIXELCHECK_ALLOW_PRIVATE does not open it, since clouds run internal services there."
+      : "") +
+    ((anyLocal || anyPrivate || anyLinkLocal) && ignored ? `\n${ignored}` : "")
   );
 }
 

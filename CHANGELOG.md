@@ -16,7 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and on this machine only the scheme and port the run started on.
 - **MCP users with a local app on a second port** (an auth server on
   `:8080`): add that port to `PIXELCHECK_ALLOW_HOSTS` in the MCP server's
-  environment, such as `localhost:8080`.
+  environment, such as `localhost:8080`. An entry for this machine needs
+  its port; one without a port, or naming `0.0.0.0`, `[::]` or
+  `[::ffff:127.0.0.1]`, is ignored and named in refusals.
+- **MCP users who open a local app by another name:** a `*.localhost` name
+  opens with its port in `PIXELCHECK_ALLOW_HOSTS` (`app.localhost:3000`).
+  A name such as `lvh.me`, or a `.test` name from `/etc/hosts`, that leads
+  to this machine opens over https only, with `name:port` in the entry;
+  over plain http, open it as `localhost:3000` or `app.localhost:3000`.
+- **MCP users on a cloud machine:** `PIXELCHECK_ALLOW_PRIVATE=1` no longer
+  opens link-local addresses (169.254.0.0/16, fe80::/10), where clouds run
+  internal services; name the address itself in `PIXELCHECK_ALLOW_HOSTS`.
 - **MCP users whose pages resolve to private addresses** (an internal
   preview domain, a Tailscale name in 100.64.0.0/10): add the host to
   `PIXELCHECK_ALLOW_HOSTS`.
@@ -46,7 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   They now open by default; other private addresses still need a setting.
   Other spellings of this machine (`0.0.0.0`, `[::]`, `app.localhost`,
   `[::ffff:127.0.0.1]`) are still refused, and the error names the three
-  that work. Inside an MCP tool call, a page from elsewhere cannot reach
+  that work; a `*.localhost` name opens with its port in
+  `PIXELCHECK_ALLOW_HOSTS`, behind the same rules as `localhost`. Inside an MCP tool call, a page from elsewhere cannot reach
   this machine: a local page's own requests pass, and a navigation that
   comes back from another site (a sign-in callback) reaches only the scheme
   and port the tool was asked to open; a WebSocket passes when its `Origin`
@@ -81,7 +92,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK` is set. The reply
   lists what was refused. New `PIXELCHECK_ALLOW_HOSTS`
   allows named hosts (`host` or `host:port`) even when private, for the
-  given URL and the page's own requests; metadata stays blocked. The proxy
+  given URL and the page's own requests; metadata stays blocked. An entry
+  for this machine needs its port and does not open it to pages from
+  elsewhere, and a link-local address opens only for an entry naming the
+  address, not for `PIXELCHECK_ALLOW_PRIVATE=1`. The metadata list now
+  also has Azure's WireServer (168.63.129.16), Oracle Cloud's IPv6 and
+  older addresses, and Tencent Cloud's addresses. The proxy
   forwards through `HTTPS_PROXY` / `HTTP_PROXY` (honouring `NO_PROXY`); only
   an `http://` upstream can be chained, and a proxy set only in the
   operating system's settings is not used for tool calls. Through that
@@ -245,6 +261,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   URLs.
 - A click inside `act` that navigates to a refused address does not fail
   the step; the guard's notice names the address.
+- A name other than `localhost`, 127.0.0.1, `[::1]` or a `*.localhost`
+  name that leads to this machine (`lvh.me`, a `.test` name in
+  `/etc/hosts`) opens over https only. Over plain http the browser sends
+  such a name no Fetch Metadata, so the guard cannot tell the page's own
+  requests from another site's, and refuses them.
+- An entry naming a private address in `PIXELCHECK_ALLOW_HOSTS` also lets
+  in other names that resolve to that address, so a page can reach the
+  allowed host by a name of its own (DNS rebinding onto an allowed
+  intranet host).
+- With `PIXELCHECK_UPSTREAM_RESOLVES=1`, a site's own 407 answer, or a
+  site that stops answering, is reported as the proxy's failure.
+- The guard keeps every refused and failed request of a call in memory,
+  with no cap, until the call ends.
 
 ## [3.1.2] - 2026-12-13 — steps the agent writes no longer read the server's environment
 

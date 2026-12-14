@@ -127,6 +127,21 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
      handshake, which carries no Fetch Metadata, passes when its `Origin` is
      an explicit loopback host; a plain request follows the rules above.
    - `compare` runs two pages at once, each with its own proxy and chain.
+   - Amended 2026-12-14. An allow entry never opens this machine outright,
+     however it spells it: that let any page from any site reach the port.
+     An entry for this machine needs its port, under `localhost`,
+     127.0.0.0/8, `[::1]` or a `*.localhost` name; one without a port, or
+     naming `0.0.0.0`, `[::]` or another spelling, is ignored and named in
+     refusals. A `*.localhost` entry puts that name behind the chain rules
+     as above (Chromium sends it Fetch Metadata too). A name such as
+     `lvh.me` that resolves to loopback and is named with its port goes by
+     the chain rules only in a tunnel: TLS by the entry, a WebSocket by its
+     `Origin` (an explicit loopback host or the same name). Over plain http
+     Chromium sends such a name no Fetch Metadata, so its plain requests
+     are refused, and the tool's URL check says to use `localhost` or a
+     `*.localhost` name instead. A navigation back in, and TLS, pass only
+     to the port an entry names, under the spelling it names (the three
+     explicit spellings count as one).
 
 ## Alternatives rejected
 
@@ -179,9 +194,19 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
     address, which is not private, so it cannot see where such a request
     goes.
   - Link-local addresses (`169.254.0.0/16`, `fe80::/10`) other than the
-    metadata endpoints can be opened with `PIXELCHECK_ALLOW_PRIVATE=1` or
-    `PIXELCHECK_ALLOW_HOSTS`, like other private addresses; some cloud
-    services answer on link-local addresses besides the metadata ones.
+    metadata endpoints open when `PIXELCHECK_ALLOW_HOSTS` names the address
+    itself; `PIXELCHECK_ALLOW_PRIVATE=1` does not open them, since clouds
+    run internal services across that range, not only at the metadata
+    address. An entry naming the address lets in any name that resolves to
+    it, as for a private address.
+  - An entry naming a private address lets in every name that resolves to
+    it, so a page can reach an allowed intranet host by a rebinding name of
+    its own.
+  - A name other than `localhost`, 127.0.0.0/8, `[::1]` or `*.localhost`
+    that leads to this machine opens over https only, with its `host:port`
+    in `PIXELCHECK_ALLOW_HOSTS`. Over plain http the browser sends such a
+    name no Fetch Metadata, so the chain rules cannot tell the page's own
+    requests from another site's.
   - The command line and the library run without the guard: only the URL
     a command is given is checked, and, for a step an AI agent wrote, the
     page it lands on.

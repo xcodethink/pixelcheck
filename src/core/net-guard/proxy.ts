@@ -34,9 +34,9 @@ import * as http from "node:http";
 import * as net from "node:net";
 import type { Duplex } from "node:stream";
 
-import { classifyHost, isExplicitLoopback, type HostClass } from "../url-guard.js";
+import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostOf, judgeHost } from "./judge.js";
-import { bypassesUpstream, type NetGuardPolicy } from "./policy.js";
+import { bypassesUpstream, namesPort, type NetGuardPolicy } from "./policy.js";
 
 export interface BlockedRequest {
   /** `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss, ws). */
@@ -105,6 +105,19 @@ let requestTimeoutMs = CONNECT_TIMEOUT_MS;
 export function _setRequestTimeoutForTests(ms: number | null): void {
   requestTimeoutMs = ms ?? CONNECT_TIMEOUT_MS;
 }
+
+let dialOverride: ((address: string) => string) | null = null;
+/**
+ * Tests serve a public address from this machine: the guard judges the
+ * address the test resolver gave, and dials what this returns for it.
+ * Production code never sets this.
+ */
+export function _setDialForTests(fn: ((address: string) => string) | null): void {
+  dialOverride = fn;
+}
+function dial(address: string): string {
+  return dialOverride ? dialOverride(address) : address;
+}
 /** How long, and how many bytes, a loopback tunnel may take to show what it carries. */
 const PEEK_TIMEOUT_MS = 10_000;
 const PEEK_MAX_BYTES = 16 * 1024;
@@ -121,10 +134,18 @@ function loopbackAddress(host: string): string {
   return host.startsWith("[") ? host.slice(1, -1) : host;
 }
 
-/** Whether the request's Origin header names an explicit loopback host. The browser sets it; a page cannot. */
-function originIsLoopback(headers: Headers): boolean {
+/**
+ * Whether the request's Origin header names a page on this machine: an
+ * explicit loopback host, a `*.localhost` name (the browser sends those to
+ * this machine without asking DNS, so a page there was served from here,
+ * and it counts `app.localhost` cross-site to `localhost`), or `host` itself
+ * when that is a name an entry opened (a page at `lvh.me:3000` calling
+ * `lvh.me:4000`). The browser sets it; a page cannot.
+ */
+function originIsLoopback(headers: Headers, host: string): boolean {
   try {
-    return isExplicitLoopback(new URL(header(headers, "origin")).hostname);
+    const origin = new URL(header(headers, "origin")).hostname;
+    return isExplicitLoopback(origin) || isLocalhostName(origin) || origin === host.toLowerCase();
   } catch {
     return false;
   }
@@ -294,7 +315,7 @@ function tunnelVia(up: URL, target: string): Promise<net.Socket> {
 
 function connectDirect(address: string, port: number): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
-    const socket = net.connect({ host: address, port });
+    const socket = net.connect({ host: dial(address), port });
     socket.setTimeout(CONNECT_TIMEOUT_MS, () => socket.destroy(new Error("connection timed out")));
     socket.once("connect", () => {
       socket.setTimeout(0);
@@ -344,35 +365,55 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
    * this chain. Anything else, including a request without Fetch Metadata,
    * is refused.
    */
-  const loopbackRequestAllowed = (headers: Headers, scheme: "http" | "https", port: number): boolean => {
+  const loopbackRequestAllowed = (headers: Headers, scheme: "http" | "https", host: string, port: number): boolean => {
     const site = header(headers, "sec-fetch-site");
     if (site === "same-origin" || site === "same-site") return true;
-    if (site === "cross-site" && originIsLoopback(headers)) return true;
+    if (site === "cross-site" && originIsLoopback(headers, host)) return true;
     const topLevel = header(headers, "sec-fetch-mode") === "navigate" && header(headers, "sec-fetch-dest") === "document";
-    return (site === "none" || site === "cross-site") && topLevel && navigableBack(scheme, port);
+    return (site === "none" || site === "cross-site") && topLevel && navigableBack(scheme, host, port);
   };
 
   /**
    * A local port a navigation may come back to: one the caller gave in this
-   * chain, or one a PIXELCHECK_ALLOW_HOSTS entry names under any of
-   * localhost, 127.0.0.0/8 or [::1] (a sign-in callback to a second local
-   * port). Such an entry lets navigations in; it does not open the port to
-   * other requests from other sites.
+   * chain under localhost, 127.0.0.0/8 or [::1], or one a
+   * PIXELCHECK_ALLOW_HOSTS entry names with its port (a sign-in callback to
+   * a second local port). An entry under one of those three spellings counts
+   * for all three; an entry under another name counts for that name only.
+   * Such an entry lets navigations in; it does not open the port to other
+   * requests from other sites. An entry without a port opens no port here.
    */
-  const navigableBack = (scheme: "http" | "https", port: number): boolean =>
-    chain.has(`${scheme}:${port}`) ||
-    policy.allowHosts.some((r) => isExplicitLoopback(r.host) && (r.port === undefined || r.port === port));
+  const navigableBack = (scheme: "http" | "https", host: string, port: number): boolean =>
+    (isExplicitLoopback(host) && chain.has(`${scheme}:${port}`)) ||
+    policy.allowHosts.some(
+      (r) => r.port === port && (isExplicitLoopback(r.host) ? isExplicitLoopback(host) : namesPort([r], host, port)),
+    );
 
-  /** What a tunnel to an explicit loopback host carries decides it: TLS by chain, a WebSocket by its Origin. */
-  const loopbackTunnelAllowed = (first: Buffer, port: number): boolean => {
-    if (first[0] === 0x16) return navigableBack("https", port);
+  /** What a tunnel to this machine carries decides it: TLS by chain, a WebSocket by its Origin. */
+  const loopbackTunnelAllowed = (first: Buffer, host: string, port: number): boolean => {
+    if (first[0] === 0x16) return navigableBack("https", host, port);
     const headers = parseHead(first);
     if (!headers) return false;
-    if (/^websocket$/i.test(header(headers, "upgrade"))) return originIsLoopback(headers);
-    return loopbackRequestAllowed(headers, "http", port);
+    if (/^websocket$/i.test(header(headers, "upgrade"))) return originIsLoopback(headers, host);
+    return loopbackRequestAllowed(headers, "http", host, port);
   };
-  const chainRules = (host: string, verdict: { allow: boolean; cls?: HostClass }): boolean =>
-    !verdict.allow && verdict.cls === "loopback" && !policy.blockLoopback && isExplicitLoopback(host);
+  /**
+   * Whether a refused request to this machine goes by the chain rules
+   * instead: under localhost, 127.0.0.0/8 or [::1], or under a name an entry
+   * gives with this port. The chain rules read Fetch Metadata, which the
+   * browser sends to localhost and `*.localhost` but not to other names over
+   * plain http, so another name that resolves to this machine (`lvh.me`, a
+   * `.test` name in /etc/hosts) gets through only in a tunnel (https, wss,
+   * ws), where TLS goes by the entry and a WebSocket by its Origin. 0.0.0.0
+   * and [::] never do.
+   */
+  const chainRules = (host: string, port: number, verdict: { allow: boolean; cls?: HostClass }, tunnel: boolean): boolean =>
+    !verdict.allow &&
+    verdict.cls === "loopback" &&
+    !policy.blockLoopback &&
+    (isExplicitLoopback(host) || (namesPort(policy.allowHosts, host, port) && (tunnel || isLocalhostName(host))));
+  /** Where to connect for a request the chain rules let through. */
+  const chainAddress = (host: string, verdict: { address?: string }): string =>
+    isExplicitLoopback(host) ? loopbackAddress(host) : (verdict.address ?? "localhost");
   const block = (entry: BlockedRequest): void => {
     blocked.push(entry);
     opts.onBlock?.(entry);
@@ -392,7 +433,8 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   // Loopback is always reached directly: an upstream proxy cannot reach
   // this machine's own services, and Chromium itself never proxies loopback.
   const upstreamFor = (tunnel: boolean, host: string, port: number, address?: string): URL | undefined => {
-    if (address !== undefined && classifyHost(hostOf(address)) === "loopback") return undefined;
+    const cls = address === undefined ? null : classifyHost(hostOf(address));
+    if (cls !== null && reachesThisMachine(cls)) return undefined;
     if (opts.upstream) return opts.upstream;
     const up = tunnel ? (policy.upstream.https ?? policy.upstream.http) : policy.upstream.http;
     if (!up || bypassesUpstream(policy.upstream.noProxy, host, port)) return undefined;
@@ -430,8 +472,8 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       }
       const port = Number(url.port || 80);
       let verdict = await judgeHost(policy, url.hostname, port);
-      if (chainRules(url.hostname, verdict) && loopbackRequestAllowed(req.headers, "http", port)) {
-        verdict = { allow: true, address: loopbackAddress(url.hostname) };
+      if (chainRules(url.hostname, port, verdict, false) && loopbackRequestAllowed(req.headers, "http", url.hostname, port)) {
+        verdict = { allow: true, address: chainAddress(url.hostname, verdict) };
       }
       if (!verdict.allow) {
         const target = `${url.origin}${url.pathname}`;
@@ -484,7 +526,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       } else if (up) {
         target = { ...upstreamHost(up), path: url.href, headers: { ...headers, ...upstreamAuth(up) }, agent: false };
       } else if (verdict.address) {
-        target = { host: verdict.address, port, path: `${url.pathname}${url.search}`, headers, agent };
+        target = { host: dial(verdict.address), port, path: `${url.pathname}${url.search}`, headers, agent };
       } else {
         res.writeHead(502, { "content-type": "text/plain" }).end(`Could not resolve ${url.hostname}.`);
         return;
@@ -557,18 +599,18 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       const port = Number(url.port || 443);
       const target = `${url.hostname}:${port}`;
       const verdict = await judgeHost(policy, url.hostname, port);
-      if (chainRules(url.hostname, verdict)) {
+      if (chainRules(url.hostname, port, verdict, true)) {
         // Answer first: the client says what the tunnel is for only once it is open.
         socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         const first = await peek(socket, head);
-        if (!first || !loopbackTunnelAllowed(first, port)) {
-          if (first) block({ target, cls: "loopback" });
+        if (!first || !loopbackTunnelAllowed(first, url.hostname, port)) {
+          if (first) block({ target, cls: "loopback", ...(isExplicitLoopback(url.hostname) || !verdict.address ? {} : { address: verdict.address }) });
           socket.destroy();
           return;
         }
         let remote: net.Socket;
         try {
-          remote = await connectDirect(loopbackAddress(url.hostname), port);
+          remote = await connectDirect(chainAddress(url.hostname, verdict), port);
         } catch {
           socket.destroy();
           return;

@@ -52,12 +52,9 @@ const PRIVATE = [
   "http://172.31.255.255/",
   "http://192.168.1.1/",
   "http://[::ffff:c0a8:101]/",
-  "http://169.254.1.1/",
   "http://100.64.0.1/",
   "http://[fd12:3456::1]/",
   "http://[fc00::1]/",
-  "http://[fe80::1]/",
-  "http://[febf::1]/",
   "http://[64:ff9b::a00:1]/",
   // NAT64 local-use (64:ff9b:1::/48) is not globally reachable. The first
   // embeds 127.0.0.1 in the /48 layout and 8.8.8.8 in the last 32 bits,
@@ -66,6 +63,12 @@ const PRIVATE = [
   "http://[64:ff9b:1::808:808]/",
   "http://[2002:a00:1::]/",
 ];
+
+/**
+ * Link-local: blocked by default and with allowPrivate, since clouds run
+ * internal services there; opened only by an entry naming the address.
+ */
+const LINK_LOCAL = ["http://169.254.1.1/", "http://[fe80::1]/", "http://[febf::1]/"];
 
 /** Cloud metadata: blocked under every configuration. */
 const METADATA = [
@@ -135,6 +138,16 @@ describe("assertSafeUrl — every spelling gets the same verdict", () => {
       it(`blocks ${url} by default and allows it with allowPrivate`, () => {
         expect(blocked(url, false)).toBe(true);
         expect(blocked(url, true)).toBe(false);
+      });
+    }
+  });
+
+  describe("link-local", () => {
+    for (const url of LINK_LOCAL) {
+      it(`blocks ${url} by default and with allowPrivate, and opens it only for an entry naming it`, () => {
+        expect(blocked(url, false)).toBe(true);
+        expect(blocked(url, true)).toBe(true);
+        expect(() => assertSafeUrl(url, { allowLinkLocal: true })).not.toThrow();
       });
     }
   });

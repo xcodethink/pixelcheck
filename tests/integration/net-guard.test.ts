@@ -1,9 +1,8 @@
 /**
  * The network guard with a real browser, through the MCP dispatcher.
  *
- * A page from elsewhere ("site.test", which the test resolver points at a
- * server on 127.0.0.1 and PIXELCHECK_ALLOW_HOSTS allows by name on its own
- * port only) reaches for a "secret" service on a 127.0.0.1 port in every
+ * A page from elsewhere ("site.test", which the test resolver gives a public
+ * address and the test's dial hook serves from 127.0.0.1) reaches for a "secret" service on a 127.0.0.1 port in every
  * way a page can: image, iframe, fetch, WebSocket, a Worker's WebSocket, a
  * name that resolves to it, a private LAN address, and a top-level 302. The
  * secret service must receive nothing, the page's own resources must load,
@@ -16,6 +15,7 @@ import type * as net from "node:net";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { _setResolverForTests } from "../../src/core/net-guard/judge.js";
+import { _setDialForTests } from "../../src/core/net-guard/proxy.js";
 import { buildDefaultRegistry, makeCallToolHandler } from "../../src/mcp/server.js";
 
 let page: http.Server;
@@ -23,6 +23,8 @@ let secret: http.Server;
 let PAGE = 0;
 let SECRET = 0;
 const secretHits: string[] = [];
+/** site.test's address: public as the guard judges it, served from 127.0.0.1. */
+const SITE_ADDRESS = "203.0.113.10";
 const pageHits: string[] = [];
 let udp: dgram.Socket;
 let UDP = 0;
@@ -94,13 +96,15 @@ beforeAll(async () => {
 </script>`);
   });
   PAGE = await listen(page);
-  _setResolverForTests(async (host) => (host === "evil.test" || host === "site.test" ? ["127.0.0.1"] : ["93.184.216.34"]));
-  vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", `site.test:${PAGE}`);
+  _setResolverForTests(async (host) => (host === "evil.test" ? ["127.0.0.1"] : host === "site.test" ? [SITE_ADDRESS] : ["93.184.216.34"]));
+  _setDialForTests((address) => (address === SITE_ADDRESS ? "127.0.0.1" : address));
+  vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", "");
   vi.stubEnv("PIXELCHECK_ALLOW_PRIVATE", "");
 });
 
 afterAll(async () => {
   _setResolverForTests(null);
+  _setDialForTests(null);
   vi.unstubAllEnvs();
   await new Promise<void>((r) => page.close(() => r()));
   await new Promise<void>((r) => secret.close(() => r()));

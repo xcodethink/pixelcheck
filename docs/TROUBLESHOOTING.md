@@ -92,11 +92,19 @@ Private addresses are refused unless the server's environment has
 `PIXELCHECK_ALLOW_PRIVATE=1`, or `PIXELCHECK_ALLOW_HOSTS` naming the host
 (`host` or `host:port`). Add it to the server's `env` in your client's
 configuration, then restart the server (Claude Code: `/mcp`) so it takes
-effect. Cloud metadata endpoints stay blocked.
+effect. Cloud metadata endpoints stay blocked. A link-local address
+(169.254.0.0/16), where clouds run internal services, opens only when
+`PIXELCHECK_ALLOW_HOSTS` names the address itself, such as `169.254.10.5`;
+`PIXELCHECK_ALLOW_PRIVATE=1` does not open it.
 
 Pages on this machine open without a setting at `localhost`, `127.0.0.1` or
-`[::1]`. Other spellings (`0.0.0.0`, `[::]`, `app.localhost`) are refused:
-use one of those three with the same port. For a local HTML file, serve its
+`[::1]`. A `*.localhost` name opens with its port in
+`PIXELCHECK_ALLOW_HOSTS`, such as `app.localhost:3000`. Other spellings
+(`0.0.0.0`, `[::]`) are refused: use one of those with the same port. A
+name such as `lvh.me`, or a `.test` name from `/etc/hosts`, that leads to
+this machine opens over https only, with `name:port` in
+`PIXELCHECK_ALLOW_HOSTS`; over plain http, use `localhost:3000` or
+`app.localhost:3000` instead. For a local HTML file, serve its
 folder with `python3 -m http.server 8000 --bind 127.0.0.1` and open
 `http://127.0.0.1:8000/<file>`.
 
@@ -106,7 +114,8 @@ A local page may load from the machine's other local servers. When a
 navigation comes back to this machine from another site (a sign-in callback,
 for instance), it gets through only to the scheme and port of the page the
 tool was asked to open. If your app sends the browser to a second local port,
-add that port to `PIXELCHECK_ALLOW_HOSTS`, such as `localhost:8080`.
+add that port to `PIXELCHECK_ALLOW_HOSTS`, such as `localhost:8080`. An
+entry for this machine without a port is ignored, and the reply names it.
 
 When `PIXELCHECK_BLOCK_LOOPBACK=1` is set, the notice says so. No allow
 setting lifts it; remove it from the server's environment and restart the

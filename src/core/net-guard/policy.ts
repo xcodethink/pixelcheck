@@ -3,12 +3,16 @@
  * environment once per tool call.
  *
  * - `PIXELCHECK_ALLOW_PRIVATE=1` allows every private network and every
- *   spelling of this machine.
+ *   spelling of this machine, but not link-local addresses.
  * - `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's addresses, whatever
  *   else is set.
  * - `PIXELCHECK_ALLOW_HOSTS` allows named hosts even when they are private:
  *   a comma- or space-separated list of `host` or `host:port` entries, such
- *   as `staging.internal, 10.0.0.5:8080, [fd00::1]:3000`.
+ *   as `staging.internal, 10.0.0.5:8080, [fd00::1]:3000`. A link-local
+ *   address opens only when an entry names the address itself. An entry for
+ *   this machine needs its port (`localhost:8080`, `app.localhost:3000`)
+ *   and goes by the rules for this machine; one without a port, or naming
+ *   0.0.0.0 or [::], is ignored and named in refusals.
  * - `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (either case) name the proxy
  *   the guard forwards through, as most command-line tools read them. The
  *   guard opens a tunnel through it to the address it judged, so the proxy
@@ -20,6 +24,7 @@
  *
  * Cloud metadata endpoints stay blocked under every setting.
  */
+import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine } from "../url-guard.js";
 
 export interface HostRule {
   /** Lower-case hostname, IPv4 address, or bracketed IPv6 address, as `URL.hostname` gives it. */
@@ -85,13 +90,25 @@ export function parseHostRule(entry: string): HostRule | null {
   return port === undefined ? { host } : { host, port };
 }
 
+/**
+ * Whether a rule for this machine can do nothing: without a port it would
+ * open every local port, and only localhost, 127.0.0.0/8, [::1] and
+ * `*.localhost` names are opened under a rule; 0.0.0.0, [::] and other
+ * spellings (`[::ffff:127.0.0.1]`) are not.
+ */
+function unusableLocalRule(rule: HostRule): boolean {
+  const cls = classifyHost(rule.host);
+  if (cls === null || !reachesThisMachine(cls)) return false;
+  return rule.port === undefined || !(isExplicitLoopback(rule.host) || isLocalhostName(rule.host));
+}
+
 export function parseAllowHosts(value: string | undefined): { rules: HostRule[]; invalid: string[] } {
   const rules: HostRule[] = [];
   const invalid: string[] = [];
   for (const entry of (value ?? "").split(/[,\s]+/)) {
     if (entry === "") continue;
     const rule = parseHostRule(entry);
-    if (rule) rules.push(rule);
+    if (rule && !unusableLocalRule(rule)) rules.push(rule);
     else invalid.push(entry);
   }
   return { rules, invalid };
@@ -101,6 +118,16 @@ export function parseAllowHosts(value: string | undefined): { rules: HostRule[];
 export function hostAllowed(rules: readonly HostRule[], host: string, port: number): boolean {
   const h = host.toLowerCase().replace(/\.+$/, "");
   return rules.some((r) => r.host === h && (r.port === undefined || r.port === port));
+}
+
+/**
+ * Whether a rule names `host` with exactly this `port`. A name that leads to
+ * this machine is opened only by such a rule, and then behind the proxy's
+ * rules for this machine; a rule without a port would open every port.
+ */
+export function namesPort(rules: readonly HostRule[], host: string, port: number): boolean {
+  const h = host.toLowerCase().replace(/\.+$/, "");
+  return rules.some((r) => r.host === h && r.port === port);
 }
 
 /** A proxy address as URL; a bare `host:port` is taken as http://. Undefined when empty or not a URL. */
@@ -164,16 +191,33 @@ export function bypassesUpstream(noProxy: readonly string[], host: string, port:
   return false;
 }
 
-/** A line naming the PIXELCHECK_ALLOW_HOSTS entries that were ignored, or undefined when there are none. */
+/** Up to five entries, quoted and cut, and how many more there are. */
+function listEntries(entries: readonly string[]): string {
+  const shown = entries.slice(0, 5).map((e) => JSON.stringify(e.length > 60 ? `${e.slice(0, 59)}…` : e));
+  return `${shown.join(", ")}${entries.length > 5 ? ` and ${entries.length - 5} more` : ""}`;
+}
+
+/** A line naming the PIXELCHECK_ALLOW_HOSTS entries that were ignored, and why, or undefined when there are none. */
 export function ignoredHostsNote(invalid: readonly string[] | undefined): string | undefined {
   if (!invalid || invalid.length === 0) return undefined;
-  const one = invalid.length === 1;
-  const shown = invalid.slice(0, 5).map((e) => JSON.stringify(e.length > 60 ? `${e.slice(0, 59)}…` : e));
-  const more = invalid.length > 5 ? ` and ${invalid.length - 5} more` : "";
-  return (
-    `PIXELCHECK_ALLOW_HOSTS has ${one ? "an entry" : "entries"} that ${one ? "is" : "are"} not host or host:port ` +
-    `and ${one ? "was" : "were"} ignored: ${shown.join(", ")}${more}.`
-  );
+  const malformed = invalid.filter((e) => parseHostRule(e) === null);
+  const local = invalid.filter((e) => parseHostRule(e) !== null);
+  const parts: string[] = [];
+  if (malformed.length > 0) {
+    const one = malformed.length === 1;
+    parts.push(
+      `PIXELCHECK_ALLOW_HOSTS has ${one ? "an entry" : "entries"} that ${one ? "is" : "are"} not host or host:port ` +
+        `and ${one ? "was" : "were"} ignored: ${listEntries(malformed)}.`,
+    );
+  }
+  if (local.length > 0) {
+    const one = local.length === 1;
+    parts.push(
+      `PIXELCHECK_ALLOW_HOSTS has ${one ? "an entry" : "entries"} for this machine that ${one ? "was" : "were"} ignored: ` +
+        `${listEntries(local)}. Name a local server with its port as localhost, 127.0.0.1, [::1] or a *.localhost name, such as localhost:8080.`,
+    );
+  }
+  return parts.join(" ");
 }
 
 /** The policy for this process's environment, read afresh on every call. */
