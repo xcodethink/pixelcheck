@@ -209,12 +209,28 @@ function basicAuth(user: string, pass: string): string {
   return `Basic ${Buffer.from(`${user}:${pass}`).toString("base64")}`;
 }
 
+/**
+ * A login in the proxy URL is percent-decoded; a stray `%` that does not
+ * decode is sent as written, so the proxy answers it rather than the
+ * request waiting on an error nobody handles.
+ */
+function decodeLogin(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+}
+
 function upstreamAuth(up: URL): Record<string, string> {
   if (!up.username) return {};
   return {
-    "proxy-authorization": basicAuth(decodeURIComponent(up.username), decodeURIComponent(up.password)),
+    "proxy-authorization": basicAuth(decodeLogin(up.username), decodeLogin(up.password)),
   };
 }
+
+/** The characters Node lets a reason phrase carry when it writes one. */
+const WRITABLE_REASON = /^[\t\x20-\x7e\x80-\xff]*$/;
 
 function upstreamHost(up: URL): { host: string; port: number } {
   return { host: up.hostname.replace(/^\[|\]$/g, ""), port: Number(up.port || 80) };
@@ -435,7 +451,22 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         for (const [k, v] of Object.entries(upRes.headers)) {
           if (!RESPONSE_HOP_HEADERS.has(k) && v !== undefined) back[k] = v;
         }
-        res.writeHead(upRes.statusCode ?? 502, upRes.statusMessage, back);
+        // The site writes this status line. Node reads a code of 000 or a
+        // reason with a control character in it, but will not write either:
+        // passed on as they are, writeHead would throw here, outside any
+        // handler, and stop the process running the guard.
+        const code = upRes.statusCode;
+        const reason = upRes.statusMessage;
+        try {
+          if (code === undefined || code < 100 || code > 599) throw new Error(`status ${code}`);
+          if (reason !== undefined && WRITABLE_REASON.test(reason)) res.writeHead(code, reason, back);
+          else res.writeHead(code, back);
+        } catch {
+          upRes.resume();
+          if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+          res.end(`PixelCheck could not pass on the answer from ${url.host}: its status line is not valid HTTP.`);
+          return;
+        }
         upRes.pipe(res);
       });
       out.setTimeout(requestTimeoutMs, () => out.destroy(new Error("timed out")));
