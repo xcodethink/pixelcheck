@@ -10,7 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrading from 3.1.2
 
 - **CLI and library users:** unchanged, except that a page on this machine
-  opens without a setting.
+  opens without a setting, and that in AI-driven runs (`audit`, `explore`,
+  autonomous scenarios) a visit the model writes is checked like the
+  starting URL: no private, metadata or `file://` address unless allowed,
+  and on this machine only the scheme and port the run started on.
 - **MCP users with a local app on a second port** (an auth server on
   `:8080`): add that port to `PIXELCHECK_ALLOW_HOSTS` in the MCP server's
   environment, such as `localhost:8080`.
