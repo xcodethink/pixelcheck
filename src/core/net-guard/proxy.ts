@@ -36,7 +36,7 @@ import type { Duplex } from "node:stream";
 
 import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostOf, judgeHost } from "./judge.js";
-import { bypassesUpstream, namesPort, type NetGuardPolicy } from "./policy.js";
+import { bypassesUpstream, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
 
 export interface BlockedRequest {
   /** `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss, ws). */
@@ -212,6 +212,21 @@ const RESPONSE_HOP_HEADERS = new Set(["connection", "keep-alive", "transfer-enco
 /** The reason recorded for an upstream the guard cannot chain. */
 export const UNSUPPORTED_UPSTREAM = "is not an http:// proxy, and the network guard can forward only through one";
 
+/** The reason recorded for a proxy variable whose value is not an address; the variable stands in for the proxy. */
+export const UNREADABLE_UPSTREAM = "is set to something that is not a proxy address, and the network guard does not go around it";
+
+/** How to mend a proxy variable that held no address. */
+export const UNREADABLE_UPSTREAM_FIX =
+  "Set it to an http:// proxy, such as http://proxy.example:8080, or leave it empty, in the PixelCheck MCP server's environment and restart the server.";
+
+/** The header on the guard's answer for a plain request to a name that did not resolve; the navigation reads it. */
+export const UNRESOLVED_HEADER = "x-pixelcheck-unresolved";
+
+/** Why the guard cannot chain `up`: not an http:// proxy, or a variable that held no address at all. */
+function unchainableReason(up: URL): string {
+  return up.protocol === UNREADABLE_PROXY_SCHEME ? UNREADABLE_UPSTREAM : UNSUPPORTED_UPSTREAM;
+}
+
 /** The reason recorded for a name the guard would have had to hand the upstream unchecked. */
 export const UNRESOLVED_HERE =
   "was not asked, because this machine could not look the name up and the network guard sends the proxy only addresses it has checked";
@@ -236,6 +251,7 @@ export const REFUSED_BY_NAME_FIX =
 
 /** The upstream as the reply names it: scheme, host and port, never the login. */
 function shownUpstream(up: URL): string {
+  if (up.protocol === UNREADABLE_PROXY_SCHEME) return `in ${up.pathname}`;
   return `${up.protocol}//${up.host}`;
 }
 
@@ -490,10 +506,10 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       const up = upstreamFor(false, url.hostname, port, verdict.address);
       const asked = `${url.origin}${url.pathname}`;
       if (up && !chainable(up)) {
-        fail(asked, up, UNSUPPORTED_UPSTREAM);
+        fail(asked, up, unchainableReason(up));
         res
           .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
-          .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${UNSUPPORTED_UPSTREAM}.`);
+          .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${unchainableReason(up)}.`);
         return;
       }
       // Through an upstream, by name only when PIXELCHECK_UPSTREAM_RESOLVES=1;
@@ -528,7 +544,9 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       } else if (verdict.address) {
         target = { host: dial(verdict.address), port, path: `${url.pathname}${url.search}`, headers, agent };
       } else {
-        res.writeHead(502, { "content-type": "text/plain" }).end(`Could not resolve ${url.hostname}.`);
+        // The header lets the navigation fail and say so, instead of
+        // returning this text as the page.
+        res.writeHead(502, { "content-type": "text/plain", [UNRESOLVED_HEADER]: "1" }).end(`Could not resolve ${url.hostname}.`);
         return;
       }
       const out = http.request({ ...target, method: req.method, setHost: false }, (upRes) => {
@@ -545,7 +563,8 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         }
         const back: http.OutgoingHttpHeaders = {};
         for (const [k, v] of Object.entries(upRes.headers)) {
-          if (!RESPONSE_HOP_HEADERS.has(k) && v !== undefined) back[k] = v;
+          // A site does not get to say its own name did not resolve.
+          if (!RESPONSE_HOP_HEADERS.has(k) && k !== UNRESOLVED_HEADER && v !== undefined) back[k] = v;
         }
         // The site writes this status line. Node reads a code of 000 or a
         // reason with a control character in it, but will not write either:
@@ -635,7 +654,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       }
       const up = upstreamFor(true, url.hostname, port, verdict.address);
       if (up && !chainable(up)) {
-        fail(target, up, UNSUPPORTED_UPSTREAM);
+        fail(target, up, unchainableReason(up));
         socket.end("HTTP/1.1 502 Bad Gateway\r\nX-PixelCheck-Failed: upstream\r\n\r\n");
         return;
       }

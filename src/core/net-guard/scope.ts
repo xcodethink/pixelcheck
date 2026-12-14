@@ -17,6 +17,8 @@ import {
   refusedByName,
   refusedTunnel,
   startGuardProxy,
+  UNREADABLE_UPSTREAM,
+  UNREADABLE_UPSTREAM_FIX,
   UNRESOLVED_HERE,
   UNSUPPORTED_UPSTREAM,
   UPSTREAM_RESOLVES_HINT,
@@ -208,7 +210,9 @@ export function failedNotice(failed: readonly FailedRequest[]): string | undefin
         ? entry.from === "persona"
           ? "Give the persona an http:// proxy, or none."
           : "Set those to an http:// proxy, or name hosts to reach directly in NO_PROXY, and restart the server."
-        : entry.reason === UNRESOLVED_HERE
+        : entry.reason === UNREADABLE_UPSTREAM
+          ? UNREADABLE_UPSTREAM_FIX
+          : entry.reason === UNRESOLVED_HERE
           ? UPSTREAM_RESOLVES_HINT
           : refusedByName(entry.reason)
           ? REFUSED_BY_NAME_FIX

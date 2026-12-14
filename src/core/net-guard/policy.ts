@@ -141,10 +141,28 @@ export function proxyUrl(value: string | undefined): URL | undefined {
   }
 }
 
+/**
+ * The scheme of the stand-in for a proxy variable whose value is not an
+ * address (`http://proxy:99999`, two addresses joined by a comma). The guard
+ * refuses what that variable covers and names it, instead of going around
+ * the proxy the user meant to set. The variable's name is the URL's path.
+ */
+export const UNREADABLE_PROXY_SCHEME = "pixelcheck-unreadable:";
+
 export function upstreamFromEnv(env: NodeJS.ProcessEnv): UpstreamProxies {
   const pick = (name: string): string | undefined => env[name] ?? env[name.toLowerCase()];
-  const https = proxyUrl(pick("HTTPS_PROXY")) ?? proxyUrl(pick("ALL_PROXY"));
-  const http = proxyUrl(pick("HTTP_PROXY")) ?? proxyUrl(pick("ALL_PROXY"));
+  // The first of `names` that is set, read; one that cannot be read stands for itself.
+  const proxyFrom = (...names: string[]): URL | undefined => {
+    for (const name of names) {
+      const value = pick(name);
+      if (value === undefined || value.trim() === "") continue;
+      const shown = env[name] !== undefined ? name : name.toLowerCase();
+      return proxyUrl(value) ?? new URL(`${UNREADABLE_PROXY_SCHEME}${shown}`);
+    }
+    return undefined;
+  };
+  const https = proxyFrom("HTTPS_PROXY", "ALL_PROXY");
+  const http = proxyFrom("HTTP_PROXY", "ALL_PROXY");
   const noProxy = (pick("NO_PROXY") ?? "")
     .split(/[,\s]+/)
     .map((s) => s.trim().toLowerCase())
