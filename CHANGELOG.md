@@ -107,8 +107,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what it asked for.** Each line shows the scheme, host and port, without
   the path or query, which the page chooses. The notice sits outside the
   page-text fence, so a page could otherwise write lines that read as
-  PixelCheck's. A long host is cut at 60 characters, and each place is
-  listed once.
+  PixelCheck's. A long host is cut at 60 characters, its port still shown,
+  and each place is listed once. The notice for requests an upstream proxy
+  could not carry lists places the same way.
 - **`PIXELCHECK_ALLOW_HOSTS` entries for this machine open less.** An entry
   naming a local port (`localhost:8080`) lets navigations come back to that
   port, as a sign-in callback does. For plain http it no longer opens the
