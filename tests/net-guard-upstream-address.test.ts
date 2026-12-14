@@ -230,6 +230,42 @@ describe("through an http:// upstream, by address", () => {
     expect(notice).toContain(UPSTREAM_RESOLVES_HINT);
   });
 
+  it("does not offer that hint when the proxy, already given the name, turns the tunnel down", async () => {
+    const up = await fakeUpstream({ connectAnswer: "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n" });
+    g = await startGuardProxy({ policy: policy({ upstreamResolves: true, upstream: { http: up.url, https: up.url, noProxy: [] } }) });
+    const t = await connectVia(g, "public.test:443");
+    t.socket.destroy();
+    expect(t.status).toBe(502);
+    expect(up.saw).toEqual([`CONNECT public.test:443 ${LOGIN}`]);
+    expect(g.failed[0]?.reason).toBe("answered 403 instead of connecting to this name");
+    const notice = failedNotice(g.failed)!;
+    expect(notice).toContain("The proxy was given the name, as PIXELCHECK_UPSTREAM_RESOLVES=1 asks, and turned the tunnel down");
+    expect(notice).not.toContain("To have the proxy look names up itself");
+    expect(notice).not.toContain("opens a tunnel to the address it checked");
+
+    const TOP = { frame: "top" };
+    const onRequest: Array<(req: unknown) => void> = [];
+    const page = {
+      goto: async (url: string) => {
+        if (url === "about:blank") return null;
+        const req = { url: () => url, isNavigationRequest: () => true, frame: () => TOP, redirectedFrom: () => null };
+        for (const fn of onRequest) fn(req);
+        currentNetGuard()?.failed.push(g!.failed[0]!);
+        throw new Error("page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://public.test/");
+      },
+      on: (event: string, fn: (x: unknown) => void) => {
+        if (event === "request") onRequest.push(fn);
+      },
+      mainFrame: () => TOP,
+    };
+    const err = (await runWithNetGuard(policy(), () => gotoChecked(page as never, "https://public.test/")).result.catch(
+      (e: unknown) => e,
+    )) as Error;
+    expect(err).toBeInstanceOf(UpstreamProxyError);
+    expect(err.message).toContain("The proxy was given the name, as PIXELCHECK_UPSTREAM_RESOLVES=1 asks");
+    expect(err.message).not.toContain("To have the proxy look names up itself");
+  });
+
   it("does not offer that hint when the proxy wants a login", () => {
     const entry: FailedRequest = { target: "x.test:443", via: "http://p:8080", from: "environment", reason: "answered 407 instead of connecting" };
     expect(failedNotice([entry])).not.toContain("PIXELCHECK_UPSTREAM_RESOLVES");
