@@ -15,6 +15,8 @@ import {
   CLASS_TEXT,
   refusedTunnel,
   startGuardProxy,
+  UNREADABLE_UPSTREAM,
+  UNREADABLE_UPSTREAM_FIX,
   UNRESOLVED_HERE,
   UNSUPPORTED_UPSTREAM,
   UPSTREAM_RESOLVES_HINT,
@@ -206,7 +208,9 @@ export function failedNotice(failed: readonly FailedRequest[]): string | undefin
         ? entry.from === "persona"
           ? "Give the persona an http:// proxy, or none."
           : "Set those to an http:// proxy, or name hosts to reach directly in NO_PROXY, and restart the server."
-        : entry.reason === UNRESOLVED_HERE
+        : entry.reason === UNREADABLE_UPSTREAM
+          ? UNREADABLE_UPSTREAM_FIX
+          : entry.reason === UNRESOLVED_HERE
           ? UPSTREAM_RESOLVES_HINT
           : refusedTunnel(entry.reason)
             ? `The network guard opens a tunnel to the address it checked, and this proxy may allow tunnels only to names or to port 443. ${UPSTREAM_RESOLVES_HINT}`

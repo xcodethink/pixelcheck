@@ -39,7 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   look up. A proxy that tunnels only to names or only to port 443, or that
   has to look up internal names itself, needs
   `PIXELCHECK_UPSTREAM_RESOLVES=1`; that proxy must then refuse private
-  and local addresses itself.
+  and local addresses itself. A proxy variable whose value is not an
+  address now stops the pages it covers and is named in the reply, instead
+  of being skipped.
 - **Code that compares page text from MCP replies exactly:** strip the
   fence first (docs/contracts/RESULT_SCHEMA.md).
 - **Clients that act on `isError`:** a call whose page the network guard
@@ -208,6 +210,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is down, does not answer, or asks for a login (407) is named the same
   way, instead of the browser's "tunnel connection failed" or an empty page
   with `status: ok`. The proxy's login is never shown.
+- **A proxy variable that holds no address is no longer skipped.** A value
+  such as `http://proxy:99999`, or two addresses joined by a comma, in
+  `HTTPS_PROXY`, `HTTP_PROXY` or `ALL_PROXY` was ignored: the guard fell back
+  to `ALL_PROXY`, or went direct, around the proxy that was meant to be used.
+  It now refuses what that variable covers and names the variable, with
+  what to set instead. Pages on this machine and `NO_PROXY` hosts still
+  open.
+- **A plain-http page whose name does not resolve now fails.** The guard's
+  own 502 text ("Could not resolve …") came back as the page, with
+  `status: ok`. The call now fails and says the name did not resolve to an
+  address.
 - **A step whose address PixelCheck refused is not retried.** A scenario
   step with `retry` sent a request the URL check or the network guard had
   refused again on every attempt, with backoff, and failed the same way

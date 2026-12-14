@@ -34,6 +34,9 @@ import type { Page, Request, Response } from "playwright";
 import {
   CLASS_TEXT,
   refusedTunnel,
+  UNREADABLE_UPSTREAM,
+  UNREADABLE_UPSTREAM_FIX,
+  UNRESOLVED_HEADER,
   UNRESOLVED_HERE,
   UNSUPPORTED_UPSTREAM,
   UPSTREAM_RESOLVES_HINT,
@@ -64,13 +67,22 @@ export class UpstreamProxyError extends Error {
   }
 }
 
+/** The page's name did not resolve, so the guard had nothing to connect to. */
+export class UnresolvedHostError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnresolvedHostError";
+  }
+}
+
 /** The page methods the watch uses; a Playwright `Page` has them all. */
 type WatchedPage = Pick<Page, "goto" | "on" | "mainFrame">;
 
 /** Why a top-level navigation did not open: the guard refused it, or the upstream proxy could not carry it. */
 type Stop =
   | { kind: "refused"; entry: BlockedRequest; detail: string }
-  | { kind: "failed"; entry: FailedRequest; detail: string };
+  | { kind: "failed"; entry: FailedRequest; detail: string }
+  | { kind: "unresolved"; host: string; detail: string };
 
 /** The page's navigation since the last `gotoChecked`. */
 interface Landing {
@@ -161,7 +173,9 @@ function proxyFailure(url: string, entry: FailedRequest, detail: string): Upstre
   const fix =
     entry.reason === UNSUPPORTED_UPSTREAM
       ? `Set ${setBy} to an http:// proxy${entry.from === "persona" ? ", or none" : ", or name the host in NO_PROXY"}.`
-      : entry.reason === UNRESOLVED_HERE
+      : entry.reason === UNREADABLE_UPSTREAM
+        ? UNREADABLE_UPSTREAM_FIX
+        : entry.reason === UNRESOLVED_HERE
         ? UPSTREAM_RESOLVES_HINT
         : refusedTunnel(entry.reason)
           ? `The network guard opens a tunnel to the address it checked, and this proxy may allow tunnels only to names or to port 443. ${UPSTREAM_RESOLVES_HINT}`
@@ -169,8 +183,16 @@ function proxyFailure(url: string, entry: FailedRequest, detail: string): Upstre
   return new UpstreamProxyError(`${head}\nDetail: ${fix} ${detail}`.trimEnd());
 }
 
+function unresolved(url: string, host: string, detail: string): UnresolvedHostError {
+  const head =
+    `Could not open ${clip(url, MAX_URL_CHARS)}: ${clip(host, MAX_URL_CHARS)} did not resolve to an address, ` +
+    "so there is no page to read. Check the spelling, or retry if DNS was down.";
+  return new UnresolvedHostError(detail ? `${head}\nDetail: ${detail}` : head);
+}
+
 /** The error for a stop; `detail` replaces the stop's own, as the browser's error line does. */
 function errorFor(url: string, stop: Stop, detail = stop.detail): Error {
+  if (stop.kind === "unresolved") return unresolved(url, stop.host, detail);
   return stop.kind === "refused" ? refusal(url, stop.entry, detail) : proxyFailure(url, stop.entry, detail);
 }
 
@@ -212,6 +234,16 @@ function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redi
   if (headers["x-pixelcheck-failed"] !== undefined) {
     const entry = failedSince(landing).find((f) => f.target === key);
     if (entry) return { kind: "failed", entry, detail: reaching(r, entry) };
+  }
+  // Only on plain http, where the guard writes the answer and drops a site's
+  // own copy of this header; over https the site writes everything.
+  if (headers[UNRESOLVED_HEADER] !== undefined) {
+    try {
+      const u = new URL(res.url());
+      if (u.protocol === "http:") return { kind: "unresolved", host: u.hostname, detail: r === "self" ? "" : `${ROUTE_TO[r]}${u.host}.` };
+    } catch {
+      // Not a URL: nothing to say.
+    }
   }
   return undefined;
 }

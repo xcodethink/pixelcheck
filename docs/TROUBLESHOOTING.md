@@ -139,6 +139,23 @@ and restart the server. The proxy then gets the name and looks it up itself,
 so the guard no longer sees where the name leads: the proxy must refuse
 private and local addresses itself.
 
+### The proxy "is set to something that is not a proxy address"
+
+A proxy variable (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, or their lower-case
+forms) holds a value that is not an address: a port above 65535, two
+addresses joined by a comma, a space inside the host. The network guard does
+not skip it and go around the proxy, so pages that would need it fail and the
+reply names the variable. Set it to one `http://` proxy, such as
+`http://proxy.example:8080`, or leave it empty, in the server's environment,
+and restart the server. Pages on this machine and hosts in `NO_PROXY` still
+open.
+
+### A page "did not resolve to an address"
+
+The page's name, or a name it redirected to, has no address that this
+machine can look up. Check the spelling. If the name is only known inside a
+network you reach through a proxy, see the proxy section above.
+
 ### `The browser is not installed`
 
 Ask the agent to call the `doctor` tool with `fix: true`, or run
