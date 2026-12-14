@@ -14,7 +14,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { _setResolverForTests } from "../src/core/net-guard/judge.js";
 import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
-import { startGuardProxy, type GuardProxy } from "../src/core/net-guard/proxy.js";
+import { _setDialForTests, startGuardProxy, type GuardProxy } from "../src/core/net-guard/proxy.js";
+
+/** A public test address the guard opens; connections to it go to the local test servers. */
+const SITE = "203.0.113.10";
 
 const policy = (over: Partial<NetGuardPolicy> = {}): NetGuardPolicy => ({
   allowPrivate: false,
@@ -34,6 +37,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   _setResolverForTests(null);
+  _setDialForTests(null);
   await g?.close();
   g = undefined;
   await Promise.all(servers.splice(0).map((s) => new Promise<void>((r) => s.close(() => r()))));
@@ -87,11 +91,12 @@ describe("a status line the guard cannot write", () => {
   it("answers 502 for a status code of 000 from the site, and keeps serving", async () => {
     const bad = await rawServer(ZERO);
     const good = await rawServer("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
-    g = await startGuardProxy({ policy: policy({ allowPrivate: true }) });
-    const first = await viaProxy(g, `http://127.0.0.1:${bad}/x`);
+    _setDialForTests((address) => (address === SITE ? "127.0.0.1" : address));
+    g = await startGuardProxy({ policy: policy() });
+    const first = await viaProxy(g, `http://${SITE}:${bad}/x`);
     expect(first.status).toBe(502);
     expect(first.body).toContain("status line is not valid HTTP");
-    const second = await viaProxy(g, `http://127.0.0.1:${good}/y`);
+    const second = await viaProxy(g, `http://${SITE}:${good}/y`);
     expect(second.status).toBe(200);
     expect(second.body).toBe("ok");
   });
@@ -109,12 +114,13 @@ describe("a status line the guard cannot write", () => {
   it("passes the page on without a reason it cannot write, and keeps serving", async () => {
     const bad = await rawServer(CONTROL);
     const good = await rawServer("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
-    g = await startGuardProxy({ policy: policy({ allowPrivate: true }) });
-    const first = await viaProxy(g, `http://127.0.0.1:${bad}/x`);
+    _setDialForTests((address) => (address === SITE ? "127.0.0.1" : address));
+    g = await startGuardProxy({ policy: policy() });
+    const first = await viaProxy(g, `http://${SITE}:${bad}/x`);
     expect(first.status).toBe(200);
     expect(first.reason).toBe("OK");
     expect(first.body).toBe("hi");
-    const second = await viaProxy(g, `http://127.0.0.1:${good}/y`);
+    const second = await viaProxy(g, `http://${SITE}:${good}/y`);
     expect(second.status).toBe(200);
   });
 
@@ -130,8 +136,9 @@ describe("a status line the guard cannot write", () => {
 
   it("passes a valid status line on as it came, reason included", async () => {
     const port = await rawServer("HTTP/1.1 201 Made It\r\nContent-Length: 2\r\n\r\nhi");
-    g = await startGuardProxy({ policy: policy({ allowPrivate: true }) });
-    const r = await viaProxy(g, `http://127.0.0.1:${port}/x`);
+    _setDialForTests((address) => (address === SITE ? "127.0.0.1" : address));
+    g = await startGuardProxy({ policy: policy() });
+    const r = await viaProxy(g, `http://${SITE}:${port}/x`);
     expect(r.status).toBe(201);
     expect(r.reason).toBe("Made It");
     expect(r.body).toBe("hi");

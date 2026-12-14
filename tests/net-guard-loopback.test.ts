@@ -149,7 +149,7 @@ describe("assertSafeUrlResolved and loopback", () => {
     for (const host of ["0.0.0.0", "0.1.2.3", "[::]", "zero.test"]) {
       expect((await judgeHost(p, host, 80)).allow, host).toBe(false);
     }
-    expect((await judgeHost(policy({ allowPrivate: true }), "0.0.0.0", 80)).allow).toBe(true);
+    expect(await judgeHost(policy({ allowPrivate: true }), "0.0.0.0", 80)).toEqual({ allow: false, cls: "unspecified", address: "0.0.0.0" });
   });
 });
 
@@ -333,14 +333,14 @@ describe("chain rules: plain requests to this machine", () => {
     expect(t.paths).toEqual([]);
   });
 
-  it("refuses everything with PIXELCHECK_BLOCK_LOOPBACK, and lets everything through with PIXELCHECK_ALLOW_PRIVATE", async () => {
+  it("refuses everything with PIXELCHECK_BLOCK_LOOPBACK, and PIXELCHECK_ALLOW_PRIVATE does not lift the chain rules", async () => {
     g = await startGuardProxy({ policy: policy({ allowPrivate: true, blockLoopback: true }) });
     g.beginChain(`http://localhost:${t.port}/`);
     expect((await request(g, `http://localhost:${t.port}/own`, { site: "same-origin", mode: "cors", dest: "empty" })).status).toBe(403);
     await g.close();
     g = await startGuardProxy({ policy: policy({ allowPrivate: true }) });
-    expect((await request(g, `http://127.0.0.1:${t.port}/any`, { site: "cross-site", mode: "no-cors", dest: "image" })).status).toBe(200);
-    expect(t.paths).toEqual(["/any"]);
+    expect((await request(g, `http://127.0.0.1:${t.port}/any`, { site: "cross-site", mode: "no-cors", dest: "image" })).status).toBe(403);
+    expect(t.paths).toEqual([]);
   });
 
   it("refuses 0.0.0.0 with PIXELCHECK_BLOCK_LOOPBACK even when private hosts are allowed", async () => {

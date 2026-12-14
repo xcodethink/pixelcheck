@@ -347,10 +347,10 @@ export function assertSafeUrl(
  * `assertSafeUrl`, then the same check on the addresses the host resolves
  * to, so a public-looking name that points at a private address
  * (`10.0.0.5.nip.io`) is refused before a browser is started. Settings come
- * from the environment: PIXELCHECK_ALLOW_PRIVATE, and PIXELCHECK_ALLOW_HOSTS, which
- * allows named hosts (or host:port) even when private, and
- * PIXELCHECK_BLOCK_LOOPBACK. `localhost`, 127.0.0.0/8 and `[::1]` are not
- * looked up. A name that does not resolve is let through; the browser
+ * from the environment: PIXELCHECK_ALLOW_PRIVATE, which opens private
+ * networks but not this machine, PIXELCHECK_ALLOW_HOSTS, which allows named
+ * hosts (or host:port) even when private, and PIXELCHECK_BLOCK_LOOPBACK.
+ * `localhost`, 127.0.0.0/8 and `[::1]` are not looked up. A name that does not resolve is let through; the browser
  * reports it as it always has.
  */
 export async function assertSafeUrlResolved(raw: string): Promise<void> {
@@ -382,7 +382,9 @@ async function checkResolved(raw: string, policy: ReturnType<typeof policyFromEn
   const localEntry = namesPort(policy.allowHosts, parsed.hostname, port);
   const thisMachine = spelled !== null && reachesThisMachine(spelled);
   assertSafeUrl(raw, {
-    allowPrivate: policy.allowPrivate || (named && !thisMachine) || (spelled === "loopback" && localEntry),
+    // PIXELCHECK_ALLOW_PRIVATE and an entry open private networks, not this
+    // machine: its other spellings open only by an entry with its port.
+    allowPrivate: ((policy.allowPrivate || named) && !thisMachine) || (spelled === "loopback" && localEntry),
     allowLinkLocal: named,
   });
   if (isExplicitLoopback(parsed.hostname)) return;

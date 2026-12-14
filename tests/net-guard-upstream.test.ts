@@ -17,6 +17,7 @@ import { _setResolverForTests } from "../src/core/net-guard/judge.js";
 import { gotoChecked, GuardRefusedPageError, UpstreamProxyError } from "../src/core/net-guard/navigation.js";
 import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
 import {
+  _setDialForTests,
   _setRequestTimeoutForTests,
   startGuardProxy,
   UNSUPPORTED_UPSTREAM,
@@ -45,18 +46,26 @@ beforeEach(() => {
 });
 afterEach(() => {
   _setResolverForTests(null);
+  _setDialForTests(null);
   vi.unstubAllEnvs();
 });
+
+/** Fetch Metadata the browser sends with a page's own request. */
+const OWN = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" };
 
 function authHeader(g: GuardProxy): string {
   return `Basic ${Buffer.from(`${g.proxy.username}:${g.proxy.password}`).toString("base64")}`;
 }
 
-function viaProxy(g: GuardProxy, url: string): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+function viaProxy(
+  g: GuardProxy,
+  url: string,
+  extra: http.OutgoingHttpHeaders = {},
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   const proxy = new URL(g.proxy.server);
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: proxy.hostname, port: Number(proxy.port), path: url, headers: { host: new URL(url).host, "proxy-authorization": authHeader(g) }, agent: false },
+      { host: proxy.hostname, port: Number(proxy.port), path: url, headers: { host: new URL(url).host, "proxy-authorization": authHeader(g), ...extra }, agent: false },
       (res) => {
         let body = "";
         res.on("data", (d) => (body += d));
@@ -105,8 +114,8 @@ describe("an upstream the guard cannot chain", () => {
     const local = http.createServer((req, res) => res.writeHead(200).end(`hello ${req.url}`));
     const port = await listen(local);
     try {
-      g = await startGuardProxy({ policy: policy({ allowPrivate: true, upstream: { https: SOCKS, http: SOCKS, noProxy: [] } }) });
-      expect((await viaProxy(g, `http://localhost:${port}/dev`)).body).toBe("hello /dev");
+      g = await startGuardProxy({ policy: policy({ upstream: { https: SOCKS, http: SOCKS, noProxy: [] } }) });
+      expect((await viaProxy(g, `http://localhost:${port}/dev`, OWN)).body).toBe("hello /dev");
       const { status, socket } = await connectVia(g, `127.0.0.1:${port}`);
       socket.destroy();
       expect(status).toBe(200);
@@ -238,8 +247,9 @@ describe("an upstream that fails", () => {
   });
 
   it("does not record a failure when no upstream is in the way", async () => {
-    g = await startGuardProxy({ policy: policy({ allowPrivate: true }) });
-    const tunnel = await connectVia(g, `127.0.0.1:${await deadPort()}`);
+    _setDialForTests((address) => (address === "203.0.113.10" ? "127.0.0.1" : address));
+    g = await startGuardProxy({ policy: policy() });
+    const tunnel = await connectVia(g, `203.0.113.10:${await deadPort()}`);
     tunnel.socket.destroy();
     expect(tunnel.status).toBe(502);
     expect(g.failed).toEqual([]);

@@ -52,11 +52,12 @@ function ipLiteral(host: string): string | null {
 /**
  * Judge `host` (lower case, as `URL.hostname` gives it) on `port`.
  * Metadata is refused under every setting. This machine's addresses
- * (loopback, 0.0.0.0/8, `[::]`) are allowed here only by `allowPrivate`:
- * however a PIXELCHECK_ALLOW_HOSTS rule spells it, the proxy's chain rules
- * decide what reaches this machine, and a rule naming one of its addresses
- * does not let in other names that resolve to it, which is how DNS
- * rebinding would reach a local server. A link-local address is allowed
+ * (loopback, 0.0.0.0/8, `[::]`) are never allowed here, by any setting:
+ * the proxy's chain rules decide what reaches this machine. `allowPrivate`
+ * does not open it, or any page could reach every local port by pointing
+ * a name of its own at 127.0.0.1 (DNS rebinding), and a rule naming one of
+ * its addresses does not let in other names that resolve to it, for the
+ * same reason. A link-local address is allowed
  * only by a rule naming the address itself: clouds run internal services
  * across 169.254.0.0/16, so neither `allowPrivate` nor a rule naming a host
  * that resolves there opens one. Any other non-public class is allowed by
@@ -67,7 +68,7 @@ export async function judgeHost(policy: NetGuardPolicy, host: string, port: numb
   /** Whether a `cls` address is allowed, reached by `name` (and, for a resolved name, at `address`). */
   const allowed = (cls: HostClass, address?: string): boolean => {
     if (cls === "metadata") return false;
-    if (reachesThisMachine(cls)) return !policy.blockLoopback && policy.allowPrivate;
+    if (reachesThisMachine(cls)) return false;
     const byAddress = address !== undefined && hostAllowed(policy.allowHosts, hostOf(address), port);
     if (cls === "link-local") return address === undefined ? hostAllowed(policy.allowHosts, name, port) : byAddress;
     return policy.allowPrivate || byAddress || hostAllowed(policy.allowHosts, name, port);
