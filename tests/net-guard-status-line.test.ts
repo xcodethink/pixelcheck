@@ -99,7 +99,7 @@ describe("a status line the guard cannot write", () => {
   it("answers 502 for a status code of 000 through an upstream proxy", async () => {
     const up = await rawServer(ZERO);
     g = await startGuardProxy({
-      policy: policy({ upstream: { http: new URL(`http://127.0.0.1:${up}`), noProxy: [] } }),
+      policy: policy({ upstreamResolves: true, upstream: { http: new URL(`http://127.0.0.1:${up}`), noProxy: [] } }),
     });
     const r = await viaProxy(g, "http://public.test/x");
     expect(r.status).toBe(502);
@@ -121,7 +121,7 @@ describe("a status line the guard cannot write", () => {
   it("passes the page on without a reason it cannot write, through an upstream proxy", async () => {
     const up = await rawServer(CONTROL);
     g = await startGuardProxy({
-      policy: policy({ upstream: { http: new URL(`http://127.0.0.1:${up}`), noProxy: [] } }),
+      policy: policy({ upstreamResolves: true, upstream: { http: new URL(`http://127.0.0.1:${up}`), noProxy: [] } }),
     });
     const r = await viaProxy(g, "http://public.test/x");
     expect(r.status).toBe(200);
@@ -149,7 +149,7 @@ describe("an upstream login with a stray %", () => {
     await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", () => r()));
     const port = (upstream.address() as net.AddressInfo).port;
     const up = new URL(`http://us%er:p%zz@127.0.0.1:${port}`);
-    g = await startGuardProxy({ policy: policy({ upstream: { http: up, noProxy: [] } }) });
+    g = await startGuardProxy({ policy: policy({ upstreamResolves: true, upstream: { http: up, noProxy: [] } }) });
     const r = await viaProxy(g, "http://public.test/x");
     expect(r.status).toBe(200);
     expect(r.body).toBe("from upstream");

@@ -444,9 +444,10 @@ describe("the reply's notice under PIXELCHECK_BLOCK_LOOPBACK", () => {
     expect(text).toMatch(/PIXELCHECK_ALLOW_PRIVATE=1/);
   });
 
-  it("suggests the allow settings for this machine when PIXELCHECK_BLOCK_LOOPBACK is not set", () => {
+  it("suggests naming the port, not PIXELCHECK_ALLOW_PRIVATE, for this machine when PIXELCHECK_BLOCK_LOOPBACK is not set", () => {
     const text = blockedNotice([{ target: "http://localhost:3000/a.png", cls: "loopback" }])!;
-    expect(text).toMatch(/PIXELCHECK_ALLOW_PRIVATE=1/);
+    expect(text).toContain("add that port to PIXELCHECK_ALLOW_HOSTS");
+    expect(text).not.toMatch(/PIXELCHECK_ALLOW_PRIVATE/);
     expect(text).not.toContain("PIXELCHECK_BLOCK_LOOPBACK");
   });
 });

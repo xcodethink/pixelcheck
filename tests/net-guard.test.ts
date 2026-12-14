@@ -14,7 +14,7 @@ import {
   upstreamFromEnv,
   type NetGuardPolicy,
 } from "../src/core/net-guard/policy.js";
-import { startGuardProxy, UNSUPPORTED_UPSTREAM, type GuardProxy } from "../src/core/net-guard/proxy.js";
+import { _setDialForTests, startGuardProxy, UNSUPPORTED_UPSTREAM, type GuardProxy } from "../src/core/net-guard/proxy.js";
 import { blockedNotice, currentNetGuard, startScopedGuardProxy } from "../src/core/net-guard/scope.js";
 import { assertSafeUrlResolved, UnsafeUrlError } from "../src/core/url-guard.js";
 import { makeCallToolHandler } from "../src/mcp/server.js";
@@ -33,7 +33,8 @@ const DNS: Record<string, string[]> = {
   "meta.test": ["169.254.169.254"],
   "mixed.test": ["10.0.0.5", "93.184.216.34"],
   "both-meta.test": ["93.184.216.34", "169.254.169.254"],
-  "loop.test": ["127.0.0.1"],
+  // A public site, served by a local server through the dial seam.
+  "site.test": ["203.0.113.10"],
 };
 
 beforeEach(() => {
@@ -45,8 +46,14 @@ beforeEach(() => {
 });
 afterEach(() => {
   _setResolverForTests(null);
+  _setDialForTests(null);
   vi.unstubAllEnvs();
 });
+
+/** Send connections for the public addresses these tests use to the local test server. */
+function serveLocally(...addresses: string[]): void {
+  _setDialForTests((address) => (addresses.includes(address) ? "127.0.0.1" : address));
+}
 
 describe("policy", () => {
   it("reads PIXELCHECK_ALLOW_HOSTS entries as host or host:port", () => {
@@ -218,19 +225,21 @@ describe("the guard proxy", () => {
   });
 
   it("connects to the address it judged, not to a second lookup of the name", async () => {
-    // loop.test resolves to 127.0.0.1 only through the test resolver; the
-    // system resolver does not know it, so a second lookup would fail.
-    g = await startGuardProxy({ policy: policy({ allowHosts: parseAllowHosts(`loop.test:${t.port}`).rules }) });
-    const res = await viaProxy(g, `http://loop.test:${t.port}/page`);
+    // site.test resolves only through the test resolver; the system
+    // resolver does not know it, so a second lookup would fail.
+    serveLocally("203.0.113.10");
+    g = await startGuardProxy({ policy: policy() });
+    const res = await viaProxy(g, `http://site.test:${t.port}/page`);
     expect(res.status).toBe(200);
     expect(res.body).toBe("hello /page");
-    expect(t.hosts).toEqual([`loop.test:${t.port}`]);
+    expect(t.hosts).toEqual([`site.test:${t.port}`]);
     expect(g.blocked).toEqual([]);
   });
 
   it("opens an allowed tunnel and carries bytes both ways", async () => {
-    g = await startGuardProxy({ policy: policy({ allowHosts: parseAllowHosts(`loop.test:${t.port}`).rules }) });
-    const { status, socket } = await connectVia(g, `loop.test:${t.port}`);
+    serveLocally("203.0.113.10");
+    g = await startGuardProxy({ policy: policy() });
+    const { status, socket } = await connectVia(g, `site.test:${t.port}`);
     expect(status).toBe(200);
     const reply = await new Promise<string>((resolve) => {
       let got = "";
@@ -238,7 +247,7 @@ describe("the guard proxy", () => {
         got += d;
         if (got.includes("hello /tunnel")) resolve(got);
       });
-      socket.write(`GET /tunnel HTTP/1.1\r\nHost: loop.test:${t.port}\r\nConnection: close\r\n\r\n`);
+      socket.write(`GET /tunnel HTTP/1.1\r\nHost: site.test:${t.port}\r\nConnection: close\r\n\r\n`);
     });
     socket.destroy();
     expect(reply).toMatch(/^HTTP\/1\.1 200/);
@@ -270,9 +279,11 @@ describe("the guard proxy", () => {
     try {
       const up = new URL(`http://user:pa%3Ass@127.0.0.1:${upPort}`);
       g = await startGuardProxy({
-        policy: policy({ upstream: { http: up, https: up, noProxy: ["direct.test"] }, allowHosts: parseAllowHosts("direct.test").rules }),
+        policy: policy({ upstream: { http: up, https: up, noProxy: ["direct.test"] } }),
       });
-      _setResolverForTests(async (h) => (h === "direct.test" ? ["127.0.0.1"] : ["93.184.216.34"]));
+      // direct.test is a public site named in NO_PROXY, served by the local test server.
+      _setResolverForTests(async (h) => (h === "direct.test" ? ["203.0.113.11"] : ["93.184.216.34"]));
+      serveLocally("203.0.113.11");
       const res = await viaProxy(g, "http://public.test/a");
       expect(res.body).toBe("from upstream");
       const { status, socket } = await connectVia(g, "public.test:443");
