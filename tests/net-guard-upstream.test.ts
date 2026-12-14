@@ -197,7 +197,7 @@ describe("an upstream that fails", () => {
     const port = await listen(upstream);
     try {
       const up = new URL(`http://127.0.0.1:${port}`);
-      g = await startGuardProxy({ policy: policy({ upstream: { http: up, noProxy: [] } }) });
+      g = await startGuardProxy({ policy: policy({ upstreamResolves: true, upstream: { http: up, noProxy: [] } }) });
       const plain = await viaProxy(g, "http://public.test/x");
       expect(plain.status).toBe(502);
       expect(plain.headers["x-pixelcheck-failed"]).toBe("upstream");
@@ -225,7 +225,7 @@ describe("an upstream that fails", () => {
     _setRequestTimeoutForTests(200);
     try {
       const up = new URL(`http://127.0.0.1:${port}`);
-      g = await startGuardProxy({ policy: policy({ upstream: { http: up, noProxy: [] } }) });
+      g = await startGuardProxy({ policy: policy({ upstreamResolves: true, upstream: { http: up, noProxy: [] } }) });
       const plain = await viaProxy(g, "http://public.test/x");
       expect(plain.status).toBe(200);
       expect(plain.body).toBe("partial");

@@ -293,7 +293,12 @@ The browser reaches pages differently in the two ways PixelCheck runs:
   Only an `http://` proxy can be chained. With a `socks5://` or `https://`
   proxy, pages on this machine and `NO_PROXY` hosts still open, and other
   pages fail with an error that names the proxy. Pages on this machine
-  never go through the proxy.
+  never go through the proxy. The guard looks each name up on this machine
+  and asks the proxy for a tunnel to the address it checked
+  (`CONNECT 203.0.113.5:443`, and `:80` for plain http), not to the name.
+  If your proxy has to resolve internal names itself, or tunnels only to
+  names or only to port 443, set `PIXELCHECK_UPSTREAM_RESOLVES=1` as well;
+  the proxy then gets names and must refuse private addresses itself.
 - **The command line:** the browser uses Chromium's own proxy settings, as
   before; the network guard does not run there.
 

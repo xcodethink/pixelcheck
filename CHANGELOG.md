@@ -23,7 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MCP users behind a proxy:** set `HTTPS_PROXY` / `HTTP_PROXY` (and
   `NO_PROXY`) in the MCP server's environment. The operating system's proxy
   settings and PAC files are not used inside tool calls. Only an `http://`
-  proxy can be chained.
+  proxy can be chained. PixelCheck asks that proxy for a tunnel to the
+  address it checked (`CONNECT 203.0.113.5:443`, and `:80` for plain
+  `http`), not to the name, and does not send a name this machine cannot
+  look up. A proxy that tunnels only to names or only to port 443, or that
+  has to look up internal names itself, needs
+  `PIXELCHECK_UPSTREAM_RESOLVES=1`; that proxy must then refuse private
+  and local addresses itself.
 - **Code that compares page text from MCP replies exactly:** strip the
   fence first (docs/contracts/RESULT_SCHEMA.md).
 - **Clients that act on `isError`:** a call whose page the network guard
@@ -78,7 +84,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   given URL and the page's own requests; metadata stays blocked. The proxy
   forwards through `HTTPS_PROXY` / `HTTP_PROXY` (honouring `NO_PROXY`); only
   an `http://` upstream can be chained, and a proxy set only in the
-  operating system's settings is not used for tool calls. The CLI and the
+  operating system's settings is not used for tool calls. Through that
+  proxy it opens a tunnel to the address it judged, for plain `http` too,
+  so the proxy cannot look the name up again and reach another address; a
+  name this machine cannot look up is not sent. New
+  `PIXELCHECK_UPSTREAM_RESOLVES=1` hands the proxy names instead, for a
+  proxy that must resolve them itself. The CLI and the
   library are unchanged. See ADR-038.
 - **Steps the agent writes no longer read the server's environment.** In
   `audit_url`, `explore_url` and autonomous scenarios, the agent's model

@@ -74,6 +74,20 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
    `NO_PROXY`, or through a persona's proxy in audits. Only an `http://`
    upstream can be chained; any other scheme fails the launch with a message
    that says so, rather than quietly going around the user's proxy.
+   Through the upstream, the guard asks for a tunnel to the address it
+   judged (`CONNECT 203.0.113.5:443`, and `:80` for plain http, with the
+   page's `Host` header inside), never to the name. A proxy given the name
+   looks it up again on its own network and can reach another address than
+   the one judged: a private one, a metadata one, or, for a name this
+   machine could not resolve, whatever the proxy's DNS says. A name this
+   machine cannot resolve is therefore not sent. `PIXELCHECK_UPSTREAM_RESOLVES=1`
+   restores sending names (an absolute-form request for plain http, a
+   `CONNECT name:port` tunnel), for a proxy that tunnels only to names or
+   only to port 443, or that must resolve internal names; that proxy must
+   then refuse private addresses itself. An absolute-form request with the
+   address in it is not an option for plain http: a proxy replaces the
+   `Host` header with the request target's authority (RFC 9112 §3.2.2), so
+   a site served by name would get the wrong host.
 7. **The reply says what was refused.** Each refused request is recorded in
    the call's scope, and the reply gets a notice listing the targets (at most
    ten, each once) with the class, the address a name resolved to, and how
@@ -153,9 +167,12 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
   208 ms through the dispatcher with the guard, 208 ms calling the tool
   directly without it.
 - **Residual risks.**
-  - With an upstream proxy, the check uses this machine's DNS; the upstream
-    resolves names on its own network, and a name this machine cannot
-    resolve is passed to it unjudged.
+  - With an upstream proxy, the check uses this machine's DNS, and the
+    upstream is sent the address that check judged. A name only the
+    upstream's network can resolve does not open unless
+    `PIXELCHECK_UPSTREAM_RESOLVES=1` is set; with it, the upstream resolves
+    names on its own network, a name this machine cannot resolve is passed
+    to it unjudged, and the upstream must refuse private addresses itself.
   - Some proxy tools (Clash, Surge and others in their TUN or fake-IP
     modes) answer every DNS lookup with an address from `198.18.0.0/15`
     and decide the real destination themselves. The guard judges the fake

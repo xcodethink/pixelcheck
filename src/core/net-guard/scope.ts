@@ -13,8 +13,13 @@ import { loopbackBlocked, reachesThisMachine } from "../url-guard.js";
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
 import {
   CLASS_TEXT,
+  REFUSED_BY_NAME_FIX,
+  refusedByName,
+  refusedTunnel,
   startGuardProxy,
+  UNRESOLVED_HERE,
   UNSUPPORTED_UPSTREAM,
+  UPSTREAM_RESOLVES_HINT,
   type BlockedRequest,
   type FailedRequest,
   type GuardProxy,
@@ -190,7 +195,13 @@ export function failedNotice(failed: readonly FailedRequest[]): string | undefin
         ? entry.from === "persona"
           ? "Give the persona an http:// proxy, or none."
           : "Set those to an http:// proxy, or name hosts to reach directly in NO_PROXY, and restart the server."
-        : "Check that the proxy is running and reachable from this machine, then retry.";
+        : entry.reason === UNRESOLVED_HERE
+          ? UPSTREAM_RESOLVES_HINT
+          : refusedByName(entry.reason)
+          ? REFUSED_BY_NAME_FIX
+          : refusedTunnel(entry.reason)
+            ? `The network guard opens a tunnel to the address it checked, and this proxy may allow tunnels only to names or to port 443. ${UPSTREAM_RESOLVES_HINT}`
+            : "Check that the proxy is running and reachable from this machine, then retry.";
     paragraphs.push(
       `Network guard: requests to other machines go through the proxy ${entry.via} (${setBy}), ` +
         `and it ${entry.reason}, so ${places.length === 1 ? "this address was" : "these addresses were"} not reached:\n` +

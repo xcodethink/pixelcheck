@@ -112,6 +112,24 @@ When `PIXELCHECK_BLOCK_LOOPBACK=1` is set, the notice says so. No allow
 setting lifts it; remove it from the server's environment and restart the
 server to open this machine's pages again.
 
+### The proxy "was not asked" or "answered 403 instead of connecting"
+
+With `HTTPS_PROXY` / `HTTP_PROXY` set, the network guard looks each name up
+on this machine, checks the address, and asks the proxy for a tunnel to that
+address (`CONNECT 203.0.113.5:443`, and `:80` for plain `http`), not to the
+name. Two kinds of proxy do not work with that:
+
+- a proxy that resolves internal names this machine cannot (the reply says
+  the proxy "was not asked, because this machine could not look the name
+  up");
+- a proxy that tunnels only to names, or only to port 443 (the reply says it
+  "answered 403 instead of connecting", or another status).
+
+For either, set `PIXELCHECK_UPSTREAM_RESOLVES=1` in the server's environment
+and restart the server. The proxy then gets the name and looks it up itself,
+so the guard no longer sees where the name leads: the proxy must refuse
+private and local addresses itself.
+
 ### `The browser is not installed`
 
 Ask the agent to call the `doctor` tool with `fix: true`, or run
