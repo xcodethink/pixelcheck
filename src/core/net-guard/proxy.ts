@@ -238,6 +238,15 @@ export function refusedTunnel(reason: string): boolean {
   return /^answered (?!407)\d{3} instead of connecting$/.test(reason);
 }
 
+/** Whether a failure is the upstream turning down a tunnel to a name it was given (PIXELCHECK_UPSTREAM_RESOLVES=1). */
+export function refusedByName(reason: string): boolean {
+  return /^answered (?!407)\d{3} instead of connecting to this name$/.test(reason);
+}
+
+/** What to do when the upstream, given the name, turned the tunnel down: the flag is already on. */
+export const REFUSED_BY_NAME_FIX =
+  "The proxy was given the name, as PIXELCHECK_UPSTREAM_RESOLVES=1 asks, and turned the tunnel down; check that its rules let this host and port through.";
+
 /** The upstream as the reply names it: scheme, host and port, never the login. */
 function shownUpstream(up: URL): string {
   if (up.protocol === UNREADABLE_PROXY_SCHEME) return `in ${up.pathname}`;
@@ -661,7 +670,12 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         else if (verdict.address) remote = await connectDirect(verdict.address, port);
         else throw new Error(`could not resolve ${url.hostname}`);
       } catch (err) {
-        if (up) fail(target, up, upstreamReason(err));
+        if (up) {
+          // Given the name, the proxy turned down the name: the hint to send
+          // it names would point at a setting that is already on.
+          const reason = upstreamReason(err);
+          fail(target, up, byName && refusedTunnel(reason) ? `${reason} to this name` : reason);
+        }
         socket.end(`HTTP/1.1 502 Bad Gateway\r\n${up ? "X-PixelCheck-Failed: upstream\r\n" : ""}\r\n`);
         return;
       }
