@@ -429,7 +429,7 @@ describe("the reply's notice under PIXELCHECK_BLOCK_LOOPBACK", () => {
       { target: "http://localhost:3000/a.png", cls: "loopback" },
       { target: "http://0.0.0.0:3000/", cls: "unspecified" },
     ])!;
-    expect(text).toContain("- http://localhost:3000/a.png (");
+    expect(text).toContain("- http://localhost:3000 (");
     expect(text).toContain("PIXELCHECK_BLOCK_LOOPBACK=1");
     expect(text).not.toMatch(/PIXELCHECK_ALLOW_PRIVATE|PIXELCHECK_ALLOW_HOSTS/);
   });
