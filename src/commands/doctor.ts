@@ -34,6 +34,7 @@ import { createRequire } from "node:module";
 import { request } from "node:https";
 import { URL, fileURLToPath } from "node:url";
 import { pixelcheckHome } from "../core/home-dir.js";
+import { redactText } from "../core/url-redaction.js";
 import { SECTION_TITLES, sectionFailures, type DoctorSection } from "./doctor-sections.js";
 import {
   browsersRoot,
@@ -296,13 +297,29 @@ function checkPersonasDir(projectDir: string): DoctorCheck {
   };
 }
 
+/**
+ * A proxy setting as doctor shows it: without the login a proxy URL may
+ * carry (`http://user:pass@host:port`, or the same without a scheme), and
+ * with credential-shaped values removed. The report goes to the terminal
+ * and, through the MCP doctor tool, to the model.
+ */
+export function shownProxySetting(value: string): string {
+  // A proxy setting has no path worth showing, so everything up to the last
+  // `@` is treated as the login, even when the password holds `/`, `?` or
+  // `#` unencoded: when in doubt, more is hidden, never less.
+  const at = value.lastIndexOf("@");
+  if (at === -1) return redactText(value);
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(value)?.[0] ?? "";
+  return `${redactText(scheme + value.slice(at + 1))} (login hidden)`;
+}
+
 function checkProxyConfig(): DoctorCheck {
   const httpsProxy = process.env.HTTPS_PROXY ?? process.env.https_proxy;
   const noProxy = process.env.NO_PROXY ?? process.env.no_proxy;
   const ca = process.env.NODE_EXTRA_CA_CERTS;
 
   const parts: string[] = [];
-  if (httpsProxy) parts.push(`HTTPS_PROXY=${httpsProxy}`);
+  if (httpsProxy) parts.push(`HTTPS_PROXY=${shownProxySetting(httpsProxy)}`);
   if (noProxy) parts.push(`NO_PROXY=${noProxy}`);
   if (ca) parts.push(`NODE_EXTRA_CA_CERTS=${ca}`);
 

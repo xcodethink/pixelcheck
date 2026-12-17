@@ -22,6 +22,7 @@ import { registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
 import { settleAfterLoad } from "../page-settle.js";
 import type { WaitFor } from "../primitives/see.js";
 import type { ConsoleError } from "../types.js";
+import { redactConsoleError } from "../console-redaction.js";
 import type { WhiteboxCollector } from "../whitebox-collector.js";
 
 export interface OpenPageConfig {
@@ -165,12 +166,18 @@ async function openGuardedPage(
   };
 }
 
-/** Collect console errors, uncaught page errors and failed requests as they happen. */
-function recordConsoleErrors(page: Page): ConsoleError[] {
+/**
+ * Collect console errors, uncaught page errors and failed requests as they
+ * happen, with credentials removed from their text and location.
+ */
+export function recordConsoleErrors(page: Pick<Page, "on">): ConsoleError[] {
   const consoleErrors: ConsoleError[] = [];
+  const push = (entry: ConsoleError): void => {
+    consoleErrors.push(redactConsoleError(entry));
+  };
   page.on("console", (msg) => {
     if (msg.type() === "error") {
-      consoleErrors.push({
+      push({
         type: "console",
         text: msg.text(),
         location: msg.location()?.url,
@@ -179,7 +186,7 @@ function recordConsoleErrors(page: Page): ConsoleError[] {
     }
   });
   page.on("pageerror", (err) => {
-    consoleErrors.push({
+    push({
       type: "pageerror",
       text: err.message,
       location: err.stack,
@@ -188,7 +195,7 @@ function recordConsoleErrors(page: Page): ConsoleError[] {
   });
   page.on("requestfailed", (req) => {
     const failure = req.failure();
-    consoleErrors.push({
+    push({
       type: "requestfailed",
       text: `${failure?.errorText ?? "unknown"} ${req.url()}`,
       timestamp: new Date().toISOString(),
