@@ -17,6 +17,7 @@
  */
 
 import type { Page, Request, Response } from "playwright";
+import { redactUrl } from "../../core/url-redaction.js";
 
 export interface NetworkRequest {
   url: string;
@@ -112,10 +113,13 @@ export class NetworkSignalCollector {
   }
 
   /**
-   * Produce a signal snapshot without stopping collection.
+   * Produce a signal snapshot without stopping collection. The snapshot goes
+   * into step results (`audit.json`), so its URLs have credentials removed;
+   * the records kept for {@link findMatching} stay as requested, so a
+   * criterion's `url_pattern` matches what it matched before.
    */
   snapshot(): NetworkSignal {
-    const all = Array.from(this._records.values());
+    const all = Array.from(this._records.values(), (r) => ({ ...r, url: redactUrl(r.url) }));
     const failures: NetworkRequest[] = [];
     const slow: NetworkRequest[] = [];
     const statusCounts: Record<string, number> = {};
