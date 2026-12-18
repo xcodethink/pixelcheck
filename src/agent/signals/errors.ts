@@ -14,6 +14,7 @@
  */
 
 import type { Page, ConsoleMessage, Request } from "playwright";
+import { redactText, redactUrl } from "../../core/url-redaction.js";
 
 export interface ErrorRecord {
   type: "console" | "pageerror" | "requestfailed" | "resource_4xx_5xx";
@@ -59,35 +60,35 @@ export class ErrorSignalCollector {
     if (t !== "error" && t !== "warning") return;
     const text = safeText(msg);
     if (this._isIgnored(text)) return;
-    this._records.push({
+    this._records.push(redactRecord({
       type: "console",
       severity: t === "error" ? "error" : "warning",
       message: text,
       location: `${msg.location().url}:${msg.location().lineNumber}`,
       timestamp: Date.now(),
-    });
+    }));
   };
   private _onPageError = (err: Error): void => {
     const text = err.message || String(err);
     if (this._isIgnored(text)) return;
-    this._records.push({
+    this._records.push(redactRecord({
       type: "pageerror",
       severity: "error",
       message: text,
       location: err.stack?.split("\n")[1]?.trim(),
       timestamp: Date.now(),
-    });
+    }));
   };
   private _onRequestFailed = (req: Request): void => {
     const text = `${req.method()} ${req.url()} — ${req.failure()?.errorText ?? "failed"}`;
     if (this._isIgnored(text)) return;
-    this._records.push({
+    this._records.push(redactRecord({
       type: "requestfailed",
       severity: "error",
       message: text,
       url: req.url(),
       timestamp: Date.now(),
-    });
+    }));
   };
   private _onResponse = async (res: { status(): number; url(): string; request(): Request }): Promise<void> => {
     const status = res.status();
@@ -98,13 +99,13 @@ export class ErrorSignalCollector {
     if (rtype === "xhr" || rtype === "fetch") return;
     const text = `${status} on ${rtype} ${res.url()}`;
     if (this._isIgnored(text)) return;
-    this._records.push({
+    this._records.push(redactRecord({
       type: "resource_4xx_5xx",
       severity: "error",
       message: text,
       url: res.url(),
       timestamp: Date.now(),
-    });
+    }));
   };
 
   constructor(private _page: Page) {}
@@ -162,6 +163,22 @@ export class ErrorSignalCollector {
   private _isIgnored(text: string): boolean {
     return this._ignorePatterns.some((re) => re.test(text));
   }
+}
+
+/**
+ * A record with credentials removed from its message, location and URL, as
+ * it is kept and reported (step results go into `audit.json`): a script URL,
+ * a stack frame or a failed resource's URL can carry a token. The ignore
+ * patterns have already been matched against the raw text, and the
+ * criteria only count records, so what is matched does not change.
+ */
+function redactRecord(rec: ErrorRecord): ErrorRecord {
+  return {
+    ...rec,
+    message: redactText(rec.message),
+    ...(rec.location === undefined ? {} : { location: redactText(rec.location) }),
+    ...(rec.url === undefined ? {} : { url: redactUrl(rec.url) }),
+  };
 }
 
 function safeText(msg: ConsoleMessage): string {

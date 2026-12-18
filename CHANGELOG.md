@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   logs: `user:pass@` and the values of token, signature, session and
   similar parameters become `[redacted]`, and so do JWTs and API keys
   anywhere in the text. Text without credentials is unchanged.
+- **Autonomous audit steps no longer record tokens in `audit.json`.** In a
+  scenario with `mode: autonomous`, each step's error and network signals
+  listed console messages, stack frames and request URLs as written. They are now redacted the same way. A scenario's
+  `ignore_patterns` and a network criterion's `url_pattern` still match the
+  URL as the page requested it, so their results do not change.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
