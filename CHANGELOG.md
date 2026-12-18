@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **`doctor` no longer prints the proxy password.** The Network proxy check
+  showed `HTTPS_PROXY` as written, so a proxy address with a login
+  (`http://user:pass@proxy:8080`) reached the terminal and, through the MCP
+  `doctor` tool, the model. It now shows the address without the login and
+  adds `(login hidden)`; a setting without a login is shown as before.
+- **Console errors no longer carry tokens from the page.** The console
+  errors, uncaught page errors and failed requests that `see`, `act`,
+  `extract`, `judge`, `compare`, `diagnose` and audit runs capture kept
+  their text, script location and stack trace as written, so a token in a
+  script URL, a failed request's signed URL or a stack trace came back in
+  the reply and in `audit.json`. They now pass through the same redaction as
+  logs: `user:pass@` and the values of token, signature, session and
+  similar parameters become `[redacted]`, and so do JWTs and API keys
+  anywhere in the text. Text without credentials is unchanged.
+
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
 ### Upgrading from 3.1.2

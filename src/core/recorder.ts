@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Page, Frame } from "playwright";
 import type { ConsoleError } from "./types.js";
+import { redactConsoleError } from "./console-redaction.js";
 // The previous version of the redaction pass swallowed its failures under a
 // comment saying the caller should log them, to avoid coupling this file to
 // the logger. No caller did, so a security control could fail for the life of
@@ -32,31 +33,31 @@ export class Recorder {
   private attachListeners(): void {
     this.page.on("console", (msg) => {
       if (msg.type() === "error") {
-        this.consoleErrors.push({
+        this.consoleErrors.push(redactConsoleError({
           type: "console",
           text: msg.text(),
           location: msg.location()?.url,
           timestamp: new Date().toISOString(),
-        });
+        }));
       }
     });
 
     this.page.on("pageerror", (err) => {
-      this.consoleErrors.push({
+      this.consoleErrors.push(redactConsoleError({
         type: "pageerror",
         text: err.message,
         location: err.stack,
         timestamp: new Date().toISOString(),
-      });
+      }));
     });
 
     this.page.on("requestfailed", (req) => {
       const failure = req.failure();
-      this.consoleErrors.push({
+      this.consoleErrors.push(redactConsoleError({
         type: "requestfailed",
         text: `${failure?.errorText ?? "unknown"} ${req.url()}`,
         timestamp: new Date().toISOString(),
-      });
+      }));
     });
   }
 
