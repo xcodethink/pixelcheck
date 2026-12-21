@@ -47,6 +47,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The default wait no longer captures an empty shell without saying
+  so.** After the `load` event the settle step ended once the DOM had
+  been quiet for 300 ms, so an app that renders a second after load, or
+  once a request comes back, was captured with no content and without
+  `may_still_be_loading`; a page that only said "Loading…" was not
+  flagged either. Within the same 3-second budget the step now also waits
+  for the page's unfinished fetch and XHR requests, for an empty app
+  mount point on the page (`#app`, `#root`, ...) to get content, and for
+  text that only says it is loading to go, also when an icon sits beside
+  it. If one is still there when the budget
+  runs out, the result says `may_still_be_loading: true`. A page that
+  keeps polling is still not flagged; one that holds a request open for
+  good (long polling) now is.
+- **`get_last_report` returns the audit an MCP client just ran.**
+  `audit_url` and `explore_url` said they write history, but only the CLI
+  saved runs to `./reports/history.db`. After an MCP audit,
+  `get_last_report` answered "no audits found in history", or returned an
+  older CLI run from the same directory as if it were the latest. Both
+  tools now save each run there, next to the CLI's runs, with project name
+  `mcp`. If saving fails, the audit still succeeds; `audit_url` says so in
+  `warnings`. When `./reports` has no `.gitignore`, PixelCheck writes one
+  that ignores the folder, as it already does for the report folders, so
+  `git add .` does not commit the database's URLs and issue text. This
+  check, for report folders too, now looks through links: a `reports` link
+  to the project folder, a folder above it or the top of a repository gets
+  no `.gitignore`.
 - **A page that floods the console no longer floods the reply.** `see`,
   `act` and `extract` kept every console error, page error and failed
   request: a page in an error loop gave one `see` a reply of about 5 MB,
