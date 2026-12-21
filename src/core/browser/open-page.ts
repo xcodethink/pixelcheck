@@ -22,7 +22,7 @@ import { registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
 import { settleAfterLoad, trackRequests } from "../page-settle.js";
 import type { WaitFor } from "../primitives/see.js";
 import type { ConsoleError } from "../types.js";
-import { redactConsoleError } from "../console-redaction.js";
+import { newConsoleErrorLog } from "../console-errors.js";
 import type { WhiteboxCollector } from "../whitebox-collector.js";
 
 export interface OpenPageConfig {
@@ -176,12 +176,14 @@ async function openGuardedPage(
 
 /**
  * Collect console errors, uncaught page errors and failed requests as they
- * happen, with credentials removed from their text and location.
+ * happen, with credentials removed from their text and location. The list
+ * holds the first distinct ones, within the limits in `console-errors.ts`;
+ * `consoleErrorCount(list)` counts all of them.
  */
 export function recordConsoleErrors(page: Pick<Page, "on">): ConsoleError[] {
-  const consoleErrors: ConsoleError[] = [];
+  const log = newConsoleErrorLog();
   const push = (entry: ConsoleError): void => {
-    consoleErrors.push(redactConsoleError(entry));
+    log.add(entry);
   };
   page.on("console", (msg) => {
     if (msg.type() === "error") {
@@ -209,5 +211,5 @@ export function recordConsoleErrors(page: Pick<Page, "on">): ConsoleError[] {
       timestamp: new Date().toISOString(),
     });
   });
-  return consoleErrors;
+  return log.entries;
 }

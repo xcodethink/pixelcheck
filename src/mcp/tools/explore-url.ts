@@ -18,6 +18,7 @@ import { requireString, resolvePersonaWithNotice } from "../helpers.js";
 import { withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 import { throwIfCallCancelled } from "../../core/call-scope.js";
+import { saveMcpAuditToHistory } from "../history-save.js";
 
 const inputSchema = {
   type: "object",
@@ -110,6 +111,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const runDir = path.join(outRoot, audit.run_id);
   const jsonPath = writeJsonReport(audit, runDir);
   const spaPath = writeSpaReport(audit, runDir, { warnings });
+  // The reply has no warnings field; a failure to save is logged.
+  await saveMcpAuditToHistory(audit);
   const r = audit.results[0];
   return withNotice(
     stampedTextResult("ExploreUrlResult", ExploreUrlResultSchema, {

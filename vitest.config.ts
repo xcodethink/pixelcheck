@@ -78,6 +78,7 @@ export default defineConfig({
       "tests/integration/cancel-browser.test.ts",
       "tests/integration/mcp-cancel.test.ts",
       "tests/integration/mcp-arg-check.test.ts",
+      "tests/integration/console-flood.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
     // skip when neither AUDIT_E2E_REPLAY=1 nor AUDIT_E2E_RECORD=1 is
@@ -88,7 +89,8 @@ export default defineConfig({
     // globally so primitive tests don't accidentally persist or
     // hit cache from prior runs. The cache tests opt-in by clearing
     // the env var locally + using temp SQLite paths.
-    setupFiles: ["./tests/setup.ts"],
+    // setup-offline-dns.ts: no test resolves a name through real DNS.
+    setupFiles: ["./tests/setup.ts", "./tests/setup-offline-dns.ts"],
     // coverage instrumentation. Run with `npm run test:coverage`
     // (writes ./coverage report) or `npm run test:coverage:check`
     // (enforces global thresholds — fails CI if regressed).
