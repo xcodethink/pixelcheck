@@ -47,6 +47,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A tall page reaches the vision model without gaps.** A page taller
+  than one image goes to the model as a small thumbnail plus up to 8
+  slices, and the prompt says the slices are one continuous page. Past
+  about 11,200 px the slices kept their normal height and were spread
+  out, which left gaps between them: a 16,000 px page was 70% covered and
+  a 30,000 px page 37%, and what sat in a gap was only in the thumbnail,
+  too small to read. The slices are now made taller instead, so they
+  cover every row; on such a page they are scaled down, and the prompt
+  tells the model to say so when text is too small to read rather than
+  guess. This applies to `judge`, `diagnose`, `see` with a goal and `act`
+  note steps. The number of images sent is unchanged.
 - **A page that breaks its own answer no longer stops the MCP server.**
   Inside an MCP tool call, pages load through the network guard, which
   passes each answer on as it arrives. When a site's answer failed after
