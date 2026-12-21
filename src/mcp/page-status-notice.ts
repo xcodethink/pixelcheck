@@ -9,13 +9,15 @@
  * result itself is unchanged.
  *
  * The status comes from the page's network log in `diagnostics.network`:
- * the last document request for the final URL. Nothing is said when the
- * log was cut at its request limit (`truncated_count`): the kept requests
- * are the first ones, so a later answer for the same URL may be the one
- * that was left out, and an earlier one would be stale. A page that changed
- * its address with `history.pushState` has no document request for it and
- * gets no line; the log does not say which frame a document belongs to, so
- * the last document of any URL could be a frame's.
+ * the document requests for the final URL, leaving out redirect hops. The
+ * log does not say which frame a document belongs to, so a frame or a
+ * reload at the same URL looks the same as the page. A line is given only
+ * when every such answer agrees. Nothing is said when they disagree, when
+ * one has no status yet, when one failed (a failed request is kept without
+ * its status), or when the log was cut at its request limit
+ * (`truncated_count`), since the page's own answer may be among the
+ * requests left out. A page that changed its address with
+ * `history.pushState` has no document request for it and gets no line.
  */
 import { STATUS_CODES } from "node:http";
 
@@ -28,6 +30,7 @@ interface PageReply {
   diagnostics?: {
     network?: {
       requests?: ReadonlyArray<{ url: string; resource_type?: string; status: number | null }>;
+      failures?: ReadonlyArray<{ url: string; resource_type?: string }>;
       truncated_count?: number;
     };
   };
@@ -49,12 +52,20 @@ export function pageErrorStatus(reply: PageReply): number | undefined {
   if (!requests || (network?.truncated_count ?? 0) > 0) return undefined;
   // The network log stores URLs redacted; compare like with like.
   const final = withoutFragment(redactUrl(reply.url_final));
-  let status: number | null | undefined;
-  for (const r of requests) {
-    if (r.resource_type === "document" && withoutFragment(r.url) === final) status = r.status;
-  }
-  return typeof status === "number" && status >= 400 ? status : undefined;
+  const atFinal = (r: { url: string; resource_type?: string }) =>
+    r.resource_type === "document" && withoutFragment(r.url) === final;
+  if (network?.failures?.some(atFinal)) return undefined;
+  const answers = requests
+    .filter(atFinal)
+    .map((r) => r.status)
+    .filter((s) => s === null || !REDIRECTS.has(s));
+  const [status] = answers;
+  if (typeof status !== "number" || answers.some((s) => s !== status)) return undefined;
+  return status >= 400 ? status : undefined;
 }
+
+/** Statuses that send the browser on to another request; the page is what comes after. */
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
 /** A line for the end of the reply when the page answered with an HTTP error status; otherwise null. */
 export function pageStatusNotice(reply: PageReply): string | null {

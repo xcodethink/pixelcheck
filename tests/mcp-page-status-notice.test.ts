@@ -55,9 +55,34 @@ describe("pageErrorStatus", () => {
     expect(pageErrorStatus(reply([doc(URL_FINAL, 304)]))).toBeUndefined();
   });
 
-  it("takes the last answer for the final URL, after a redirect back to it", () => {
+  it("leaves out a redirect hop at the final URL, after a redirect back to it", () => {
+    expect(pageErrorStatus(reply([doc(URL_FINAL, 302), doc(URL_FINAL, 410)]))).toBe(410);
+    expect(pageErrorStatus(reply([doc(URL_FINAL, 307), doc(URL_FINAL, 200)]))).toBeUndefined();
+  });
+
+  it("says nothing when the answers for the final URL disagree, as with a frame at the same URL", () => {
     expect(pageErrorStatus(reply([doc(URL_FINAL, 404), doc(URL_FINAL, 200)]))).toBeUndefined();
-    expect(pageErrorStatus(reply([doc(URL_FINAL, 200), doc(URL_FINAL, 410)]))).toBe(410);
+    expect(pageErrorStatus(reply([doc(URL_FINAL, 200), doc(URL_FINAL, 404)]))).toBeUndefined();
+    expect(pageErrorStatus(reply([doc(URL_FINAL, 404), doc(URL_FINAL, 404)]))).toBe(404);
+  });
+
+  it("says nothing when an answer for the final URL has no status yet", () => {
+    expect(pageErrorStatus(reply([doc(URL_FINAL, null), doc(URL_FINAL, 404)]))).toBeUndefined();
+    expect(pageErrorStatus(reply([doc(URL_FINAL, 404), doc(URL_FINAL, null)]))).toBeUndefined();
+  });
+
+  it("says nothing when a document request for the final URL failed, since a failure keeps no status", () => {
+    const failed = reply([doc(URL_FINAL, 404)]);
+    failed.diagnostics.network.failures = [
+      { url: URL_FINAL, method: "GET", resource_type: "document", error_text: "net::ERR_ABORTED" },
+    ] as never[];
+    expect(pageErrorStatus(failed)).toBeUndefined();
+    // A failed request for something else does not matter.
+    const other = reply([doc(URL_FINAL, 404)]);
+    other.diagnostics.network.failures = [
+      { url: "https://cdn.example/app.js", method: "GET", resource_type: "script", error_text: "net::ERR_FAILED" },
+    ] as never[];
+    expect(pageErrorStatus(other)).toBe(404);
   });
 
   it("ignores other documents, such as a frame, and requests that are not documents", () => {
