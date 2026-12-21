@@ -28,6 +28,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed console messages, stack frames and request URLs as written. They are now redacted the same way. A scenario's
   `ignore_patterns` and a network criterion's `url_pattern` still match the
   URL as the page requested it, so their results do not change.
+- **Natural-language steps now count against the spending limits.** The
+  model calls behind `act`'s natural-language steps, and behind the
+  browser-automation calls of audits, explore runs and recordings, were
+  neither checked against the cost guard nor recorded in its ledger, so a
+  long sequence could keep spending after the run, daily or monthly limit
+  was reached. Each call is now checked before it starts and charged for
+  the tokens it used, also when it fails; a step the limit stops returns an
+  error that says so, and a step's `cost_usd` shows what it spent instead
+  of 0. `extract` checks the limit before its model call too. One `act`
+  call takes at most 100 steps and `explore_url` at most 100 actions; a
+  longer request is refused with a message that says how to split it.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

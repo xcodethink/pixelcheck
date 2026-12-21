@@ -34,6 +34,9 @@ import {
 } from "../../src/core/primitives/act.js";
 import type { ConsoleError } from "../../src/core/types.js";
 import { RESULT_SCHEMA_VERSION } from "../../src/core/result-schema.js";
+import { CostGuard, _setCostGuardForTests } from "../../src/core/cost-guard.js";
+import { estimateCost } from "../../src/core/llm.js";
+import { meterStagehandCall } from "../../src/core/stagehand-spend.js";
 
 // ─────────────────────────────────────────────────────────────
 // Test fakes
@@ -658,3 +661,80 @@ describe("act — artifacts directory", () => {
   });
 });
 
+describe("act — what a Stagehand step spends", () => {
+  let ledgerDir: string;
+  beforeEach(() => {
+    ledgerDir = fs.mkdtempSync(path.join(os.tmpdir(), "act-spend-"));
+    // Each step below costs 12,000 x $3/M + 400 x $15/M = $0.042.
+    _setCostGuardForTests(
+      new CostGuard({
+        ledgerPath: path.join(ledgerDir, "cost-ledger.json"),
+        limits: { maxRunUsd: 0.05, maxDailyUsd: 100 },
+        disabled: false,
+      }),
+    );
+  });
+  afterEach(() => {
+    _setCostGuardForTests(null);
+    fs.rmSync(ledgerDir, { recursive: true, force: true });
+  });
+
+  /** A Stagehand open path that meters its act calls, as the default one does. */
+  function meteredOpen(): { open: StagehandOpenFn; calls: () => number } {
+    const { open: pwOpen } = fakeOpen({});
+    const used = { input: 0, output: 0 };
+    const counters = {
+      get metrics() {
+        return Promise.resolve({ totalPromptTokens: used.input, totalCompletionTokens: used.output });
+      },
+    };
+    let calls = 0;
+    let spent = 0;
+    const open: StagehandOpenFn = async (cfg) => ({
+      ...(await pwOpen(cfg)),
+      stagehandAct: (instruction: string) =>
+        meterStagehandCall(
+          counters,
+          "anthropic/claude-sonnet-4-6",
+          async () => {
+            calls++;
+            used.input += 12_000;
+            used.output += 400;
+            return { success: true, description: instruction };
+          },
+          (usd) => {
+            spent += usd;
+          },
+        ),
+      takeSpendUsd: () => {
+        const usd = spent;
+        spent = 0;
+        return usd;
+      },
+    });
+    return { open, calls: () => calls };
+  }
+
+  it("reports each step's model cost and the total, and stops when the budget is reached", async () => {
+    const { open, calls } = meteredOpen();
+    const perStep = estimateCost("claude-sonnet-4-6", 12_000, 400);
+    const r = await act({
+      url: "https://x/",
+      steps: [
+        { type: "act", instruction: "open the menu" },
+        { type: "act", instruction: "click pricing" },
+        { type: "act", instruction: "click sign up" },
+      ],
+      artifactsRoot: workspace,
+      _openStagehand: open,
+    });
+    expect(r.steps[0]!.status).toBe("ok");
+    expect(r.steps[0]!.cost_usd).toBeCloseTo(perStep, 10);
+    // The second call reaches the $0.05 cap: it is charged and stops the run.
+    expect(r.steps[1]!.status).toBe("error");
+    expect(r.steps[1]!.error).toContain("Cost guard tripped");
+    expect(r.steps[1]!.cost_usd).toBeCloseTo(perStep, 10);
+    expect(calls()).toBe(2);
+    expect(r.cost_usd).toBeCloseTo(2 * perStep, 10);
+  });
+});

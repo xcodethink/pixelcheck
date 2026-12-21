@@ -19,6 +19,12 @@ import { withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 import { throwIfCallCancelled } from "../../core/call-scope.js";
 
+/**
+ * The most actions one exploration may take. Each action is a model call;
+ * the default is 30.
+ */
+export const MAX_EXPLORE_ACTIONS = 100;
+
 const inputSchema = {
   type: "object",
   properties: {
@@ -33,8 +39,10 @@ const inputSchema = {
     persona: { type: "string", description: "Persona id from list_personas. Optional." },
     budget_usd: { type: "number", description: "Max USD. Default: 2.0." },
     max_actions: {
-      type: "number",
-      description: "Hard cap on agent actions. Default: 30.",
+      type: "integer",
+      minimum: 1,
+      maximum: MAX_EXPLORE_ACTIONS,
+      description: `Hard cap on agent actions, 1 to ${MAX_EXPLORE_ACTIONS}. Default: 30.`,
     },
   },
   required: ["url", "goal"],
@@ -54,6 +62,11 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const budget = typeof args.budget_usd === "number" ? args.budget_usd : 2.0;
   const maxActions =
     typeof args.max_actions === "number" ? args.max_actions : 30;
+  if (!Number.isInteger(maxActions) || maxActions < 1 || maxActions > MAX_EXPLORE_ACTIONS) {
+    throw new Error(
+      `max_actions must be a whole number from 1 to ${MAX_EXPLORE_ACTIONS}; got ${maxActions}.`,
+    );
+  }
 
   const { runAudit } = await import("../../core/runner.js");
   const { writeSpaReport } = await import("../../core/reporter-spa.js");

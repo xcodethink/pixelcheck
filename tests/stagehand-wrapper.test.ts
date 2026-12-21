@@ -47,6 +47,9 @@ const mockState = vi.hoisted(() => {
     stagehandCloseCalls: number;
     stagehandInitShouldHang: boolean;
     StagehandShouldBeUndefined: boolean;
+    // Tokens each act / extract / observe call adds to the fake's counters
+    tokensPerAiCall: number;
+    aiCalls: number;
     // CDP probe
     cdpReadyResponses: number; // mock fetch returns 200 after this many polls
   };
@@ -70,6 +73,8 @@ const mockState = vi.hoisted(() => {
     stagehandCloseCalls: 0,
     stagehandInitShouldHang: false,
     StagehandShouldBeUndefined: false,
+    tokensPerAiCall: 0,
+    aiCalls: 0,
     cdpReadyResponses: 0,
   };
   return { capture };
@@ -170,9 +175,25 @@ vi.mock("@browserbasehq/stagehand", async () => {
     async close() {
       mockState.capture.stagehandCloseCalls++;
     }
-    act = vi.fn();
-    extract = vi.fn();
-    observe = vi.fn();
+    // Token counters as Stagehand v3 keeps them; each AI call adds
+    // `tokensPerAiCall` prompt tokens and a tenth of that as completion.
+    private used = 0;
+    get metrics() {
+      return Promise.resolve({
+        totalPromptTokens: this.used,
+        totalCompletionTokens: Math.round(this.used / 10),
+      });
+    }
+    private spend = () => {
+      mockState.capture.aiCalls++;
+      this.used += mockState.capture.tokensPerAiCall;
+    };
+    act = vi.fn(async () => this.spend());
+    extract = vi.fn(async () => this.spend());
+    observe = vi.fn(async () => {
+      this.spend();
+      return [];
+    });
   }
   return {
     get Stagehand() {
@@ -211,6 +232,8 @@ afterEach(() => {
 // ─────────────────────────────────────────────────────────────
 
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
+import { BudgetExceededError, CostGuard, _setCostGuardForTests } from "../src/core/cost-guard.js";
+import { estimateCost } from "../src/core/llm.js";
 
 let scratch: string;
 const savedEnv = { ...process.env };
@@ -254,6 +277,8 @@ beforeEach(() => {
   c.stagehandCloseCalls = 0;
   c.stagehandInitShouldHang = false;
   c.StagehandShouldBeUndefined = false;
+  c.tokensPerAiCall = 0;
+  c.aiCalls = 0;
   for (const k of Object.keys(process.env)) delete process.env[k];
   Object.assign(process.env, savedEnv);
 });
@@ -762,5 +787,45 @@ describe("createStagehandWrapper — failure modes", () => {
     expect(mockState.capture.stagehandCloseCalls).toBe(1);
     expect(mockState.capture.contextCloseCalls).toBe(1);
     expect(mockState.capture.browserCloseCalls).toBe(1);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// cost guard — every AI call is checked and charged
+// ─────────────────────────────────────────────────────────────
+
+describe("createStagehandWrapper — AI calls are checked against the budget and charged", () => {
+  let ledgerDir: string;
+  let guard: CostGuard;
+  beforeEach(() => {
+    ledgerDir = fs.mkdtempSync(path.join(os.tmpdir(), "stagehand-wrap-spend-"));
+    // Each call: 10,000 prompt x $3/M + 1,000 completion x $15/M = $0.045.
+    guard = new CostGuard({
+      ledgerPath: path.join(ledgerDir, "cost-ledger.json"),
+      limits: { maxRunUsd: 0.1, maxDailyUsd: 100 },
+      disabled: false,
+    });
+    _setCostGuardForTests(guard);
+    mockState.capture.tokensPerAiCall = 10_000;
+  });
+  afterEach(() => {
+    _setCostGuardForTests(null);
+    fs.rmSync(ledgerDir, { recursive: true, force: true });
+  });
+
+  it("charges act, extract and observe to the run and the daily ledger", async () => {
+    const w = await createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch });
+    await w.stagehand.act({ action: "click sign up" });
+    await w.stagehand.extract({ instruction: "read the price" });
+    // The third call reaches the $0.10 cap after it ran.
+    await expect(w.stagehand.observe({ instruction: "find the menu" })).rejects.toBeInstanceOf(BudgetExceededError);
+    const snap = guard.snapshot();
+    expect(snap.run.inputTokens).toBe(30_000);
+    expect(snap.today.input_tokens).toBe(30_000);
+    expect(snap.run.usd).toBeCloseTo(3 * estimateCost("claude-sonnet-4-6", 10_000, 1_000), 10);
+    // With the cap reached, the next call is not made.
+    await expect(w.stagehand.act({ action: "click again" })).rejects.toBeInstanceOf(BudgetExceededError);
+    expect(mockState.capture.aiCalls).toBe(3);
+    await w.close();
   });
 });
