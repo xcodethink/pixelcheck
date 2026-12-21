@@ -46,6 +46,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   protocols on a plain request now gets a 502 instead of a wait. When the
   guard itself stops waiting for a slow answer, it ends what it passed on,
   as before.
+- **A computer-use step that runs out of turns is no longer a pass.** When
+  the model still had actions to take after its last allowed turn, a
+  `computer_use` step, and an `act` step that fell back to computer use,
+  were recorded as `pass`. They are now `warn`, or `fail` for a critical
+  step, with an error that says the task did not finish within its turns.
+  Such a step is not run again, since the page may be part-way through the
+  task. Audits that passed only because of this now show the step as not
+  done.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
