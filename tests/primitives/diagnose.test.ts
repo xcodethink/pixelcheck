@@ -607,7 +607,7 @@ describe("diagnose — primitive plumbing", () => {
     expect(r.diagnostics?.performance?.lcp_ms).toBe(4200);
   });
 
-  it("degrades gracefully when vision returns malformed JSON", async () => {
+  it("fails when vision returns malformed JSON, with no health score", async () => {
     const screenshotPath = path.join(workspace, "stub.png");
     const r = await diagnose({
       url: "https://target.example/",
@@ -618,11 +618,11 @@ describe("diagnose — primitive plumbing", () => {
       }),
       _callVision: visionStub("totally not json", 0.005),
     });
-    expect(r.status).toBe("ok");
-    expect(r.findings).toHaveLength(1);
-    expect(r.findings[0].id).toBe("diagnose_parser_failure");
-    expect(r.findings[0].severity).toBe("low");
-    expect(r.executive_summary).toContain("malformed");
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/could not be read as JSON/);
+    expect(r.findings).toHaveLength(0);
+    expect(r.overall_health_score).toBeNull();
+    expect(r.executive_summary).toContain("Diagnose failed");
   });
 
   it("captures status='error' when upstream see fails (no findings produced)", async () => {
@@ -704,5 +704,53 @@ describe("diagnose — primitive plumbing", () => {
     expect(DEFAULT_DIAGNOSE_MODEL).toBe("claude-sonnet-4-6");
     expect(DEFAULT_DIAGNOSE_PERSONA_ID).toBe("diagnose-default-desktop");
     expect(defaultDiagnoseArtifactsRoot()).toMatch(/diagnoses$|diagnoses\//);
+  });
+});
+
+describe("diagnose — a reply that cannot be read", () => {
+  async function diagnoseWith(reply: string) {
+    const screenshotPath = path.join(workspace, "stub.png");
+    return diagnose({
+      url: "https://target.example/",
+      artifactsRoot: workspace,
+      _see: fakeSee({ screenshot_path: screenshotPath, diagnostics: richDiagnostics() }),
+      _callVision: async () => ({ text: reply, inputTokens: 200, outputTokens: 800, costUsd: 0.005 }),
+    });
+  }
+
+  for (const [name, reply] of [
+    ["prose", "Sorry, I cannot produce the report."],
+    ["an empty object", "{}"],
+    ["null", "null"],
+    ["findings that is not a list", JSON.stringify({ findings: "none", executive_summary: "x" })],
+  ] as const) {
+    it(`fails on ${name}, with no health score`, async () => {
+      const r = await diagnoseWith(reply);
+      expect(r.status).toBe("error");
+      expect(r.error).toBeTruthy();
+      expect(r.overall_health_score).toBeNull();
+      expect(r.dimension_scores).toEqual([]);
+      expect(r.findings).toEqual([]);
+      expect(JSON.stringify(r)).not.toContain("passes audit");
+    });
+  }
+
+  it("fails when none of the findings it listed is usable", async () => {
+    const r = await diagnoseWith(JSON.stringify({ findings: [{ severity: "bogus" }, { title: "no fields" }] }));
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/none of the 2 findings/i);
+    expect(r.overall_health_score).toBeNull();
+  });
+
+  it("keeps the cost of the call that failed", async () => {
+    const r = await diagnoseWith("not json");
+    expect(r.cost_usd).toBeGreaterThanOrEqual(0.005);
+  });
+
+  it("still scores a page the model found nothing wrong with", async () => {
+    const r = await diagnoseWith(JSON.stringify({ findings: [], executive_summary: "No problems found." }));
+    expect(r.status).toBe("ok");
+    expect(r.overall_health_score).toBe(100);
+    expect(r.executive_summary).toBe("No problems found.");
   });
 });

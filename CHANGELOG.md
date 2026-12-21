@@ -46,6 +46,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   protocols on a plain request now gets a 502 instead of a wait. When the
   guard itself stops waiting for a slow answer, it ends what it passed on,
   as before.
+- **`diagnose` no longer reports 100 when the model's reply is unusable.**
+  A reply that could not be read as JSON, had no list of findings, or
+  listed only findings without a valid severity, dimension, title and
+  description came back as `status: "ok"`, `overall_health_score: 100`
+  and every dimension "No findings — dimension passes audit." It is now
+  `status: "error"` with the reason in `error`, `overall_health_score:
+  null` and no dimension scores; over MCP the reply is flagged as an error.
+  The cost of the call is still counted.
+- **`judge` scores only what the model actually scored.** A verdict
+  repeated for the same criterion counts once, so it cannot hide a
+  criterion the model left out. A `null` or non-numeric score is not
+  counted as 0, and a score outside 0–10 (for example a reply on a 0–100
+  scale) is dropped instead of being clamped to 10 or 0. When any
+  criterion is left unscored, `overall_score` is `null` instead of a
+  partial average, and `summary` starts with `Not scored:` and the
+  criterion ids. A reply that cannot be read, or that has no usable score
+  at all, is `status: "error"` with the reason in `error`; it used to be
+  `ok` with a "low" finding about the parse error, which read as a problem
+  on the page. The same rules apply to `visualScoring` in `see`, `act` and
+  `extract`.
+- **An audit step whose critic reply cannot be read no longer passes.**
+  The critic returned no scores and one "low" issue, and a step with no
+  scores counted as `pass`. The step now reports the error (`warn`, or
+  `fail` for a `critical` step), like any other step that could not run.
+  The cost of the call is still added to the run.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
