@@ -40,6 +40,10 @@ const PAGE = `<!doctype html>
   <div id="ce" contenteditable="true"></div>
   <input id="long" maxlength="150">
   <input id="nav" oninput="if (this.value.length >= 3) location.href = '/other'">
+  <input id="push" maxlength="4" oninput="history.pushState(null, '', '/pushed')">
+  <input id="hash" maxlength="4" oninput="location.hash = 'n' + this.value.length">
+  <button class="adder" type="button"
+    onclick="this.insertAdjacentHTML('afterend', '<button class=&quot;adder&quot; type=&quot;button&quot;>more</button>')">add</button>
   <div id="late"></div>
   <script>
     setTimeout(() => {
@@ -140,6 +144,16 @@ describe("fill reads back what the field holds", () => {
     expect(steps).not.toContain("ANOTHER PAGE");
   }, 60_000);
 
+  it("still reads the field back when the fill only changes the address in place", async () => {
+    const r = await run([
+      { type: "fill", selector: "#push", value: "abcdefgh" },
+      { type: "fill", selector: "#hash", value: "abcdefgh" },
+    ]);
+    expect(r.steps.map((s) => s.status)).toEqual(["ok", "ok"]);
+    expect(outputOf(r, 0)?.value).toBe("abcd");
+    expect(outputOf(r, 1)?.value).toBe("abcd");
+  }, 60_000);
+
   it("shows only the start of a long value, with its full length", async () => {
     const r = await run([{ type: "fill", selector: "#long", value: "x".repeat(200) }]);
     const out = outputOf(r, 0);
@@ -179,6 +193,12 @@ describe("a selector that matches more than one element", () => {
     const r = await run([{ type: "click", selector: ".later" }]);
     expect(r.steps[0]!.status).toBe("ok");
     expect(outputOf(r, 0)?.matched).toBe(2);
+  }, 60_000);
+
+  it("does not count elements the click itself added", async () => {
+    const r = await run([{ type: "click", selector: ".adder" }]);
+    expect(r.steps[0]!.status).toBe("ok");
+    expect(r.steps[0]!.output).toBeUndefined();
   }, 60_000);
 
   it("says how many a click matched", async () => {

@@ -34,7 +34,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type BrowserContext, type Page } from "playwright";
+import { type BrowserContext, type Page, type Request } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
@@ -541,9 +541,11 @@ interface StepNotice {
 }
 
 /**
- * Whether the page's main frame navigates while an action runs. After a
- * navigation the selector may match elements of another document, so what
- * it finds then says nothing about the element the action used.
+ * Whether the page's main frame starts loading another document while an
+ * action runs. After that the selector may match elements of the other
+ * document, so what it finds says nothing about the element the action
+ * used. Changing the address in place (`pushState`, a new `#hash`) keeps
+ * the document and sends no request, so it does not count.
  */
 function watchNavigation(page: Page): { navigated: () => boolean; stop: () => void } {
   let navigated = false;
@@ -552,11 +554,15 @@ function watchNavigation(page: Page): { navigated: () => boolean; stop: () => vo
   if (typeof page.on !== "function" || typeof page.off !== "function" || typeof page.mainFrame !== "function") {
     return { navigated: () => false, stop: () => undefined };
   }
-  const onNavigated = (frame: unknown): void => {
-    if (frame === page.mainFrame()) navigated = true;
+  const onRequest = (request: Request): void => {
+    try {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigated = true;
+    } catch {
+      // A request with no frame (a service worker's) is not a navigation.
+    }
   };
-  page.on("framenavigated", onNavigated);
-  return { navigated: () => navigated, stop: () => page.off("framenavigated", onNavigated) };
+  page.on("request", onRequest);
+  return { navigated: () => navigated, stop: () => page.off("request", onRequest) };
 }
 
 /** How many elements a selector matches now; 0 when it cannot be counted. */
@@ -687,8 +693,10 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         };
       }
       case "click": {
-        // Counted before the click, and again after it unless the page
-        // navigated: elements can appear while the click waits for them.
+        // Counted before the click. When nothing matched yet, the click
+        // waited for the element, so it is counted again afterwards (unless
+        // the page navigated). A count taken after a click that found its
+        // element at once would include elements the click itself added.
         const before = await countMatches(ctx.page, ctx.step.selector);
         const nav = watchNavigation(ctx.page);
         let matched = before;
@@ -696,9 +704,9 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
           await ctx.page.click(ctx.step.selector, {
             timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
           });
-          if (!nav.navigated()) {
+          if (before === 0 && !nav.navigated()) {
             const after = await countMatches(ctx.page, ctx.step.selector);
-            if (!nav.navigated()) matched = Math.max(before, after);
+            if (!nav.navigated() && before === 0) matched = after;
           }
         } finally {
           nav.stop();
