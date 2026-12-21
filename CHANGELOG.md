@@ -58,9 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the step's own action failed, one fallback asked which elements "could
   match" the instruction and clicked the first visible one, then recorded
   `pass`, also for an instruction to type, choose an option or scroll. It
-  now asks what the instruction itself would do and clicks only an element
-  whose suggested action is a click; other instructions go on to the next
-  fallback.
+  now asks what the instruction itself would do and clicks an element only
+  when every suggested action is a click; when any is to type, choose or
+  scroll, the step goes on to the next fallback.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

@@ -391,7 +391,26 @@ describe("autoDiscoverSelectors", () => {
     expect(stagehand.observe).toHaveBeenCalledWith({ instruction: "Click sign in" });
   });
 
-  it("returns only elements whose suggested action is a click", async () => {
+  it("returns the elements when every suggested action is a click", async () => {
+    vi.resetModules();
+    const { autoDiscoverSelectors } = await import(
+      "../src/core/instruction-mutator.js"
+    );
+    const stagehand = {
+      observe: vi.fn(async () => [
+        { description: "Search button", selector: "#go", method: "click" },
+        { description: "Search icon", selector: "#icon" },
+        { description: "Help link", selector: "#help", method: "Click" },
+      ]),
+    };
+    const result = await autoDiscoverSelectors("Click search", stagehand);
+    expect(result).toEqual(["#go", "#icon", "#help"]);
+  });
+
+  it("returns nothing when any suggested action is not a click", async () => {
+    // Typing into the search box was among the suggestions, so the
+    // instruction may not be a click: clicking the button would report it
+    // done without typing anything.
     vi.resetModules();
     const { autoDiscoverSelectors } = await import(
       "../src/core/instruction-mutator.js"
@@ -400,12 +419,10 @@ describe("autoDiscoverSelectors", () => {
       observe: vi.fn(async () => [
         { description: "Search box", selector: "#q", method: "fill" },
         { description: "Search button", selector: "#go", method: "click" },
-        { description: "Sort menu", selector: "#sort", method: "selectOptionFromDropdown" },
         { description: "Help link", selector: "#help", method: "Click" },
       ]),
     };
-    const result = await autoDiscoverSelectors("Click search", stagehand);
-    expect(result).toEqual(["#go", "#help"]);
+    expect(await autoDiscoverSelectors("Search for shoes", stagehand)).toEqual([]);
   });
 
   it("returns nothing for an instruction whose suggested action is typing", async () => {

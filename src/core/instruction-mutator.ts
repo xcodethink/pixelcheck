@@ -283,11 +283,13 @@ async function llmRewrite(
  * Find elements to click for an instruction, by asking Stagehand's
  * observe() what it would do for the instruction itself.
  *
- * Only suggestions whose action is a click are returned: the caller
- * clicks the element and reports the step done, which is true only when
- * the instruction was a click. An instruction to type, choose an option
- * or scroll gets no candidates here, so it is not reported done after a
- * click on some element. A suggestion that names no action is kept.
+ * Elements are returned only when every suggestion that names an action
+ * names a click: the caller clicks the element and reports the step done,
+ * which is true only when the instruction was a click. When any
+ * suggestion is to type, choose an option or scroll, the instruction may
+ * not be a click at all, so there are no candidates and the step is not
+ * reported done after a click on some element. A suggestion that names
+ * no action does not count either way.
  */
 export async function autoDiscoverSelectors(
   original: string,
@@ -299,8 +301,10 @@ export async function autoDiscoverSelectors(
 ): Promise<string[]> {
   try {
     const observations = await stagehand.observe({ instruction: original });
+    if (observations.some((o) => typeof o.method === "string" && o.method.toLowerCase() !== "click")) {
+      return [];
+    }
     return observations
-      .filter((o) => typeof o.method !== "string" || o.method.toLowerCase() === "click")
       .map((o) => o.selector)
       .filter((s): s is string => !!s && s.length > 0)
       .slice(0, 5);
