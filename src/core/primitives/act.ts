@@ -547,6 +547,11 @@ interface StepNotice {
  */
 function watchNavigation(page: Page): { navigated: () => boolean; stop: () => void } {
   let navigated = false;
+  // A page object without events (a stand-in for a page) is never seen to
+  // navigate.
+  if (typeof page.on !== "function" || typeof page.off !== "function" || typeof page.mainFrame !== "function") {
+    return { navigated: () => false, stop: () => undefined };
+  }
   const onNavigated = (frame: unknown): void => {
     if (frame === page.mainFrame()) navigated = true;
   };
