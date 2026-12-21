@@ -121,6 +121,25 @@ export function lintTranslations(locale: Locale): string[] {
   return enKeys.filter((k) => !(k in dict));
 }
 
+/**
+ * What a page shows, in the report languages and a few other common ones,
+ * while its content is still on the way. The settle step keeps waiting
+ * while a visible element's only text is one of these, optionally
+ * followed by dots.
+ */
+export const LOADING_PLACEHOLDER_TEXTS: readonly string[] = [
+  "loading",
+  "please wait",
+  "cargando",
+  "carregando",
+  "chargement",
+  "wird geladen",
+  "加载中",
+  "載入中",
+  "読み込み中",
+  "đang tải",
+];
+
 // ─────────────────────────────────────────────────────────────
 // Translations
 //

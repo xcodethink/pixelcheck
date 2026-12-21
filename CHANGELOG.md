@@ -47,6 +47,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The page summary says whether a checkbox or radio is checked.** In
+  `dom.summary`, a checkbox read `value="on"` whether it was checked or
+  not, so the summary after clicking it was the same as the one before. A
+  checkbox or radio line now carries `[checked]`, `[unchecked]` or, for a
+  checkbox in its indeterminate state, `[mixed]`, and shows `value=` only
+  when the page gave it one. Custom controls show `aria-checked` the same
+  way; `aria-pressed` shows as `[pressed]` or `[not pressed]` and
+  `aria-expanded` as `[expanded]` or `[collapsed]`. A `<select multiple>`
+  listed only its first selected option; it now lists them as
+  `selected=["a", "b"]` (the first 10, with the count when there are more)
+  and `selected=[]` when none is selected.
+- **A long field value is no longer cut without a mark.** A field's value
+  in `dom.summary` was cut at 30 characters with nothing to show it, so a
+  37-character email address looked as if the page had dropped its end. A
+  value now shows its first 100 characters, and one that is longer ends
+  with `…` followed by its full length, for example `(150 characters)`. A
+  control's own text, shown up to 60 characters, also ends with `…` when
+  it is cut. Masked values are unchanged.
+- **A `fill` step says when the field holds something else.** `act`
+  reported a bare `ok` for a `fill` whenever the typing went through, even
+  when the field cut the value (`maxlength`), rewrote it (an input mask) or
+  put its old value back. The step still reports `ok`, and its `output` now
+  carries a `warning`, the `value` the field holds (the first 100
+  characters; `[redacted]` for a password or other sensitive field) and its
+  `value_length`. Over MCP that value is fenced like other page text. A
+  `fill` whose value landed has no `output`, as before.
+- **A `click` or `fill` says when its selector matched several elements.**
+  Only the first match is clicked or filled, and nothing said so. The
+  step's `output` now carries `matched` and a `warning` when the selector
+  matched more than one element.
+- **The default wait no longer captures an empty shell without saying
+  so.** After the `load` event the settle step ended once the DOM had
+  been quiet for 300 ms, so an app that renders a second after load, or
+  once a request comes back, was captured with no content and without
+  `may_still_be_loading`; a page that only said "Loading…" was not
+  flagged either. Within the same 3-second budget the step now also waits
+  for the page's unfinished fetch and XHR requests, for an empty app
+  mount point on the page (`#app`, `#root`, ...) to get content, and for
+  text that only says it is loading to go, also when an icon sits beside
+  it. If one is still there when the budget
+  runs out, the result says `may_still_be_loading: true`. A page that
+  keeps polling is still not flagged; one that holds a request open for
+  good (long polling) now is.
 - **`get_last_report` returns the audit an MCP client just ran.**
   `audit_url` and `explore_url` said they write history, but only the CLI
   saved runs to `./reports/history.db`. After an MCP audit,
