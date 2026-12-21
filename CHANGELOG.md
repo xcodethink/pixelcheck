@@ -80,6 +80,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An `act` step field its step type does not use is reported.** All
+  steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
+  on a `click` step passed the argument check and was then dropped: the
+  call succeeded and said nothing. The reply's argument notice now names
+  such a field, for example "`steps[0].timeout_ms` is not used by a
+  `press` step and was ignored." The step runs as before. Which step types
+  use a field is the list its description already gives
+  (`[goto/click/fill/wait_for] Per-action timeout`), and a test pins that
+  list to what each step keeps.
 - **Closing a browser that has stopped answering no longer hangs the
   call.** When `see`, `act` or `extract` closed their page, a browser that
   had stopped answering held the close for 30 seconds or more, and only a
