@@ -93,4 +93,25 @@ describe("ensureReportsGitignore", () => {
     expect(ensureReportsGitignore("reports")).toBe(true);
     expect(fs.existsSync(path.join(elsewhere, ".gitignore"))).toBe(true);
   });
+
+  it("refuses the folder above a home directory that is itself a link", () => {
+    const realHome = path.join(workspace, "volume", "me");
+    fs.mkdirSync(realHome, { recursive: true });
+    const users = path.join(workspace, "users");
+    fs.mkdirSync(users);
+    fs.symlinkSync(realHome, path.join(users, "me"), "dir");
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    process.env.HOME = path.join(users, "me");
+    process.env.USERPROFILE = path.join(users, "me");
+    try {
+      expect(isReportsOnlyDir(users)).toBe(false);
+      expect(ensureReportsGitignore(users)).toBe(false);
+      expect(fs.existsSync(path.join(users, ".gitignore"))).toBe(false);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
 });
