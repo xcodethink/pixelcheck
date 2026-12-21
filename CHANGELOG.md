@@ -40,7 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   report. The folder is now created only if it does not exist yet; a run
   that finds its name taken adds `-2`, `-3` and so on to the time
   (`2026-12-21_095547-2_mcp`), and its `run_id` says so. The tag stored in
-  the history database stays the same.
+  the history database stays the same. When two such reports were written
+  in the same millisecond, `pixelcheck explain` picks the later run by its
+  folder's time and number, not by sorting the names as text.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
