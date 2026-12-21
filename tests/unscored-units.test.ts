@@ -14,7 +14,7 @@ import { computeOverallScore, renderPdfHtml } from "../src/core/reporter-pdf.js"
 import { renderDiffMarkdown, renderDiffText } from "../src/core/reporter-diff.js";
 import { writeMarkdownSummary } from "../src/core/reporter.js";
 import { renderJunitXml, renderSarif } from "../src/core/ci-reporters.js";
-import type { AuditRun, ProjectConfig, ScenarioResult } from "../src/core/types.js";
+import { ProjectConfigSchema, type AuditRun, type ScenarioRunResult } from "../src/core/types.js";
 
 /**
  * A unit that was not scored is not a unit that scored 0.
@@ -26,17 +26,9 @@ import type { AuditRun, ProjectConfig, ScenarioResult } from "../src/core/types.
  * the build. Reports printed "0.0 / 10" for a page nothing had scored.
  */
 
-const config: ProjectConfig = {
-  project_name: "p",
-  base_url: "https://example.com",
-  default_concurrency: 1,
-  default_timeout_ms: 30000,
-  models: { default: "m", critic: "m", computer_use: "m" },
-  budget_usd: 1,
-  redact_patterns: [],
-} as ProjectConfig;
+const config = ProjectConfigSchema.parse({ project_name: "p", base_url: "https://example.com" });
 
-function unit(id: string, score: number | null, overrides: Partial<ScenarioResult> = {}): ScenarioResult {
+function unit(id: string, score: number | null, overrides: Partial<ScenarioRunResult> = {}): ScenarioRunResult {
   const now = "2026-12-01T00:00:00.000Z";
   return {
     scenario_id: id,
@@ -55,10 +47,10 @@ function unit(id: string, score: number | null, overrides: Partial<ScenarioResul
     artifacts: {},
     cost_usd: 0,
     ...overrides,
-  } as ScenarioResult;
+  } as ScenarioRunResult;
 }
 
-function audit(runId: string, startedAt: string, results: ScenarioResult[]): AuditRun {
+function audit(runId: string, startedAt: string, results: ScenarioRunResult[]): AuditRun {
   return {
     run_id: runId,
     project_name: "p",
