@@ -155,6 +155,8 @@ interface RawSummary {
   textShown: number;
   textTotal: number;
   textCapped: boolean;
+  /** Places whose content the summary does not read, counted when shown on the page. */
+  unread: { frames: number; openShadowRoots: number; closedHosts: number };
 }
 
 /**
@@ -849,6 +851,34 @@ export async function extractDomSummary(
           lines.push(line);
         }
 
+        // ── 6. What is not read ───────────────────────────────────
+        // The walk above stays in this document: it does not enter frames
+        // or shadow roots. They are counted, so the summary can say what it
+        // left out instead of reading as if they were not there. A closed
+        // shadow root cannot be seen from the page; an empty custom element
+        // that still takes up room is counted as one.
+        const onScreen = (el: Element): boolean => {
+          const r = el.getBoundingClientRect();
+          if (r.width <= 1 || r.height <= 1) return false;
+          const check = (el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+          return typeof check === "function"
+            ? check.call(el, { checkOpacity: true, checkVisibilityCSS: true })
+            : true;
+        };
+        const unread = { frames: 0, openShadowRoots: 0, closedHosts: 0 };
+        const all = document.querySelectorAll("*");
+        for (let i = 0; i < all.length && i < nodeCap; i++) {
+          const el = all[i]!;
+          const tag = el.tagName;
+          if (tag === "IFRAME" || tag === "FRAME") {
+            if (onScreen(el)) unread.frames++;
+          } else if (el.shadowRoot) {
+            if (onScreen(el)) unread.openShadowRoots++;
+          } else if (tag.includes("-") && el.childNodes.length === 0 && onScreen(el)) {
+            unread.closedHosts++;
+          }
+        }
+
         return {
           title: document.title,
           headings,
@@ -859,6 +889,7 @@ export async function extractDomSummary(
           textShown: shown,
           textTotal: total,
           textCapped: capped,
+          unread,
         };
       },
       {
@@ -907,9 +938,24 @@ export async function extractDomSummary(
       ].join("\n")
     : "";
 
+  const u = raw.unread ?? { frames: 0, openShadowRoots: 0, closedHosts: 0 };
+  const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  const unreadParts = [
+    u.frames > 0 ? plural(u.frames, "frame", "frames") : "",
+    u.openShadowRoots > 0 ? plural(u.openShadowRoots, "shadow root", "shadow roots") : "",
+    u.closedHosts > 0
+      ? plural(u.closedHosts, "custom element", "custom elements") + " whose content cannot be read (probably a closed shadow root)"
+      : "",
+  ].filter(Boolean);
+  const notRead = unreadParts.length
+    ? `[Not Read]\nThe headings, controls and text inside ${unreadParts.join(", ")} are not in this summary.`
+    : "";
+
   const countLabel =
     total === 0
-      ? "none"
+      ? unreadParts.length
+        ? "none outside the parts listed under [Not Read]"
+        : "none"
       : controls.length < total
         ? `showing first ${controls.length} of ${total}`
         : String(total);
@@ -927,7 +973,7 @@ export async function extractDomSummary(
   }
   const textContent = textLines.join("\n");
 
-  const outline = [headingSection, interactiveSection].filter(Boolean).join("\n\n");
+  const outline = [headingSection, interactiveSection, notRead].filter(Boolean).join("\n\n");
   const elements = [outline, textContent && `[Visible Text]\n${textContent}`].filter(Boolean).join("\n\n");
 
   return {
