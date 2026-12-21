@@ -588,26 +588,37 @@ async function actOnFirstMatch(
 }
 
 /**
- * A handle on the root element of the document the field is in, taken
- * before a fill: the field's own document when the selector already finds
- * it (a selector can reach into a frame), the page's otherwise. The
- * read-back checks that the field is still in the document this root
+ * The root element of the document a field is in, taken before a fill.
+ * The read-back checks that the field is still in the document this root
  * belongs to: a navigation, a page restored from the back-forward cache
- * and `document.write` all replace it, and then nothing is read back. Null
- * when the page cannot give one; then nothing is read back either.
+ * and `document.write` all replace it, and then nothing is read back.
  */
-async function documentRoot(page: Page, selector: string): Promise<JSHandle<HTMLElement> | null> {
+interface DocumentRoot {
+  handle: JSHandle<HTMLElement>;
+  /**
+   * True when the root is the field's own document, which the selector
+   * found at once (a selector can reach into a frame). False when the
+   * field was not there yet and the root is the page's own document: a
+   * handle can only be compared in the document it came from, so a field
+   * that turns out to be in a frame is read back without the check.
+   */
+  ownDocument: boolean;
+}
+
+/** Null when the page cannot give a root; then nothing is read back. */
+async function documentRoot(page: Page, selector: string): Promise<DocumentRoot | null> {
   try {
-    return await page
+    const handle = await page
       .locator(selector)
       .first()
       .evaluateHandle((el) => el.ownerDocument.documentElement, undefined, { timeout: 50 });
+    return { handle, ownDocument: true };
   } catch {
     // Not there yet, or a stand-in page: use the page's document.
   }
   if (typeof page.evaluateHandle !== "function") return null;
   try {
-    return await page.evaluateHandle(() => document.documentElement);
+    return { handle: await page.evaluateHandle(() => document.documentElement), ownDocument: false };
   } catch {
     return null;
   }
@@ -628,26 +639,34 @@ async function describeFill(
   page: Page,
   selector: string,
   wanted: string,
-  root: JSHandle<HTMLElement> | null,
+  root: DocumentRoot | null,
   matched: number,
 ): Promise<StepNotice | undefined> {
   let read: { value: string | null; sensitive: boolean; editable: boolean } | null = null;
   try {
-    if (root) {
-      const field = page.locator(selector).first();
-      // One turn of the page's event loop first: a framework that re-renders
-      // the field after the input event has done so by then. The field is
-      // then looked up again, so a re-rendered one is the one read.
-      await field
-        .evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)), undefined, {
-          timeout: FILL_READBACK_TIMEOUT_MS,
-        })
-        .catch(() => undefined);
+    const field = page.locator(selector).first();
+    // One turn of the page's event loop first: a framework that re-renders
+    // the field after the input event has done so by then. The field is
+    // then looked up again, so a re-rendered one is the one read. The same
+    // call says whether the field is in the page's own document.
+    const inPageDocument = root
+      ? await field
+          .evaluate(
+            () => new Promise<boolean>((resolve) => setTimeout(() => resolve(window === window.top), 0)),
+            undefined,
+            { timeout: FILL_READBACK_TIMEOUT_MS },
+          )
+          .catch(() => null)
+      : null;
+    // Null when nothing matches the selector any more: the field is gone,
+    // and a second lookup would only wait out a second time limit.
+    if (root && inPageDocument !== null) {
+      const compareWith = root.ownDocument || inPageDocument ? root.handle : null;
       read = await field
         .evaluate(
           (el, arg) => {
             // A field of another document says nothing about this fill.
-            if (el.ownerDocument.documentElement !== arg.root) return null;
+            if (arg.root !== null && el.ownerDocument.documentElement !== arg.root) return null;
             const hint = arg.hint;
             const field = el as HTMLInputElement;
             const hasValue = typeof field.value === "string";
@@ -661,7 +680,7 @@ async function describeFill(
               );
             return { value, sensitive, editable };
           },
-          { hint: SENSITIVE_FIELD_HINT, root },
+          { hint: SENSITIVE_FIELD_HINT, root: compareWith },
           { timeout: FILL_READBACK_TIMEOUT_MS },
         );
     }
@@ -759,7 +778,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
           const output = await describeFill(page, selector, value, root, matched);
           return { ...base, duration_ms: Date.now() - t0, ...(output ? { output } : {}) };
         } finally {
-          await root?.dispose().catch(() => undefined);
+          await root?.handle.dispose().catch(() => undefined);
         }
       }
       case "press": {

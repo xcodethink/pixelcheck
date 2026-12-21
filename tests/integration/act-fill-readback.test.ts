@@ -48,6 +48,8 @@ const PAGE = `<!doctype html>
   <input id="rewrite" oninput="document.open(); document.write('<input id=&quot;rewrite&quot; value=&quot;REPLACED&quot;>'); document.close();">
   <input id="swap" oninput="const old = this; setTimeout(() => { const n = document.createElement('input'); n.id = 'swap'; n.value = old.value.toUpperCase(); old.replaceWith(n); }, 0)">
   <iframe id="frm" srcdoc="<input id=&quot;inner&quot; maxlength=&quot;4&quot;>" style="width:300px;height:80px"></iframe>
+  <iframe id="frmlate" srcdoc="<body><script>setTimeout(function () { var i = document.createElement(&quot;input&quot;); i.id = &quot;inner2&quot;; i.maxLength = 4; document.body.appendChild(i); }, 400);</script></body>" style="width:300px;height:80px"></iframe>
+  <input id="vanish" oninput="this.remove()">
   <div id="late"></div>
   <script>
     setTimeout(() => {
@@ -191,6 +193,22 @@ describe("fill reads back what the field holds", () => {
     ]);
     expect(r.steps.map((s) => s.status)).toEqual(["ok", "ok"]);
     expect(outputOf(r, 1)?.value).toBe("abcd");
+  }, 60_000);
+
+  it("reads back a field that appears in a frame after the step starts", async () => {
+    const r = await run([
+      { type: "wait_for", selector: "#frmlate", state: "attached" },
+      { type: "fill", selector: "#frmlate >> internal:control=enter-frame >> #inner2", value: "abcdefgh" },
+    ]);
+    expect(r.steps.map((s) => s.status)).toEqual(["ok", "ok"]);
+    expect(outputOf(r, 1)?.value).toBe("abcd");
+  }, 60_000);
+
+  it("waits out one read-back limit, not two, when the field removes itself", async () => {
+    const r = await run([{ type: "fill", selector: "#vanish", value: "abc" }]);
+    expect(r.steps[0]!.status).toBe("ok");
+    expect(outputOf(r, 0)).toBeUndefined();
+    expect(r.steps[0]!.duration_ms).toBeLessThan(3500);
   }, 60_000);
 
   it("shows only the start of a long value, with its full length", async () => {
