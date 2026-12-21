@@ -280,20 +280,27 @@ async function llmRewrite(
 }
 
 /**
- * Auto-discover candidate selectors by running Stagehand observe() on the page.
- * Returns CSS selectors for elements matching the original instruction.
+ * Find elements to click for an instruction, by asking Stagehand's
+ * observe() what it would do for the instruction itself.
+ *
+ * Only suggestions whose action is a click are returned: the caller
+ * clicks the element and reports the step done, which is true only when
+ * the instruction was a click. An instruction to type, choose an option
+ * or scroll gets no candidates here, so it is not reported done after a
+ * click on some element. A suggestion that names no action is kept.
  */
 export async function autoDiscoverSelectors(
   original: string,
   stagehand: {
-    observe(arg: { instruction: string }): Promise<Array<{ description?: string; selector?: string }>>;
+    observe(arg: { instruction: string }): Promise<
+      Array<{ description?: string; selector?: string; method?: string }>
+    >;
   },
 ): Promise<string[]> {
   try {
-    const observations = await stagehand.observe({
-      instruction: `Find all interactive elements that could match: "${original}"`,
-    });
+    const observations = await stagehand.observe({ instruction: original });
     return observations
+      .filter((o) => typeof o.method !== "string" || o.method.toLowerCase() === "click")
       .map((o) => o.selector)
       .filter((s): s is string => !!s && s.length > 0)
       .slice(0, 5);

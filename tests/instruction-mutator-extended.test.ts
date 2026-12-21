@@ -388,9 +388,35 @@ describe("autoDiscoverSelectors", () => {
     };
     const result = await autoDiscoverSelectors("Click sign in", stagehand);
     expect(result).toEqual(["#sign-in", 'input[type="email"]']);
-    expect(stagehand.observe).toHaveBeenCalledWith({
-      instruction: 'Find all interactive elements that could match: "Click sign in"',
-    });
+    expect(stagehand.observe).toHaveBeenCalledWith({ instruction: "Click sign in" });
+  });
+
+  it("returns only elements whose suggested action is a click", async () => {
+    vi.resetModules();
+    const { autoDiscoverSelectors } = await import(
+      "../src/core/instruction-mutator.js"
+    );
+    const stagehand = {
+      observe: vi.fn(async () => [
+        { description: "Search box", selector: "#q", method: "fill" },
+        { description: "Search button", selector: "#go", method: "click" },
+        { description: "Sort menu", selector: "#sort", method: "selectOptionFromDropdown" },
+        { description: "Help link", selector: "#help", method: "Click" },
+      ]),
+    };
+    const result = await autoDiscoverSelectors("Click search", stagehand);
+    expect(result).toEqual(["#go", "#help"]);
+  });
+
+  it("returns nothing for an instruction whose suggested action is typing", async () => {
+    vi.resetModules();
+    const { autoDiscoverSelectors } = await import(
+      "../src/core/instruction-mutator.js"
+    );
+    const stagehand = {
+      observe: vi.fn(async () => [{ description: "Search box", selector: "#q", method: "fill" }]),
+    };
+    expect(await autoDiscoverSelectors('Type "shoes" into the search box', stagehand)).toEqual([]);
   });
 
   it("filters out empty / missing selectors", async () => {

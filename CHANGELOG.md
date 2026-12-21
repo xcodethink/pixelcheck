@@ -54,6 +54,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Such a step is not run again, since the page may be part-way through the
   task. Audits that passed only because of this now show the step as not
   done.
+- **An `act` step is no longer passed for clicking some element.** When
+  the step's own action failed, one fallback asked which elements "could
+  match" the instruction and clicked the first visible one, then recorded
+  `pass`, also for an instruction to type, choose an option or scroll. It
+  now asks what the instruction itself would do and clicks only an element
+  whose suggested action is a click; other instructions go on to the next
+  fallback.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
