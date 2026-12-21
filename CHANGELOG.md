@@ -25,6 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **EKS Pod Identity's IPv6 address is refused as a metadata endpoint.**
+  `fd00:ec2::23`, the IPv6 address of the agent that hands pods their AWS
+  credentials, was treated as a private address, so
+  `PIXELCHECK_ALLOW_PRIVATE=1` opened it. It is now on the metadata list
+  next to its IPv4 address `169.254.170.23`, and no setting opens it.
+- **An empty proxy variable no longer hides the other spelling.** With
+  `HTTPS_PROXY` set to an empty string, the network guard did not read
+  `https_proxy` and went direct, or through `ALL_PROXY`, instead of through
+  the proxy that was set; `doctor` said no proxy was set. An empty or blank
+  `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` or `NO_PROXY` now counts as not
+  set, in the guard and in `doctor`.
 - **`doctor` no longer prints the proxy password.** The Network proxy check
   showed `HTTPS_PROXY` as written, so a proxy address with a login
   (`http://user:pass@proxy:8080`) reached the terminal and, through the MCP

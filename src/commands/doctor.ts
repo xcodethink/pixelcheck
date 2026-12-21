@@ -35,6 +35,7 @@ import { request } from "node:https";
 import { URL, fileURLToPath } from "node:url";
 import { pixelcheckHome } from "../core/home-dir.js";
 import { redactText } from "../core/url-redaction.js";
+import { proxyVariable } from "../core/net-guard/policy.js";
 import { SECTION_TITLES, sectionFailures, type DoctorSection } from "./doctor-sections.js";
 import {
   browsersRoot,
@@ -314,8 +315,9 @@ export function shownProxySetting(value: string): string {
 }
 
 function checkProxyConfig(): DoctorCheck {
-  const httpsProxy = process.env.HTTPS_PROXY ?? process.env.https_proxy;
-  const noProxy = process.env.NO_PROXY ?? process.env.no_proxy;
+  // Read the way the network guard reads them, so doctor shows the proxy the tools use.
+  const httpsProxy = proxyVariable(process.env, "HTTPS_PROXY")?.value;
+  const noProxy = proxyVariable(process.env, "NO_PROXY")?.value;
   const ca = process.env.NODE_EXTRA_CA_CERTS;
 
   const parts: string[] = [];
