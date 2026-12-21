@@ -27,9 +27,10 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { RunDiff } from "./history.js";
+import type { HistoryEntry, RunDiff } from "./history.js";
 import { DEFAULT_LOCALE, t, type Locale, type TranslationKey } from "./i18n.js";
 import { escapeHtml } from "./html-escape.js";
+import { isRunScored, NOT_SCORED_TEXT } from "./unit-score.js";
 
 // Re-exported because this module used to own the definition.
 export { escapeHtml };
@@ -82,7 +83,7 @@ export function renderDiffMarkdown(
   );
   lines.push("|---|---:|---:|---:|");
   lines.push(
-    `| ${t("overall_score", locale)} | ${A.overallScore.toFixed(1)} | ${B.overallScore.toFixed(1)} | ${arrowMd(diff.scoreDelta, "score")} |`,
+    `| ${t("overall_score", locale)} | ${runScore(A, locale)} | ${runScore(B, locale)} | ${arrowMd(diff.scoreDelta, "score")} |`,
   );
   lines.push(
     `| ${t("issues", locale)} | ${A.totalIssues} | ${B.totalIssues} | ${arrowMd(diff.issuesDelta, "issues")} |`,
@@ -149,7 +150,8 @@ export function renderDiffMarkdown(
   if (
     diff.newIssues.length === 0 &&
     diff.resolvedIssues.length === 0 &&
-    Math.abs(diff.scoreDelta) < 0.05
+    Math.abs(diff.scoreDelta) < 0.05 &&
+    isRunScored(A) === isRunScored(B)
   ) {
     lines.push(`_${t("diff_no_changes", locale)}_`);
     lines.push("");
@@ -239,7 +241,8 @@ export function renderDiffHtml(
   const noChangesHtml =
     diff.newIssues.length === 0 &&
     diff.resolvedIssues.length === 0 &&
-    Math.abs(diff.scoreDelta) < 0.05
+    Math.abs(diff.scoreDelta) < 0.05 &&
+    isRunScored(A) === isRunScored(B)
       ? `<section><p class="muted"><em>${escapeHtml(t("diff_no_changes", locale))}</em></p></section>`
       : "";
 
@@ -269,7 +272,7 @@ export function renderDiffHtml(
     <table class="metrics">
       <thead><tr><th>${escapeHtml(t("metric", locale))}</th><th>${escapeHtml(t("before", locale))}</th><th>${escapeHtml(t("after", locale))}</th><th>${escapeHtml(t("delta", locale))}</th></tr></thead>
       <tbody>
-        <tr><td>${escapeHtml(t("overall_score", locale))}</td><td class="num">${A.overallScore.toFixed(1)}</td><td class="num">${B.overallScore.toFixed(1)}</td><td class="num">${arrowHtml(diff.scoreDelta, "score")}</td></tr>
+        <tr><td>${escapeHtml(t("overall_score", locale))}</td><td class="num">${escapeHtml(runScore(A, locale))}</td><td class="num">${escapeHtml(runScore(B, locale))}</td><td class="num">${arrowHtml(diff.scoreDelta, "score")}</td></tr>
         <tr><td>${escapeHtml(t("issues", locale))}</td><td class="num">${A.totalIssues}</td><td class="num">${B.totalIssues}</td><td class="num">${arrowHtml(diff.issuesDelta, "issues")}</td></tr>
         <tr><td>${escapeHtml(t("critical_issues", locale))}</td><td class="num">${A.criticalIssues}</td><td class="num">${B.criticalIssues}</td><td class="num">${arrowHtml(critDelta, "issues")}</td></tr>
         <tr><td>${escapeHtml(t("cost", locale))}</td><td class="num">$${A.totalCostUsd.toFixed(3)}</td><td class="num">$${B.totalCostUsd.toFixed(3)}</td><td class="num">${arrowHtml(diff.costDelta, "cost")}</td></tr>
@@ -334,7 +337,7 @@ export function renderDiffText(diff: RunDiff): string {
   lines.push(`Diff: ${A.id} -> ${B.id}`);
   lines.push("");
   lines.push(
-    `  Overall Score: ${A.overallScore.toFixed(1)} -> ${B.overallScore.toFixed(1)} (${fmt(diff.scoreDelta)})`,
+    `  Overall Score: ${runScore(A)} -> ${runScore(B)}${isRunScored(A) && isRunScored(B) ? ` (${fmt(diff.scoreDelta)})` : ""}`,
   );
   lines.push(
     `  Issues:        ${A.totalIssues} -> ${B.totalIssues} (${fmt(diff.issuesDelta)})`,
@@ -411,6 +414,12 @@ export function writeDiffReport(
 // ─────────────────────────────────────────────────────────────
 
 type DeltaKind = "score" | "issues" | "cost" | "duration";
+
+/** A run's score, or "Not scored" when no unit in it was scored. */
+function runScore(run: HistoryEntry, locale?: Locale): string {
+  if (isRunScored(run)) return run.overallScore.toFixed(1);
+  return locale ? t("not_scored", locale) : NOT_SCORED_TEXT;
+}
 
 /**
  * Markdown delta arrow. "score" goes up = good (▲); "issues"/"cost"/

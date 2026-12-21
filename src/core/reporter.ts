@@ -4,6 +4,7 @@ import type { AuditRun, ScenarioRunResult, Issue } from "./types.js";
 import { redactDeep, buildRedactPatterns } from "./secrets.js";
 import { loadHistory, type HistoryEntry } from "./history.js";
 import { escapeHtml } from "./html-escape.js";
+import { isRunScored, isUnitScored, NOT_SCORED_TEXT } from "./unit-score.js";
 
 /**
  * Write JSON report (machine-readable, primary source of truth).
@@ -88,7 +89,7 @@ export function writeMarkdownSummary(
       `### [${r.status.toUpperCase()}] ${escapeMdCell(r.scenario_name)} — ${escapeMdCell(r.persona_display_name)}`,
     );
     lines.push("");
-    lines.push(`- Score: **${r.overall_score.toFixed(1)} / 10**`);
+    lines.push(`- Score: **${isUnitScored(r) ? `${r.overall_score.toFixed(1)} / 10` : NOT_SCORED_TEXT}**`);
     lines.push(`- Cost: $${r.cost_usd.toFixed(3)}`);
     lines.push(`- Duration: ${(r.duration_ms / 1000).toFixed(1)}s`);
     if (r.scores.length > 0) {
@@ -416,7 +417,7 @@ function renderUnit(r: ScenarioRunResult, runDir: string): string {
     <h2><span class="badge ${escapeHtml(badgeClass)}">${escapeHtml(r.status)}</span> ${escapeHtml(r.scenario_name)}</h2>
     <div class="meta-row">
       Persona: <strong>${escapeHtml(r.persona_display_name)}</strong> &middot;
-      Score: <strong>${r.overall_score.toFixed(1)}/10</strong> &middot;
+      Score: <strong>${isUnitScored(r) ? `${r.overall_score.toFixed(1)}/10` : NOT_SCORED_TEXT}</strong> &middot;
       Duration: ${(r.duration_ms / 1000).toFixed(1)}s &middot;
       Cost: $${r.cost_usd.toFixed(3)} &middot;
       Fingerprint: ${escapeHtml(r.fingerprint_id)}
@@ -452,8 +453,9 @@ function renderAgentSummary(summary: NonNullable<ScenarioRunResult["agent_summar
  * Uses pure SVG (no external JS dependencies) so the HTML report stays self-contained.
  */
 function renderTrendSection(history: HistoryEntry[]): string {
-  // Sort oldest first for chart
-  const sorted = [...history].reverse();
+  // Sort oldest first for chart. A run in which no unit was scored has no
+  // score to plot; its row in the table says so.
+  const sorted = [...history].reverse().filter(isRunScored);
 
   // Build SVG sparkline for overall score
   const chartWidth = 600;
@@ -513,7 +515,7 @@ function renderTrendSection(history: HistoryEntry[]): string {
     .slice(0, 10)
     .map((entry) => {
       const date = entry.startedAt.split("T")[0] ?? entry.startedAt.slice(0, 10);
-      const score = entry.overallScore.toFixed(1);
+      const score = isRunScored(entry) ? entry.overallScore.toFixed(1) : NOT_SCORED_TEXT;
       const passRate =
         entry.totalUnits > 0
           ? ((entry.passCount / entry.totalUnits) * 100).toFixed(0)
@@ -563,7 +565,7 @@ function renderReliabilityStats(latest?: HistoryEntry): string {
       <div class="label">Failed</div>
     </div>
     <div class="card">
-      <div class="num" style="color:var(--accent)">${latest.overallScore.toFixed(1)}</div>
+      <div class="num" style="color:var(--accent)">${isRunScored(latest) ? latest.overallScore.toFixed(1) : NOT_SCORED_TEXT}</div>
       <div class="label">Overall Score</div>
     </div>
   </div>`;
