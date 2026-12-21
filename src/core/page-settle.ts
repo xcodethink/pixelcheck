@@ -24,6 +24,7 @@
  */
 
 import type { Page, Request } from "playwright";
+import { LOADING_PLACEHOLDER_TEXTS } from "./i18n.js";
 import { waitForPageStable } from "./page-stability.js";
 
 /** The page's own data requests, counted while they are open. */
@@ -65,6 +66,12 @@ export function trackRequests(page: Page): RequestTracker {
   };
 }
 
+/** Matches an element whose only text is a loading message, with optional dots. */
+const LOADING_SOURCE =
+  "^(" +
+  LOADING_PLACEHOLDER_TEXTS.map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") +
+  ")\\s*(\\.{1,3}|…)?$";
+
 /**
  * Whether the page shows that its content has not arrived: an app mount
  * point with nothing in it, or a rendered element whose only text is a
@@ -72,13 +79,12 @@ export function trackRequests(page: Page): RequestTracker {
  */
 async function placeholderShowing(page: Page): Promise<boolean> {
   try {
-    return await page.evaluate(() => {
+    return await page.evaluate((loadingSource) => {
       for (const id of ["app", "root", "__next", "__nuxt", "svelte"]) {
         const mount = document.getElementById(id);
         if (mount && mount.childElementCount === 0 && !(mount.textContent ?? "").trim()) return true;
       }
-      const LOADING =
-        /^(loading|please wait|cargando|carregando|chargement|wird geladen|加载中|載入中|読み込み中|đang tải)\s*(\.{1,3}|…)?$/i;
+      const LOADING = new RegExp(loadingSource, "i");
       const all = document.body ? document.body.getElementsByTagName("*") : [];
       for (let i = 0; i < all.length && i < 5000; i++) {
         const el = all[i]!;
@@ -91,7 +97,7 @@ async function placeholderShowing(page: Page): Promise<boolean> {
         }
       }
       return false;
-    });
+    }, LOADING_SOURCE);
   } catch {
     return false;
   }
