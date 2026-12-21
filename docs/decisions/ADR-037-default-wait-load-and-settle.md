@@ -96,3 +96,38 @@ set it.
 - Tests: `tests/default-wait.test.ts`,
   `tests/integration/default-wait.test.ts`, three fixture pages under
   `tests/fixtures/test-site/wait/`.
+
+## Amendment (4.0.1): content that is visibly still on its way
+
+The settle step ended once the DOM had been quiet for 300 ms. Three common
+cases passed that check as an empty shell, without the flag: an app that
+renders into an empty mount point a second after load, content that waits
+for one slow request, and a page that only says "Loading…" with no other
+loading signal.
+
+Within the same 3-second budget the step now also waits for:
+
+- the page's fetch and XHR requests that have started and not finished,
+  counted from before the navigation (`trackRequests` in
+  `src/core/page-settle.ts`);
+- an app mount point (`#app`, `#root`, `#__next`, `#__nuxt`, `#svelte`)
+  that has nothing in it;
+- a rendered element whose only text is a loading message.
+
+When one of them is still there at the end of the budget,
+`may_still_be_loading` is set. When they clear, the rest of the budget is
+used to let the DOM settle again. Content that arrives in the last 300 ms
+is flagged as well: the DOM check needs 300 ms without changes, and the
+budget is not extended to make room for it.
+
+A mount point or loading message that is not rendered (`display: none`,
+`visibility: hidden`, zero opacity) does not hold the wait. A loading
+message counts when it is all the text of its element, also when that
+element holds an icon or has its dots in elements of their own.
+
+Decision 2 still holds for traffic that does not hold back content: a page
+that polls sends short requests, and the step does not wait for the stream
+to stop, only for a moment with no request open. A page that keeps one
+request open for good (long polling) now waits out the budget and is
+flagged. That is a false flag on a page whose content may be complete; it
+was judged better than capturing an empty shell without one.
