@@ -62,6 +62,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   protocols on a plain request now gets a 502 instead of a wait. When the
   guard itself stops waiting for a slow answer, it ends what it passed on,
   as before.
+- **Prune deletes only the call folders PixelCheck made.** It deleted every
+  entry older than the retention window in each `AUDIT_<KIND>_DIR` folder,
+  judged by age alone. With one of these variables pointing at a shared
+  folder such as `./screenshots`, starting the MCP server removed the
+  user's own month-old files and folders for good, with one info-level log
+  line. Prune now deletes only folders named the way a call's folder is
+  named (`<UTC time>-<6 hex>`) and leaves anything else; `pixelcheck prune`
+  says how many other entries it left. Files you put in one of these
+  folders yourself are no longer cleaned up. The README and the variables'
+  descriptions now say to give each one a folder of its own.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
