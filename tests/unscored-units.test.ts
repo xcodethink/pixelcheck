@@ -11,8 +11,8 @@ import {
 import { diffRuns, loadHistory, saveAuditToHistory, type HistoryEntry } from "../src/core/history.js";
 import { computeSummary } from "../src/core/reporter-trends.js";
 import { computeOverallScore, renderPdfHtml } from "../src/core/reporter-pdf.js";
-import { renderDiffMarkdown, renderDiffText } from "../src/core/reporter-diff.js";
-import { writeMarkdownSummary } from "../src/core/reporter.js";
+import { renderDiffHtml, renderDiffMarkdown, renderDiffText } from "../src/core/reporter-diff.js";
+import { writeHtmlReport, writeMarkdownSummary } from "../src/core/reporter.js";
 import { renderJunitXml, renderSarif } from "../src/core/ci-reporters.js";
 import { ProjectConfigSchema, type AuditRun, type ScenarioRunResult } from "../src/core/types.js";
 
@@ -142,6 +142,33 @@ describe("history leaves unscored units out of a run's score", () => {
     expect(diff!.scoreDelta).toBe(0);
     expect(renderDiffMarkdown(diff!)).toContain(NOT_SCORED_TEXT);
     expect(renderDiffText(diff!)).toMatch(/Overall Score: 8\.0 -> Not scored\n/);
+  });
+
+  it("does not mark the score as unchanged when one run was not scored", () => {
+    saveAuditToHistory(audit("old", "2026-12-01T00:00:00Z", [unit("a", 8)]), dir);
+    saveAuditToHistory(audit("new", "2026-12-02T00:00:00Z", [unit("a", null)]), dir);
+    const diff = diffRuns(dir, "old", "new")!;
+    const scoreRow = renderDiffMarkdown(diff).split("\n").find((l) => l.startsWith("| Overall score"))!;
+    expect(scoreRow).toBe("| Overall score | 8.0 | Not scored | Not scored |");
+    const htmlRow = renderDiffHtml(diff).split("\n").find((l) => l.includes("Overall score"))!;
+    expect(htmlRow).not.toContain("delta flat");
+    expect(htmlRow.match(/Not scored/g)).toHaveLength(2);
+  });
+
+  it("HTML trend: counts every run and keeps unscored runs' places on the x axis", () => {
+    const reports = path.join(dir, "reports");
+    const runDir = path.join(dir, "run");
+    fs.mkdirSync(runDir, { recursive: true });
+    saveAuditToHistory(audit("r1", "2026-12-01T00:00:00Z", [unit("a", 2)]), reports);
+    saveAuditToHistory(audit("r2", "2026-12-02T00:00:00Z", [unit("a", null)]), reports);
+    const latest = audit("r3", "2026-12-03T00:00:00Z", [unit("a", 6)]);
+    saveAuditToHistory(latest, reports);
+    const html = fs.readFileSync(writeHtmlReport(latest, runDir, reports), "utf-8");
+    expect(html).toContain("Quality Trend (Last 3 Runs)");
+    expect(html).toContain("1 of 3 runs was not scored and is not plotted.");
+    // Oldest run at the left edge, newest at the right edge; the gap is the unscored run.
+    const xs = [...html.matchAll(/<circle cx="([\d.]+)"/g)].map((m) => Number(m[1]));
+    expect(xs).toEqual([30, 570]);
   });
 });
 

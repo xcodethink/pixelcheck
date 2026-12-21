@@ -83,7 +83,7 @@ export function renderDiffMarkdown(
   );
   lines.push("|---|---:|---:|---:|");
   lines.push(
-    `| ${t("overall_score", locale)} | ${runScore(A, locale)} | ${runScore(B, locale)} | ${arrowMd(diff.scoreDelta, "score")} |`,
+    `| ${t("overall_score", locale)} | ${runScore(A, locale)} | ${runScore(B, locale)} | ${bothScored(diff) ? arrowMd(diff.scoreDelta, "score") : t("not_scored", locale)} |`,
   );
   lines.push(
     `| ${t("issues", locale)} | ${A.totalIssues} | ${B.totalIssues} | ${arrowMd(diff.issuesDelta, "issues")} |`,
@@ -272,7 +272,7 @@ export function renderDiffHtml(
     <table class="metrics">
       <thead><tr><th>${escapeHtml(t("metric", locale))}</th><th>${escapeHtml(t("before", locale))}</th><th>${escapeHtml(t("after", locale))}</th><th>${escapeHtml(t("delta", locale))}</th></tr></thead>
       <tbody>
-        <tr><td>${escapeHtml(t("overall_score", locale))}</td><td class="num">${escapeHtml(runScore(A, locale))}</td><td class="num">${escapeHtml(runScore(B, locale))}</td><td class="num">${arrowHtml(diff.scoreDelta, "score")}</td></tr>
+        <tr><td>${escapeHtml(t("overall_score", locale))}</td><td class="num">${escapeHtml(runScore(A, locale))}</td><td class="num">${escapeHtml(runScore(B, locale))}</td><td class="num">${bothScored(diff) ? arrowHtml(diff.scoreDelta, "score") : escapeHtml(t("not_scored", locale))}</td></tr>
         <tr><td>${escapeHtml(t("issues", locale))}</td><td class="num">${A.totalIssues}</td><td class="num">${B.totalIssues}</td><td class="num">${arrowHtml(diff.issuesDelta, "issues")}</td></tr>
         <tr><td>${escapeHtml(t("critical_issues", locale))}</td><td class="num">${A.criticalIssues}</td><td class="num">${B.criticalIssues}</td><td class="num">${arrowHtml(critDelta, "issues")}</td></tr>
         <tr><td>${escapeHtml(t("cost", locale))}</td><td class="num">$${A.totalCostUsd.toFixed(3)}</td><td class="num">$${B.totalCostUsd.toFixed(3)}</td><td class="num">${arrowHtml(diff.costDelta, "cost")}</td></tr>
@@ -416,6 +416,15 @@ export function writeDiffReport(
 type DeltaKind = "score" | "issues" | "cost" | "duration";
 
 /** A run's score, or "Not scored" when no unit in it was scored. */
+/**
+ * True when both runs have a score. When either was not scored there is no
+ * score change to show: the delta cell says so instead of showing the
+ * "no change" mark.
+ */
+function bothScored(diff: RunDiff): boolean {
+  return isRunScored(diff.runA) && isRunScored(diff.runB);
+}
+
 function runScore(run: HistoryEntry, locale?: Locale): string {
   if (isRunScored(run)) return run.overallScore.toFixed(1);
   return locale ? t("not_scored", locale) : NOT_SCORED_TEXT;

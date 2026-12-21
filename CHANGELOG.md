@@ -83,7 +83,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is unchanged (`scores: []`, `overall_score: 0`). SARIF and the `audit_url`
   reply leave out `overall_score` for an unscored unit, and the `audit_url`
   reply adds a warning saying so. A run in which no unit was scored is shown
-  as not scored, and gives no score change in `diff` and trends.
+  as not scored, and gives no score change in `diff` and trends; the HTML
+  report's trend chart leaves its point out but keeps its place and counts it.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

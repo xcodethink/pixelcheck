@@ -453,9 +453,8 @@ function renderAgentSummary(summary: NonNullable<ScenarioRunResult["agent_summar
  * Uses pure SVG (no external JS dependencies) so the HTML report stays self-contained.
  */
 function renderTrendSection(history: HistoryEntry[]): string {
-  // Sort oldest first for chart. A run in which no unit was scored has no
-  // score to plot; its row in the table says so.
-  const sorted = [...history].reverse().filter(isRunScored);
+  // Sort oldest first for chart
+  const sorted = [...history].reverse();
 
   // Build SVG sparkline for overall score
   const chartWidth = 600;
@@ -467,14 +466,23 @@ function renderTrendSection(history: HistoryEntry[]): string {
   const maxScore = 10;
   const minScore = 0;
 
-  const points = sorted.map((entry, i) => {
+  // A run in which no unit was scored has no score to plot. It keeps its
+  // place on the x axis, so the points stay spaced by run, and its row in the
+  // table says it was not scored.
+  const points = sorted.flatMap((entry, i) => {
+    if (!isRunScored(entry)) return [];
     const x = padding + (n > 1 ? (i / (n - 1)) * plotW : plotW / 2);
     const y =
       padding +
       plotH -
       ((entry.overallScore - minScore) / (maxScore - minScore)) * plotH;
-    return { x, y, entry };
+    return [{ x, y, entry }];
   });
+  const unscoredRuns = n - points.length;
+  const unscoredNote =
+    unscoredRuns > 0
+      ? `<p class="trend-note" style="margin:4px 0 0;font-size:12px;color:#8b949e">${unscoredRuns} of ${n} runs ${unscoredRuns === 1 ? "was" : "were"} not scored and ${unscoredRuns === 1 ? "is" : "are"} not plotted.</p>`
+      : "";
 
   const polyline = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
 
@@ -537,7 +545,7 @@ function renderTrendSection(history: HistoryEntry[]): string {
 
   return `<div class="trend-section">
     <h2>Quality Trend (Last ${sorted.length} Runs)</h2>
-    <div class="trend-chart">${svg}</div>
+    <div class="trend-chart">${svg}${unscoredNote}</div>
     ${reliabilitySection}
     <table class="trend-table">
       <thead>
