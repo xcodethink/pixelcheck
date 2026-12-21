@@ -20,6 +20,8 @@ const runAudit = vi.hoisted(() => vi.fn());
 vi.mock("../src/core/runner.js", () => ({ runAudit }));
 vi.mock("../src/core/reporter.js", () => ({ writeJsonReport: () => "/reports/run/audit.json" }));
 vi.mock("../src/core/reporter-spa.js", () => ({ writeSpaReport: () => "/reports/run/audit-explorer.html" }));
+// Saving a run to history writes ./reports/history.db in the working directory.
+vi.mock("../src/mcp/history-save.js", () => ({ saveMcpAuditToHistory: vi.fn(async () => undefined) }));
 
 import { auditUrlTool } from "../src/mcp/tools/audit-url.js";
 
