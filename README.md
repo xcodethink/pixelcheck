@@ -1070,6 +1070,10 @@ A persistent local cache memoises successful results so repeated identical calls
 | `compare` | Transparent | Its two per-side `judge` calls hit cache automatically; the synthesis call is not separately cached. |
 | `diagnose` | ✅ | Same URL + wait + persona/viewport + models + visual rubrics → same diagnosis. |
 
+**A hit shows the page as it was.** The cache key is the address and the options, not the page's content. A result served from the cache has the title, page summary, screenshot path and scores of the page as it was `cache.age_ms` ago; a change made to the page since then is not seen. Over MCP such a reply starts with its `cache` field (`"hit": true`, `age_ms`). Pass `cache: false` or `cache_bust: true` to look at the page now.
+
+**Local pages are not cached by default.** A page on `localhost`, a `*.localhost` name, a loopback address, a private network address (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, IPv6 unique local) or a link-local address is usually a development server: it changes between calls, and the same address (`localhost:3000`) serves whichever project is running. Calls for these addresses go to the page every time unless they pass `cache: true`.
+
 **Hit/miss semantics:** every cache-aware result carries an optional `cache?: { hit, age_ms, key, cost_saved_usd? }` field. On hit the result's own `cost_usd` is **zeroed** and the original cost moves to `cache.cost_saved_usd` — so callers summing nested costs (e.g. `compare`) do not double-count cached work.
 
 **Configuration:**
@@ -1085,6 +1089,7 @@ A persistent local cache memoises successful results so repeated identical calls
 **Per-call overrides.** The MCP arguments on `see`, `extract`, `judge` and `diagnose` are snake_case; `act` and `compare` have none. In library calls the same options are `cache`, `cacheBust` and `cacheTtlMs`.
 
 - `cache: false` — skip read and write for this one call.
+- `cache: true` — cache this call even for a local page (see above). For a public page it is the default.
 - `cache_bust: true` — skip read but persist the new result so subsequent identical calls hit cache.
 - `cache_ttl_ms: number` — override the TTL for this call.
 

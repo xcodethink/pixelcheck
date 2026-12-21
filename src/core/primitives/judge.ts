@@ -38,7 +38,7 @@ import type {
   JudgeResultShape,
   JudgeVerdict,
 } from "../result-schema.js";
-import { withResultCache } from "../result-cache.js";
+import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import {
   see,
   type SeeOptions,
@@ -100,7 +100,9 @@ export interface JudgeOptions {
   model?: string;
 
   /**
-   * Result cache. Caching is on by default. The cache key
+   * Result cache. Caching is on by default, except that
+   * localhost and private network addresses are not cached
+   * unless this is `true`. The cache key
    * covers url (or capture screenshot sha + url_final), rubrics,
    * customCriteria, persona/viewport, and model — anything that
    * would change the verdict.
@@ -340,7 +342,7 @@ export async function judge(opts: JudgeOptions): Promise<JudgeResult> {
   return withResultCache<JudgeResult>({
     primitive: "judge",
     cacheKeyInputs: judgeCacheKeyInputs(opts),
-    cacheEnabled: opts.cache !== false,
+    cacheEnabled: cacheEnabledFor(opts.cache, opts.url),
     cacheBust: opts.cacheBust,
     ttlMs: opts.cacheTtlMs,
     compute: () => computeJudge(opts),

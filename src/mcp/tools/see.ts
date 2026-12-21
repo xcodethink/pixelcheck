@@ -78,7 +78,7 @@ const inputSchema = {
     cache: {
       type: "boolean",
       description:
-        "Result cache. Default true. Only applied when `goal` is set (a goal-less see has no LLM cost and risks serving a stale snapshot). Set false to bypass.",
+        "Result cache. Only applied when `goal` is set (a goal-less see has no LLM cost and risks serving a stale snapshot). Default true, except for localhost and private network addresses, which are cached only when this is true. A cached reply starts with `cache` (`hit: true`, `age_ms`): it describes the page as it was then. Set false to bypass.",
     },
     cache_bust: {
       type: "boolean",

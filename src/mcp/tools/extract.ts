@@ -97,7 +97,7 @@ const inputSchema = {
     cache: {
       type: "boolean",
       description:
-        "Result cache. Default true. Set false to bypass for one call.",
+        "Result cache. Default true, except for localhost and private network addresses (a dev server changes between calls), which are cached only when this is true. A cached reply starts with `cache` (`hit: true`, `age_ms`): it describes the page as it was then. Set false to bypass for one call.",
     },
     cache_bust: {
       type: "boolean",

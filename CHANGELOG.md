@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Local pages are no longer cached by default.** `see` (with a goal),
+  `judge`, `extract` and `diagnose` cached results by address for 24
+  hours. A page on a development server changes between calls, and the
+  same address (`localhost:3000`) serves whichever project is running, so
+  a second `judge` after a CSS change returned the score of the page
+  before the change, or of another project. Calls for `localhost`,
+  `*.localhost`, loopback, private network and link-local addresses now
+  look at the page every time; pass `cache: true` to cache them as
+  before. Public addresses are cached as before.
+- **A cached reply says so first.** A result served from the cache
+  describes the page as it was `cache.age_ms` ago, but its `cache` field
+  came last in a long reply. Over MCP it now comes first. The fields are
+  the same; only their order changed.
+
 ### Security
 
 - **`doctor` no longer prints the proxy password.** The Network proxy check
@@ -43,6 +59,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the history database stays the same. When two such reports were written
   in the same millisecond, `pixelcheck explain` picks the later run by its
   folder's time and number, not by sorting the names as text.
+- **A page that breaks its own answer no longer stops the MCP server.**
+  Inside an MCP tool call, pages load through the network guard, which
+  passes each answer on as it arrives. When a site's answer failed after
+  it began, the guard ended its own answer as if it were complete while
+  the site's remaining bytes still flowed into it; on Node 24 that raised
+  an error no handler caught, and `pixelcheck-mcp` exited, failing every
+  later call. An answer that breaks part-way (a connection reset, a body
+  shorter than its `Content-Length`, a chunked body with a malformed
+  trailer) is now cut off, so the browser sees an incomplete answer and the
+  tool reports it, and the server keeps running. A body shorter than its
+  `Content-Length` and a reset in the middle of a chunked body used to
+  leave the page waiting until the time limit. A site that switches
+  protocols on a plain request now gets a 502 instead of a wait. When the
+  guard itself stops waiting for a slow answer, it ends what it passed on,
+  as before.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
