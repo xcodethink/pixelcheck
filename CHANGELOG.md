@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Local pages are no longer cached by default.** `see` (with a goal),
+  `judge`, `extract` and `diagnose` cached results by address for 24
+  hours. A page on a development server changes between calls, and the
+  same address (`localhost:3000`) serves whichever project is running, so
+  a second `judge` after a CSS change returned the score of the page
+  before the change, or of another project. Calls for `localhost`,
+  `*.localhost`, loopback, private network and link-local addresses now
+  look at the page every time; pass `cache: true` to cache them as
+  before. Public addresses are cached as before.
+- **A cached reply says so first.** A result served from the cache
+  describes the page as it was `cache.age_ms` ago, but its `cache` field
+  came last in a long reply. Over MCP it now comes first. The fields are
+  the same; only their order changed.
+
 ### Security
 
 - **`doctor` no longer prints the proxy password.** The Network proxy check
@@ -44,6 +60,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   check, for report folders too, now looks through links: a `reports` link
   to the project folder, a folder above it or the top of a repository gets
   no `.gitignore`.
+- **A page that floods the console no longer floods the reply.** `see`,
+  `act` and `extract` kept every console error, page error and failed
+  request: a page in an error loop gave one `see` a reply of about 5 MB,
+  a 15-second `act` one of about 90 MB, and the server's memory grew by
+  more than a gigabyte and stayed there. They now keep the first 50
+  distinct errors, cut each text and location to 1,000 characters (marked
+  with "…"), and only count the rest: `console.errors_count` is the full
+  number, so `errors_count` above the length of `errors` means some were
+  left out. Audit steps keep the same limits per step, and the log says
+  how many errors a step had.
+- **A tall page reaches the vision model without gaps.** A page taller
+  than one image goes to the model as a small thumbnail plus up to 8
+  slices, and the prompt says the slices are one continuous page. Past
+  about 11,200 px the slices kept their normal height and were spread
+  out, which left gaps between them: a 16,000 px page was 70% covered and
+  a 30,000 px page 37%, and what sat in a gap was only in the thumbnail,
+  too small to read. The slices are now made taller instead, so they
+  cover every row; on such a page they are scaled down, and the prompt
+  tells the model to say so when text is too small to read rather than
+  guess. This applies to `judge`, `diagnose`, `see` with a goal and `act`
+  note steps. The number of images sent is unchanged.
+- **A page that breaks its own answer no longer stops the MCP server.**
+  Inside an MCP tool call, pages load through the network guard, which
+  passes each answer on as it arrives. When a site's answer failed after
+  it began, the guard ended its own answer as if it were complete while
+  the site's remaining bytes still flowed into it; on Node 24 that raised
+  an error no handler caught, and `pixelcheck-mcp` exited, failing every
+  later call. An answer that breaks part-way (a connection reset, a body
+  shorter than its `Content-Length`, a chunked body with a malformed
+  trailer) is now cut off, so the browser sees an incomplete answer and the
+  tool reports it, and the server keeps running. A body shorter than its
+  `Content-Length` and a reset in the middle of a chunked body used to
+  leave the page waiting until the time limit. A site that switches
+  protocols on a plain request now gets a 502 instead of a wait. When the
+  guard itself stops waiting for a slow answer, it ends what it passed on,
+  as before.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
