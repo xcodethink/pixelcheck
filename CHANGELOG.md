@@ -45,6 +45,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ignore_patterns` and a network criterion's `url_pattern` still match the
   URL as the page requested it, so their results do not change.
 
+### Fixed
+
+- **A page that breaks its own answer no longer stops the MCP server.**
+  Inside an MCP tool call, pages load through the network guard, which
+  passes each answer on as it arrives. When a site's answer failed after
+  it began, the guard ended its own answer as if it were complete while
+  the site's remaining bytes still flowed into it; on Node 24 that raised
+  an error no handler caught, and `pixelcheck-mcp` exited, failing every
+  later call. An answer that breaks part-way (a connection reset, a body
+  shorter than its `Content-Length`, a chunked body with a malformed
+  trailer) is now cut off, so the browser sees an incomplete answer and the
+  tool reports it, and the server keeps running. A body shorter than its
+  `Content-Length` and a reset in the middle of a chunked body used to
+  leave the page waiting until the time limit. A site that switches
+  protocols on a plain request now gets a 502 instead of a wait. When the
+  guard itself stops waiting for a slow answer, it ends what it passed on,
+  as before.
+
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
 ### Upgrading from 3.1.2
