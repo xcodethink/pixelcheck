@@ -540,10 +540,27 @@ interface StepNotice {
   warning: string;
 }
 
-/** Playwright's error when a strict call's selector resolves to more than one element. */
-function isStrictViolation(err: unknown): boolean {
-  return err instanceof Error && /strict mode violation/i.test(err.message);
+/**
+ * How many elements Playwright found when it refused a strict call, read
+ * from its error ("page.click: Error: strict mode violation: ... resolved
+ * to 3 elements"); null for any other error. Only the first line is read:
+ * the call log below it quotes the selector, which may contain anything.
+ * Exported for tests.
+ */
+export function strictViolationCount(err: unknown): number | null {
+  if (!(err instanceof Error)) return null;
+  const first = err.message.split("\n", 1)[0] ?? "";
+  const m = /^\S+: Error: strict mode violation: .* resolved to (\d+) elements/.exec(first);
+  if (!m) return null;
+  return Math.max(2, Number(m[1]));
 }
+
+/**
+ * The least time the call on the first match gets after a strict refusal,
+ * in ms. The elements are there by then, so it is usually immediate; this
+ * keeps a refusal that came at the end of the timeout from leaving it none.
+ */
+const FIRST_MATCH_MIN_MS = 1000;
 
 /**
  * Run a click or fill in Playwright's strict mode, which refuses when the
@@ -554,45 +571,45 @@ function isStrictViolation(err: unknown): boolean {
  * action itself added. Returns 1 when the strict call went through.
  */
 async function actOnFirstMatch(
-  page: Page,
-  selector: string,
   timeout: number,
   run: (opts: { timeout: number; strict?: boolean }) => Promise<void>,
 ): Promise<number> {
   const deadline = Date.now() + timeout;
+  let matched: number | null;
   try {
     await run({ timeout, strict: true });
     return 1;
   } catch (err) {
-    if (!isStrictViolation(err)) throw err;
+    matched = strictViolationCount(err);
+    if (matched === null) throw err;
   }
-  const matched = Math.max(2, await countMatches(page, selector));
-  await run({ timeout: timeout === 0 ? 0 : Math.max(1, deadline - Date.now()) });
+  await run({ timeout: timeout === 0 ? 0 : Math.max(FIRST_MATCH_MIN_MS, deadline - Date.now()) });
   return matched;
 }
 
 /**
- * A handle on the page's root element, taken before a fill. The read-back
- * checks that the field is still in the document this root belongs to: a
- * navigation, a page restored from the back-forward cache and
- * `document.write` all replace it, and then nothing is read back. Null when
- * the page cannot give one; then nothing is read back either.
+ * A handle on the root element of the document the field is in, taken
+ * before a fill: the field's own document when the selector already finds
+ * it (a selector can reach into a frame), the page's otherwise. The
+ * read-back checks that the field is still in the document this root
+ * belongs to: a navigation, a page restored from the back-forward cache
+ * and `document.write` all replace it, and then nothing is read back. Null
+ * when the page cannot give one; then nothing is read back either.
  */
-async function documentRoot(page: Page): Promise<JSHandle<HTMLElement> | null> {
+async function documentRoot(page: Page, selector: string): Promise<JSHandle<HTMLElement> | null> {
+  try {
+    return await page
+      .locator(selector)
+      .first()
+      .evaluateHandle((el) => el.ownerDocument.documentElement, undefined, { timeout: 50 });
+  } catch {
+    // Not there yet, or a stand-in page: use the page's document.
+  }
   if (typeof page.evaluateHandle !== "function") return null;
   try {
     return await page.evaluateHandle(() => document.documentElement);
   } catch {
     return null;
-  }
-}
-
-/** How many elements a selector matches now; 0 when it cannot be counted. */
-async function countMatches(page: Page, selector: string): Promise<number> {
-  try {
-    return await page.locator(selector).count();
-  } catch {
-    return 0;
   }
 }
 
@@ -617,16 +634,20 @@ async function describeFill(
   let read: { value: string | null; sensitive: boolean; editable: boolean } | null = null;
   try {
     if (root) {
-      read = await page
-        .locator(selector)
-        .first()
+      const field = page.locator(selector).first();
+      // One turn of the page's event loop first: a framework that re-renders
+      // the field after the input event has done so by then. The field is
+      // then looked up again, so a re-rendered one is the one read.
+      await field
+        .evaluate(() => new Promise((resolve) => setTimeout(resolve, 0)), undefined, {
+          timeout: FILL_READBACK_TIMEOUT_MS,
+        })
+        .catch(() => undefined);
+      read = await field
         .evaluate(
-          async (el, arg) => {
-            // One turn of the event loop: a framework that re-renders the
-            // field after the input event has done so by then.
-            await new Promise((resolve) => setTimeout(resolve, 0));
+          (el, arg) => {
             // A field of another document says nothing about this fill.
-            if (!el.isConnected || el.ownerDocument.documentElement !== arg.root) return null;
+            if (el.ownerDocument.documentElement !== arg.root) return null;
             const hint = arg.hint;
             const field = el as HTMLInputElement;
             const hasValue = typeof field.value === "string";
@@ -718,11 +739,8 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       case "click": {
         const { selector } = ctx.step;
         const page = ctx.page;
-        const matched = await actOnFirstMatch(
-          page,
-          selector,
-          ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
-          (opts) => page.click(selector, opts),
+        const matched = await actOnFirstMatch(ctx.step.timeout_ms ?? ctx.defaultTimeoutMs, (opts) =>
+          page.click(selector, opts),
         );
         return {
           ...base,
@@ -733,13 +751,10 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       case "fill": {
         const { selector, value } = ctx.step;
         const page = ctx.page;
-        const root = await documentRoot(page);
+        const root = await documentRoot(page, selector);
         try {
-          const matched = await actOnFirstMatch(
-            page,
-            selector,
-            ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
-            (opts) => page.fill(selector, value, opts),
+          const matched = await actOnFirstMatch(ctx.step.timeout_ms ?? ctx.defaultTimeoutMs, (opts) =>
+            page.fill(selector, value, opts),
           );
           const output = await describeFill(page, selector, value, root, matched);
           return { ...base, duration_ms: Date.now() - t0, ...(output ? { output } : {}) };

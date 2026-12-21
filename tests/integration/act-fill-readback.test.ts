@@ -46,6 +46,8 @@ const PAGE = `<!doctype html>
     onclick="this.insertAdjacentHTML('afterend', '<button class=&quot;adder&quot; type=&quot;button&quot;>more</button>')">add</button>
   <input id="nocontent" maxlength="4" oninput="location.href = '/nocontent'">
   <input id="rewrite" oninput="document.open(); document.write('<input id=&quot;rewrite&quot; value=&quot;REPLACED&quot;>'); document.close();">
+  <input id="swap" oninput="const old = this; setTimeout(() => { const n = document.createElement('input'); n.id = 'swap'; n.value = old.value.toUpperCase(); old.replaceWith(n); }, 0)">
+  <iframe id="frm" srcdoc="<input id=&quot;inner&quot; maxlength=&quot;4&quot;>" style="width:300px;height:80px"></iframe>
   <div id="late"></div>
   <script>
     setTimeout(() => {
@@ -174,6 +176,21 @@ describe("fill reads back what the field holds", () => {
     const r = await run([{ type: "fill", selector: "#rewrite", value: "abc" }]);
     expect(r.steps[0]!.status).toBe("ok");
     expect(JSON.stringify(r.steps)).not.toContain("REPLACED");
+  }, 60_000);
+
+  it("reads back the field a framework put in place of the one filled", async () => {
+    const r = await run([{ type: "fill", selector: "#swap", value: "abc" }]);
+    expect(r.steps[0]!.status).toBe("ok");
+    expect(outputOf(r, 0)?.value).toBe("ABC");
+  }, 60_000);
+
+  it("reads back a field inside a frame", async () => {
+    const r = await run([
+      { type: "wait_for", selector: "#frm", state: "attached" },
+      { type: "fill", selector: "#frm >> internal:control=enter-frame >> #inner", value: "abcdefgh" },
+    ]);
+    expect(r.steps.map((s) => s.status)).toEqual(["ok", "ok"]);
+    expect(outputOf(r, 1)?.value).toBe("abcd");
   }, 60_000);
 
   it("shows only the start of a long value, with its full length", async () => {
