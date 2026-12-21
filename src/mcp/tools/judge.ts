@@ -29,6 +29,8 @@ import {
   type JudgeCriterionSpec,
 } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { pageStatusNotice } from "../page-status-notice.js";
+import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
@@ -215,7 +217,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (w && h) opts.viewport = { width: w, height: h };
 
   const result = await judge(opts);
-  return stampedTextResult("JudgeResult", JudgeResultSchema, markPageText(result));
+  return withNotice(stampedTextResult("JudgeResult", JudgeResultSchema, markPageText(result)), pageStatusNotice(result));
 }
 
 export const judgeTool: ToolDefinition = {

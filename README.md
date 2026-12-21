@@ -753,6 +753,8 @@ When it connects, the server sends the client a short set of instructions (what 
 | `get_last_report` | meta | Read the most recent audit's summary JSON from the local history DB. |
 | `doctor` | meta | You want to know whether PixelCheck is ready: Node, the browser (a real launch), the MCP page tools, the API key. `fix: true` downloads a missing browser. |
 
+A page tool's `status` says whether the call worked, not what the site answered: a URL that answers 404 or 500 still opens, and the reply describes the error page the site sent. When the page answered with a status of 400 or above, the reply of `see`, `act`, `extract`, `judge` and `diagnose` ends with a line that names it, for example `The page answered HTTP 404 (Not Found).`
+
 #### `see` — one-shot navigation snapshot
 
 The lightest tool in the kit. Call it when you want to ask "what's on this page right now?" without spinning up a full audit.
