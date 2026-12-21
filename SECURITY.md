@@ -315,6 +315,10 @@ None of them is in the published package, so the gate, which audits the
 shipped tree (`--omit=dev`), is unaffected. They are picked up when
 Dependabot updates the tools.
 
+The one dev-only advisory recorded on 2026-06-02, a moderate in
+`brace-expansion` (a large numeric range defeats its `max` protection), is
+no longer reported.
+
 ---
 
 ## Dependency Security Practices
