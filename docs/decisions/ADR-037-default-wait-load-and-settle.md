@@ -116,7 +116,14 @@ Within the same 3-second budget the step now also waits for:
 
 When one of them is still there at the end of the budget,
 `may_still_be_loading` is set. When they clear, the rest of the budget is
-used to let the DOM settle again.
+used to let the DOM settle again. Content that arrives in the last 300 ms
+is flagged as well: the DOM check needs 300 ms without changes, and the
+budget is not extended to make room for it.
+
+A mount point or loading message that is not rendered (`display: none`,
+`visibility: hidden`, zero opacity) does not hold the wait. A loading
+message counts when it is all the text of its element, also when that
+element holds an icon or has its dots in elements of their own.
 
 Decision 2 still holds for traffic that does not hold back content: a page
 that polls sends short requests, and the step does not wait for the stream

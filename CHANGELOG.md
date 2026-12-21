@@ -38,8 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `may_still_be_loading`; a page that only said "Loading…" was not
   flagged either. Within the same 3-second budget the step now also waits
   for the page's unfinished fetch and XHR requests, for an empty app
-  mount point (`#app`, `#root`, ...) to get content, and for text that
-  only says it is loading to go. If one is still there when the budget
+  mount point on the page (`#app`, `#root`, ...) to get content, and for
+  text that only says it is loading to go, also when an icon sits beside
+  it. If one is still there when the budget
   runs out, the result says `may_still_be_loading: true`. A page that
   keeps polling is still not flagged; one that holds a request open for
   good (long polling) now is.

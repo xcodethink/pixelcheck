@@ -65,6 +65,19 @@ describe("see waits for content that is still on its way", () => {
     expect(r.may_still_be_loading).toBe(true);
   }, 30_000);
 
+  it("flags a loading message that shares its element with an icon", async () => {
+    const r = await open("loading-beside-icon.html");
+    expect(r.status).toBe("ok");
+    expect(r.may_still_be_loading).toBe(true);
+  }, 30_000);
+
+  it("does not wait for a mount point that is empty but not shown", async () => {
+    const r = await open("hidden-empty-mount.html");
+    expect(r.status).toBe("ok");
+    expect(r.dom?.text_excerpt).toContain("Everything on this page is already here.");
+    expect("may_still_be_loading" in r).toBe(false);
+  }, 30_000);
+
   it("still does not flag a complete page that keeps polling", async () => {
     const r = await open("busy.html");
     expect(r.status).toBe("ok");

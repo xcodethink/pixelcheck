@@ -73,28 +73,40 @@ const LOADING_SOURCE =
   ")\\s*(\\.{1,3}|…)?$";
 
 /**
- * Whether the page shows that its content has not arrived: an app mount
- * point with nothing in it, or a rendered element whose only text is a
- * loading message ("Loading…", "Please wait"). Never throws.
+ * Whether the page shows that its content has not arrived: a rendered app
+ * mount point with nothing in it, or a rendered element whose only text is
+ * a loading message ("Loading…", "Please wait"), also when the element
+ * holds an icon or has its dots in elements of their own. Never throws.
  */
 async function placeholderShowing(page: Page): Promise<boolean> {
   try {
     return await page.evaluate((loadingSource) => {
+      const rendered = (el: Element): boolean => {
+        const check = (el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+        return typeof check !== "function" || check.call(el, { checkOpacity: true, checkVisibilityCSS: true });
+      };
       for (const id of ["app", "root", "__next", "__nuxt", "svelte"]) {
         const mount = document.getElementById(id);
-        if (mount && mount.childElementCount === 0 && !(mount.textContent ?? "").trim()) return true;
-      }
-      const LOADING = new RegExp(loadingSource, "i");
-      const all = document.body ? document.body.getElementsByTagName("*") : [];
-      for (let i = 0; i < all.length && i < 5000; i++) {
-        const el = all[i]!;
-        if (el.childElementCount > 0) continue;
-        const text = (el.textContent ?? "").trim();
-        if (text.length > 24 || !LOADING.test(text)) continue;
-        const check = (el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
-        if (typeof check !== "function" || check.call(el, { checkOpacity: true, checkVisibilityCSS: true })) {
+        if (mount && mount.childElementCount === 0 && !(mount.textContent ?? "").trim() && rendered(mount)) {
           return true;
         }
+      }
+      if (!document.body) return false;
+      const LOADING = new RegExp(loadingSource, "i");
+      // Each short piece of text, judged by all the text of the element that
+      // holds it: "Loading" next to a spinner icon, or followed by dots in
+      // their own elements, is still that element's only text.
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const looked = new Set<Element>();
+      let node = walker.nextNode();
+      for (let i = 0; node && i < 5000; node = walker.nextNode(), i++) {
+        const own = (node.nodeValue ?? "").trim();
+        if (!own || own.length > 24) continue;
+        const el = node.parentElement;
+        if (!el || looked.has(el)) continue;
+        looked.add(el);
+        const text = (el.textContent ?? "").trim();
+        if (text.length <= 24 && LOADING.test(text) && rendered(el)) return true;
       }
       return false;
     }, LOADING_SOURCE);
@@ -136,10 +148,20 @@ export async function settleAfterLoad(page: Page, requests?: RequestTracker): Pr
     const onItsWay = async (): Promise<boolean> =>
       (requests?.pending() ?? 0) > 0 || (await placeholderShowing(page));
     if (!(await onItsWay())) return report.domStable && report.contentReady;
-    while (Date.now() < deadline - 100 && (await onItsWay())) await sleep(100);
-    if (await onItsWay()) return false;
+    // Wait for one look at which nothing is on its way. A page that polls
+    // has such moments between its requests; the decision rests on that
+    // look, not on another one that may land on the next poll.
+    let waiting = true;
+    while (waiting && Date.now() < deadline - 100) {
+      await sleep(100);
+      waiting = await onItsWay();
+    }
+    if (waiting) return false;
     // The content arrived: give the page the rest of the budget to render
-    // it, checking the DOM and loading indicators again.
+    // it, checking the DOM and loading indicators again. Content that
+    // arrives in the last 300 ms is still flagged: the DOM check needs
+    // 300 ms without changes, so there is no time left to see that the
+    // content was rendered.
     const left = deadline - Date.now();
     if (left <= 0) return false;
     const after = await waitForPageStable(page, {
