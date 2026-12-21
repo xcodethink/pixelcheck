@@ -311,5 +311,21 @@ export function stampedTextResult<T>(
   if (isExecutionFailure(resultName, stamped)) {
     return errorResult(formatFailureReply(schema, stamped as Json));
   }
-  return textResult(opts.compact ? JSON.stringify(stamped) : JSON.stringify(stamped, null, 2));
+  const shown = cacheHitFirst(stamped);
+  return textResult(opts.compact ? JSON.stringify(shown) : JSON.stringify(shown, null, 2));
+}
+
+/**
+ * A result served from the result cache describes the page as it was when
+ * it was cached, `cache.age_ms` ago. Its `cache` field is moved to the
+ * start of the reply so that is the first thing read, not a line at the
+ * end of a long result. Only the order changes; the fields are the same.
+ */
+export function cacheHitFirst<T>(value: T): T {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+  const { cache, ...rest } = value as Record<string, unknown>;
+  if (cache === null || typeof cache !== "object" || (cache as { hit?: unknown }).hit !== true) {
+    return value;
+  }
+  return { cache, ...rest } as T;
 }

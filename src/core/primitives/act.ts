@@ -56,6 +56,7 @@ import {
   type WaitFor,
 } from "./see.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
+import { consoleErrorCount } from "../console-errors.js";
 
 const log = getLogger("primitive.act");
 
@@ -402,7 +403,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();
-        consoleSection = { errors_count: errs.length, errors: errs };
+        consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
       }
 
       if (stepResults.some((s) => s.status === "error")) {
