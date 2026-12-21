@@ -19,13 +19,20 @@ export interface StagehandMetricsSource {
   readonly metrics: Promise<Record<string, number> | undefined>;
 }
 
-/** Prompt and completion tokens the instance has used so far; 0 when it cannot say. */
-async function tokensSoFar(stagehand: StagehandMetricsSource): Promise<{ input: number; output: number }> {
+/**
+ * Prompt and completion tokens the instance has used so far, or null when
+ * it cannot say. A failed reading is not 0: taken as 0 before a call, it
+ * would charge the call for every earlier one.
+ */
+async function tokensSoFar(
+  stagehand: StagehandMetricsSource,
+): Promise<{ input: number; output: number } | null> {
   try {
     const m = await stagehand.metrics;
-    return { input: m?.totalPromptTokens ?? 0, output: m?.totalCompletionTokens ?? 0 };
+    if (!m) return null;
+    return { input: m.totalPromptTokens ?? 0, output: m.totalCompletionTokens ?? 0 };
   } catch {
-    return { input: 0, output: 0 };
+    return null;
   }
 }
 
@@ -45,10 +52,13 @@ export function pricedModelName(model: string): string {
  * - Before the call, a reached run or daily cap throws
  *   {@link BudgetExceededError} and the call is not made.
  * - After it, the tokens it used are charged to the run and the daily
- *   ledger, and `onSpend` gets their cost. When the charge reaches a cap,
- *   the budget error is thrown, so a loop stops at once; when the call
- *   itself failed, its own error is thrown instead and the next check
- *   stops the loop.
+ *   ledger, and `onSpend` gets their cost, also when the call failed. The
+ *   charge itself never throws a budget error: the call has already
+ *   happened (an `act` may have clicked or submitted), and reporting it as
+ *   failed would make a caller try the action again by another route. A
+ *   charge that reaches a cap stops the next call, at its check.
+ * - When the token count cannot be read before or after the call, the
+ *   call is not charged.
  */
 export async function meterStagehandCall<T>(
   stagehand: StagehandMetricsSource,
@@ -63,22 +73,25 @@ export async function meterStagehandCall<T>(
 
   const charge = async (): Promise<void> => {
     const after = await tokensSoFar(stagehand);
+    if (!before || !after) return;
     const input = Math.max(0, after.input - before.input);
     const output = Math.max(0, after.output - before.output);
     if (input === 0 && output === 0) return;
     onSpend?.(estimateCost(priced, input, output));
-    guard.recordUsage(priced, input, output);
+    try {
+      // recordUsage adds the tokens to the run and the ledger before it
+      // throws for a crossed cap, so nothing is lost by going on.
+      guard.recordUsage(priced, input, output);
+    } catch (err) {
+      if (!(err instanceof BudgetExceededError)) throw err;
+    }
   };
 
   let value: T;
   try {
     value = await run();
   } catch (err) {
-    try {
-      await charge();
-    } catch (chargeErr) {
-      if (!(chargeErr instanceof BudgetExceededError)) throw chargeErr;
-    }
+    await charge();
     throw err;
   }
   await charge();

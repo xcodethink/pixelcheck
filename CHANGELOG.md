@@ -36,7 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was reached. Each call is now checked before it starts and charged for
   the tokens it used, also when it fails; a step the limit stops returns an
   error that says so, and a step's `cost_usd` shows what it spent instead
-  of 0. `extract` checks the limit before its model call too. One `act`
+  of 0. A call that crosses a limit while it runs is charged and reported
+  as done, since it may already have acted, and the next call is refused;
+  a refused audit action does not try its fallback routes. `extract` checks the limit before its model call too. One `act`
   call takes at most 100 steps and `explore_url` at most 100 actions; a
   longer request is refused with a message that says how to split it.
 

@@ -88,14 +88,40 @@ describe("meterStagehandCall", () => {
     expect(sh.calls).toBe(0);
   });
 
-  it("stops a loop on the call that reaches the run cap, and makes no further call", async () => {
+  it("lets the call that reaches the run cap finish, charges it, and refuses the next one", async () => {
     // Each call costs 12,000 x $3/M + 400 x $15/M = $0.042.
     useGuard({ maxRunUsd: 0.05, maxDailyUsd: 100 });
     const sh = fakeStagehand({ input: 12_000, output: 400 });
     await meterStagehandCall(sh, MODEL, () => sh.act());
-    await expect(meterStagehandCall(sh, MODEL, () => sh.act())).rejects.toBeInstanceOf(BudgetExceededError);
+    // The second call has already acted when its charge crosses the cap:
+    // it is reported as done, not as failed.
+    await expect(meterStagehandCall(sh, MODEL, () => sh.act())).resolves.toBe("done");
+    expect(guard.snapshot().run.usd).toBeCloseTo(2 * estimateCost("claude-sonnet-4-6", 12_000, 400), 10);
     await expect(meterStagehandCall(sh, MODEL, () => sh.act())).rejects.toBeInstanceOf(BudgetExceededError);
     expect(sh.calls).toBe(2);
+  });
+
+  it("does not charge a call whose token count could not be read before it", async () => {
+    // Earlier calls on this instance used 50,000 prompt tokens; the reading
+    // before the call fails and the one after it works.
+    const used = { input: 50_000, output: 2_000 };
+    let reads = 0;
+    const sh = {
+      get metrics() {
+        reads++;
+        if (reads === 1) return Promise.reject(new Error("metrics unavailable"));
+        return Promise.resolve({ totalPromptTokens: used.input, totalCompletionTokens: used.output });
+      },
+      async act(): Promise<string> {
+        used.input += 1_000;
+        used.output += 50;
+        return "done";
+      },
+    };
+    const spent: number[] = [];
+    await meterStagehandCall(sh, MODEL, () => sh.act(), (usd) => spent.push(usd));
+    expect(spent).toEqual([]);
+    expect(guard.snapshot().run.usd).toBe(0);
   });
 
   it("charges a call that failed and rethrows its own error", async () => {

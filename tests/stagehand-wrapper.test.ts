@@ -817,8 +817,9 @@ describe("createStagehandWrapper — AI calls are checked against the budget and
     const w = await createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch });
     await w.stagehand.act({ action: "click sign up" });
     await w.stagehand.extract({ instruction: "read the price" });
-    // The third call reaches the $0.10 cap after it ran.
-    await expect(w.stagehand.observe({ instruction: "find the menu" })).rejects.toBeInstanceOf(BudgetExceededError);
+    // The third call reaches the $0.10 cap after it ran: it is charged and
+    // its answer is returned.
+    await expect(w.stagehand.observe({ instruction: "find the menu" })).resolves.toEqual([]);
     const snap = guard.snapshot();
     expect(snap.run.inputTokens).toBe(30_000);
     expect(snap.today.input_tokens).toBe(30_000);

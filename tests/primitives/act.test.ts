@@ -730,10 +730,13 @@ describe("act — what a Stagehand step spends", () => {
     });
     expect(r.steps[0]!.status).toBe("ok");
     expect(r.steps[0]!.cost_usd).toBeCloseTo(perStep, 10);
-    // The second call reaches the $0.05 cap: it is charged and stops the run.
-    expect(r.steps[1]!.status).toBe("error");
-    expect(r.steps[1]!.error).toContain("Cost guard tripped");
+    // The second call reaches the $0.05 cap after it acted: it is charged
+    // and reported as done. The third is refused before its model call.
+    expect(r.steps[1]!.status).toBe("ok");
     expect(r.steps[1]!.cost_usd).toBeCloseTo(perStep, 10);
+    expect(r.steps[2]!.status).toBe("error");
+    expect(r.steps[2]!.error).toContain("Cost guard tripped");
+    expect(r.steps[2]!.cost_usd).toBe(0);
     expect(calls()).toBe(2);
     expect(r.cost_usd).toBeCloseTo(2 * perStep, 10);
   });
