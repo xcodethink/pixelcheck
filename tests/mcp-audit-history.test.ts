@@ -114,4 +114,21 @@ describe("MCP audits in history", () => {
     await auditUrlTool.handler({ url: "https://shop.example/" });
     expect(await lastReportId()).toBe("2026-12-21_0930_mcp");
   });
+
+  it("git-ignores the reports folder that holds the database", async () => {
+    runAudit.mockResolvedValue(finishedRun("2026-12-21_1200_mcp", "2026-12-21T12:00:00.000Z"));
+    await auditUrlTool.handler({ url: "https://shop.example/" });
+    const ignore = path.join(cwd, "reports", ".gitignore");
+    expect(fs.existsSync(ignore)).toBe(true);
+    expect(fs.readFileSync(ignore, "utf8").split("\n")).toContain("*");
+  });
+
+  it("keeps a .gitignore the project already has in the reports folder", async () => {
+    fs.mkdirSync(path.join(cwd, "reports"), { recursive: true });
+    fs.writeFileSync(path.join(cwd, "reports", ".gitignore"), "history.db\n");
+    runAudit.mockResolvedValue(finishedRun("2026-12-21_1300_mcp", "2026-12-21T13:00:00.000Z"));
+    await auditUrlTool.handler({ url: "https://shop.example/" });
+    expect(fs.readFileSync(path.join(cwd, "reports", ".gitignore"), "utf8")).toBe("history.db\n");
+    expect(await lastReportId()).toBe("2026-12-21_1300_mcp");
+  });
 });

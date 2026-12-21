@@ -5,9 +5,11 @@
  * history; before this, only the CLI did.
  */
 
+import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AuditRun } from "../core/types.js";
 import { getLogger } from "../core/logger.js";
+import { ensureReportsGitignore } from "../core/report-dir.js";
 
 const log = getLogger("mcp.history");
 
@@ -22,6 +24,11 @@ export async function saveMcpAuditToHistory(audit: AuditRun): Promise<string | u
   const root = path.resolve(MCP_HISTORY_ROOT);
   try {
     const { saveAuditToHistory } = await import("../core/history.js");
+    // The database holds the audited URLs and issue text. MCP reports go to
+    // folders inside this one, which are git-ignored on their own; this
+    // folder needs the same, or `git add .` would commit the database.
+    fs.mkdirSync(root, { recursive: true });
+    ensureReportsGitignore(root);
     saveAuditToHistory(audit, root);
     return undefined;
   } catch (err) {

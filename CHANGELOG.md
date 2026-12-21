@@ -38,7 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   older CLI run from the same directory as if it were the latest. Both
   tools now save each run there, next to the CLI's runs, with project name
   `mcp`. If saving fails, the audit still succeeds; `audit_url` says so in
-  `warnings`.
+  `warnings`. When `./reports` has no `.gitignore`, PixelCheck writes one
+  that ignores the folder, as it already does for the report folders, so
+  `git add .` does not commit the database's URLs and issue text.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
