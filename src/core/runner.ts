@@ -117,13 +117,11 @@ async function runAuditInner(
   const throttle = new OriginThrottle();
   const budget = opts.budgetUsd ?? opts.config.budget_usd;
 
-  const runId = `${timestamp()}_${(opts.tag ?? opts.config.project_name)
-    .replace(/[^a-z0-9_-]/gi, "_")
-    .toLowerCase()}`;
-  const runDir = path.join(opts.outputRoot, runId);
-  // mode 0o700 — owner-only: per-run reports may contain
-  // screenshots / DOM / LLM responses about user-private content.
-  fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  const { runId, runDir } = claimRunDir(
+    opts.outputRoot,
+    timestamp(),
+    (opts.tag ?? opts.config.project_name).replace(/[^a-z0-9_-]/gi, "_").toLowerCase(),
+  );
   // Reports land in the user's project by default; keep them out of git.
   ensureReportsGitignore(opts.outputRoot);
 
@@ -794,6 +792,43 @@ function printUnitSummary(r: ScenarioRunResult): void {
       durationMs: r.duration_ms,
     },
     `unit complete`,
+  );
+}
+
+/**
+ * Create the run's own folder under `outputRoot` and return its name, which
+ * is the run's id: `<stamp>_<tag>`.
+ *
+ * The stamp is the start time to the second, so two runs that start in the
+ * same second with the same tag want the same folder: an AI client sends
+ * parallel `audit_url` calls milliseconds apart. Shared, they wrote one
+ * `audit.json`, overwrote each other's screenshots and corrupted the
+ * network log, and every caller was pointed at the same report. The folder
+ * is now created exclusively; when the name is taken, the next free one of
+ * `<stamp>-2_<tag>`, `<stamp>-3_<tag>` and so on is used. The number goes
+ * with the time, not after the tag, because the history database reads the
+ * tag as everything after the time.
+ */
+export function claimRunDir(
+  outputRoot: string,
+  stamp: string,
+  tag: string,
+): { runId: string; runDir: string } {
+  // mode 0o700 — owner-only: per-run reports may contain
+  // screenshots / DOM / LLM responses about user-private content.
+  fs.mkdirSync(outputRoot, { recursive: true, mode: 0o700 });
+  for (let n = 1; n <= 1000; n++) {
+    const runId = n === 1 ? `${stamp}_${tag}` : `${stamp}-${n}_${tag}`;
+    const runDir = path.join(outputRoot, runId);
+    try {
+      fs.mkdirSync(runDir, { mode: 0o700 });
+      return { runId, runDir };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    }
+  }
+  throw new Error(
+    `No free run folder for ${stamp}_${tag} in ${outputRoot}: 1000 runs started in the same second.`,
   );
 }
 

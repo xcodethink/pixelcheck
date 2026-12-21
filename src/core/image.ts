@@ -172,9 +172,11 @@ const SLICE_HEIGHT = 1400;
 const SLICE_OVERLAP_RATIO = 0.2;
 /**
  * Cap slices so a pathologically long page can't blow the vision budget.
- * 8 native slices (≈20% overlap) fully cover a page up to ~9.4k px tall — the
- * vast majority of real landing pages. Beyond that the slices are spread to
- * span the whole page (reduced overlap) rather than dropping the bottom.
+ * 8 native slices (≈20% overlap) fully cover a page up to ~9.2k px tall — the
+ * vast majority of real landing pages. Beyond that each slice is made taller
+ * (same overlap), so the slices still cover every row of the page; each is
+ * then scaled down to fit the image limits, and small text may not be
+ * readable on it.
  */
 const MAX_SLICES = 8;
 /**
@@ -213,9 +215,42 @@ export const MULTI_IMAGE_PROMPT_NOTE =
   "\n\nThis page is too tall to capture in one legible image, so it is provided " +
   "as MULTIPLE images: the FIRST is a low-resolution full-page thumbnail for " +
   "macro context (do NOT read fine text from it); the REMAINING images are " +
-  "high-resolution vertical slices from top to bottom (~20% overlap — read " +
-  "exact text only from these). Treat them as one continuous page and do not " +
-  "double-count content that appears in the overlap between slices.";
+  "vertical slices from top to bottom that together cover the whole page, " +
+  "each overlapping the next by about 20% — read exact text only from these. " +
+  "On a very tall page the slices are scaled down; where text is too small to " +
+  "read, say so instead of guessing. Treat them as one continuous page and do " +
+  "not double-count content that appears in the overlap between slices.";
+
+/**
+ * Where the slices of a page `height` px tall start and how tall they are,
+ * top to bottom. Consecutive slices overlap by about
+ * {@link SLICE_OVERLAP_RATIO} of a slice and the last one ends at the
+ * bottom, so every row of the page is in at least one slice. Up to
+ * {@link MAX_SLICES} slices of {@link SLICE_HEIGHT} px are used; a page too
+ * tall for that gets {@link MAX_SLICES} taller slices instead of gaps.
+ * Exported for tests.
+ */
+export function sliceRegions(height: number): Array<{ top: number; height: number }> {
+  if (height <= 0) return [];
+  const idealStride = Math.max(1, Math.floor(SLICE_HEIGHT * (1 - SLICE_OVERLAP_RATIO)));
+  const needed = Math.max(1, Math.ceil(Math.max(0, height - SLICE_HEIGHT) / idealStride) + 1);
+  let sliceHeight = SLICE_HEIGHT;
+  let stride = idealStride;
+  if (needed > MAX_SLICES) {
+    // n slices of height h, each starting (1 - overlap) * h below the last,
+    // span h * (1 + (n - 1) * (1 - overlap)) rows.
+    sliceHeight = Math.ceil(height / (1 + (MAX_SLICES - 1) * (1 - SLICE_OVERLAP_RATIO)));
+    stride = Math.max(1, Math.floor(sliceHeight * (1 - SLICE_OVERLAP_RATIO)));
+  }
+  const count = Math.min(needed, MAX_SLICES);
+  const regions: Array<{ top: number; height: number }> = [];
+  for (let i = 0; i < count; i++) {
+    // The last slice always ends at the bottom of the page.
+    const top = i === count - 1 ? Math.max(0, height - sliceHeight) : Math.min(i * stride, Math.max(0, height - sliceHeight));
+    regions.push({ top, height: Math.min(sliceHeight, height - top) });
+  }
+  return regions;
+}
 
 export async function compressForVisionMulti(
   input: Buffer,
@@ -249,34 +284,15 @@ export async function compressForVisionMulti(
   // Macro thumbnail first (whole page, downscaled), then native-res slices.
   const images: CompressedImage[] = [await compressForVision(input)];
 
-  // Slices needed to cover the whole page with the ideal ~20% overlap.
-  const idealStride = Math.max(
-    1,
-    Math.floor(SLICE_HEIGHT * (1 - SLICE_OVERLAP_RATIO)),
-  );
-  const neededSlices = Math.max(
-    1,
-    Math.ceil((height - SLICE_HEIGHT) / idealStride) + 1,
-  );
-  const sliceCount = Math.min(neededSlices, MAX_SLICES);
-  // When the page is taller than the slice budget allows, widen the stride so
-  // the slices still span top→bottom (reduced overlap) instead of dropping the
-  // bottom of the page from native-resolution scoring. Never silently truncate.
-  const stride =
-    sliceCount > 1
-      ? Math.max(idealStride, Math.ceil((height - SLICE_HEIGHT) / (sliceCount - 1)))
-      : 0;
-  if (neededSlices > MAX_SLICES) {
+  const regions = sliceRegions(height);
+  if (regions.length > 0 && regions[0]!.height > SLICE_HEIGHT) {
     log.warn(
-      { height, sliceCount, neededSlices },
-      "compressForVisionMulti: page taller than slice budget — overlap reduced to keep full-page coverage",
+      { height, slices: regions.length, sliceHeight: regions[0]!.height },
+      "compressForVisionMulti: page taller than the slice budget; slices made taller to cover it, so they are scaled down",
     );
   }
 
-  for (let i = 0; i < sliceCount; i++) {
-    const top = Math.min(i * stride, Math.max(0, height - SLICE_HEIGHT));
-    const sliceH = Math.min(SLICE_HEIGHT, height - top);
-    if (sliceH <= 0) break;
+  for (const { top, height: sliceH } of regions) {
     try {
       const sliceBuf = await sharp(input)
         .extract({ left: 0, top, width, height: sliceH })

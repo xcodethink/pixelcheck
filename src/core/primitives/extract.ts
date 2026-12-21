@@ -72,7 +72,7 @@ import {
   BudgetExceededError,
 } from "../cost-guard.js";
 import { RESULT_SCHEMA_VERSION, type ResultCacheMeta } from "../result-schema.js";
-import { withResultCache } from "../result-cache.js";
+import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import type { ConsoleError } from "../types.js";
 import {
   DEFAULT_LOCALE,
@@ -82,6 +82,7 @@ import {
   type WaitFor,
 } from "./see.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
+import { consoleErrorCount } from "../console-errors.js";
 
 const log = getLogger("primitive.extract");
 
@@ -164,7 +165,9 @@ export interface ExtractOptions {
   _callVision?: typeof import("../llm.js").callVision;
 
   /**
-   * Result cache. Caching is on by default. The cache key
+   * Result cache. Caching is on by default, except that
+   * localhost and private network addresses are not cached
+   * unless this is `true`. The cache key
    * covers url, schema, instruction, selector, persona/viewport, and
    * model — anything that would change the extracted data.
    */
@@ -539,7 +542,7 @@ export async function extract(opts: ExtractOptions): Promise<ExtractResult> {
   return withResultCache<ExtractResult>({
     primitive: "extract",
     cacheKeyInputs: extractCacheKeyInputs(opts),
-    cacheEnabled: opts.cache !== false,
+    cacheEnabled: cacheEnabledFor(opts.cache, opts.url),
     cacheBust: opts.cacheBust,
     ttlMs: opts.cacheTtlMs,
     compute: () => computeExtract(opts),
@@ -700,7 +703,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();
-        consoleSection = { errors_count: errs.length, errors: errs };
+        consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
       }
 
       // Persist the raw extracted payload as artifact for replay / debug.

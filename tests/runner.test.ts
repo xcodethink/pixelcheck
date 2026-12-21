@@ -118,7 +118,8 @@ vi.mock("../src/core/email.js", async () => {
 // Now import runner (after mocks)
 // ─────────────────────────────────────────────────────────────
 
-import { runAudit } from "../src/core/runner.js";
+import { runAudit, claimRunDir } from "../src/core/runner.js";
+import { saveAuditToHistory, loadHistory } from "../src/core/history.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
 
 let tmp: string;
@@ -1235,5 +1236,79 @@ describe("runAudit — top-level audit shape", () => {
 
     expect(audit.results).toHaveLength(0);
     expect(audit.summary.total).toBe(0);
+  });
+});
+
+describe("runAudit — runs that start in the same second", () => {
+  it("gives each run its own folder and id", async () => {
+    const config = mkConfig();
+    const persona = mkPersona();
+    const scenario = mkScenario();
+    const runs = await Promise.all(
+      [0, 1, 2].map(() =>
+        runAudit({
+          config,
+          personas: new Map([[persona.id, persona]]),
+          scenarios: [scenario],
+          matrix: [{ scenario, personaId: persona.id }],
+          outputRoot: tmp,
+          tag: "mcp",
+        }),
+      ),
+    );
+    const ids = runs.map((r) => r.audit.run_id);
+    expect(new Set(ids).size).toBe(3);
+    for (const id of ids) {
+      expect(id).toMatch(/^\d{4}-\d{2}-\d{2}_\d{6}(-\d+)?_mcp$/);
+      expect(fs.statSync(path.join(tmp, id)).isDirectory()).toBe(true);
+    }
+  });
+
+  it("keeps each run's tag in the history database", async () => {
+    const config = mkConfig();
+    const persona = mkPersona();
+    const scenario = mkScenario();
+    const runs = await Promise.all(
+      [0, 1, 2].map(() =>
+        runAudit({
+          config,
+          personas: new Map([[persona.id, persona]]),
+          scenarios: [scenario],
+          matrix: [{ scenario, personaId: persona.id }],
+          outputRoot: tmp,
+          tag: "mcp",
+        }),
+      ),
+    );
+    for (const r of runs) saveAuditToHistory(r.audit, tmp);
+    const saved = loadHistory(tmp, { limit: 10 });
+    expect(saved).toHaveLength(3);
+    expect(saved.map((h) => h.tag)).toEqual(["mcp", "mcp", "mcp"]);
+  });
+});
+
+describe("claimRunDir", () => {
+  it("uses the name as given when it is free", () => {
+    const { runId, runDir } = claimRunDir(tmp, "2026-12-21_095547", "mcp");
+    expect(runId).toBe("2026-12-21_095547_mcp");
+    expect(runDir).toBe(path.join(tmp, runId));
+    expect(fs.statSync(runDir).isDirectory()).toBe(true);
+  });
+
+  it("takes the next free name when the folder already exists", () => {
+    const first = claimRunDir(tmp, "2026-12-21_095547", "mcp");
+    const second = claimRunDir(tmp, "2026-12-21_095547", "mcp");
+    const third = claimRunDir(tmp, "2026-12-21_095547", "mcp");
+    expect([first.runId, second.runId, third.runId]).toEqual([
+      "2026-12-21_095547_mcp",
+      "2026-12-21_095547-2_mcp",
+      "2026-12-21_095547-3_mcp",
+    ]);
+  });
+
+  it("creates the output folder when it is missing", () => {
+    const root = path.join(tmp, "nested", "reports");
+    const { runDir } = claimRunDir(root, "2026-12-21_095547", "cli");
+    expect(fs.statSync(runDir).isDirectory()).toBe(true);
   });
 });
