@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Local pages are no longer cached by default.** `see` (with a goal),
+  `judge`, `extract` and `diagnose` cached results by address for 24
+  hours. A page on a development server changes between calls, and the
+  same address (`localhost:3000`) serves whichever project is running, so
+  a second `judge` after a CSS change returned the score of the page
+  before the change, or of another project. Calls for `localhost`,
+  `*.localhost`, loopback, private network and link-local addresses now
+  look at the page every time; pass `cache: true` to cache them as
+  before. Public addresses are cached as before.
+- **A cached reply says so first.** A result served from the cache
+  describes the page as it was `cache.age_ms` ago, but its `cache` field
+  came last in a long reply. Over MCP it now comes first. The fields are
+  the same; only their order changed.
+
 ### Security
 
 - **`doctor` no longer prints the proxy password.** The Network proxy check
