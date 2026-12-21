@@ -29,6 +29,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ignore_patterns` and a network criterion's `url_pattern` still match the
   URL as the page requested it, so their results do not change.
 
+### Fixed
+
+- **Audits that start in the same second each get their own report.** A
+  run's folder and id were its start time to the second plus the tag, so
+  parallel `audit_url` or `explore_url` calls (an AI client sends them
+  milliseconds apart), or two CLI runs started together, shared one
+  folder: they wrote one `audit.json`, overwrote each other's screenshots,
+  corrupted the network log, and every caller was pointed at the same
+  report. The folder is now created only if it does not exist yet; a run
+  that finds its name taken uses `<name>_2`, `<name>_3` and so on, and its
+  `run_id` says so.
+
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
 ### Upgrading from 3.1.2

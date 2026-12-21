@@ -118,7 +118,7 @@ vi.mock("../src/core/email.js", async () => {
 // Now import runner (after mocks)
 // ─────────────────────────────────────────────────────────────
 
-import { runAudit } from "../src/core/runner.js";
+import { runAudit, claimRunDir } from "../src/core/runner.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
 
 let tmp: string;
@@ -1235,5 +1235,57 @@ describe("runAudit — top-level audit shape", () => {
 
     expect(audit.results).toHaveLength(0);
     expect(audit.summary.total).toBe(0);
+  });
+});
+
+describe("runAudit — runs that start in the same second", () => {
+  it("gives each run its own folder and id", async () => {
+    const config = mkConfig();
+    const persona = mkPersona();
+    const scenario = mkScenario();
+    const runs = await Promise.all(
+      [0, 1, 2].map(() =>
+        runAudit({
+          config,
+          personas: new Map([[persona.id, persona]]),
+          scenarios: [scenario],
+          matrix: [{ scenario, personaId: persona.id }],
+          outputRoot: tmp,
+          tag: "mcp",
+        }),
+      ),
+    );
+    const ids = runs.map((r) => r.audit.run_id);
+    expect(new Set(ids).size).toBe(3);
+    for (const id of ids) {
+      expect(id).toMatch(/^\d{4}-\d{2}-\d{2}_\d{6}_mcp(_\d+)?$/);
+      expect(fs.statSync(path.join(tmp, id)).isDirectory()).toBe(true);
+    }
+  });
+});
+
+describe("claimRunDir", () => {
+  it("uses the name as given when it is free", () => {
+    const { runId, runDir } = claimRunDir(tmp, "2026-12-21_095547_mcp");
+    expect(runId).toBe("2026-12-21_095547_mcp");
+    expect(runDir).toBe(path.join(tmp, runId));
+    expect(fs.statSync(runDir).isDirectory()).toBe(true);
+  });
+
+  it("takes the next free name when the folder already exists", () => {
+    const first = claimRunDir(tmp, "2026-12-21_095547_mcp");
+    const second = claimRunDir(tmp, "2026-12-21_095547_mcp");
+    const third = claimRunDir(tmp, "2026-12-21_095547_mcp");
+    expect([first.runId, second.runId, third.runId]).toEqual([
+      "2026-12-21_095547_mcp",
+      "2026-12-21_095547_mcp_2",
+      "2026-12-21_095547_mcp_3",
+    ]);
+  });
+
+  it("creates the output folder when it is missing", () => {
+    const root = path.join(tmp, "nested", "reports");
+    const { runDir } = claimRunDir(root, "2026-12-21_095547_cli");
+    expect(fs.statSync(runDir).isDirectory()).toBe(true);
   });
 });
