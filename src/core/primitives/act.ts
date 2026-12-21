@@ -42,7 +42,7 @@ import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
-import { extractDomSummary } from "../../agent/dom-summary.js";
+import { extractDomSummary, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
@@ -524,6 +524,104 @@ interface RunStepCtx {
   engine: ActEngine;
 }
 
+/** How much of a field's value a `fill` step shows when it differs. */
+const FILL_VALUE_MAX = 100;
+/** How long a `fill` step waits to read the field back. */
+const FILL_READBACK_TIMEOUT_MS = 2000;
+
+/** What a `click` or `fill` step adds to its result when the page did not take it as asked. */
+interface StepNotice {
+  /** How many elements the selector matched, when more than one. */
+  matched?: number;
+  /** What the field holds after a `fill`, when that is not the value filled. */
+  value?: string;
+  /** The full length of what the field holds, in characters. */
+  value_length?: number;
+  warning: string;
+}
+
+/** How many elements a selector matches now; 0 when it cannot be counted. */
+async function countMatches(page: Page, selector: string): Promise<number> {
+  try {
+    return await page.locator(selector).count();
+  } catch {
+    return 0;
+  }
+}
+
+function severalMatched(matched: number, done: "clicked" | "filled"): string {
+  return `The selector matched ${matched} elements; only the first one was ${done}.`;
+}
+
+/**
+ * Read a field back after `fill`. Playwright's `fill` succeeds when it has
+ * typed the value; a field may still cut it (`maxlength`), rewrite it (an
+ * input mask) or put its old value back (a controlled component). The step
+ * stays `ok` — that is the page working as written — and says what the
+ * field holds. Returns undefined when the value landed on a single match.
+ */
+async function describeFill(page: Page, selector: string, wanted: string): Promise<StepNotice | undefined> {
+  let read: { value: string | null; sensitive: boolean; editable: boolean } | null;
+  try {
+    read = await page
+      .locator(selector)
+      .first()
+      .evaluate(
+        async (el, hint) => {
+          // One turn of the event loop: a framework that re-renders the
+          // field after the input event has done so by then.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          const field = el as HTMLInputElement;
+          const hasValue = typeof field.value === "string";
+          const editable = !hasValue && (el as HTMLElement).isContentEditable;
+          const value = hasValue ? field.value : editable ? ((el as HTMLElement).innerText ?? "") : null;
+          const re = new RegExp(hint, "i");
+          const sensitive =
+            field.type === "password" ||
+            ["name", "id", "autocomplete", "placeholder", "aria-label"].some((a) =>
+              re.test(el.getAttribute(a) ?? ""),
+            );
+          return { value, sensitive, editable };
+        },
+        SENSITIVE_FIELD_HINT,
+        { timeout: FILL_READBACK_TIMEOUT_MS },
+      );
+  } catch {
+    // The field is gone (the fill navigated, or the page replaced it):
+    // there is nothing to compare.
+    read = null;
+  }
+  const matched = await countMatches(page, selector);
+  const notice: StepNotice = { warning: "" };
+  const warnings: string[] = [];
+  if (matched > 1) {
+    notice.matched = matched;
+    warnings.push(severalMatched(matched, "filled"));
+  }
+  // A browser stores line breaks as "\n", and renders the text of an
+  // editable element with a line break after its last block.
+  const comparable = (s: string): string => {
+    const lf = s.replace(/\r\n?/g, "\n");
+    return read?.editable ? lf.replace(/\n$/, "") : lf;
+  };
+  if (read && read.value !== null && comparable(read.value) !== comparable(wanted)) {
+    const held = read.value;
+    let shown = held;
+    if (held.length > FILL_VALUE_MAX) {
+      const code = held.charCodeAt(FILL_VALUE_MAX - 1);
+      shown = held.slice(0, code >= 0xd800 && code <= 0xdbff ? FILL_VALUE_MAX - 1 : FILL_VALUE_MAX) + "…";
+    }
+    notice.value = read.sensitive ? "[redacted]" : shown;
+    notice.value_length = held.length;
+    warnings.push(
+      "The field holds a different value than the one filled: the page cut, rewrote or refused it.",
+    );
+  }
+  if (warnings.length === 0) return undefined;
+  notice.warning = warnings.join(" ");
+  return notice;
+}
+
 async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
   const t0 = Date.now();
   const base = {
@@ -560,16 +658,23 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         };
       }
       case "click": {
+        // Counted before the click: afterwards the page may be another one.
+        const matched = await countMatches(ctx.page, ctx.step.selector);
         await ctx.page.click(ctx.step.selector, {
           timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
         });
-        return { ...base, duration_ms: Date.now() - t0 };
+        return {
+          ...base,
+          duration_ms: Date.now() - t0,
+          ...(matched > 1 ? { output: { matched, warning: severalMatched(matched, "clicked") } } : {}),
+        };
       }
       case "fill": {
         await ctx.page.fill(ctx.step.selector, ctx.step.value, {
           timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
         });
-        return { ...base, duration_ms: Date.now() - t0 };
+        const output = await describeFill(ctx.page, ctx.step.selector, ctx.step.value);
+        return { ...base, duration_ms: Date.now() - t0, ...(output ? { output } : {}) };
       }
       case "press": {
         if (ctx.step.selector) {

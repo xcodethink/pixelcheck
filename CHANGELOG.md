@@ -29,6 +29,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ignore_patterns` and a network criterion's `url_pattern` still match the
   URL as the page requested it, so their results do not change.
 
+### Fixed
+
+- **The page summary says whether a checkbox or radio is checked.** In
+  `dom.summary`, a checkbox read `value="on"` whether it was checked or
+  not, so the summary after clicking it was the same as the one before. A
+  checkbox or radio line now carries `[checked]`, `[unchecked]` or, for a
+  checkbox in its indeterminate state, `[mixed]`, and shows `value=` only
+  when the page gave it one. Custom controls show `aria-checked` the same
+  way; `aria-pressed` shows as `[pressed]` or `[not pressed]` and
+  `aria-expanded` as `[expanded]` or `[collapsed]`. A `<select multiple>`
+  listed only its first selected option; it now lists them as
+  `selected=["a", "b"]` (the first 10, with the count when there are more)
+  and `selected=[]` when none is selected.
+- **A long field value is no longer cut without a mark.** A field's value
+  in `dom.summary` was cut at 30 characters with nothing to show it, so a
+  37-character email address looked as if the page had dropped its end. A
+  value now shows its first 100 characters, and one that is longer ends
+  with `…` followed by its full length, for example `(150 characters)`. A
+  control's own text, shown up to 60 characters, also ends with `…` when
+  it is cut. Masked values are unchanged.
+- **A `fill` step says when the field holds something else.** `act`
+  reported a bare `ok` for a `fill` whenever the typing went through, even
+  when the field cut the value (`maxlength`), rewrote it (an input mask) or
+  put its old value back. The step still reports `ok`, and its `output` now
+  carries a `warning`, the `value` the field holds (the first 100
+  characters; `[redacted]` for a password or other sensitive field) and its
+  `value_length`. Over MCP that value is fenced like other page text. A
+  `fill` whose value landed has no `output`, as before.
+- **A `click` or `fill` says when its selector matched several elements.**
+  Only the first match is clicked or filled, and nothing said so. The
+  step's `output` now carries `matched` and a `warning` when the selector
+  matched more than one element.
+
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
 ### Upgrading from 3.1.2
