@@ -47,6 +47,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Audits that start in the same second each get their own report.** A
+  run's folder and id were its start time to the second plus the tag, so
+  parallel `audit_url` or `explore_url` calls (an AI client sends them
+  milliseconds apart), or two CLI runs started together, shared one
+  folder: they wrote one `audit.json`, overwrote each other's screenshots,
+  corrupted the network log, and every caller was pointed at the same
+  report. The folder is now created only if it does not exist yet; a run
+  that finds its name taken adds `-2`, `-3` and so on to the time
+  (`2026-12-21_095547-2_mcp`), and its `run_id` says so. The tag stored in
+  the history database stays the same. When two such reports were written
+  in the same millisecond, `pixelcheck explain` picks the later run by its
+  folder's time and number, not by sorting the names as text.
 - **The page summary says whether a checkbox or radio is checked.** In
   `dom.summary`, a checkbox read `value="on"` whether it was checked or
   not, so the summary after clicking it was the same as the one before. A

@@ -235,12 +235,36 @@ export function findLatestReport(searchDirs?: string[]): string | null {
   }
 
   if (candidates.length === 0) return null;
-  // Newest by mtime; ties broken by lexicographically-greater path. Run dirs are
-  // timestamp-prefixed (e.g. `2026-05-02_run2`), so the later run wins. Without
-  // this tie-break the result is non-deterministic on fast filesystems where two
-  // sibling reports written in the same millisecond share an mtime.
-  candidates.sort((a, b) => b.mtime - a.mtime || b.path.localeCompare(a.path));
+  // Newest by mtime; ties broken by the later run. Without this tie-break the
+  // result is non-deterministic on fast filesystems where two sibling reports
+  // written in the same millisecond share an mtime.
+  candidates.sort((a, b) => b.mtime - a.mtime || compareRunOrder(b.path, a.path));
   return candidates[0].path;
+}
+
+/**
+ * A run folder's start from its name, `<stamp>_<tag>` or, for a run that
+ * started in the same second as an earlier one, `<stamp>-<n>_<tag>`: the
+ * stamp, then the run's number within that second (1 without a suffix).
+ */
+function runFolderOrder(auditPath: string): { stamp: string; n: number } | null {
+  const m = /^(\d{4}-\d{2}-\d{2}_\d{6})(?:-(\d+))?_/.exec(path.basename(path.dirname(auditPath)));
+  return m ? { stamp: m[1], n: m[2] ? Number(m[2]) : 1 } : null;
+}
+
+/**
+ * Order two audit.json paths by when their runs started, read from the run
+ * folders' names. Comparing the names as strings is not enough: `-` and `_`
+ * order differently by character code and by locale, and `-10` sorts before
+ * `-2`. Paths whose folders are not named that way compare as strings.
+ */
+function compareRunOrder(a: string, b: string): number {
+  const ra = runFolderOrder(a);
+  const rb = runFolderOrder(b);
+  if (ra && rb && (ra.stamp !== rb.stamp || ra.n !== rb.n)) {
+    return ra.stamp !== rb.stamp ? (ra.stamp < rb.stamp ? -1 : 1) : ra.n - rb.n;
+  }
+  return a.localeCompare(b);
 }
 
 /**
