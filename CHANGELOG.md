@@ -140,8 +140,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guard itself stops waiting for a slow answer, it ends what it passed on,
   as before.
 - **A lock a caller in the same process still holds is no longer taken
-  over.** The file lock behind the spend ledger, the history database's
-  first open and the browser install judged a lock abandoned once its
+  over.** The file lock behind the spend ledger, the first open of the
+  local databases (history, result cache) and the browser install judged
+  a lock abandoned once its
   timestamp passed the stale age, even while its holder was still inside.
   When the holder's refresh ran late (a stalled event loop, a machine that
   slept), a second caller in the same process, such as another MCP tool
