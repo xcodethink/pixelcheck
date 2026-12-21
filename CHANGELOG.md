@@ -47,6 +47,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`get_last_report` returns the audit an MCP client just ran.**
+  `audit_url` and `explore_url` said they write history, but only the CLI
+  saved runs to `./reports/history.db`. After an MCP audit,
+  `get_last_report` answered "no audits found in history", or returned an
+  older CLI run from the same directory as if it were the latest. Both
+  tools now save each run there, next to the CLI's runs, with project name
+  `mcp`. If saving fails, the audit still succeeds; `audit_url` says so in
+  `warnings`. When `./reports` has no `.gitignore`, PixelCheck writes one
+  that ignores the folder, as it already does for the report folders, so
+  `git add .` does not commit the database's URLs and issue text. This
+  check, for report folders too, now looks through links: a `reports` link
+  to the project folder, a folder above it or the top of a repository gets
+  no `.gitignore`.
+- **A page that floods the console no longer floods the reply.** `see`,
+  `act` and `extract` kept every console error, page error and failed
+  request: a page in an error loop gave one `see` a reply of about 5 MB,
+  a 15-second `act` one of about 90 MB, and the server's memory grew by
+  more than a gigabyte and stayed there. They now keep the first 50
+  distinct errors, cut each text and location to 1,000 characters (marked
+  with "…"), and only count the rest: `console.errors_count` is the full
+  number, so `errors_count` above the length of `errors` means some were
+  left out. Audit steps keep the same limits per step, and the log says
+  how many errors a step had.
 - **A tall page reaches the vision model without gaps.** A page taller
   than one image goes to the model as a small thumbnail plus up to 8
   slices, and the prompt says the slices are one continuous page. Past
