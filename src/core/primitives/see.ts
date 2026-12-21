@@ -46,7 +46,7 @@ import {
 } from "../image.js";
 import type { ConsoleError } from "../types.js";
 import { RESULT_SCHEMA_VERSION, type ResultCacheMeta } from "../result-schema.js";
-import { withResultCache } from "../result-cache.js";
+import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { consoleErrorCount } from "../console-errors.js";
 
@@ -133,7 +133,7 @@ export interface SeeOptions {
    * Result cache. Only applied when `goal` is set, because
    * without a goal `see` makes no LLM call and a cached snapshot
    * could mislead the caller with stale page state. Defaults: cache
-   * enabled, no bust, TTL from env.
+   * enabled (except that localhost and private network addresses are not cached unless this is `true`), no bust, TTL from env.
    */
   cache?: boolean;
   cacheBust?: boolean;
@@ -319,7 +319,7 @@ export async function see(opts: SeeOptions): Promise<SeeResult> {
   return withResultCache<SeeResult>({
     primitive: "see",
     cacheKeyInputs: seeCacheKeyInputs(opts),
-    cacheEnabled: opts.cache !== false,
+    cacheEnabled: cacheEnabledFor(opts.cache, opts.url),
     cacheBust: opts.cacheBust,
     ttlMs: opts.cacheTtlMs,
     compute: () => computeSee(opts),

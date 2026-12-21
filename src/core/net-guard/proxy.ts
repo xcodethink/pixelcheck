@@ -549,7 +549,29 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         res.writeHead(502, { "content-type": "text/plain", [UNRESOLVED_HEADER]: "1" }).end(`Could not resolve ${url.hostname}.`);
         return;
       }
+      // The answer to the browser can fail on its own (the browser went
+      // away). Without a listener that error would be thrown outside any
+      // handler and stop the process running the guard.
+      res.on("error", () => res.destroy());
+      let timedOut = false;
+      let answer: http.IncomingMessage | undefined;
+      // Called when the site's answer stops before its end. A site's answer
+      // that breaks (reset, short body, a trailer Node will not read) is cut
+      // off, so the browser sees an incomplete answer instead of a complete
+      // one or a wait. When the guard itself stopped waiting, it ends what
+      // was passed on, as it always has.
+      const stopped = (): void => {
+        if (res.writableEnded || res.destroyed) return;
+        answer?.unpipe(res);
+        if (timedOut) res.end();
+        else res.destroy();
+      };
       const out = http.request({ ...target, method: req.method, setHost: false }, (upRes) => {
+        answer = upRes;
+        upRes.on("error", stopped);
+        upRes.on("close", () => {
+          if (!upRes.complete) stopped();
+        });
         if (byName && upRes.statusCode === 407) {
           // The proxy wants a login: its own answer, not the page's. Through
           // a tunnel, the proxy has already answered; a 407 now is the site's.
@@ -584,7 +606,23 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         }
         upRes.pipe(res);
       });
-      out.setTimeout(requestTimeoutMs, () => out.destroy(new Error("timed out")));
+      // A site that switches protocols on a request that did not ask to
+      // (this path never forwards an upgrade) has not answered it; Node
+      // hands the socket over and would otherwise leave the browser waiting.
+      out.on("upgrade", (_upRes, socket) => {
+        socket.destroy();
+        if (res.headersSent) {
+          stopped();
+          return;
+        }
+        res
+          .writeHead(502, { "content-type": "text/plain; charset=utf-8" })
+          .end(`PixelCheck could not pass on the answer from ${url.host}: it switched protocols on a plain request.`);
+      });
+      out.setTimeout(requestTimeoutMs, () => {
+        timedOut = true;
+        out.destroy(new Error("timed out"));
+      });
       out.on("error", (err) => {
         // Once the answer has begun, the proxy did its part; what breaks
         // later is not recorded as its failure. Through a tunnel, the proxy
@@ -592,8 +630,13 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         if (!res.headersSent) {
           if (byName) fail(asked, up!, upstreamReason(err));
           res.writeHead(502, { "content-type": "text/plain", ...(byName ? { "x-pixelcheck-failed": "upstream" } : {}) });
+          res.end();
+          return;
         }
-        res.end();
+        // Part of the site's answer has been passed on, and the rest is
+        // not coming. Ending the answer while the site's bytes still flowed
+        // into it threw outside any handler.
+        stopped();
       });
       req.pipe(out);
     })();
