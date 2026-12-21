@@ -44,6 +44,8 @@ const PAGE = `<!doctype html>
   <input id="hash" maxlength="4" oninput="location.hash = 'n' + this.value.length">
   <button class="adder" type="button"
     onclick="this.insertAdjacentHTML('afterend', '<button class=&quot;adder&quot; type=&quot;button&quot;>more</button>')">add</button>
+  <input id="nocontent" maxlength="4" oninput="location.href = '/nocontent'">
+  <input id="rewrite" oninput="document.open(); document.write('<input id=&quot;rewrite&quot; value=&quot;REPLACED&quot;>'); document.close();">
   <div id="late"></div>
   <script>
     setTimeout(() => {
@@ -66,6 +68,11 @@ let workspace: string;
 beforeAll(async () => {
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "act-fill-"));
   server = http.createServer((req, res) => {
+    if (req.url === "/nocontent") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     res.end(req.url === "/other" ? OTHER : PAGE);
   });
@@ -152,6 +159,21 @@ describe("fill reads back what the field holds", () => {
     expect(r.steps.map((s) => s.status)).toEqual(["ok", "ok"]);
     expect(outputOf(r, 0)?.value).toBe("abcd");
     expect(outputOf(r, 1)?.value).toBe("abcd");
+  }, 60_000);
+
+  it("still reads the field back when the fill starts a request that leaves the page in place", async () => {
+    const r = await run([
+      { type: "fill", selector: "#nocontent", value: "abcdefgh" },
+      { type: "wait", ms: 300 },
+    ]);
+    expect(r.steps[0]!.status).toBe("ok");
+    expect(outputOf(r, 0)?.value).toBe("abcd");
+  }, 60_000);
+
+  it("reads nothing back when the page rewrote its document during the fill", async () => {
+    const r = await run([{ type: "fill", selector: "#rewrite", value: "abc" }]);
+    expect(r.steps[0]!.status).toBe("ok");
+    expect(JSON.stringify(r.steps)).not.toContain("REPLACED");
   }, 60_000);
 
   it("shows only the start of a long value, with its full length", async () => {

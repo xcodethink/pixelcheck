@@ -34,7 +34,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type BrowserContext, type Page, type Request } from "playwright";
+import { type BrowserContext, type JSHandle, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
@@ -540,29 +540,51 @@ interface StepNotice {
   warning: string;
 }
 
+/** Playwright's error when a strict call's selector resolves to more than one element. */
+function isStrictViolation(err: unknown): boolean {
+  return err instanceof Error && /strict mode violation/i.test(err.message);
+}
+
 /**
- * Whether the page's main frame starts loading another document while an
- * action runs. After that the selector may match elements of the other
- * document, so what it finds says nothing about the element the action
- * used. Changing the address in place (`pushState`, a new `#hash`) keeps
- * the document and sends no request, so it does not count.
+ * Run a click or fill in Playwright's strict mode, which refuses when the
+ * selector matches more than one element at the moment it acts; then run it
+ * on the first match, as a call that is not strict does, and report how
+ * many there were. A count taken outside the call cannot tell the elements
+ * there when it acted from those that appeared while it waited or that the
+ * action itself added. Returns 1 when the strict call went through.
  */
-function watchNavigation(page: Page): { navigated: () => boolean; stop: () => void } {
-  let navigated = false;
-  // A page object without events (a stand-in for a page) is never seen to
-  // navigate.
-  if (typeof page.on !== "function" || typeof page.off !== "function" || typeof page.mainFrame !== "function") {
-    return { navigated: () => false, stop: () => undefined };
+async function actOnFirstMatch(
+  page: Page,
+  selector: string,
+  timeout: number,
+  run: (opts: { timeout: number; strict?: boolean }) => Promise<void>,
+): Promise<number> {
+  const deadline = Date.now() + timeout;
+  try {
+    await run({ timeout, strict: true });
+    return 1;
+  } catch (err) {
+    if (!isStrictViolation(err)) throw err;
   }
-  const onRequest = (request: Request): void => {
-    try {
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigated = true;
-    } catch {
-      // A request with no frame (a service worker's) is not a navigation.
-    }
-  };
-  page.on("request", onRequest);
-  return { navigated: () => navigated, stop: () => page.off("request", onRequest) };
+  const matched = Math.max(2, await countMatches(page, selector));
+  await run({ timeout: timeout === 0 ? 0 : Math.max(1, deadline - Date.now()) });
+  return matched;
+}
+
+/**
+ * A handle on the page's root element, taken before a fill. The read-back
+ * checks that the field is still in the document this root belongs to: a
+ * navigation, a page restored from the back-forward cache and
+ * `document.write` all replace it, and then nothing is read back. Null when
+ * the page cannot give one; then nothing is read back either.
+ */
+async function documentRoot(page: Page): Promise<JSHandle<HTMLElement> | null> {
+  if (typeof page.evaluateHandle !== "function") return null;
+  try {
+    return await page.evaluateHandle(() => document.documentElement);
+  } catch {
+    return null;
+  }
 }
 
 /** How many elements a selector matches now; 0 when it cannot be counted. */
@@ -589,43 +611,44 @@ async function describeFill(
   page: Page,
   selector: string,
   wanted: string,
-  navigated: () => boolean,
+  root: JSHandle<HTMLElement> | null,
+  matched: number,
 ): Promise<StepNotice | undefined> {
-  // Once the page has navigated, the selector may find a field of another
-  // document: nothing is read back.
-  if (navigated()) return undefined;
-  let read: { value: string | null; sensitive: boolean; editable: boolean } | null;
+  let read: { value: string | null; sensitive: boolean; editable: boolean } | null = null;
   try {
-    read = await page
-      .locator(selector)
-      .first()
-      .evaluate(
-        async (el, hint) => {
-          // One turn of the event loop: a framework that re-renders the
-          // field after the input event has done so by then.
-          await new Promise((resolve) => setTimeout(resolve, 0));
-          const field = el as HTMLInputElement;
-          const hasValue = typeof field.value === "string";
-          const editable = !hasValue && (el as HTMLElement).isContentEditable;
-          const value = hasValue ? field.value : editable ? ((el as HTMLElement).innerText ?? "") : null;
-          const re = new RegExp(hint, "i");
-          const sensitive =
-            field.type === "password" ||
-            ["name", "id", "autocomplete", "placeholder", "aria-label"].some((a) =>
-              re.test(el.getAttribute(a) ?? ""),
-            );
-          return { value, sensitive, editable };
-        },
-        SENSITIVE_FIELD_HINT,
-        { timeout: FILL_READBACK_TIMEOUT_MS },
-      );
+    if (root) {
+      read = await page
+        .locator(selector)
+        .first()
+        .evaluate(
+          async (el, arg) => {
+            // One turn of the event loop: a framework that re-renders the
+            // field after the input event has done so by then.
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            // A field of another document says nothing about this fill.
+            if (!el.isConnected || el.ownerDocument.documentElement !== arg.root) return null;
+            const hint = arg.hint;
+            const field = el as HTMLInputElement;
+            const hasValue = typeof field.value === "string";
+            const editable = !hasValue && (el as HTMLElement).isContentEditable;
+            const value = hasValue ? field.value : editable ? ((el as HTMLElement).innerText ?? "") : null;
+            const re = new RegExp(hint, "i");
+            const sensitive =
+              field.type === "password" ||
+              ["name", "id", "autocomplete", "placeholder", "aria-label"].some((a) =>
+                re.test(el.getAttribute(a) ?? ""),
+              );
+            return { value, sensitive, editable };
+          },
+          { hint: SENSITIVE_FIELD_HINT, root },
+          { timeout: FILL_READBACK_TIMEOUT_MS },
+        );
+    }
   } catch {
-    // The field is gone (the fill navigated, or the page replaced it):
-    // there is nothing to compare.
+    // The field is gone, or the document the root belonged to is (the
+    // fill navigated): there is nothing to compare.
     read = null;
   }
-  const matched = await countMatches(page, selector);
-  if (navigated()) return undefined;
   const notice: StepNotice = { warning: "" };
   const warnings: string[] = [];
   if (matched > 1) {
@@ -693,24 +716,14 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         };
       }
       case "click": {
-        // Counted before the click. When nothing matched yet, the click
-        // waited for the element, so it is counted again afterwards (unless
-        // the page navigated). A count taken after a click that found its
-        // element at once would include elements the click itself added.
-        const before = await countMatches(ctx.page, ctx.step.selector);
-        const nav = watchNavigation(ctx.page);
-        let matched = before;
-        try {
-          await ctx.page.click(ctx.step.selector, {
-            timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
-          });
-          if (before === 0 && !nav.navigated()) {
-            const after = await countMatches(ctx.page, ctx.step.selector);
-            if (!nav.navigated() && before === 0) matched = after;
-          }
-        } finally {
-          nav.stop();
-        }
+        const { selector } = ctx.step;
+        const page = ctx.page;
+        const matched = await actOnFirstMatch(
+          page,
+          selector,
+          ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
+          (opts) => page.click(selector, opts),
+        );
         return {
           ...base,
           duration_ms: Date.now() - t0,
@@ -718,17 +731,21 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         };
       }
       case "fill": {
-        const nav = watchNavigation(ctx.page);
-        let output: StepNotice | undefined;
+        const { selector, value } = ctx.step;
+        const page = ctx.page;
+        const root = await documentRoot(page);
         try {
-          await ctx.page.fill(ctx.step.selector, ctx.step.value, {
-            timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
-          });
-          output = await describeFill(ctx.page, ctx.step.selector, ctx.step.value, nav.navigated);
+          const matched = await actOnFirstMatch(
+            page,
+            selector,
+            ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
+            (opts) => page.fill(selector, value, opts),
+          );
+          const output = await describeFill(page, selector, value, root, matched);
+          return { ...base, duration_ms: Date.now() - t0, ...(output ? { output } : {}) };
         } finally {
-          nav.stop();
+          await root?.dispose().catch(() => undefined);
         }
-        return { ...base, duration_ms: Date.now() - t0, ...(output ? { output } : {}) };
       }
       case "press": {
         if (ctx.step.selector) {
