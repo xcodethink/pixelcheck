@@ -27,6 +27,20 @@ export const REPORTS_GITIGNORE = [
   "",
 ].join("\n");
 
+/**
+ * `p` made absolute, with symbolic links resolved when it exists. The
+ * checks below look at the folder a write would really land in: a
+ * `reports` link to the project folder is the project folder.
+ */
+function realPath(p: string): string {
+  const abs = path.resolve(p);
+  try {
+    return fs.realpathSync.native(abs);
+  } catch {
+    return abs;
+  }
+}
+
 /** True when `inner` is `outer` or lies inside it. */
 function isWithin(inner: string, outer: string): boolean {
   const rel = path.relative(outer, inner);
@@ -35,10 +49,10 @@ function isWithin(inner: string, outer: string): boolean {
 
 /** True when a `*` .gitignore in `dir` would hide only reports. */
 export function isReportsOnlyDir(dir: string): boolean {
-  const abs = path.resolve(dir);
+  const abs = realPath(dir);
   if (abs === path.parse(abs).root) return false;
-  if (isWithin(path.resolve(process.cwd()), abs)) return false;
-  if (isWithin(path.resolve(os.homedir()), abs)) return false;
+  if (isWithin(realPath(process.cwd()), abs)) return false;
+  if (isWithin(realPath(os.homedir()), abs)) return false;
   if (fs.existsSync(path.join(abs, ".git"))) return false;
   return true;
 }
@@ -50,7 +64,7 @@ export function isReportsOnlyDir(dir: string): boolean {
  */
 export function ensureReportsGitignore(dir: string): boolean {
   try {
-    const abs = path.resolve(dir);
+    const abs = realPath(dir);
     if (!fs.statSync(abs).isDirectory() || !isReportsOnlyDir(abs)) return false;
     fs.writeFileSync(path.join(abs, ".gitignore"), REPORTS_GITIGNORE, { flag: "wx" });
     return true;

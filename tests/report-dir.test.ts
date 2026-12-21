@@ -72,4 +72,25 @@ describe("ensureReportsGitignore", () => {
     expect(ensureReportsGitignore(repo)).toBe(false);
     expect(fs.existsSync(path.join(repo, ".gitignore"))).toBe(false);
   });
+
+  it("looks through a link: a reports link to the working directory or a repository is refused", () => {
+    fs.symlinkSync(workspace, path.join(workspace, "reports"), "dir");
+    expect(isReportsOnlyDir("reports")).toBe(false);
+    expect(ensureReportsGitignore("reports")).toBe(false);
+    expect(fs.existsSync(path.join(workspace, ".gitignore"))).toBe(false);
+
+    const repo = path.join(workspace, "other-repo");
+    fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+    fs.symlinkSync(repo, path.join(workspace, "repo-reports"), "dir");
+    expect(ensureReportsGitignore("repo-reports")).toBe(false);
+    expect(fs.existsSync(path.join(repo, ".gitignore"))).toBe(false);
+  });
+
+  it("still covers a reports link to a folder of its own", () => {
+    const elsewhere = path.join(workspace, "store", "pixelcheck-reports");
+    fs.mkdirSync(elsewhere, { recursive: true });
+    fs.symlinkSync(elsewhere, path.join(workspace, "reports"), "dir");
+    expect(ensureReportsGitignore("reports")).toBe(true);
+    expect(fs.existsSync(path.join(elsewhere, ".gitignore"))).toBe(true);
+  });
 });
