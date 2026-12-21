@@ -29,6 +29,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ignore_patterns` and a network criterion's `url_pattern` still match the
   URL as the page requested it, so their results do not change.
 
+### Fixed
+
+- **A page that floods the console no longer floods the reply.** `see`,
+  `act` and `extract` kept every console error, page error and failed
+  request: a page in an error loop gave one `see` a reply of about 5 MB,
+  a 15-second `act` one of about 90 MB, and the server's memory grew by
+  more than a gigabyte and stayed there. They now keep the first 50
+  distinct errors, cut each text and location to 1,000 characters (marked
+  with "…"), and only count the rest: `console.errors_count` is the full
+  number, so `errors_count` above the length of `errors` means some were
+  left out. Audit steps keep the same limits per step, and the log says
+  how many errors a step had.
+
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
 ### Upgrading from 3.1.2
