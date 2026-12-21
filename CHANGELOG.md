@@ -29,6 +29,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ignore_patterns` and a network criterion's `url_pattern` still match the
   URL as the page requested it, so their results do not change.
 
+### Fixed
+
+- **The default wait no longer captures an empty shell without saying
+  so.** After the `load` event the settle step ended once the DOM had
+  been quiet for 300 ms, so an app that renders a second after load, or
+  once a request comes back, was captured with no content and without
+  `may_still_be_loading`; a page that only said "Loading…" was not
+  flagged either. Within the same 3-second budget the step now also waits
+  for the page's unfinished fetch and XHR requests, for an empty app
+  mount point (`#app`, `#root`, ...) to get content, and for text that
+  only says it is loading to go. If one is still there when the budget
+  runs out, the result says `may_still_be_loading: true`. A page that
+  keeps polling is still not flagged; one that holds a request open for
+  good (long polling) now is.
+
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
 ### Upgrading from 3.1.2

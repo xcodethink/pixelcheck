@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AV Fixture — Empty mount point</title>
+</head>
+<body>
+<h1>Static shell</h1>
+<div id="root"></div>
+<script>
+  // A client-rendered app with no network and no loading indicator: the
+  // mount point stays empty until the script renders into it, 1 s after load.
+  setTimeout(function () {
+    document.getElementById("root").innerHTML =
+      "<h2>Orders</h2><p>Three orders are waiting to ship.</p><button>Ship all</button>";
+  }, 1000);
+</script>
+</body>
+</html>

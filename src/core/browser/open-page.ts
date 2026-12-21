@@ -19,7 +19,7 @@ import { launchWithBrowserAutoInstall } from "../browser-install.js";
 import type { GuardProxy } from "../net-guard/proxy.js";
 import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
-import { settleAfterLoad } from "../page-settle.js";
+import { settleAfterLoad, trackRequests } from "../page-settle.js";
 import type { WaitFor } from "../primitives/see.js";
 import type { ConsoleError } from "../types.js";
 import { redactConsoleError } from "../console-redaction.js";
@@ -142,12 +142,20 @@ async function openGuardedPage(
   const performance = new PerformanceSignalCollector(page);
   await performance.attach();
   const consoleErrors = recordConsoleErrors(page);
+  // Counted from before the navigation, so a request the page sends while
+  // it loads holds the settle step until it finishes.
+  const requests = cfg.settle ? trackRequests(page) : undefined;
 
-  await gotoChecked(page, cfg.url, { waitUntil: navigationWaitUntil(cfg.waitFor), timeout: cfg.timeoutMs });
-  if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
-    await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
+  let settled: boolean | undefined;
+  try {
+    await gotoChecked(page, cfg.url, { waitUntil: navigationWaitUntil(cfg.waitFor), timeout: cfg.timeoutMs });
+    if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
+      await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
+    }
+    settled = cfg.settle ? await settleAfterLoad(page, requests) : undefined;
+  } finally {
+    requests?.stop();
   }
-  const settled = cfg.settle ? await settleAfterLoad(page) : undefined;
   // The page may have sent the browser somewhere the guard refuses while it settled.
   await throwIfGuardRefused(page);
 
