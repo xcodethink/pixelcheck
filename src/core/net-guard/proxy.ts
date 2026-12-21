@@ -222,6 +222,21 @@ export const UNREADABLE_UPSTREAM_FIX =
 /** The header on the guard's answer for a plain request to a name that did not resolve; the navigation reads it. */
 export const UNRESOLVED_HEADER = "x-pixelcheck-unresolved";
 
+/**
+ * The header on the guard's own 502 for a plain request the site did not
+ * answer: the guard could not connect to it, it closed the connection or
+ * did not answer in time, or what it sent could not be passed on. Its
+ * value completes "<host> …". The guard drops a site's own copy, so the
+ * navigation can fail on it instead of reading the 502 as the page.
+ */
+export const NO_ANSWER_HEADER = "x-pixelcheck-no-answer";
+
+/** A reason as a header value: printable ASCII only, and short. */
+function headerSafe(reason: string): string {
+  const printable = reason.replace(/[^\x20-\x7e]/g, "?");
+  return printable.length <= 200 ? printable : `${printable.slice(0, 199)}?`;
+}
+
 /** Why the guard cannot chain `up`: not an http:// proxy, or a variable that held no address at all. */
 function unchainableReason(up: URL): string {
   return up.protocol === UNREADABLE_PROXY_SCHEME ? UNREADABLE_UPSTREAM : UNSUPPORTED_UPSTREAM;
@@ -585,8 +600,8 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         }
         const back: http.OutgoingHttpHeaders = {};
         for (const [k, v] of Object.entries(upRes.headers)) {
-          // A site does not get to say its own name did not resolve.
-          if (!RESPONSE_HOP_HEADERS.has(k) && k !== UNRESOLVED_HEADER && v !== undefined) back[k] = v;
+          // A site does not get to say its own name did not resolve, or that it did not answer.
+          if (!RESPONSE_HOP_HEADERS.has(k) && k !== UNRESOLVED_HEADER && k !== NO_ANSWER_HEADER && v !== undefined) back[k] = v;
         }
         // The site writes this status line. Node reads a code of 000 or a
         // reason with a control character in it, but will not write either:
@@ -600,7 +615,8 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
           else res.writeHead(code, back);
         } catch {
           upRes.resume();
-          if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
+          const invalid = "answered with a status line that is not valid HTTP";
+          if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: invalid });
           res.end(`PixelCheck could not pass on the answer from ${url.host}: its status line is not valid HTTP.`);
           return;
         }
@@ -616,7 +632,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
           return;
         }
         res
-          .writeHead(502, { "content-type": "text/plain; charset=utf-8" })
+          .writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: "switched protocols on a plain request" })
           .end(`PixelCheck could not pass on the answer from ${url.host}: it switched protocols on a plain request.`);
       });
       out.setTimeout(requestTimeoutMs, () => {
@@ -628,9 +644,19 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         // later is not recorded as its failure. Through a tunnel, the proxy
         // did its part once the tunnel opened.
         if (!res.headersSent) {
-          if (byName) fail(asked, up!, upstreamReason(err));
-          res.writeHead(502, { "content-type": "text/plain", ...(byName ? { "x-pixelcheck-failed": "upstream" } : {}) });
-          res.end();
+          if (byName) {
+            fail(asked, up!, upstreamReason(err));
+            res.writeHead(502, { "content-type": "text/plain", "x-pixelcheck-failed": "upstream" });
+            res.end();
+            return;
+          }
+          // Straight to the site, or through a tunnel the upstream opened:
+          // the site did not answer. Said in a header the navigation reads,
+          // so this 502 is not taken for the page.
+          const reason = upstreamReason(err);
+          res
+            .writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: headerSafe(reason) })
+            .end(`PixelCheck could not get an answer from ${url.host}: it ${reason}.`);
           return;
         }
         // Part of the site's answer has been passed on, and the rest is

@@ -73,6 +73,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   protocols on a plain request now gets a 502 instead of a wait. When the
   guard itself stops waiting for a slow answer, it ends what it passed on,
   as before.
+- **A plain http page that does not answer no longer opens as an empty
+  page.** Over MCP, when the network guard could not get an answer from a
+  site it allowed (nothing listening, the connection closed, no answer in
+  time), it answered the browser with an empty 502 of its own, and the
+  call said `status: ok` with an empty page; without the guard the browser
+  reports the connection error. The same happened with the guard's 502 for
+  an answer it could not pass on. `see`, `act`, `extract` and the other
+  page tools now fail with the reason, for example "127.0.0.1:3000 refused
+  the connection: nothing is listening there", and name the address when
+  the page went there itself. https pages already failed with the
+  browser's error.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
