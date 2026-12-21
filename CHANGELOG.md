@@ -86,10 +86,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A page that answers 404 or 500 is no longer read as a normal page.**
   The page still opens and the reply still says `status: "ok"`, since the
   call worked; nothing in it said the page was the site's error page. Over
-  MCP, the reply of `see`, `act`, `extract`, `judge` and `diagnose` now
-  ends with a line naming the status, for example "The page answered HTTP
-  404 (Not Found).", taken from the page's network log. The result itself
-  is unchanged.
+  MCP, the reply of `see`, `act`, `extract` and `diagnose` now ends with
+  a line naming the status, for example "The page answered HTTP 404 (Not
+  Found).", taken from the page's network log. The result itself is
+  unchanged. `judge` keeps no network log, so its reply has no such line;
+  neither does a reply whose network log was cut at its 500-request limit,
+  nor one for a page that changed its address with `history.pushState`
+  after it loaded.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

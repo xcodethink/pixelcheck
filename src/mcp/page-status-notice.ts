@@ -9,7 +9,13 @@
  * result itself is unchanged.
  *
  * The status comes from the page's network log in `diagnostics.network`:
- * the last top-level document request for the final URL.
+ * the last document request for the final URL. Nothing is said when the
+ * log was cut at its request limit (`truncated_count`): the kept requests
+ * are the first ones, so a later answer for the same URL may be the one
+ * that was left out, and an earlier one would be stale. A page that changed
+ * its address with `history.pushState` has no document request for it and
+ * gets no line; the log does not say which frame a document belongs to, so
+ * the last document of any URL could be a frame's.
  */
 import { STATUS_CODES } from "node:http";
 
@@ -22,6 +28,7 @@ interface PageReply {
   diagnostics?: {
     network?: {
       requests?: ReadonlyArray<{ url: string; resource_type?: string; status: number | null }>;
+      truncated_count?: number;
     };
   };
 }
@@ -37,8 +44,9 @@ function withoutFragment(url: string): string {
  */
 export function pageErrorStatus(reply: PageReply): number | undefined {
   if (reply.status !== "ok" || !reply.url_final) return undefined;
-  const requests = reply.diagnostics?.network?.requests;
-  if (!requests) return undefined;
+  const network = reply.diagnostics?.network;
+  const requests = network?.requests;
+  if (!requests || (network?.truncated_count ?? 0) > 0) return undefined;
   // The network log stores URLs redacted; compare like with like.
   const final = withoutFragment(redactUrl(reply.url_final));
   let status: number | null | undefined;

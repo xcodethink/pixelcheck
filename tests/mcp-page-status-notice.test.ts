@@ -18,13 +18,11 @@ const state = vi.hoisted(() => ({ reply: {} as Record<string, unknown> }));
 vi.mock("../src/core/primitives/see.js", () => ({ see: vi.fn(async () => state.reply) }));
 vi.mock("../src/core/primitives/act.js", () => ({ act: vi.fn(async () => state.reply) }));
 vi.mock("../src/core/primitives/extract.js", () => ({ extract: vi.fn(async () => state.reply) }));
-vi.mock("../src/core/primitives/judge.js", () => ({ judge: vi.fn(async () => state.reply) }));
 vi.mock("../src/core/primitives/diagnose.js", () => ({ diagnose: vi.fn(async () => state.reply) }));
 
 import { seeTool } from "../src/mcp/tools/see.js";
 import { actTool } from "../src/mcp/tools/act.js";
 import { extractTool } from "../src/mcp/tools/extract.js";
-import { judgeTool } from "../src/mcp/tools/judge.js";
 import { diagnoseTool } from "../src/mcp/tools/diagnose.js";
 
 const URL_FINAL = "https://example.com/missing";
@@ -82,6 +80,15 @@ describe("pageErrorStatus", () => {
     expect(pageErrorStatus({ status: "ok", url_final: URL_FINAL })).toBeUndefined();
     expect(pageErrorStatus(reply([doc(URL_FINAL, null)]))).toBeUndefined();
   });
+
+  it("is nothing when the log was cut at its request limit", () => {
+    // The kept requests are the first ones: a later answer for the same URL
+    // may be among those left out, so the 404 kept here may be stale.
+    const cut = reply([doc(URL_FINAL, 404)]);
+    (cut.diagnostics.network as Record<string, unknown>).truncated_count = 3;
+    expect(pageErrorStatus(cut)).toBeUndefined();
+    expect(pageStatusNotice(cut)).toBeNull();
+  });
 });
 
 describe("pageStatusNotice", () => {
@@ -107,7 +114,6 @@ describe("the page tools end their reply with it", () => {
     ["see", seeTool.handler, { url: URL_FINAL }],
     ["act", actTool.handler, { url: URL_FINAL, steps: [{ type: "wait", ms: 1 }] }],
     ["extract", extractTool.handler, { url: URL_FINAL, instruction: "the heading" }],
-    ["judge", judgeTool.handler, { url: URL_FINAL }],
     ["diagnose", diagnoseTool.handler, { url: URL_FINAL }],
   ])("%s", async (_name, handler, args) => {
     const res = await handler(args);
