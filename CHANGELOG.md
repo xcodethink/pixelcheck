@@ -38,8 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   folder: they wrote one `audit.json`, overwrote each other's screenshots,
   corrupted the network log, and every caller was pointed at the same
   report. The folder is now created only if it does not exist yet; a run
-  that finds its name taken uses `<name>_2`, `<name>_3` and so on, and its
-  `run_id` says so.
+  that finds its name taken adds `-2`, `-3` and so on to the time
+  (`2026-12-21_095547-2_mcp`), and its `run_id` says so. The tag stored in
+  the history database stays the same.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
