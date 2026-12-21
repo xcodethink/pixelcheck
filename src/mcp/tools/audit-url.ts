@@ -17,6 +17,7 @@ import { requireString, resolvePersonaWithNotice } from "../helpers.js";
 import { withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 import { throwIfCallCancelled } from "../../core/call-scope.js";
+import { saveMcpAuditToHistory } from "../history-save.js";
 
 const inputSchema = {
   type: "object",
@@ -119,6 +120,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const runDir = path.join(outRoot, audit.run_id);
   const jsonPath = writeJsonReport(audit, runDir);
   const spaPath = writeSpaReport(audit, runDir, { warnings });
+  const historyWarning = await saveMcpAuditToHistory(audit);
+  if (historyWarning) warnings.push(historyWarning);
   const r = audit.results[0];
   return withNotice(
     stampedTextResult("AuditUrlResult", AuditUrlResultSchema, {

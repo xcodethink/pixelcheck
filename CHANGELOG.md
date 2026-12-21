@@ -29,6 +29,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ignore_patterns` and a network criterion's `url_pattern` still match the
   URL as the page requested it, so their results do not change.
 
+### Fixed
+
+- **`get_last_report` returns the audit an MCP client just ran.**
+  `audit_url` and `explore_url` said they write history, but only the CLI
+  saved runs to `./reports/history.db`. After an MCP audit,
+  `get_last_report` answered "no audits found in history", or returned an
+  older CLI run from the same directory as if it were the latest. Both
+  tools now save each run there, next to the CLI's runs, with project name
+  `mcp`. If saving fails, the audit still succeeds; `audit_url` says so in
+  `warnings`.
+
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
 ### Upgrading from 3.1.2
