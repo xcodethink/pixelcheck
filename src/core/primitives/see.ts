@@ -48,6 +48,7 @@ import type { ConsoleError } from "../types.js";
 import { RESULT_SCHEMA_VERSION, type ResultCacheMeta } from "../result-schema.js";
 import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
+import { consoleErrorCount } from "../console-errors.js";
 
 const log = getLogger("primitive.see");
 
@@ -411,7 +412,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();
-        consoleSection = { errors_count: errs.length, errors: errs };
+        consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
       }
 
       if (opts.goal) {
