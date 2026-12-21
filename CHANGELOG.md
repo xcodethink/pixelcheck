@@ -83,6 +83,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   protocols on a plain request now gets a 502 instead of a wait. When the
   guard itself stops waiting for a slow answer, it ends what it passed on,
   as before.
+- **Documents and messages say what the code does.** The README said a run
+  below `--min-score` exits 1; it exits 3. The `AUDIT_HOME` warning said the
+  variable would be removed in v2.0; it is still read, and goes in a future
+  major release. SECURITY.md said the shipped dependencies had 17 low
+  advisories; `npm audit --omit=dev` now reports none, and the development
+  tools' advisories are listed as they are today. SECURITY.md now says how
+  the browser download is checked, and that it is not checked against a
+  per-file checksum because none is published.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

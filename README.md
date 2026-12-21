@@ -402,7 +402,7 @@ Fail your CI build if the experience drops below your bar:
 
 ```bash
 pixelcheck run --project projects/my-app --min-score 7.5
-# Exit code 1 if overall score < 7.5
+# Exit code 3 if overall score < 7.5 (1 if a scenario failed)
 ```
 
 ## Quick Start
@@ -555,7 +555,7 @@ Or dispatch to a central PixelCheck repo that audits all your projects:
         GH_TOKEN: ${{ secrets.GH_PAT }}
 ```
 
-Exit codes: `0` = pass, `1` = fail, `2` = warn.
+Exit codes: `0` = pass, `1` = fail, `2` = warn, `3` = overall score below `--min-score`. A failure (1) takes precedence over a score below the minimum (3), which takes precedence over warnings (2). See [docs/ci-integration.md](docs/ci-integration.md#exit-codes).
 
 ### CI output formats
 
