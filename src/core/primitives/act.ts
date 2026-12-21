@@ -540,6 +540,20 @@ interface StepNotice {
   warning: string;
 }
 
+/**
+ * Whether the page's main frame navigates while an action runs. After a
+ * navigation the selector may match elements of another document, so what
+ * it finds then says nothing about the element the action used.
+ */
+function watchNavigation(page: Page): { navigated: () => boolean; stop: () => void } {
+  let navigated = false;
+  const onNavigated = (frame: unknown): void => {
+    if (frame === page.mainFrame()) navigated = true;
+  };
+  page.on("framenavigated", onNavigated);
+  return { navigated: () => navigated, stop: () => page.off("framenavigated", onNavigated) };
+}
+
 /** How many elements a selector matches now; 0 when it cannot be counted. */
 async function countMatches(page: Page, selector: string): Promise<number> {
   try {
@@ -560,7 +574,15 @@ function severalMatched(matched: number, done: "clicked" | "filled"): string {
  * stays `ok` — that is the page working as written — and says what the
  * field holds. Returns undefined when the value landed on a single match.
  */
-async function describeFill(page: Page, selector: string, wanted: string): Promise<StepNotice | undefined> {
+async function describeFill(
+  page: Page,
+  selector: string,
+  wanted: string,
+  navigated: () => boolean,
+): Promise<StepNotice | undefined> {
+  // Once the page has navigated, the selector may find a field of another
+  // document: nothing is read back.
+  if (navigated()) return undefined;
   let read: { value: string | null; sensitive: boolean; editable: boolean } | null;
   try {
     read = await page
@@ -592,17 +614,19 @@ async function describeFill(page: Page, selector: string, wanted: string): Promi
     read = null;
   }
   const matched = await countMatches(page, selector);
+  if (navigated()) return undefined;
   const notice: StepNotice = { warning: "" };
   const warnings: string[] = [];
   if (matched > 1) {
     notice.matched = matched;
     warnings.push(severalMatched(matched, "filled"));
   }
-  // A browser stores line breaks as "\n", and renders the text of an
-  // editable element with a line break after its last block.
+  // A browser stores line breaks as "\n". An editable element's text is
+  // read as rendered, where runs of white space may be collapsed or
+  // replaced, so it is compared without its white space.
   const comparable = (s: string): string => {
     const lf = s.replace(/\r\n?/g, "\n");
-    return read?.editable ? lf.replace(/\n$/, "") : lf;
+    return read?.editable ? lf.replace(/\s+/g, " ").trim() : lf;
   };
   if (read && read.value !== null && comparable(read.value) !== comparable(wanted)) {
     const held = read.value;
@@ -658,11 +682,22 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         };
       }
       case "click": {
-        // Counted before the click: afterwards the page may be another one.
-        const matched = await countMatches(ctx.page, ctx.step.selector);
-        await ctx.page.click(ctx.step.selector, {
-          timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
-        });
+        // Counted before the click, and again after it unless the page
+        // navigated: elements can appear while the click waits for them.
+        const before = await countMatches(ctx.page, ctx.step.selector);
+        const nav = watchNavigation(ctx.page);
+        let matched = before;
+        try {
+          await ctx.page.click(ctx.step.selector, {
+            timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
+          });
+          if (!nav.navigated()) {
+            const after = await countMatches(ctx.page, ctx.step.selector);
+            if (!nav.navigated()) matched = Math.max(before, after);
+          }
+        } finally {
+          nav.stop();
+        }
         return {
           ...base,
           duration_ms: Date.now() - t0,
@@ -670,10 +705,16 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         };
       }
       case "fill": {
-        await ctx.page.fill(ctx.step.selector, ctx.step.value, {
-          timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
-        });
-        const output = await describeFill(ctx.page, ctx.step.selector, ctx.step.value);
+        const nav = watchNavigation(ctx.page);
+        let output: StepNotice | undefined;
+        try {
+          await ctx.page.fill(ctx.step.selector, ctx.step.value, {
+            timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
+          });
+          output = await describeFill(ctx.page, ctx.step.selector, ctx.step.value, nav.navigated);
+        } finally {
+          nav.stop();
+        }
         return { ...base, duration_ms: Date.now() - t0, ...(output ? { output } : {}) };
       }
       case "press": {

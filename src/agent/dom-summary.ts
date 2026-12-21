@@ -680,7 +680,11 @@ export async function extractDomSummary(
           if (isMultiSelect && !isSensitiveField) {
             const chosen = Array.from((el as HTMLSelectElement).selectedOptions);
             selectedTotal = chosen.length;
-            selected = chosen.slice(0, selectedMax).map((o) => head(o.value, valueMax));
+            // A cut option value ends with "…", so it does not read as the
+            // whole value.
+            selected = chosen
+              .slice(0, selectedMax)
+              .map((o) => (o.value.length > valueMax ? `${head(o.value, valueMax)}…` : o.value));
           }
           const fullText = (el.textContent ?? "").trim().replace(/\s+/g, " ");
           const shownValue = head(rawValue, valueMax);

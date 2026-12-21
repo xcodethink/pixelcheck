@@ -176,6 +176,14 @@ describe("selects", () => {
     expect(line).toContain("(14 selected)");
   });
 
+  it("marks a selected option value it cut", async () => {
+    const long = "v".repeat(150);
+    const lines = await controlLines(`
+      <select id="cut" multiple><option value="${long}" selected>x</option><option value="b" selected>y</option></select>
+    `);
+    expect(lineFor(lines, "cut")).toContain(`selected=["${"v".repeat(100)}…", "b"]`);
+  });
+
   it("still shows the one value of a single select", async () => {
     const lines = await controlLines(`
       <select id="one"><option value="v1">One</option><option value="v2" selected>Two</option></select>

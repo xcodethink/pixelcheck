@@ -39,6 +39,20 @@ const PAGE = `<!doctype html>
   <textarea id="ta"></textarea>
   <div id="ce" contenteditable="true"></div>
   <input id="long" maxlength="150">
+  <input id="nav" oninput="if (this.value.length >= 3) location.href = '/other'">
+  <div id="late"></div>
+  <script>
+    setTimeout(() => {
+      document.getElementById("late").innerHTML =
+        '<button class="later" type="button">a</button><button class="later" type="button">b</button>';
+    }, 400);
+  </script>
+</body></html>`;
+
+const OTHER = `<!doctype html>
+<html><head><title>other</title></head><body>
+  <input id="nav" value="ANOTHER PAGE">
+  <button class="multi" type="button">x</button>
 </body></html>`;
 
 let server: http.Server;
@@ -47,9 +61,9 @@ let workspace: string;
 
 beforeAll(async () => {
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "act-fill-"));
-  server = http.createServer((_req, res) => {
+  server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end(PAGE);
+    res.end(req.url === "/other" ? OTHER : PAGE);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
@@ -109,6 +123,23 @@ describe("fill reads back what the field holds", () => {
     expect(outputOf(r, 3)?.warning).toContain("holds a different value");
   }, 60_000);
 
+  it("compares an editable element's text without its white space", async () => {
+    const r = await run([{ type: "fill", selector: "#ce", value: "two  spaces\n\nand lines" }]);
+    expect(r.steps[0]!.status).toBe("ok");
+    expect(r.steps[0]!.output).toBeUndefined();
+  }, 60_000);
+
+  it("reads nothing back once the fill has navigated to another page", async () => {
+    const r = await run([
+      { type: "fill", selector: "#nav", value: "abc" },
+      { type: "wait_for", selector: "title", state: "attached" },
+      { type: "wait", ms: 300 },
+    ]);
+    expect(r.steps[0]!.status).toBe("ok");
+    const steps = JSON.stringify(r.steps);
+    expect(steps).not.toContain("ANOTHER PAGE");
+  }, 60_000);
+
   it("shows only the start of a long value, with its full length", async () => {
     const r = await run([{ type: "fill", selector: "#long", value: "x".repeat(200) }]);
     const out = outputOf(r, 0);
@@ -142,6 +173,12 @@ describe("a selector that matches more than one element", () => {
     expect(out?.warning).toContain("matched 2 elements");
     expect(out?.warning).toContain("first");
     expect(out?.value).toBeUndefined();
+  }, 60_000);
+
+  it("counts elements that appeared while the click waited for them", async () => {
+    const r = await run([{ type: "click", selector: ".later" }]);
+    expect(r.steps[0]!.status).toBe("ok");
+    expect(outputOf(r, 0)?.matched).toBe(2);
   }, 60_000);
 
   it("says how many a click matched", async () => {
