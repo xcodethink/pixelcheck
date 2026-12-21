@@ -83,7 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page tools now fail with the reason, for example "127.0.0.1:3000 refused
   the connection: nothing is listening there", and name the address when
   the page went there itself. https pages already failed with the
-  browser's error.
+  browser's error. A connection the guard keeps open between requests
+  that the site closed while it sat idle does not count as no answer: a
+  request without a body is sent again, once, on a new connection, as
+  browsers do.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

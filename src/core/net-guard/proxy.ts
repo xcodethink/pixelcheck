@@ -284,6 +284,12 @@ function upstreamReason(err: unknown): string {
   return `failed: ${message}`;
 }
 
+/** A reset on a pooled connection: what a site that closed it while idle gives the next request. */
+function staleSocket(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ECONNRESET" || code === "EPIPE";
+}
+
 function basicAuth(user: string, pass: string): string {
   return `Basic ${Buffer.from(`${user}:${pass}`).toString("base64")}`;
 }
@@ -581,90 +587,109 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         if (timedOut) res.end();
         else res.destroy();
       };
-      const out = http.request({ ...target, method: req.method, setHost: false }, (upRes) => {
-        answer = upRes;
-        upRes.on("error", stopped);
-        upRes.on("close", () => {
-          if (!upRes.complete) stopped();
-        });
-        if (byName && upRes.statusCode === 407) {
-          // The proxy wants a login: its own answer, not the page's. Through
-          // a tunnel, the proxy has already answered; a 407 now is the site's.
-          upRes.resume();
-          const reason = "answered 407 instead of fetching the page";
-          fail(asked, up!, reason);
-          res
-            .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
-            .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up!)} ${reason}.`);
-          return;
-        }
-        const back: http.OutgoingHttpHeaders = {};
-        for (const [k, v] of Object.entries(upRes.headers)) {
-          // A site does not get to say its own name did not resolve, or that it did not answer.
-          if (!RESPONSE_HOP_HEADERS.has(k) && k !== UNRESOLVED_HEADER && k !== NO_ANSWER_HEADER && v !== undefined) back[k] = v;
-        }
-        // The site writes this status line. Node reads a code of 000 or a
-        // reason with a control character in it, but will not write either:
-        // passed on as they are, writeHead would throw here, outside any
-        // handler, and stop the process running the guard.
-        const code = upRes.statusCode;
-        const reason = upRes.statusMessage;
-        try {
-          if (code === undefined || code < 100 || code > 599) throw new Error(`status ${code}`);
-          if (reason !== undefined && WRITABLE_REASON.test(reason)) res.writeHead(code, reason, back);
-          else res.writeHead(code, back);
-        } catch {
-          upRes.resume();
-          const invalid = "answered with a status line that is not valid HTTP";
-          if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: invalid });
-          res.end(`PixelCheck could not pass on the answer from ${url.host}: its status line is not valid HTTP.`);
-          return;
-        }
-        upRes.pipe(res);
-      });
-      // A site that switches protocols on a request that did not ask to
-      // (this path never forwards an upgrade) has not answered it; Node
-      // hands the socket over and would otherwise leave the browser waiting.
-      out.on("upgrade", (_upRes, socket) => {
-        socket.destroy();
-        if (res.headersSent) {
-          stopped();
-          return;
-        }
-        res
-          .writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: "switched protocols on a plain request" })
-          .end(`PixelCheck could not pass on the answer from ${url.host}: it switched protocols on a plain request.`);
-      });
-      out.setTimeout(requestTimeoutMs, () => {
-        timedOut = true;
-        out.destroy(new Error("timed out"));
-      });
-      out.on("error", (err) => {
-        // Once the answer has begun, the proxy did its part; what breaks
-        // later is not recorded as its failure. Through a tunnel, the proxy
-        // did its part once the tunnel opened.
-        if (!res.headersSent) {
-          if (byName) {
-            fail(asked, up!, upstreamReason(err));
-            res.writeHead(502, { "content-type": "text/plain", "x-pixelcheck-failed": "upstream" });
-            res.end();
+      // Whether the browser's request has no body, so it can be sent again.
+      const bodiless =
+        (req.method === "GET" || req.method === "HEAD") &&
+        req.headers["content-length"] === undefined &&
+        req.headers["transfer-encoding"] === undefined;
+      const send = (opts: http.RequestOptions, fresh: boolean): void => {
+        const out = http.request({ ...opts, method: req.method, setHost: false }, (upRes) => {
+          answer = upRes;
+          upRes.on("error", stopped);
+          upRes.on("close", () => {
+            if (!upRes.complete) stopped();
+          });
+          if (byName && upRes.statusCode === 407) {
+            // The proxy wants a login: its own answer, not the page's. Through
+            // a tunnel, the proxy has already answered; a 407 now is the site's.
+            upRes.resume();
+            const reason = "answered 407 instead of fetching the page";
+            fail(asked, up!, reason);
+            res
+              .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
+              .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up!)} ${reason}.`);
             return;
           }
-          // Straight to the site, or through a tunnel the upstream opened:
-          // the site did not answer. Said in a header the navigation reads,
-          // so this 502 is not taken for the page.
-          const reason = upstreamReason(err);
+          const back: http.OutgoingHttpHeaders = {};
+          for (const [k, v] of Object.entries(upRes.headers)) {
+            // A site does not get to say its own name did not resolve, or that it did not answer.
+            if (!RESPONSE_HOP_HEADERS.has(k) && k !== UNRESOLVED_HEADER && k !== NO_ANSWER_HEADER && v !== undefined) back[k] = v;
+          }
+          // The site writes this status line. Node reads a code of 000 or a
+          // reason with a control character in it, but will not write either:
+          // passed on as they are, writeHead would throw here, outside any
+          // handler, and stop the process running the guard.
+          const code = upRes.statusCode;
+          const reason = upRes.statusMessage;
+          try {
+            if (code === undefined || code < 100 || code > 599) throw new Error(`status ${code}`);
+            if (reason !== undefined && WRITABLE_REASON.test(reason)) res.writeHead(code, reason, back);
+            else res.writeHead(code, back);
+          } catch {
+            upRes.resume();
+            const invalid = "answered with a status line that is not valid HTTP";
+            if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: invalid });
+            res.end(`PixelCheck could not pass on the answer from ${url.host}: its status line is not valid HTTP.`);
+            return;
+          }
+          upRes.pipe(res);
+        });
+        // A site that switches protocols on a request that did not ask to
+        // (this path never forwards an upgrade) has not answered it; Node
+        // hands the socket over and would otherwise leave the browser waiting.
+        out.on("upgrade", (_upRes, socket) => {
+          socket.destroy();
+          if (res.headersSent) {
+            stopped();
+            return;
+          }
           res
-            .writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: headerSafe(reason) })
-            .end(`PixelCheck could not get an answer from ${url.host}: it ${reason}.`);
-          return;
-        }
-        // Part of the site's answer has been passed on, and the rest is
-        // not coming. Ending the answer while the site's bytes still flowed
-        // into it threw outside any handler.
-        stopped();
-      });
-      req.pipe(out);
+            .writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: "switched protocols on a plain request" })
+            .end(`PixelCheck could not pass on the answer from ${url.host}: it switched protocols on a plain request.`);
+        });
+        out.setTimeout(requestTimeoutMs, () => {
+          timedOut = true;
+          out.destroy(new Error("timed out"));
+        });
+        out.on("error", (err) => {
+          // Once the answer has begun, the proxy did its part; what breaks
+          // later is not recorded as its failure. Through a tunnel, the proxy
+          // did its part once the tunnel opened.
+          if (!res.headersSent) {
+            // A pooled connection the site closed while it sat idle fails at
+            // once with a reset, before the site has read the request. A
+            // request without a body is sent again, once, on a new
+            // connection, as browsers do; one with a body cannot be replayed.
+            if (!fresh && answer === undefined && out.reusedSocket && bodiless && staleSocket(err)) {
+              send({ ...opts, agent: false }, true);
+              return;
+            }
+            if (byName) {
+              fail(asked, up!, upstreamReason(err));
+              res.writeHead(502, { "content-type": "text/plain", "x-pixelcheck-failed": "upstream" });
+              res.end();
+              return;
+            }
+            // Straight to the site, or through a tunnel the upstream opened:
+            // the site did not answer. Said in a header the navigation reads,
+            // so this 502 is not taken for the page.
+            const reason = upstreamReason(err);
+            res
+              .writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: headerSafe(reason) })
+              .end(`PixelCheck could not get an answer from ${url.host}: it ${reason}.`);
+            return;
+          }
+          // Part of the site's answer has been passed on, and the rest is
+          // not coming. Ending the answer while the site's bytes still flowed
+          // into it threw outside any handler.
+          stopped();
+        });
+        // A retry goes out after the browser's request has ended, so there is
+        // nothing left to pipe; only requests without a body are retried.
+        if (fresh) out.end();
+        else req.pipe(out);
+      };
+      send(target, false);
     })();
   });
 

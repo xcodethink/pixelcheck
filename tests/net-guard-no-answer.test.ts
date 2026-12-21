@@ -59,7 +59,7 @@ interface Answer {
   body: string;
 }
 
-function viaProxy(guard: GuardProxy, url: string): Promise<Answer> {
+function viaProxy(guard: GuardProxy, url: string, init: { method?: string; body?: string } = {}): Promise<Answer> {
   const proxy = new URL(guard.proxy.server);
   const auth = `Basic ${Buffer.from(`${guard.proxy.username}:${guard.proxy.password}`).toString("base64")}`;
   return new Promise((resolve, reject) => {
@@ -68,6 +68,7 @@ function viaProxy(guard: GuardProxy, url: string): Promise<Answer> {
         host: proxy.hostname,
         port: Number(proxy.port),
         path: url,
+        method: init.method ?? "GET",
         headers: { host: new URL(url).host, "proxy-authorization": auth },
         agent: false,
       },
@@ -79,7 +80,7 @@ function viaProxy(guard: GuardProxy, url: string): Promise<Answer> {
     );
     req.setTimeout(5000, () => req.destroy(new Error("no answer within 5 s")));
     req.on("error", reject);
-    req.end();
+    req.end(init.body);
   });
 }
 
@@ -210,5 +211,55 @@ describe("a navigation the site did not answer", () => {
   it("is page.goto outside a guard scope", async () => {
     const { page } = pageAnswering("http://127.0.0.1:3000/", { [NO_ANSWER_HEADER]: "closed the connection" });
     await expect(gotoChecked(page, "http://127.0.0.1:3000/")).resolves.not.toBeNull();
+  });
+});
+
+describe("a pooled connection the site closed while it sat idle", () => {
+  /**
+   * A keep-alive site that answers the first request on each connection and
+   * drops the connection when a second request arrives on it: what a site
+   * that closed an idle connection looks like to the next request sent on it.
+   */
+  async function dropsSecondRequest(): Promise<{ port: number; connections: () => number }> {
+    let connections = 0;
+    const seen = new WeakMap<net.Socket, number>();
+    const s = http.createServer((req, res) => {
+      const n = (seen.get(req.socket) ?? 0) + 1;
+      seen.set(req.socket, n);
+      if (n > 1) {
+        req.socket.destroy();
+        return;
+      }
+      req.resume();
+      req.on("end", () => res.writeHead(200, { "content-type": "text/plain" }).end(`answer ${connections}`));
+    });
+    s.on("connection", (sock) => {
+      connections += 1;
+      sockets.add(sock);
+    });
+    servers.push(s);
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()));
+    return { port: (s.address() as net.AddressInfo).port, connections: () => connections };
+  }
+
+  it("sends a request without a body again on a new connection", async () => {
+    const site = await dropsSecondRequest();
+    g = await startGuardProxy({ policy });
+    expect((await viaProxy(g, `http://${SITE}:${site.port}/a`)).body).toBe("answer 1");
+    const second = await viaProxy(g, `http://${SITE}:${site.port}/b`);
+    expect(second.status).toBe(200);
+    expect(second.headers[NO_ANSWER_HEADER]).toBeUndefined();
+    expect(second.body).toBe("answer 2");
+    expect(site.connections()).toBe(2);
+  });
+
+  it("does not send a request with a body again", async () => {
+    const site = await dropsSecondRequest();
+    g = await startGuardProxy({ policy });
+    expect((await viaProxy(g, `http://${SITE}:${site.port}/a`)).status).toBe(200);
+    const post = await viaProxy(g, `http://${SITE}:${site.port}/form`, { method: "POST", body: "a=1" });
+    expect(post.status).toBe(502);
+    expect(post.headers[NO_ANSWER_HEADER]).toBe("closed the connection");
+    expect(site.connections()).toBe(1);
   });
 });
