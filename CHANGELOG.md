@@ -48,8 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as before.
 - **`diagnose` no longer reports 100 when the model's reply is unusable.**
   A reply that could not be read as JSON, had no list of findings, or
-  listed only findings without a valid severity, dimension, title and
-  description came back as `status: "ok"`, `overall_health_score: 100`
+  listed only findings that could not be used (no valid severity,
+  dimension, title and description, no evidence the page's diagnostics
+  contain, or a dimension that was not checked) came back as
+  `status: "ok"`, `overall_health_score: 100`
   and every dimension "No findings — dimension passes audit." It is now
   `status: "error"` with the reason in `error`, `overall_health_score:
   null` and no dimension scores; over MCP the reply is flagged as an error.

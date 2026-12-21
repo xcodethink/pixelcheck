@@ -742,6 +742,29 @@ describe("diagnose — a reply that cannot be read", () => {
     expect(r.overall_health_score).toBeNull();
   });
 
+  it("fails when every finding it listed cites evidence the page does not have, and says so", async () => {
+    // The fields are all valid; the anti-hallucination check drops the
+    // finding because its evidence is not in the collected diagnostics.
+    const r = await diagnoseWith(
+      JSON.stringify({
+        findings: [
+          {
+            severity: "high",
+            dimension: "accessibility",
+            title: "Low contrast",
+            description: "Body text has low contrast.",
+            evidence_refs: [{ path: "/diagnostics/no_such_collector/value" }],
+          },
+        ],
+        executive_summary: "One problem.",
+      }),
+    );
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/none of the 1 findings/i);
+    expect(r.error).toMatch(/cites no evidence/);
+    expect(r.overall_health_score).toBeNull();
+  });
+
   it("keeps the cost of the call that failed", async () => {
     const r = await diagnoseWith("not json");
     expect(r.cost_usd).toBeGreaterThanOrEqual(0.005);
