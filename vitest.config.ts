@@ -68,6 +68,7 @@ export default defineConfig({
       "tests/integration/error-replies.test.ts",
       "tests/integration/default-wait.test.ts",
       "tests/integration/primitives-real-browser.test.ts",
+      "tests/integration/compare-fast-capture.test.ts",
       "tests/integration/mcp-failure-replies.test.ts",
       "tests/integration/audit-without-ffmpeg.test.ts",
       "tests/integration/mcp-stdio-see.test.ts",

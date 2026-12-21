@@ -71,6 +71,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scores counted as `pass`. The step now reports the error (`warn`, or
   `fail` for a `critical` step), like any other step that could not run.
   The cost of the call is still added to the run.
+- **`compare` in fast mode no longer leaves an empty `judge` result in
+  the cache.** Fast mode took each side's screenshot by running `judge`
+  with a stand-in model that returned nothing, and that result was cached
+  under the same key as a real `judge` of the page. A `judge` of the same
+  page with the same options within the cache's lifetime (24 hours by
+  default) came back with no scores, without calling the model. Fast mode
+  now takes its screenshots with `see`, which writes nothing to the cache.
+  Cache entries are tied to the release, so entries left by an earlier
+  version are not served after upgrading.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
