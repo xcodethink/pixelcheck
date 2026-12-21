@@ -47,6 +47,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A page that floods the console no longer floods the reply.** `see`,
+  `act` and `extract` kept every console error, page error and failed
+  request: a page in an error loop gave one `see` a reply of about 5 MB,
+  a 15-second `act` one of about 90 MB, and the server's memory grew by
+  more than a gigabyte and stayed there. They now keep the first 50
+  distinct errors, cut each text and location to 1,000 characters (marked
+  with "…"), and only count the rest: `console.errors_count` is the full
+  number, so `errors_count` above the length of `errors` means some were
+  left out. Audit steps keep the same limits per step, and the log says
+  how many errors a step had.
 - **A tall page reaches the vision model without gaps.** A page taller
   than one image goes to the model as a small thumbnail plus up to 8
   slices, and the prompt says the slices are one continuous page. Past
