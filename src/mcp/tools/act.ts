@@ -106,6 +106,13 @@ const stepShape = {
   required: ["type"],
 };
 
+/**
+ * The most steps one call may run. A step that calls a model costs money,
+ * and the cost guard is checked between calls, not over the whole list;
+ * this keeps one call's worst case bounded.
+ */
+export const MAX_ACT_STEPS = 100;
+
 const inputSchema = {
   type: "object",
   properties: {
@@ -115,7 +122,8 @@ const inputSchema = {
     },
     steps: {
       type: "array",
-      description: "Ordered sequence of actions.",
+      description: `Ordered sequence of actions, at most ${MAX_ACT_STEPS}.`,
+      maxItems: MAX_ACT_STEPS,
       items: stepShape,
     },
     persona: {
@@ -183,6 +191,11 @@ function asObject(v: unknown): Record<string, unknown> | undefined {
 function coerceSteps(raw: unknown): ActStep[] {
   if (!Array.isArray(raw)) {
     throw new Error("steps must be an array");
+  }
+  if (raw.length > MAX_ACT_STEPS) {
+    throw new Error(
+      `steps has ${raw.length} entries; one act call runs at most ${MAX_ACT_STEPS}. Split the sequence into several calls.`,
+    );
   }
   const out: ActStep[] = [];
   for (let i = 0; i < raw.length; i++) {

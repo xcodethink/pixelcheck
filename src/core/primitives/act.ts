@@ -56,6 +56,7 @@ import {
   type WaitFor,
 } from "./see.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
+import { meterStagehandCall } from "../stagehand-spend.js";
 import { consoleErrorCount } from "../console-errors.js";
 
 const log = getLogger("primitive.act");
@@ -224,6 +225,12 @@ export interface OpenedPlaywright {
 export interface OpenedStagehand extends OpenedPlaywright {
   /** Run a Stagehand AI act() call against the active page. */
   stagehandAct: (instruction: string) => Promise<unknown>;
+  /**
+   * What the `stagehandAct` calls since the last call to this cost, in
+   * USD, and reset to 0. The default open path meters each call; a test
+   * seam may leave this out, and then a step reports 0.
+   */
+  takeSpendUsd?: () => number;
 }
 
 export type PlaywrightOpenFn = (cfg: OpenConfig) => Promise<OpenedPlaywright>;
@@ -730,6 +737,8 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
     duration_ms: 0,
     cost_usd: 0,
   };
+  // What a Stagehand call spent, reported even when the step then fails.
+  let spentUsd = 0;
   try {
     switch (ctx.step.type) {
       case "goto": {
@@ -848,7 +857,12 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
             "act step requires the stagehand engine; engine resolution returned playwright",
           );
         }
-        const out = await stagehandAct(ctx.step.instruction);
+        let out: unknown;
+        try {
+          out = await stagehandAct(ctx.step.instruction);
+        } finally {
+          spentUsd = (ctx.opened as OpenedStagehand).takeSpendUsd?.() ?? 0;
+        }
         // Stagehand reports an action it could not perform by resolving with
         // `success: false`, not by throwing. Record the step as an error so
         // `stopOnError` stops the sequence; retrying here is unsafe because
@@ -859,6 +873,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
             ...base,
             status: "error",
             duration_ms: Date.now() - t0,
+            cost_usd: spentUsd,
             error: notPerformed,
             output: out as unknown,
           };
@@ -866,6 +881,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         return {
           ...base,
           duration_ms: Date.now() - t0,
+          cost_usd: spentUsd,
           output: out as unknown,
         };
       }
@@ -899,6 +915,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       ...base,
       status: "error",
       duration_ms: Date.now() - t0,
+      cost_usd: spentUsd,
       error: describeError(err, {
         action: ctx.step.type,
         selector: (ctx.step as { selector?: string }).selector,
@@ -943,7 +960,7 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       "Stagehand not installed — `act` steps require @browserbasehq/stagehand. Run `npm install @browserbasehq/stagehand`.",
     );
   }
-  const { launchChromiumWithCdp, attachStagehandToCdp } = await import(
+  const { launchChromiumWithCdp, attachStagehandToCdp, DEFAULT_STAGEHAND_MODEL } = await import(
     "../stagehand-wrapper.js"
   );
 
@@ -964,16 +981,26 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       mod.Stagehand as import("../stagehand-wrapper.js").StagehandCtor,
       cdpWsUrl,
       // Same model the previous open path hard-coded for Stagehand.
-      { modelName: "claude-sonnet-4-6", apiKey: process.env.ANTHROPIC_API_KEY },
+      { modelName: DEFAULT_STAGEHAND_MODEL, apiKey: process.env.ANTHROPIC_API_KEY },
     );
     const playwright = opened;
+    let spentUsd = 0;
     return {
       ...playwright,
       // v3's act() is positional `act(instruction, options?)` on the
       // Stagehand instance. We let Stagehand resolve its active page itself;
       // passing our Playwright Page errors with "Failed to resolve V3 Page
       // from Playwright page". Same CDP target underneath either way.
-      stagehandAct: (instruction: string) => stagehand.act(instruction),
+      // The call is checked against the budget and its tokens charged.
+      stagehandAct: (instruction: string) =>
+        meterStagehandCall(stagehand, DEFAULT_STAGEHAND_MODEL, () => stagehand.act(instruction), (usd) => {
+          spentUsd += usd;
+        }),
+      takeSpendUsd: () => {
+        const usd = spentUsd;
+        spentUsd = 0;
+        return usd;
+      },
       close: async () => {
         // Stagehand only holds a CDP session on a browser it did not launch;
         // closing it first, then our context and browser, mirrors the
