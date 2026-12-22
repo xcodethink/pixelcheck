@@ -86,6 +86,8 @@ const METADATA = [
   "http://100.100.100.200/latest/meta-data/",
   "http://[::ffff:6464:64c8]/",
   "http://[fd00:ec2::254]/",
+  "http://[fd00:ec2::23]/", // EKS Pod Identity agent
+  "http://[fd00:ec2:0:0:0:0:0:23]/",
   "http://metadata.google.internal/computeMetadata/v1/",
   "http://metadata.google.internal./",
   "http://METADATA.GOOGLE.INTERNAL/",

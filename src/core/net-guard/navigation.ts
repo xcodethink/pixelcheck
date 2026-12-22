@@ -21,6 +21,9 @@
  * carry the document (it is down, or the guard cannot chain it), they throw
  * an {@link UpstreamProxyError} that names the proxy, instead of the
  * browser's tunnel error or an empty 502 page that blamed the address.
+ * When a plain http site did not answer (the guard could not connect to
+ * it, or it closed the connection), they throw a {@link NoAnswerError},
+ * where the browser would have shown the guard's 502 as the page.
  * Outside a guard scope `gotoChecked` is `page.goto`.
  *
  * Only the guard's own records count, matched to the page's own top-level
@@ -33,6 +36,7 @@ import type { Page, Request, Response } from "playwright";
 
 import {
   CLASS_TEXT,
+  NO_ANSWER_HEADER,
   REFUSED_BY_NAME_FIX,
   refusedByName,
   refusedTunnel,
@@ -78,22 +82,40 @@ export class UnresolvedHostError extends Error {
 }
 
 /**
+ * The site did not answer a plain http document: the guard could not
+ * connect to it, it closed the connection or did not answer in time, or
+ * its answer could not be passed on.
+ */
+export class NoAnswerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NoAnswerError";
+  }
+}
+
+/**
  * Whether `err` says the page went where the guard refused, or where the
- * upstream proxy or DNS could not take it: what was read of the page after
- * that may be the guard's own answer, not the page.
+ * upstream proxy, DNS or the site itself gave no answer: what was read of
+ * the page after that may be the guard's own answer, not the page.
  */
 export function isGuardStop(err: unknown): boolean {
-  return err instanceof GuardRefusedPageError || err instanceof UpstreamProxyError || err instanceof UnresolvedHostError;
+  return (
+    err instanceof GuardRefusedPageError ||
+    err instanceof UpstreamProxyError ||
+    err instanceof UnresolvedHostError ||
+    err instanceof NoAnswerError
+  );
 }
 
 /** The page methods the watch uses; a Playwright `Page` has them all. */
 type WatchedPage = Pick<Page, "goto" | "on" | "mainFrame">;
 
-/** Why a top-level navigation did not open: the guard refused it, or the upstream proxy could not carry it. */
+/** Why a top-level navigation did not open: the guard refused it, the upstream proxy could not carry it, or the site was not there to answer. */
 type Stop =
   | { kind: "refused"; entry: BlockedRequest; detail: string }
   | { kind: "failed"; entry: FailedRequest; detail: string }
-  | { kind: "unresolved"; host: string; detail: string };
+  | { kind: "unresolved"; host: string; detail: string }
+  | { kind: "unanswered"; host: string; reason: string; detail: string };
 
 /** The page's navigation since the last `gotoChecked`. */
 interface Landing {
@@ -203,9 +225,17 @@ function unresolved(url: string, host: string, detail: string): UnresolvedHostEr
   return new UnresolvedHostError(detail ? `${head}\nDetail: ${detail}` : head);
 }
 
+function unanswered(url: string, host: string, reason: string, detail: string): NoAnswerError {
+  const head =
+    `Could not open ${clip(url, MAX_URL_CHARS)}: ${clip(host, MAX_URL_CHARS)} ${reason}, ` +
+    "so there is no page to read. Check that the site is running, then retry.";
+  return new NoAnswerError(detail ? `${head}\nDetail: ${detail}` : head);
+}
+
 /** The error for a stop; `detail` replaces the stop's own, as the browser's error line does. */
 function errorFor(url: string, stop: Stop, detail = stop.detail): Error {
   if (stop.kind === "unresolved") return unresolved(url, stop.host, detail);
+  if (stop.kind === "unanswered") return unanswered(url, stop.host, stop.reason, detail);
   return stop.kind === "refused" ? refusal(url, stop.entry, detail) : proxyFailure(url, stop.entry, detail);
 }
 
@@ -234,7 +264,8 @@ function reaching(r: Route, entry: FailedRequest): string {
 /**
  * The guard's own answer in place of a top-level document: its 403 when it
  * refused it, or its 502 when the upstream proxy could not carry it, and
- * only when the guard has a record of that.
+ * only when the guard has a record of that; or, for plain http, its 502
+ * when the name did not resolve or the site did not answer.
  */
 function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redirected: boolean): Stop | undefined {
   const headers = typeof res.headers === "function" ? res.headers() : {};
@@ -249,11 +280,16 @@ function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redi
     if (entry) return { kind: "failed", entry, detail: reaching(r, entry) };
   }
   // Only on plain http, where the guard writes the answer and drops a site's
-  // own copy of this header; over https the site writes everything.
-  if (headers[UNRESOLVED_HEADER] !== undefined) {
+  // own copy of these headers; over https the site writes everything.
+  const noAnswer = headers[NO_ANSWER_HEADER];
+  if (headers[UNRESOLVED_HEADER] !== undefined || noAnswer !== undefined) {
     try {
       const u = new URL(res.url());
-      if (u.protocol === "http:") return { kind: "unresolved", host: u.hostname, detail: r === "self" ? "" : `${ROUTE_TO[r]}${u.host}.` };
+      if (u.protocol === "http:") {
+        const detail = r === "self" ? "" : `${ROUTE_TO[r]}${u.host}.`;
+        if (headers[UNRESOLVED_HEADER] !== undefined) return { kind: "unresolved", host: u.hostname, detail };
+        return { kind: "unanswered", host: u.host, reason: noAnswer!, detail };
+      }
     } catch {
       // Not a URL: nothing to say.
     }

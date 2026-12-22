@@ -25,6 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **EKS Pod Identity's IPv6 address is refused as a metadata endpoint.**
+  `fd00:ec2::23`, the IPv6 address of the agent that hands pods their AWS
+  credentials, was treated as a private address, so
+  `PIXELCHECK_ALLOW_PRIVATE=1` opened it. It is now on the metadata list
+  next to its IPv4 address `169.254.170.23`, and no setting opens it.
+- **An empty proxy variable no longer hides the other spelling.** With
+  `HTTPS_PROXY` set to an empty string, the network guard did not read
+  `https_proxy` and went direct, or through `ALL_PROXY`, instead of through
+  the proxy that was set; `doctor` said no proxy was set. An empty or blank
+  `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` or `NO_PROXY` now counts as not
+  set, in the guard and in `doctor`.
 - **`doctor` no longer prints the proxy password.** The Network proxy check
   showed `HTTPS_PROXY` as written, so a proxy address with a login
   (`http://user:pass@proxy:8080`) reached the terminal and, through the MCP
@@ -127,6 +138,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs out, the result says `may_still_be_loading: true`. A page that
   keeps polling is still not flagged; one that holds a request open for
   good (long polling) now is.
+- **The Node.js floor is 22.12, the oldest 22.x the browser engine
+  supports.** `engines.node` said `>=22.0.0` and `doctor` passed any 22.x,
+  but Stagehand, which drives the browser, declares
+  `^20.19.0 || >=22.12.0`. On Node 22.0 to 22.11, `doctor` said the
+  environment was fine. `engines.node` is now `>=22.12.0`, and `doctor`
+  fails below 22.12 and says to upgrade. npm only warns about `engines`
+  unless `engine-strict` is set, so an install on an older 22.x still
+  goes through.
+  The example post-deploy workflow in `docs/integration/` set up Node 20;
+  it now sets up Node 22.
 - **`get_last_report` returns the audit an MCP client just ran.**
   `audit_url` and `explore_url` said they write history, but only the CLI
   saved runs to `./reports/history.db`. After an MCP audit,
@@ -201,6 +222,100 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now asks what the instruction itself would do and clicks an element only
   when every suggested action is a click; when any is to type, choose or
   scroll, the step goes on to the next fallback.
+- **`diagnose` no longer reports 100 when the model's reply is unusable.**
+  A reply that could not be read as JSON, had no list of findings, or
+  listed only findings that could not be used (no valid severity,
+  dimension, title and description, no evidence the page's diagnostics
+  contain, or a dimension that was not checked) came back as
+  `status: "ok"`, `overall_health_score: 100`
+  and every dimension "No findings — dimension passes audit." It is now
+  `status: "error"` with the reason in `error`, `overall_health_score:
+  null` and no dimension scores; over MCP the reply is flagged as an error.
+  The cost of the call is still counted.
+- **`judge` scores only what the model actually scored.** A verdict
+  repeated for the same criterion counts once, so it cannot hide a
+  criterion the model left out. A `null` or non-numeric score is not
+  counted as 0, and a score outside 0–10 (for example a reply on a 0–100
+  scale) is dropped instead of being clamped to 10 or 0. When any
+  criterion is left unscored, `overall_score` is `null` instead of a
+  partial average, and `summary` starts with `Not scored:` and the
+  criterion ids. A reply that cannot be read, or that has no usable score
+  at all, is `status: "error"` with the reason in `error`; it used to be
+  `ok` with a "low" finding about the parse error, which read as a problem
+  on the page. The same rules apply to `visualScoring` in `see`, `act` and
+  `extract`.
+- **An audit step whose critic reply cannot be read no longer passes.**
+  The critic returned no scores and one "low" issue, and a step with no
+  scores counted as `pass`. The step now reports the error (`warn`, or
+  `fail` for a `critical` step), like any other step that could not run.
+  The cost of the call is still added to the run.
+- **`compare` in fast mode no longer leaves an empty `judge` result in
+  the cache.** Fast mode took each side's screenshot by running `judge`
+  with a stand-in model that returned nothing, and that result was cached
+  under the same key as a real `judge` of the page. A `judge` of the same
+  page with the same options within the cache's lifetime (24 hours by
+  default) came back with no scores, without calling the model. Fast mode
+  now takes its screenshots with `see`, which writes nothing to the cache.
+  Cache entries are tied to the release, so entries left by an earlier
+  version are not served after upgrading.
+- **A unit that was not scored no longer counts as a score of 0.** A
+  functional scenario with no visual review, or a unit whose review
+  failed, has no scores and an `overall_score` of 0. Every average counted
+  that 0: one unit at 8.0 next to one unscored unit made the run 4.0 in
+  history, trends, the PDF and `--min-score`, which then failed the build.
+  Averages now use only the scored units, and reports, `history`, `diff`,
+  JUnit and the live view show "Not scored" instead of 0.0. The JSON report
+  is unchanged (`scores: []`, `overall_score: 0`). SARIF and the `audit_url`
+  reply leave out `overall_score` for an unscored unit, and the `audit_url`
+  reply adds a warning saying so. A run in which no unit was scored is shown
+  as not scored, and gives no score change in `diff` and trends; the HTML
+  report's trend chart leaves its point out but keeps its place and counts it.
+- **A plain http page that does not answer no longer opens as an empty
+  page.** Over MCP, when the network guard could not get an answer from a
+  site it allowed (nothing listening, the connection closed, no answer in
+  time), it answered the browser with an empty 502 of its own, and the
+  call said `status: ok` with an empty page; without the guard the browser
+  reports the connection error. The same happened with the guard's 502 for
+  an answer it could not pass on. `see`, `act`, `extract` and the other
+  page tools now fail with the reason, for example "127.0.0.1:3000 refused
+  the connection: nothing is listening there", and name the address when
+  the page went there itself. https pages already failed with the
+  browser's error. A connection the guard keeps open between requests
+  that the site closed while it sat idle does not count as no answer: a
+  request without a body is sent again, once, on a new connection, as
+  browsers do.
+- **A page that answers 404 or 500 is no longer read as a normal page.**
+  The page still opens and the reply still says `status: "ok"`, since the
+  call worked; nothing in it said the page was the site's error page. Over
+  MCP, the reply of `see`, `act`, `extract` and `diagnose` now ends with
+  a line naming the status, for example "The page answered HTTP 404 (Not
+  Found).", taken from the page's network log. The result itself is
+  unchanged. The network log does not say which frame a document belongs
+  to, so the line is given only when every answer for the page's address
+  agrees, redirects aside. `judge` keeps no network log, so its reply has
+  no such line; neither does a reply whose answers for the page disagree,
+  include one with no status yet or one that failed, or whose network log
+  was cut at its 500-request limit, nor one for a page that changed its
+  address with `history.pushState` after it loaded.
+- **Documents and messages say what the code does.** The README said a run
+  below `--min-score` exits 1; it exits 3. The `AUDIT_HOME` warning said the
+  variable would be removed in v2.0; it is still read, and goes in a future
+  major release. SECURITY.md said the shipped dependencies had 17 low
+  advisories; `npm audit --omit=dev` now reports none, and the development
+  tools' advisories are listed as they are today. SECURITY.md now says how
+  the browser download is checked, and that it is not checked against a
+  per-file checksum because none is published.
+- **When every model provider fails, the error says what to do.**
+  `AllProvidersFailedError` from `createProvider()`'s fallback chain listed
+  what went wrong with each provider and stopped there. It now ends with
+  a step for each failure it recognises: set `ANTHROPIC_API_KEY` when it is
+  missing, check it when the API does not accept it, run
+  `pixelcheck doctor` for any other Anthropic failure, start Ollama or set
+  `OLLAMA_BASE_URL` when Ollama cannot be reached, and pull the model when
+  Ollama does not have it. A cost-guard stop already names the setting to
+  change and gets no step. A cancelled tool call is now thrown as the
+  cancel, without trying the next provider; it used to be reported as
+  every provider failing.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
