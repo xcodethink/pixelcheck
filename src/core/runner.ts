@@ -814,9 +814,7 @@ export function claimRunDir(
   stamp: string,
   tag: string,
 ): { runId: string; runDir: string } {
-  // mode 0o700 — owner-only: per-run reports may contain
-  // screenshots / DOM / LLM responses about user-private content.
-  fs.mkdirSync(outputRoot, { recursive: true, mode: 0o700 });
+  makeReportsFolder(outputRoot);
   for (let n = 1; n <= 1000; n++) {
     const runId = n === 1 ? `${stamp}_${tag}` : `${stamp}-${n}_${tag}`;
     const runDir = path.join(outputRoot, runId);
@@ -830,6 +828,48 @@ export function claimRunDir(
   throw new Error(
     `No free run folder for ${stamp}_${tag} in ${outputRoot}: 1000 runs started in the same second.`,
   );
+}
+
+/**
+ * Create the reports folder and its parents, or say which folder could not
+ * be written and how to choose another. Node's recursive mkdir reports a
+ * parent it could not create as ENOENT on the folder itself ("no such file
+ * or directory, mkdir '/reports/mcp'"), which reads as if the folder were
+ * only missing.
+ */
+function makeReportsFolder(dir: string): void {
+  try {
+    // mode 0o700 — owner-only: per-run reports may contain
+    // screenshots / DOM / LLM responses about user-private content.
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? "an error";
+    const blocker = unwritableAncestor(dir);
+    const cause = blocker ? `${blocker} is not writable by this process (${code})` : (err as Error).message;
+    const cwd = process.cwd();
+    const fix = isInside(dir, cwd)
+      ? `Reports go under the working directory, ${cwd}. Run from a folder you can write to, give the CLI another folder with --out, ` +
+        "or set the MCP server's working directory (cwd) in the client's configuration."
+      : "Choose a folder this process can write to.";
+    throw new Error(`Could not create the reports folder ${dir}: ${cause}. ${fix}`, { cause: err });
+  }
+}
+
+/** The nearest existing folder above `dir` when this process cannot write to it, else undefined. */
+function unwritableAncestor(dir: string): string | undefined {
+  let d = path.dirname(dir);
+  while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
+  try {
+    fs.accessSync(d, fs.constants.W_OK);
+    return undefined;
+  } catch {
+    return d;
+  }
+}
+
+function isInside(dir: string, parent: string): boolean {
+  const rel = path.relative(parent, dir);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
 function timestamp(): string {
