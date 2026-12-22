@@ -83,6 +83,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seconds, and a page that failed to open no longer waits a second time
   for its browser. Tools built on `see` (`judge`, `compare`, `diagnose`)
   get the same limit.
+- **The HTML audit report says when the run did not cover its plan.** A
+  run where no unit ran (the budget cap stopped it before the first unit,
+  or no persona was found) showed only a row of zeros, with nothing to
+  say why. The report now says that no scenarios ran and how many were
+  planned, or, when some ran, how many planned units did not run. The
+  Markdown summary and the CLI already said so.
+- **The trends dashboard's `<html lang>` follows its locale.** It was
+  always `en`, so a screen reader or browser translation read a dashboard
+  in Chinese, Japanese, Spanish or German as English.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
