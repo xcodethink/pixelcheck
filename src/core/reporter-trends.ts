@@ -26,6 +26,7 @@ import type { HistoryEntry } from "./history.js";
 import { loadHistory } from "./history.js";
 import { DEFAULT_LOCALE, formatRunsCount, t, type Locale } from "./i18n.js";
 import { escapeHtml } from "./html-escape.js";
+import { isRunScored } from "./unit-score.js";
 
 // Re-exported because this module used to own the definition.
 export { escapeHtml };
@@ -67,7 +68,7 @@ export function renderTrendsHtml(
     `<style>${stylesheet()}</style>`,
     HTML_HEAD_CLOSE,
     headerSection(projectLabel, ordered.length, summary, locale),
-    summaryCards(summary, locale),
+    summaryCards(summary, ordered.some(isRunScored), locale),
     chartsSection(ordered, locale),
     tableSection(entries.slice(0, 25), locale),
     HTML_FOOTER,
@@ -125,16 +126,25 @@ export function computeSummary(orderedAsc: HistoryEntry[]): TrendsSummary {
   }
   const first = orderedAsc[0]!;
   const latest = orderedAsc[orderedAsc.length - 1]!;
-  const last7 = orderedAsc.slice(-7);
-  const last30 = orderedAsc.slice(-30);
-  const sum = (rows: HistoryEntry[]): number =>
-    rows.reduce((acc, r) => acc + r.overallScore, 0);
+  // Scores come only from runs in which a unit was scored. A run with no
+  // scored unit stores 0, which is not a score (see unit-score.ts):
+  // latestScore is the latest scored run's, the means are over the scored
+  // runs among the last 7 and 30, and the delta is between the first and
+  // latest scored runs.
+  const scored = orderedAsc.filter(isRunScored);
+  const mean = (rows: HistoryEntry[]): number | null => {
+    const s = rows.filter(isRunScored);
+    return s.length > 0 ? s.reduce((acc, r) => acc + r.overallScore, 0) / s.length : null;
+  };
+  const firstScored = scored[0];
+  const latestScored = scored[scored.length - 1];
   return {
     totalRuns: orderedAsc.length,
-    latestScore: latest.overallScore,
-    meanLast7: last7.length > 0 ? sum(last7) / last7.length : null,
-    meanLast30: last30.length > 0 ? sum(last30) / last30.length : null,
-    scoreDeltaVsFirst: latest.overallScore - first.overallScore,
+    latestScore: latestScored?.overallScore ?? 0,
+    meanLast7: mean(orderedAsc.slice(-7)),
+    meanLast30: mean(orderedAsc.slice(-30)),
+    scoreDeltaVsFirst:
+      firstScored && latestScored ? latestScored.overallScore - firstScored.overallScore : null,
     totalCostUsd: orderedAsc.reduce((acc, r) => acc + r.totalCostUsd, 0),
     totalIssues: orderedAsc.reduce((acc, r) => acc + r.totalIssues, 0),
     totalCriticalIssues: orderedAsc.reduce(
@@ -476,7 +486,7 @@ function headerSection(
 </header>`;
 }
 
-function summaryCards(s: TrendsSummary, locale: Locale): string {
+function summaryCards(s: TrendsSummary, anyScored: boolean, locale: Locale): string {
   if (s.totalRuns === 0) {
     const msg = t("trends_empty_state", locale).replace(
       /`pixelcheck run`/g,
@@ -495,7 +505,7 @@ function summaryCards(s: TrendsSummary, locale: Locale): string {
   const m7 = s.meanLast7 !== null ? s.meanLast7.toFixed(1) : "—";
   const m30 = s.meanLast30 !== null ? s.meanLast30.toFixed(1) : "—";
   return `<div class="cards">
-  <div class="card"><div class="label">${escapeHtml(t("latest_score", locale))}</div><div class="value">${s.latestScore.toFixed(1)} <span class="delta ${dCls}">${dStr}</span></div></div>
+  <div class="card"><div class="label">${escapeHtml(t("latest_score", locale))}</div><div class="value">${anyScored ? `${s.latestScore.toFixed(1)} <span class="delta ${dCls}">${dStr}</span>` : escapeHtml(t("not_scored", locale))}</div></div>
   <div class="card"><div class="label">${escapeHtml(t("mean_last_7", locale))}</div><div class="value">${m7}</div></div>
   <div class="card"><div class="label">${escapeHtml(t("mean_last_30", locale))}</div><div class="value">${m30}</div></div>
   <div class="card"><div class="label">${escapeHtml(t("total_cost", locale))}</div><div class="value">$${s.totalCostUsd.toFixed(2)}</div></div>
@@ -507,7 +517,11 @@ function summaryCards(s: TrendsSummary, locale: Locale): string {
 function chartsSection(orderedAsc: HistoryEntry[], locale: Locale): string {
   if (orderedAsc.length === 0) return "";
 
-  const scorePts = orderedAsc.map((r, i) => ({ x: i, y: r.overallScore }));
+  // A run with no scored unit has no point on the score line.
+  const scorePts = orderedAsc
+    .map((r, i) => ({ x: i, y: r.overallScore, scored: isRunScored(r) }))
+    .filter((p) => p.scored)
+    .map(({ x, y }) => ({ x, y }));
   const issuePts = orderedAsc.map((r, i) => ({ x: i, y: r.totalIssues }));
   const critPts = orderedAsc.map((r, i) => ({ x: i, y: r.criticalIssues }));
   const costPts = orderedAsc.map((r, i) => ({ x: i, y: r.totalCostUsd }));
@@ -585,12 +599,12 @@ function tableSection(recent: HistoryEntry[], locale: Locale): string {
   const rows = recent
     .map((r) => {
       const date = formatDate(r.startedAt);
-      const score = r.overallScore.toFixed(1);
+      const score = isRunScored(r) ? r.overallScore.toFixed(1) : t("not_scored", locale);
       const cost = `$${r.totalCostUsd.toFixed(3)}`;
       return `<tr>
       <td>${escapeHtml(date)}</td>
       <td>${escapeHtml(r.id)}</td>
-      <td>${score}</td>
+      <td>${escapeHtml(score)}</td>
       <td>${r.passCount}</td>
       <td>${r.warnCount}</td>
       <td>${r.failCount}</td>

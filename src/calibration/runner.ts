@@ -26,7 +26,7 @@ import type {
 } from "./types.js";
 import { CalibrationSampleSchema } from "./types.js";
 import type { Persona, Scenario } from "../core/types.js";
-import { runCritic } from "../core/critic.js";
+import { CriticReplyError, runCritic } from "../core/critic.js";
 import { RESULT_SCHEMA_VERSION } from "../core/result-schema.js";
 import { ensureReportsGitignore } from "../core/report-dir.js";
 
@@ -338,7 +338,7 @@ export async function runCalibration(opts: CalibrationRunOpts): Promise<Calibrat
         agreement_rate: 0,
         max_distance: 10,
         issue_check: { passed: false, detail: "run error" },
-        cost_usd: 0,
+        cost_usd: err instanceof CriticReplyError ? err.costUsd : 0,
         duration_ms: Date.now() - start,
         error: errMsg,
       };

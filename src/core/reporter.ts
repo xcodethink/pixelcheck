@@ -4,6 +4,7 @@ import type { AuditRun, ScenarioRunResult, Issue } from "./types.js";
 import { redactDeep, buildRedactPatterns } from "./secrets.js";
 import { loadHistory, type HistoryEntry } from "./history.js";
 import { escapeHtml } from "./html-escape.js";
+import { isRunScored, isUnitScored, NOT_SCORED_TEXT } from "./unit-score.js";
 
 /**
  * Write JSON report (machine-readable, primary source of truth).
@@ -88,7 +89,7 @@ export function writeMarkdownSummary(
       `### [${r.status.toUpperCase()}] ${escapeMdCell(r.scenario_name)} — ${escapeMdCell(r.persona_display_name)}`,
     );
     lines.push("");
-    lines.push(`- Score: **${r.overall_score.toFixed(1)} / 10**`);
+    lines.push(`- Score: **${isUnitScored(r) ? `${r.overall_score.toFixed(1)} / 10` : NOT_SCORED_TEXT}**`);
     lines.push(`- Cost: $${r.cost_usd.toFixed(3)}`);
     lines.push(`- Duration: ${(r.duration_ms / 1000).toFixed(1)}s`);
     if (r.scores.length > 0) {
@@ -416,7 +417,7 @@ function renderUnit(r: ScenarioRunResult, runDir: string): string {
     <h2><span class="badge ${escapeHtml(badgeClass)}">${escapeHtml(r.status)}</span> ${escapeHtml(r.scenario_name)}</h2>
     <div class="meta-row">
       Persona: <strong>${escapeHtml(r.persona_display_name)}</strong> &middot;
-      Score: <strong>${r.overall_score.toFixed(1)}/10</strong> &middot;
+      Score: <strong>${isUnitScored(r) ? `${r.overall_score.toFixed(1)}/10` : NOT_SCORED_TEXT}</strong> &middot;
       Duration: ${(r.duration_ms / 1000).toFixed(1)}s &middot;
       Cost: $${r.cost_usd.toFixed(3)} &middot;
       Fingerprint: ${escapeHtml(r.fingerprint_id)}
@@ -465,14 +466,23 @@ function renderTrendSection(history: HistoryEntry[]): string {
   const maxScore = 10;
   const minScore = 0;
 
-  const points = sorted.map((entry, i) => {
+  // A run in which no unit was scored has no score to plot. It keeps its
+  // place on the x axis, so the points stay spaced by run, and its row in the
+  // table says it was not scored.
+  const points = sorted.flatMap((entry, i) => {
+    if (!isRunScored(entry)) return [];
     const x = padding + (n > 1 ? (i / (n - 1)) * plotW : plotW / 2);
     const y =
       padding +
       plotH -
       ((entry.overallScore - minScore) / (maxScore - minScore)) * plotH;
-    return { x, y, entry };
+    return [{ x, y, entry }];
   });
+  const unscoredRuns = n - points.length;
+  const unscoredNote =
+    unscoredRuns > 0
+      ? `<p class="trend-note" style="margin:4px 0 0;font-size:12px;color:#8b949e">${unscoredRuns} of ${n} runs ${unscoredRuns === 1 ? "was" : "were"} not scored and ${unscoredRuns === 1 ? "is" : "are"} not plotted.</p>`
+      : "";
 
   const polyline = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
 
@@ -513,7 +523,7 @@ function renderTrendSection(history: HistoryEntry[]): string {
     .slice(0, 10)
     .map((entry) => {
       const date = entry.startedAt.split("T")[0] ?? entry.startedAt.slice(0, 10);
-      const score = entry.overallScore.toFixed(1);
+      const score = isRunScored(entry) ? entry.overallScore.toFixed(1) : NOT_SCORED_TEXT;
       const passRate =
         entry.totalUnits > 0
           ? ((entry.passCount / entry.totalUnits) * 100).toFixed(0)
@@ -536,6 +546,7 @@ function renderTrendSection(history: HistoryEntry[]): string {
   return `<div class="trend-section">
     <h2>Quality Trend (Last ${sorted.length} Runs)</h2>
     <div class="trend-chart">${svg}</div>
+    ${unscoredNote}
     ${reliabilitySection}
     <table class="trend-table">
       <thead>
@@ -563,7 +574,7 @@ function renderReliabilityStats(latest?: HistoryEntry): string {
       <div class="label">Failed</div>
     </div>
     <div class="card">
-      <div class="num" style="color:var(--accent)">${latest.overallScore.toFixed(1)}</div>
+      <div class="num" style="color:var(--accent)">${isRunScored(latest) ? latest.overallScore.toFixed(1) : NOT_SCORED_TEXT}</div>
       <div class="label">Overall Score</div>
     </div>
   </div>`;
