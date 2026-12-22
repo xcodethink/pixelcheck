@@ -229,6 +229,21 @@ describe("a model-written visit", () => {
     expect(goto.mock.calls.at(-1)![0]).toBe("about:blank");
   });
 
+  it("keeps the navigation's own error when it timed out before the page changed", async () => {
+    const timeout = new Error("page.goto: Timeout 30000ms exceeded.");
+    const { ctx } = makeCtx("https://shop.example/");
+    // The page a click led to earlier, which a model-written visit may not open.
+    const goto = vi.fn(async (_url: string) => {
+      throw timeout;
+    });
+    Object.assign(ctx.page, { url: () => "http://127.0.0.1:6379/", goto });
+    const result = await executeStep(visit("https://93.184.215.14/slow"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("Timeout 30000ms exceeded");
+    expect(result.error).not.toContain("6379");
+    expect(goto.mock.calls.map((c) => c[0])).not.toContain("about:blank");
+  });
+
   it("keeps the navigation's own error when it failed on the browser's error page", async () => {
     const failed = new Error("page.goto: net::ERR_NAME_NOT_RESOLVED at https://nowhere.example/");
     const { ctx, goto } = makeCtx("https://shop.example/", "chrome-error://chromewebdata/", failed);

@@ -204,16 +204,21 @@ async function handleVisit(
     // A scenario's visit starts a new chain for the network guard.
     beginChainFor(ctx.page, url);
   }
+  const before = ctx.page.url();
   try {
     await gotoChecked(ctx.page, url, {
       waitUntil: step.wait_until,
       timeout: step.timeout ?? 30_000,
     });
-  } finally {
+  } catch (err) {
     // Also when the navigation failed: it can time out on the page it was
-    // redirected to.
-    if (origin === "model") await leaveIfRefused(ctx, url);
+    // redirected to. One that failed before the page changed (a timeout
+    // before the first response) left the browser on the page it was on,
+    // which this visit did not open: its own error is the one to report.
+    if (origin === "model" && ctx.page.url() !== before) await leaveIfRefused(ctx, url);
+    throw err;
   }
+  if (origin === "model") await leaveIfRefused(ctx, url);
   await ctx.page.waitForTimeout(800);
   await throwIfGuardRefused(ctx.page);
   return { status: "pass", output: { url } };
