@@ -67,6 +67,7 @@ import { getLogger } from "./logger.js";
 import { isCallCancelled } from "./call-scope.js";
 import { RESULT_SCHEMA_VERSION, type ResultCacheMeta } from "./result-schema.js";
 import { getPackageVersion } from "./version.js";
+import { classifyHost } from "./url-guard.js";
 
 const log = getLogger("result-cache");
 
@@ -178,6 +179,32 @@ function readEnvNumber(name: string, fallback: number): number {
 function isDisabledByEnv(): boolean {
   const v = (process.env.AUDIT_RESULT_CACHE_DISABLED ?? "").toLowerCase();
   return v === "1" || v === "true" || v === "yes";
+}
+
+/**
+ * Whether a page address is on this machine or a private network:
+ * `localhost`, a loopback, private or link-local address. Such a page is
+ * usually a development server whose content changes between calls, and
+ * the same address (`localhost:3000`) serves different projects, while a
+ * cache key knows only the address. Results for these pages are not
+ * cached unless a call asks for it with `cache: true`.
+ */
+export function isLocalPageUrl(url: unknown): boolean {
+  if (typeof url !== "string") return false;
+  try {
+    return classifyHost(new URL(url).hostname) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a call's result may be cached: what the call asked for, and
+ * when it did not say, every page except a local one (see
+ * {@link isLocalPageUrl}).
+ */
+export function cacheEnabledFor(cache: boolean | undefined, url: unknown): boolean {
+  return cache ?? !isLocalPageUrl(url);
 }
 
 // ─────────────────────────────────────────────────────────────

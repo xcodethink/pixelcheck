@@ -72,9 +72,10 @@ function originOf(url: string): string {
  * A copy of a tool result in which every page-sourced string is marked.
  * Every object with a string `url_final` is a page capture (the result of
  * see, act, extract or judge, or one side of compare); in it, `title`,
- * `dom.headings`, `dom.summary`, `dom.text_excerpt`, the console messages
- * and the title and text of every popup are marked with that page's
- * origin (a popup's with its own). Everything else is left as it is.
+ * `dom.headings`, `dom.summary`, `dom.text_excerpt`, the console messages,
+ * the value a `fill` step read back from its field, and the title and text
+ * of every popup are marked with that page's origin (a popup's with its
+ * own). Everything else is left as it is.
  */
 export function markPageText<T>(result: T, marker: PageTextMarker = newPageTextMarker()): T {
   return markValue(result, marker) as T;
@@ -106,6 +107,15 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   if (isObject(consoleBlock) && Array.isArray(consoleBlock.errors)) {
     for (const entry of consoleBlock.errors) {
       if (isObject(entry)) entry.text = wrap(entry.text);
+    }
+  }
+
+  // What a `fill` step read back from the field is the page's to write.
+  if (Array.isArray(capture.steps)) {
+    for (const step of capture.steps) {
+      if (isObject(step) && step.type === "fill" && isObject(step.output) && typeof step.output.value === "string") {
+        step.output.value = wrap(step.output.value);
+      }
     }
   }
 

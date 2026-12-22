@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AV Fixture — Fetch then render</title>
+</head>
+<body>
+<h1>Account</h1>
+<div id="panel"><p>shell</p></div>
+<script>
+  // The content waits for one request that takes 2 s. Nothing on the page
+  // says it is loading, and the DOM is quiet until the answer comes back.
+  fetch("/api/slow").then(function (r) { return r.json(); }).then(function () {
+    document.getElementById("panel").innerHTML = "<p>Your balance is 42 credits.</p>";
+  });
+</script>
+</body>
+</html>

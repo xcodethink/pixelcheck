@@ -56,7 +56,7 @@ import {
   type EvidenceRef,
   type StandardsReference,
 } from "../result-schema.js";
-import { withResultCache } from "../result-cache.js";
+import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import {
   see,
   type SeeOptions,
@@ -99,7 +99,10 @@ export interface DiagnoseOptions {
   /** Vision model used for visual scoring. Default same as `model`. */
   visualModel?: string;
 
-  /** Result cache. Default on. */
+  /**
+   * Result cache. Default on, except that localhost and private network
+   * addresses are not cached unless this is `true`.
+   */
   cache?: boolean;
   cacheBust?: boolean;
   cacheTtlMs?: number;
@@ -374,7 +377,7 @@ export async function diagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
   return withResultCache<DiagnoseResult>({
     primitive: "diagnose",
     cacheKeyInputs: diagnoseCacheKeyInputs(opts),
-    cacheEnabled: opts.cache !== false,
+    cacheEnabled: cacheEnabledFor(opts.cache, opts.url),
     cacheBust: opts.cacheBust,
     ttlMs: opts.cacheTtlMs,
     compute: () => computeDiagnose(opts),

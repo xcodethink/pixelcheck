@@ -35,6 +35,7 @@ import { stampedTextResult, type ToolResult } from "../result.js";
 import { markPageText } from "../page-text.js";
 import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
+import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
 const inputSchema = {
   type: "object",
@@ -73,7 +74,7 @@ const inputSchema = {
     },
     include_console: {
       type: "boolean",
-      description: "Include captured console errors. Default true.",
+      description: `Include captured console errors: the first ${CONSOLE_ERRORS_KEPT} distinct ones, with errors_count counting all of them. Default true.`,
     },
     timeout_ms: {
       type: "number",
@@ -97,7 +98,7 @@ const inputSchema = {
     cache: {
       type: "boolean",
       description:
-        "Result cache. Default true. Set false to bypass for one call.",
+        "Result cache. Default true, except for localhost and private network addresses (a dev server changes between calls), which are cached only when this is true. A cached reply starts with `cache` (`hit: true`, `age_ms`): it describes the page as it was then. Set false to bypass for one call.",
     },
     cache_bust: {
       type: "boolean",
