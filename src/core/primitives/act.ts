@@ -37,6 +37,7 @@ import * as path from "node:path";
 import { type BrowserContext, type JSHandle, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
+import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
 import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
@@ -243,6 +244,8 @@ export interface OpenConfig {
   locale: string;
   timezone: string;
   userAgent?: string;
+  /** The persona's network profile (`slow-3g`, `3g`, ...), emulated on the page. */
+  networkProfile?: string;
   headless: boolean;
   timeoutMs: number;
   waitFor: WaitFor;
@@ -332,6 +335,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       locale,
       timezone,
       userAgent,
+      networkProfile: persona.network_profile,
       headless,
       timeoutMs,
       waitFor,
@@ -1018,14 +1022,15 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       close: async () => {
         // Stagehand only holds a CDP session on a browser it did not launch;
         // closing it first, then our context and browser, mirrors the
-        // session wrapper's order.
-        await stagehand.close({ force: true }).catch(() => {});
+        // session wrapper's order. Its close talks to the browser too, so it
+        // gets the same limit as the browser's own close.
+        await waitAtMost(stagehand.close({ force: true }));
         await playwright.close();
       },
     };
   } catch (err) {
     if (opened) await opened.close();
-    else await browser.close().catch(() => {});
+    else await closeNow(browser, markerOf(browser), CLOSE_LIMIT_MS);
     throw err;
   }
 };

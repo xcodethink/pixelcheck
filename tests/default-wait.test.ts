@@ -25,6 +25,7 @@ import { act, type PlaywrightOpenFn } from "../src/core/primitives/act.js";
 import { extract, type StagehandOpenFn } from "../src/core/primitives/extract.js";
 import { diagnose } from "../src/core/primitives/diagnose.js";
 import { judge } from "../src/core/primitives/judge.js";
+import { DARK_PATTERN_CRITERIA } from "../src/core/critics/dark-pattern.js";
 import { settleAfterLoad, SETTLE_BUDGET_MS } from "../src/core/page-settle.js";
 import { _resetCacheForTests } from "../src/core/result-cache.js";
 import type { WaitFor } from "../src/core/primitives/see.js";
@@ -253,7 +254,11 @@ describe("cache: the default wait is not the same call as any explicit value", (
           return runSee(opts.waitFor, true, []);
         },
         _callVision: async () => ({
-          text: JSON.stringify({ verdicts: [], findings: [], summary: null }),
+          text: JSON.stringify({
+            verdicts: DARK_PATTERN_CRITERIA.map((c) => ({ criterion_id: c.id, score: 8, rationale: "", evidence: [] })),
+            findings: [],
+            summary: null,
+          }),
           inputTokens: 1,
           outputTokens: 1,
           costUsd: 0,

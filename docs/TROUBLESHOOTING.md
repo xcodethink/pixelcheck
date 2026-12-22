@@ -92,7 +92,9 @@ Private addresses are refused unless the server's environment has
 `PIXELCHECK_ALLOW_PRIVATE=1`, or `PIXELCHECK_ALLOW_HOSTS` naming the host
 (`host` or `host:port`). Add it to the server's `env` in your client's
 configuration, then restart the server (Claude Code: `/mcp`) so it takes
-effect. Cloud metadata endpoints stay blocked. A link-local address
+effect. An entry for a name allows it at any private address the name
+resolves to, now or later, so name only hosts you control, not a name a
+page sent the browser to. Cloud metadata endpoints stay blocked. A link-local address
 (169.254.0.0/16), where clouds run internal services, opens only when
 `PIXELCHECK_ALLOW_HOSTS` names the address itself, such as `169.254.10.5`;
 `PIXELCHECK_ALLOW_PRIVATE=1` does not open it.
@@ -156,6 +158,15 @@ open.
 The page's name, or a name it redirected to, has no address that this
 machine can look up. Check the spelling. If the name is only known inside a
 network you reach through a proxy, see the proxy section above.
+
+### A page "refused the connection" or "closed the connection"
+
+The site did not answer: nothing was listening at that address and port,
+it closed the connection, or it did not answer in time. For a development
+server, check that it is running and on the port in the URL. Over MCP the
+network guard connects to the site for the browser and says which of these
+happened; the reply names the address the page went to when it was not the
+URL you gave.
 
 ### `The browser is not installed`
 
@@ -390,6 +401,17 @@ full `--trace` output.
 ---
 
 ## Reports + output errors
+
+### `Could not create the reports folder`
+
+An audit writes its reports under the working directory: `./reports` for
+the CLI (or the folder `--out` names), and `./reports/mcp` or
+`./reports/mcp-explore` for `audit_url` and `explore_url`. When the process
+cannot write there, the run stops before it starts, and the error names
+the folder that is not writable. Run the CLI from a folder you can write
+to, or pass `--out <dir>`. For the MCP server, set its working directory
+(`cwd`) in your client's configuration to a folder you can write to, then
+restart the server.
 
 ### `audit.pdf` is missing
 
