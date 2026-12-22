@@ -117,6 +117,46 @@ describe("parts of the page the summary does not read", () => {
     expect(outline).toContain("inside 1 shadow root are not in this summary");
   });
 
+  it("measures a display: contents host by its root's own text and by nested display: contents hosts", async () => {
+    const outline = await outlineOf(`
+      <x-text id="t" style="display:contents"></x-text>
+      <x-outer id="o" style="display:contents"></x-outer>
+      <script>
+        document.getElementById("t").attachShadow({ mode: "open" }).textContent = "Text placed straight in the root";
+        const outer = document.getElementById("o").attachShadow({ mode: "open" });
+        outer.innerHTML = "<span style='display:contents'></span>";
+        outer.firstChild.attachShadow({ mode: "open" }).innerHTML = "<button>Go</button>";
+      </script>
+    `);
+    expect(outline).toContain("inside 2 shadow roots are not in this summary");
+  });
+
+  it("does not count a display: contents host whose content its parent clips away", async () => {
+    const outline = await outlineOf(`
+      <div style="width:200px;height:0;overflow:hidden"><x-gone id="g" style="display:contents"></x-gone></div>
+      <p>Hello</p>
+      <script>
+        document.getElementById("g").attachShadow({ mode: "open" }).innerHTML = "<button>Go</button>";
+      </script>
+    `);
+    expect(outline).not.toContain("[Not Read]");
+  });
+
+  it("counts a closed host whose only children are hidden", async () => {
+    const outline = await outlineOf(`
+      <x-a id="a"><div hidden>Later</div></x-a>
+      <x-b id="b"><span style="display:none">Later</span></x-b>
+      <script>
+        for (const id of ["a", "b"]) {
+          document.getElementById(id).attachShadow({ mode: "closed" }).innerHTML = "<button>Go</button>";
+        }
+      </script>
+    `);
+    expect(outline).toContain(
+      "inside 2 custom elements whose content cannot be read (probably a closed shadow root) are not in this summary",
+    );
+  });
+
   it("counts a closed host with only whitespace or a comment between its tags", async () => {
     const outline = await outlineOf(`
       <x-a id="a">

@@ -862,15 +862,19 @@ export async function extractDomSummary(
         // left out instead of reading as if they were not there. A closed
         // shadow root cannot be seen from the page; a custom element that
         // still takes up room with nothing inside it that renders (only
-        // whitespace, comments, or script, style, template, noscript, link
-        // or meta elements) is counted as one.
-        const UNRENDERED = "script,style,template,noscript,link,meta";
+        // whitespace, comments, script, style, template, noscript, link or
+        // meta elements, and elements that do not render: hidden with
+        // display:none, or left out by the shadow root, which Chromium
+        // gives no computed display at all) is counted as one.
         //
         // What a part renders is measured as for text: an element with
-        // display:contents has no box of its own, so it is measured by its
-        // children (for an open shadow root, the root's children) and judged
-        // by the nearest ancestor that has a box. A frame's own size is its
-        // content box: a 0×0 frame keeps the browser's default border.
+        // display:contents has no box of its own, so it is measured by what
+        // it holds (its own content and, for an open shadow root, the
+        // root's content, entering display:contents children the same way)
+        // and judged by the nearest ancestor that has a box, clipping
+        // included. A frame's own size is its content box: a 0×0 frame
+        // keeps the browser's default border.
+        const UNRENDERED = "script,style,template,noscript,link,meta";
         const [extent, onScreen] = [
           (el: Element, depth: number): DOMRect | null => {
             if (getComputedStyle(el).display !== "contents") {
@@ -882,10 +886,16 @@ export async function extractDomSummary(
             let top = Infinity;
             let right = -Infinity;
             let bottom = -Infinity;
-            const range = document.createRange();
-            range.selectNodeContents(el);
-            const parts: Array<DOMRect | null> = [range.getBoundingClientRect()];
-            for (const child of Array.from(el.shadowRoot?.children ?? [])) parts.push(extent(child, depth + 1));
+            const parts: Array<DOMRect | null> = [];
+            for (const holder of [el, el.shadowRoot]) {
+              if (!holder) continue;
+              const range = document.createRange();
+              range.selectNodeContents(holder);
+              parts.push(range.getBoundingClientRect());
+              for (const child of Array.from(holder.children)) {
+                if (getComputedStyle(child).display === "contents") parts.push(extent(child, depth + 1));
+              }
+            }
             for (const p of parts) {
               if (!p || (p.width === 0 && p.height === 0)) continue;
               left = Math.min(left, p.left);
@@ -911,7 +921,7 @@ export async function extractDomSummary(
             const width = frame ? el.clientWidth : r.width;
             const height = frame ? el.clientHeight : r.height;
             if (width <= 1 || height <= 1) return false;
-            return !outOfSight(box, r);
+            return !outOfSight(el, r);
           },
         ];
         const unread = { frames: 0, openShadowRoots: 0, closedHosts: 0 };
@@ -928,7 +938,12 @@ export async function extractDomSummary(
             for (const n of Array.from(el.childNodes)) {
               if (n.nodeType === Node.COMMENT_NODE) continue;
               if (n.nodeType === Node.TEXT_NODE && !/\S/.test(n.textContent ?? "")) continue;
-              if (n.nodeType === Node.ELEMENT_NODE && (n as Element).matches(UNRENDERED)) continue;
+              if (
+                n.nodeType === Node.ELEMENT_NODE &&
+                ((n as Element).matches(UNRENDERED) || /^(none)?$/.test(getComputedStyle(n as Element).display))
+              ) {
+                continue;
+              }
               empty = false;
               break;
             }
