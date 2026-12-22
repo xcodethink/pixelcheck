@@ -32,6 +32,7 @@ import type { AuditRun, Issue, ScenarioRunResult } from "./types.js";
 import { redactDeep, buildRedactPatterns } from "./secrets.js";
 import { findWcagCriterion, wcagHelpUrl, wcagSarifRuleId } from "./wcag.js";
 import { getPackageVersion } from "./version.js";
+import { isUnitScored, NOT_SCORED_TEXT } from "./unit-score.js";
 
 // ─────────────────────────────────────────────────────────────
 // Severity mapping table
@@ -176,6 +177,11 @@ export function renderJunitXml(audit: AuditRun): string {
   return lines.join("\n") + "\n";
 }
 
+/** "7.5 / 10", or "Not scored" for a unit with no critic score. */
+function unitScoreText(r: ScenarioRunResult): string {
+  return isUnitScored(r) ? `${r.overall_score.toFixed(1)} / 10` : NOT_SCORED_TEXT;
+}
+
 function summarizeIssuesForFailure(r: ScenarioRunResult): {
   summary: string;
   detail: string;
@@ -183,7 +189,7 @@ function summarizeIssuesForFailure(r: ScenarioRunResult): {
   if (r.issues.length === 0) {
     return {
       summary: r.status === "fail" ? "Audit failed" : "Audit warned",
-      detail: `Score: ${r.overall_score.toFixed(1)} / 10`,
+      detail: `Score: ${unitScoreText(r)}`,
     };
   }
   const top = r.issues[0]!;
@@ -199,7 +205,7 @@ function summarizeIssuesForFailure(r: ScenarioRunResult): {
 
 function renderSystemOut(r: ScenarioRunResult): string {
   const parts: string[] = [];
-  parts.push(`Overall score: ${r.overall_score.toFixed(1)} / 10`);
+  parts.push(`Overall score: ${unitScoreText(r)}`);
   parts.push(`Cost: $${r.cost_usd.toFixed(3)}`);
   parts.push(`Steps: ${r.steps.length}`);
   for (const s of r.scores) {
@@ -267,7 +273,8 @@ interface SarifResult {
     scenario_name: string;
     persona_id: string;
     persona_display_name: string;
-    overall_score: number;
+    /** Absent when the unit was not scored (no critic score). */
+    overall_score?: number;
     cost_usd: number;
     recommendation: string;
   };
@@ -338,7 +345,7 @@ export function renderSarif(audit: AuditRun, tool: SarifToolDriver = defaultTool
           scenario_name: r.scenario_name,
           persona_id: r.persona_id,
           persona_display_name: r.persona_display_name,
-          overall_score: r.overall_score,
+          ...(isUnitScored(r) ? { overall_score: r.overall_score } : {}),
           cost_usd: r.cost_usd,
           recommendation: issue.recommendation,
         },

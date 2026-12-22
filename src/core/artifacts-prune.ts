@@ -19,8 +19,13 @@
  *       AUDIT_DIAGNOSE_RETENTION_DAYS
  *     (diagnose's variables are singular: AUDIT_DIAGNOSE_DIR was named
  *     before it was pruned, and its directory is `diagnoses`)
- *   - "Delete entries whose mtime is older than the retention window."
- *     mtime not ctime → robust against clock skew on shared filesystems.
+ *   - "Delete call directories whose mtime is older than the retention
+ *     window." mtime not ctime → robust against clock skew on shared
+ *     filesystems.
+ *   - Only call directories: a folder whose name has the form every
+ *     primitive gives its calls (`<UTC time>-<6 hex>`). A directory
+ *     variable can point at a folder that holds other things too; those
+ *     are never deleted, whatever their age.
  *   - Top-level entry granularity only — we never recurse into a call's
  *     subdirectory and selectively delete files; either the whole call
  *     stays or the whole call goes. Half-deleted call dirs are useless.
@@ -40,7 +45,8 @@
  *   - Missing dir is fine (log + skip, not an error)
  *   - Permission denied is fine (log warn + skip; user's home perms not
  *     our problem)
- *   - We never touch anything outside the configured artifact dirs
+ *   - We never touch anything outside the configured artifact dirs, or
+ *     anything inside them that a primitive did not create
  */
 
 import * as fs from "node:fs";
@@ -85,6 +91,18 @@ function retentionEnvVar(kind: ArtifactKind): string {
 const DEFAULT_RETENTION_DAYS = 30;
 
 /**
+ * The name every primitive gives a call's directory: the call's UTC time
+ * from `toISOString()` with `:` and `.` replaced by `-`, then `-` and 6
+ * random hex characters (`2026-12-21T07-37-26-123Z-a1b2c3`).
+ */
+const CALL_DIR_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/;
+
+/** True when `name` has the form of a call directory a primitive created. */
+export function isCallDirName(name: string): boolean {
+  return CALL_DIR_NAME.test(name);
+}
+
+/**
  * Where the prune-stamp lives — used by MCP-server lazy prune to avoid
  * running prune more than once per 24h.
  */
@@ -116,6 +134,8 @@ export interface PruneEntry {
   retentionDays: number;
   scanned: number;
   deleted: number;
+  /** Entries in the directory that are not call directories; never deleted. */
+  leftAlone: number;
   bytesFreed: number;
   errors: string[];
   skipped: boolean;
@@ -173,6 +193,7 @@ export function pruneOneKind(
     retentionDays,
     scanned: 0,
     deleted: 0,
+    leftAlone: 0,
     bytesFreed: 0,
     errors: [],
     skipped: false,
@@ -202,12 +223,16 @@ export function pruneOneKind(
   }
 
   for (const dirent of dirents) {
+    if (!dirent.isDirectory() || !isCallDirName(dirent.name)) {
+      entry.leftAlone++;
+      continue;
+    }
     entry.scanned++;
     const full = path.join(dir, dirent.name);
     try {
       const stat = fs.statSync(full);
       if (stat.mtimeMs >= cutoffMs) continue;
-      const bytes = dirent.isDirectory() ? dirSizeBytes(full) : stat.size;
+      const bytes = dirSizeBytes(full);
       fs.rmSync(full, { recursive: true, force: true });
       entry.deleted++;
       entry.bytesFreed += bytes;
@@ -319,6 +344,11 @@ export function renderPruneReport(result: PruneResult): string[] {
         entry.deleted
       } (freed ${formatBytes(entry.bytesFreed)}, retention ${entry.retentionDays}d)`,
     );
+    if (entry.leftAlone > 0) {
+      lines.push(
+        `    left ${entry.leftAlone} other ${entry.leftAlone === 1 ? "entry" : "entries"} alone (not made by PixelCheck)`,
+      );
+    }
     for (const err of entry.errors) {
       lines.push(`    ! ${err}`);
     }
