@@ -22,7 +22,11 @@
  *  - Acquire: open `<lockfile>` with O_EXCL|O_CREAT|O_WRONLY. If it
  *    exists, read its contents (pid + iso timestamp). If the pid is
  *    not alive OR the timestamp is older than `staleAfterMs`, treat
- *    the lock as abandoned and unlink it, then retry once.
+ *    the lock as abandoned and unlink it, then retry once. A lock held
+ *    by a caller in this same process is never abandoned, however old
+ *    its timestamp: this process knows that caller is still inside. For
+ *    another process the age is what decides, since a live pid may be a
+ *    new process that reused a crashed holder's pid.
  *
  *  - Wait: if the lock is held by a live process, sleep with
  *    exponential backoff up to `timeoutMs`. Throw on timeout.
@@ -75,6 +79,18 @@ interface LockHolder {
   acquiredAt: string;
   /** Tells apart two holders in one process. Older lockfiles have none. */
   id?: string;
+}
+
+/**
+ * The ids of the locks callers in this module are holding right now. A
+ * lockfile with this process's pid and one of these ids is held, not
+ * abandoned. Another copy of this module (a worker thread) has its own set,
+ * so its locks are judged as before, by age.
+ */
+const heldHere = new Set<string>();
+
+function heldInThisProcess(holder: LockHolder): boolean {
+  return holder.pid === process.pid && holder.id !== undefined && heldHere.has(holder.id);
 }
 
 let _clockForTests: (() => number) | null = null;
@@ -229,6 +245,9 @@ function releaseIfOurs(lockPath: string, ours: LockHolder): void {
 
 function isStale(holder: LockHolder | null, staleAfterMs: number): boolean {
   if (!holder) return true;
+  // A caller here is still inside, even when it ran past the stale age
+  // without refreshing (a stalled event loop, a machine that slept).
+  if (heldInThisProcess(holder)) return false;
   const ts = Date.parse(holder.acquiredAt);
   if (!Number.isFinite(ts)) return true;
   if (now() - ts > staleAfterMs) return true;
@@ -329,6 +348,7 @@ export async function withFileLock<T>(
     backoff = Math.min(maxBackoffMs, backoff * 2);
   }
 
+  heldHere.add(ours.id!);
   const refresh =
     opts.refreshMs !== undefined && opts.refreshMs > 0
       ? setInterval(() => {
@@ -340,6 +360,7 @@ export async function withFileLock<T>(
     return await fn();
   } finally {
     if (refresh) clearInterval(refresh);
+    heldHere.delete(ours.id!);
     releaseIfOurs(lockPath, ours);
   }
 }
@@ -386,9 +407,11 @@ export function withFileLockSync<T>(
     backoff = Math.min(maxBackoffMs, backoff * 2);
   }
 
+  heldHere.add(ours.id!);
   try {
     return fn();
   } finally {
+    heldHere.delete(ours.id!);
     releaseIfOurs(lockPath, ours);
   }
 }

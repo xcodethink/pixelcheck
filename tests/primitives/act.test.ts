@@ -314,6 +314,35 @@ describe("act — schema field plumbing", () => {
     expect(r.screenshot!.height).toBe(1);
   });
 
+  it("passes the persona's network profile to the browser, with either engine", async () => {
+    const persona = { id: "slow-mobile", network_profile: "slow-3g" };
+    const profiles: Array<string | undefined> = [];
+    const { open } = fakeOpen({});
+    await act({
+      url: "https://x/",
+      steps: [],
+      artifactsRoot: workspace,
+      persona,
+      _open: async (cfg) => {
+        profiles.push(cfg.networkProfile);
+        return open(cfg);
+      },
+    });
+    const { open: openStagehand } = fakeOpenStagehand({});
+    await act({
+      url: "https://x/",
+      steps: [{ type: "click", selector: "a" }],
+      artifactsRoot: workspace,
+      engine: "stagehand",
+      persona,
+      _openStagehand: async (cfg) => {
+        profiles.push(cfg.networkProfile);
+        return openStagehand(cfg);
+      },
+    });
+    expect(profiles).toEqual(["slow-3g", "slow-3g"]);
+  });
+
   it("nullifies dom and console when toggles off; still always takes final screenshot", async () => {
     const { open } = fakeOpen({});
     const r = await act({
