@@ -10,6 +10,7 @@ import {
   CallCancelledError,
   callScopedFetch,
   callSignal,
+  cancelOr,
   isCallCancelled,
   runInCallScope,
   throwIfCallCancelled,
@@ -55,6 +56,29 @@ describe("call scope", () => {
       }),
     ]);
     expect(Object.fromEntries(seen)).toEqual({ a: true, b: false });
+  });
+});
+
+describe("cancelOr", () => {
+  const failure = new Error("Target page, context or browser has been closed");
+
+  it("keeps a failure outside a call, or in a call that has not been cancelled", async () => {
+    expect(cancelOr(failure)).toBe(failure);
+    await runInCallScope(new AbortController().signal, async () => {
+      expect(cancelOr(failure)).toBe(failure);
+    });
+  });
+
+  it("reports a failure caught after the call was cancelled as the cancel", async () => {
+    const controller = new AbortController();
+    controller.abort("over the time limit");
+    await runInCallScope(controller.signal, async () => {
+      const reported = cancelOr(failure);
+      expect(reported).toBeInstanceOf(CallCancelledError);
+      expect((reported as Error).message).toBe("The tool call was cancelled: over the time limit");
+      const cancel = new CallCancelledError("earlier");
+      expect(cancelOr(cancel)).toBe(cancel);
+    });
   });
 });
 

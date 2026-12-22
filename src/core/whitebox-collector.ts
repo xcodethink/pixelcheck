@@ -56,6 +56,7 @@ import {
   redactByKey,
 } from "./secrets.js";
 import { redactText, redactUrl } from "./url-redaction.js";
+import { PageNotAnsweringError, withinReadLimit } from "./page-read-limit.js";
 
 // ─────────────────────────────────────────────────────────────
 // Caps and constants (exported so primitives + tests can reference them)
@@ -353,13 +354,22 @@ export class WhiteboxCollector {
       .waitForLoadState("domcontentloaded", { timeout: 3_000 })
       .catch(() => {});
     const url = p.url();
-    const title = await p.title().catch(() => "");
-    const bodyText = await p
-      .evaluate((cap: number) => {
-        const t = document.body?.innerText ?? "";
-        return t.length > cap ? t.slice(0, cap) : t;
-      }, POPUP_BODY_TEXT_MAX_BYTES + POPUP_REDACTION_MARGIN)
-      .catch(() => "");
+    // A popup that does not answer has no title or text to give; its body
+    // is not asked for once its title went unanswered.
+    let answering = true;
+    const title = await withinReadLimit(p.title(), "reading a popup's title").catch((err: unknown) => {
+      if (err instanceof PageNotAnsweringError) answering = false;
+      return "";
+    });
+    const bodyText = answering
+      ? await withinReadLimit(
+          p.evaluate((cap: number) => {
+            const t = document.body?.innerText ?? "";
+            return t.length > cap ? t.slice(0, cap) : t;
+          }, POPUP_BODY_TEXT_MAX_BYTES + POPUP_REDACTION_MARGIN),
+          "reading a popup's text",
+        ).catch(() => "")
+      : "";
     // Snapshot for "what was this popup?" reconstruction once it closes.
     // Skip caching about:blank — the popup may still navigate elsewhere.
     if (url && url !== "about:blank") {
@@ -448,8 +458,8 @@ export class WhiteboxCollector {
 
   private async collectStorage(): Promise<StorageSnapshot> {
     // Outside raw mode the page returns only each value's length, so the
-    // values never leave the browser.
-    const raw = await this.mainPage
+    // values never leave the browser. A page that does not answer gives none.
+    const raw = await withinReadLimit(this.mainPage
       .evaluate(
         ({ cap, withValues }: { cap: number; withValues: boolean }) => {
           const dump = (s: any): Record<string, string> => {
@@ -470,7 +480,7 @@ export class WhiteboxCollector {
           };
         },
         { cap: STORAGE_VALUE_MAX_BYTES, withValues: this.rawValues },
-      )
+      ), "reading its storage")
       .catch(() => ({ local_storage: {}, session_storage: {} }));
 
     const localKeys = Object.keys(raw.local_storage).length;

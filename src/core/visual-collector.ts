@@ -42,6 +42,8 @@ import {
   resolveCriteria,
   runJudgeVision,
   computeOverallScore,
+  unscoredCriteria,
+  JudgeReplyError,
   DEFAULT_JUDGE_MODEL,
 } from "./primitives/judge.js";
 import type {
@@ -163,8 +165,18 @@ export class VisualCollector {
         ...this.skip("vision_error"),
         rubrics: resolved.rubrics,
         model: this.model,
+        // A reply that could not be scored was still paid for.
+        ...(err instanceof JudgeReplyError ? { cost_usd: err.costUsd } : {}),
         duration_ms: Date.now() - t0,
       };
+    }
+
+    // No overall score is given for a partial judgment; the summary says
+    // which criteria were left out, as `judge` does.
+    const missing = unscoredCriteria(raw.verdicts, resolved.criteria);
+    if (missing.length > 0) {
+      const note = `Not scored: ${missing.join(", ")}.`;
+      raw = { ...raw, summary: raw.summary ? `${note} ${raw.summary}` : note };
     }
 
     return buildVisualScoring({

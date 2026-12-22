@@ -36,6 +36,7 @@ import { launchAndOpenPage } from "../browser/open-page.js";
 import { describeError } from "../error-text.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
+import { readTitle, withinReadLimit } from "../page-read-limit.js";
 import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
 import { callVision, isMissingApiKeyError, type VisionResponse } from "../llm.js";
 import { KEY_ELEMENTS_MAX, KeyElementSchema, VisualStateSchema } from "../result-schema.js";
@@ -383,7 +384,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
     try {
       const page = opened.page;
       urlFinal = safePageUrl(page, opts.url);
-      title = await page.title().catch(() => "");
+      title = await readTitle(page);
 
       const buf = await page.screenshot({ fullPage, type: "png" });
       const screenshotPath = path.join(runDir, "screenshot.png");
@@ -391,7 +392,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
 
       if (includeDom) {
         try {
-          const summary = await extractDomSummary(page);
+          const summary = await withinReadLimit(extractDomSummary(page), "summarizing its content");
           dom = {
             interactive_count: summary.totalInteractive,
             headings: summary.headings ?? [],

@@ -201,7 +201,12 @@ function summarize(message: string, log: string, ctx: ErrorContext): string | nu
 
   const timeout = /^(\w+)\.(\w+): Timeout (\d+)ms exceeded/.exec(firstLine(message));
   if (timeout) {
-    const [, , method, ms] = timeout as unknown as [string, string, string, string];
+    const [, owner, method, ms] = timeout as unknown as [string, string, string, string];
+    // A screenshot of the whole page waits on no element: it times out
+    // when the page does not answer, or its web fonts do not load.
+    if (owner === "page" && method === "screenshot") {
+      return `Taking the screenshot timed out after ${ms} ms: the page is busy running a script, still navigating, or still loading a web font. Retry once the page has finished loading.`;
+    }
     if (method === "goto" || /navigating to/.test(log)) {
       const where = url ?? clipText(/navigating to "([^"]+)"/.exec(log)?.[1] ?? "the page", 80);
       return `Opening ${where} timed out after ${ms} ms. Retry with a larger timeout_ms; if the page keeps loading in the background, set wait_for to "domcontentloaded".`;
