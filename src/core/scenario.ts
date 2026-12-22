@@ -129,6 +129,29 @@ export function substituteTemplate(
 }
 
 /**
+ * An autonomous scenario with each `${env.X}` in its `start_url` filled from
+ * `env`, as a scripted scenario's visit step is filled. Throws when a
+ * variable it names is not set, rather than leaving the run to open the
+ * literal text. Only for a scenario loaded from a file the operator chose:
+ * `audit_url` and `explore_url` build theirs from the URL the client gave,
+ * which is never filled, since a page could have chosen it.
+ */
+export function fillStartUrl(scenario: Scenario, env: NodeJS.ProcessEnv = process.env): Scenario {
+  const raw = scenario.start_url;
+  if (scenario.mode !== "autonomous" || !raw?.includes("${env.")) return scenario;
+  const filled = substituteTemplate(raw, { env: env as Record<string, string> });
+  const missing = [...new Set([...filled.matchAll(/\$\{env\.([\w.]+)\}/g)].map((m) => m[1]!))];
+  if (missing.length > 0) {
+    const one = missing.length === 1;
+    throw new Error(
+      `Scenario ${scenario.id}: start_url uses ${missing.map((k) => `\${env.${k}}`).join(", ")}, ` +
+        `but ${one ? "that variable is" : "those variables are"} not set. Set ${missing.join(", ")}, or write the URL in start_url.`,
+    );
+  }
+  return { ...scenario, start_url: filled };
+}
+
+/**
  * Check if a scenario uses autonomous mode.
  */
 export function isAutonomous(scenario: Scenario): boolean {
