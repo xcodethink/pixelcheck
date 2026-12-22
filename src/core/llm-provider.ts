@@ -429,7 +429,10 @@ export class FallbackLLMProvider implements LLMProvider {
       } catch (err) {
         // A cancelled call is not a provider failure: stop here and say so,
         // rather than trying the next provider and reporting them all failed.
+        // The Anthropic SDK reports a cancel as its own abort error, so also
+        // check the call itself.
         if (err instanceof CallCancelledError) throw err;
+        throwIfCallCancelled();
         const error = err instanceof Error ? err : new Error(String(err));
         errors.push({ provider: provider.name, error });
         log.warn(
@@ -455,7 +458,10 @@ export class FallbackLLMProvider implements LLMProvider {
       } catch (err) {
         // A cancelled call is not a provider failure: stop here and say so,
         // rather than trying the next provider and reporting them all failed.
+        // The Anthropic SDK reports a cancel as its own abort error, so also
+        // check the call itself.
         if (err instanceof CallCancelledError) throw err;
+        throwIfCallCancelled();
         const error = err instanceof Error ? err : new Error(String(err));
         errors.push({ provider: provider.name, error });
         log.warn(

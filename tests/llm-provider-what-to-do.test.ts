@@ -15,7 +15,8 @@ import {
   type LLMProviderName,
 } from "../src/core/llm-provider.js";
 import { BudgetExceededError } from "../src/core/cost-guard.js";
-import { CallCancelledError } from "../src/core/call-scope.js";
+import { APIUserAbortError } from "@anthropic-ai/sdk";
+import { CallCancelledError, runInCallScope } from "../src/core/call-scope.js";
 
 const savedKey = process.env.ANTHROPIC_API_KEY;
 
@@ -125,5 +126,26 @@ describe("a cancelled call", () => {
       failing("ollama", new CallCancelledError()),
     ]);
     await expect(chain.chat([{ role: "user", content: "hi" }])).rejects.toBeInstanceOf(CallCancelledError);
+  });
+
+  it("reported by the Anthropic SDK as its own abort is still thrown as the cancel", async () => {
+    const controller = new AbortController();
+    controller.abort("client cancelled");
+    const anthropicFirst = failing("anthropic", new APIUserAbortError());
+    const next = failing("ollama", new Error("unreachable"));
+    await expect(
+      runInCallScope(controller.signal, () =>
+        new FallbackLLMProvider([anthropicFirst, next]).chat([{ role: "user", content: "hi" }]),
+      ),
+    ).rejects.toBeInstanceOf(CallCancelledError);
+    expect(next.calls).toBe(0);
+
+    const anthropicLast = new FallbackLLMProvider([
+      failing("ollama", new Error("unreachable")),
+      failing("anthropic", new APIUserAbortError()),
+    ]);
+    await expect(
+      runInCallScope(controller.signal, () => anthropicLast.vision("IMG", "describe")),
+    ).rejects.toBeInstanceOf(CallCancelledError);
   });
 });
