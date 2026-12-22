@@ -816,9 +816,7 @@ export function claimRunDir(
   stamp: string,
   tag: string,
 ): { runId: string; runDir: string } {
-  // mode 0o700 — owner-only: per-run reports may contain
-  // screenshots / DOM / LLM responses about user-private content.
-  fs.mkdirSync(outputRoot, { recursive: true, mode: 0o700 });
+  makeReportsFolder(outputRoot);
   for (let n = 1; n <= 1000; n++) {
     const runId = n === 1 ? `${stamp}_${tag}` : `${stamp}-${n}_${tag}`;
     const runDir = path.join(outputRoot, runId);
@@ -832,6 +830,74 @@ export function claimRunDir(
   throw new Error(
     `No free run folder for ${stamp}_${tag} in ${outputRoot}: 1000 runs started in the same second.`,
   );
+}
+
+/**
+ * Create the reports folder and its parents, or say which folder could not
+ * be written and how to choose another. Node's recursive mkdir reports a
+ * parent it could not create as ENOENT on the folder itself ("no such file
+ * or directory, mkdir '/reports/mcp'"), which reads as if the folder were
+ * only missing.
+ */
+function makeReportsFolder(dir: string): void {
+  // A folder that exists needs nothing made. On Windows, mkdir of a drive
+  // root fails with EPERM even where the drive is writable.
+  if (isFolder(dir)) return;
+  try {
+    // mode 0o700 — owner-only: per-run reports may contain
+    // screenshots / DOM / LLM responses about user-private content.
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? "an error";
+    const parent = nearestExistingFolder(dir);
+    // A permission error names the folder it was creating in, also where
+    // the access check cannot see the rule that refused it (an ACL on
+    // Windows); Node's ENOENT for a parent it could not create is caught by
+    // the access check.
+    const denied = DENIED_CODES.has(code) || !writable(parent);
+    // Line 1 stays short, since an MCP reply keeps only its first 200
+    // characters; the next line is kept whole.
+    const head = denied
+      ? `Could not create the reports folder: ${parent} is not writable by this process (${code}).`
+      : `Could not create the reports folder: ${(err as Error).message}`;
+    const cwd = process.cwd();
+    const fix = isInside(dir, cwd)
+      ? `Reports go under the working directory, ${cwd}. Run from a folder you can write to, give the CLI another folder with --out, ` +
+        "or set the MCP server's working directory (cwd) in the client's configuration."
+      : "Choose a folder this process can write to.";
+    throw new Error(`${head}\nThe reports folder is ${dir}. ${fix}`, { cause: err });
+  }
+}
+
+const DENIED_CODES = new Set(["EACCES", "EPERM", "EROFS"]);
+
+function isFolder(dir: string): boolean {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** The nearest folder above `dir` that exists. */
+function nearestExistingFolder(dir: string): string {
+  let d = path.dirname(dir);
+  while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
+  return d;
+}
+
+function writable(dir: string): boolean {
+  try {
+    fs.accessSync(dir, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isInside(dir: string, parent: string): boolean {
+  const rel = path.relative(parent, dir);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
 function timestamp(): string {
