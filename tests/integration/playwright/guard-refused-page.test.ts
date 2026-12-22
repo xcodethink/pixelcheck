@@ -56,6 +56,15 @@ test.beforeAll(async () => {
       html(res, `<title>Moving</title><p>moving</p><script>setTimeout(() => location.replace("https://10.0.0.1/admin"), 50)</script>`);
       return;
     }
+    if (req.url === "/late-redirect") {
+      // Long after the settle step has finished.
+      html(res, `<title>Late</title><p>late</p><script>setTimeout(() => location.replace("${META_URL}"), 4000)</script>`);
+      return;
+    }
+    if (req.url === "/link-to-metadata") {
+      html(res, `<title>Links</title><a id="go" href="${META_URL}">metadata</a>`);
+      return;
+    }
     if (req.url === "/poller") {
       html(res, `<title>Poller</title><p>poll</p><script>setInterval(() => fetch("http://10.0.0.9/poll", { mode: "no-cors" }).catch(() => {}), 30)</script>`);
       return;
@@ -243,6 +252,62 @@ test("an act goto step fails when its selector shows up only on the guard's page
     expect(r.steps[0]?.status).toBe("error");
     expect(r.steps[0]?.error).toContain("refused http://169.254.169.254 (a cloud metadata endpoint)");
     expect(r.steps[0]?.error).toContain("Detail: the page sent the browser there");
+  } finally {
+    await closeScope(guard.scope);
+    fs.rmSync(artifactsRoot, { recursive: true, force: true });
+  }
+});
+
+test("an act step fails when the page sends the browser where the guard refuses after it settled", async () => {
+  const artifactsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pc-refused-act-late-"));
+  const guard = runWithNetGuard(policyFromEnv(), () =>
+    act({
+      url: `http://127.0.0.1:${PORT}/late-redirect`,
+      steps: [
+        { type: "wait", ms: 6_000 },
+        { type: "wait", ms: 10 },
+      ],
+      engine: "playwright",
+      stopOnError: true,
+      artifactsRoot,
+    }),
+  );
+  try {
+    const r = await guard.result;
+    expect(r.status).toBe("error");
+    expect(r.steps[0]?.status).toBe("error");
+    expect(r.steps[0]?.error).toContain("refused http://169.254.169.254 (a cloud metadata endpoint)");
+    expect(r.steps[0]?.error).toContain("Detail: the page sent the browser there");
+    expect(r.steps[1]?.status).toBe("skipped");
+    expect(JSON.stringify(r)).not.toContain("PixelCheck blocked this request");
+  } finally {
+    await closeScope(guard.scope);
+    fs.rmSync(artifactsRoot, { recursive: true, force: true });
+  }
+});
+
+test("an act click that follows a link where the guard refuses fails that step", async () => {
+  const artifactsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pc-refused-act-click-"));
+  const guard = runWithNetGuard(policyFromEnv(), () =>
+    act({
+      url: `http://127.0.0.1:${PORT}/link-to-metadata`,
+      steps: [
+        { type: "click", selector: "#go" },
+        { type: "wait", ms: 10 },
+      ],
+      engine: "playwright",
+      stopOnError: true,
+      artifactsRoot,
+    }),
+  );
+  try {
+    const r = await guard.result;
+    expect(r.status).toBe("error");
+    expect(r.steps[0]?.status).toBe("error");
+    expect(r.steps[0]?.error).toContain("refused http://169.254.169.254 (a cloud metadata endpoint)");
+    expect(r.steps[1]?.status).toBe("skipped");
+    expect(r.url_final).not.toContain("169.254.169.254");
+    expect(JSON.stringify(r)).not.toContain("PixelCheck blocked this request");
   } finally {
     await closeScope(guard.scope);
     fs.rmSync(artifactsRoot, { recursive: true, force: true });

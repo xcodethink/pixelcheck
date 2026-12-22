@@ -77,6 +77,15 @@ export class UnresolvedHostError extends Error {
   }
 }
 
+/**
+ * Whether `err` says the page went where the guard refused, or where the
+ * upstream proxy or DNS could not take it: what was read of the page after
+ * that may be the guard's own answer, not the page.
+ */
+export function isGuardStop(err: unknown): boolean {
+  return err instanceof GuardRefusedPageError || err instanceof UpstreamProxyError || err instanceof UnresolvedHostError;
+}
+
 /** The page methods the watch uses; a Playwright `Page` has them all. */
 type WatchedPage = Pick<Page, "goto" | "on" | "mainFrame">;
 

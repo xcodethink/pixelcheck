@@ -38,7 +38,7 @@ import { type BrowserContext, type JSHandle, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
-import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
+import { gotoChecked, isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
@@ -356,7 +356,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           });
           continue;
         }
-        const result = await runStep({
+        let result = await runStep({
           step,
           index: i,
           page,
@@ -367,6 +367,17 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           callVisionImpl: opts._callVision ?? callVision,
           engine,
         });
+        // The page may have gone somewhere the guard refuses during the step
+        // (a link it clicked, a redirect it waited through): the step then
+        // fails with what was refused.
+        if (result.status === "ok") {
+          try {
+            await throwIfGuardRefused(page);
+          } catch (err) {
+            if (!isGuardStop(err)) throw err;
+            result = { ...result, status: "error", error: describeError(err, { action: step.type }) };
+          }
+        }
         stepResults.push(result);
         costUsd += result.cost_usd;
         if (result.status === "error" && stopOnError) {
@@ -374,6 +385,8 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         }
       }
 
+      // The page may have gone somewhere the guard refuses since the last step.
+      await throwIfGuardRefused(page);
       urlFinal = safePageUrl(page, opts.url);
       title = await page.title().catch(() => "");
 
@@ -412,6 +425,9 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         const errs = opened.consoleErrors.slice();
         consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
       }
+
+      // Or while it was read: then what was read may be the guard's answer.
+      await throwIfGuardRefused(page);
 
       if (stepResults.some((s) => s.status === "error")) {
         status = "error";
@@ -488,6 +504,14 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   } catch (err) {
     status = "error";
     errorMsg = describeError(err, { url: opts.url });
+    if (isGuardStop(err)) {
+      // What was read may be the guard's answer in place of the page.
+      urlFinal = opts.url;
+      title = "";
+      dom = null;
+      finalScreenshot = null;
+      layout = undefined;
+    }
     log.warn({ err: errorMsg, url: opts.url, runDir }, "act: navigation failed");
   }
 

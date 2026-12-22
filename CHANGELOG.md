@@ -60,6 +60,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A page that goes where the network guard refuses after it settled
+  fails the call.** The guard's check ran once the page had settled, and
+  after an `act` goto step. A page that sent the browser to a refused
+  address later (a timer, a link an `act` click followed, a redirect while
+  `extract`'s model read the page) was read as it stood: the reply said
+  `ok` and carried the guard's own refusal, or an empty page, as the
+  page's content. `see`, `act` and `extract` now check again before they
+  read the page and once they have read it, and `act` after every step;
+  the call (or the step) fails with what was refused, and nothing read
+  from the guard's answer is returned. `extract` checks before the model
+  call too, so nothing is spent on the guard's answer.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them

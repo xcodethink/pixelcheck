@@ -34,6 +34,7 @@ import { type Page } from "playwright";
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage } from "../browser/open-page.js";
 import { describeError } from "../error-text.js";
+import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
@@ -382,6 +383,9 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
     mayStillBeLoading = opened.settled === false;
     try {
       const page = opened.page;
+      // The page may have sent the browser somewhere the guard refuses
+      // since it settled.
+      await throwIfGuardRefused(page);
       urlFinal = safePageUrl(page, opts.url);
       title = await page.title().catch(() => "");
 
@@ -414,6 +418,9 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
         const errs = opened.consoleErrors.slice();
         consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
       }
+
+      // Or while it was read: then what was read may be the guard's answer.
+      await throwIfGuardRefused(page);
 
       if (opts.goal) {
         // The answer to the goal is what the caller asked for. When the
@@ -532,6 +539,14 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
   } catch (err) {
     status = "error";
     errorMsg = describeError(err, { url: opts.url });
+    if (isGuardStop(err)) {
+      // What was read may be the guard's answer in place of the page.
+      urlFinal = opts.url;
+      title = "";
+      dom = null;
+      screenshot = null;
+      layout = undefined;
+    }
     log.warn(
       { err: errorMsg, url: opts.url, runDir },
       "see: navigation failed",

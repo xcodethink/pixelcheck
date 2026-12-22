@@ -62,6 +62,7 @@ import { z } from "zod";
 
 import { getLogger } from "../logger.js";
 import { describeError } from "../error-text.js";
+import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
@@ -624,6 +625,9 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
 
     try {
       const page = opened.page;
+      // The page may have sent the browser somewhere the guard refuses
+      // since it settled; nothing is spent on the guard's answer.
+      await throwIfGuardRefused(page);
       urlFinal = safePageUrl(page, opts.url);
 
       const extractFn = opts._callExtract ?? opened.extract;
@@ -706,6 +710,10 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
         consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
       }
 
+      // Or while the model read it, or while it was captured: then what was
+      // extracted and read may be the guard's answer.
+      await throwIfGuardRefused(page);
+
       // Persist the raw extracted payload as artifact for replay / debug.
       try {
         fs.writeFileSync(
@@ -785,6 +793,15 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
   } catch (err) {
     status = "error";
     errorMsg = describeError(err, { url: opts.url });
+    if (isGuardStop(err)) {
+      // What was extracted and read may be the guard's answer in place of the page.
+      urlFinal = opts.url;
+      title = "";
+      data = null;
+      dom = null;
+      screenshot = null;
+      layout = undefined;
+    }
     log.warn({ err: errorMsg, url: opts.url, runDir }, "extract: open/navigate failed");
   }
 
