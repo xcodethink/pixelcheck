@@ -214,42 +214,51 @@ export async function waitForPageStable(
           const SOFT =
             '.animate-pulse,.shimmer,[class*="skeleton" i],[class*="loading" i],[class*="placeholder" i]';
           const FORM_CONTROL = "input,textarea,select,option";
-          const rendered = (el: Element): boolean => {
-            const check = (el as Element & { checkVisibility?: (o: object) => boolean })
-              .checkVisibility;
-            if (typeof check === "function") {
-              return check.call(el, {
-                checkOpacity: true,
-                checkVisibilityCSS: true,
-                opacityProperty: true,
-                visibilityProperty: true,
-              });
-            }
-            if (el.getClientRects().length === 0) return false;
-            const style = getComputedStyle(el);
-            return style.visibility !== "hidden" && style.opacity !== "0";
-          };
-          const count = (selector: string, keep: (el: Element) => boolean): number => {
-            let n = 0;
-            for (const el of Array.from(document.querySelectorAll(selector))) {
-              if (keep(el) && rendered(el)) n++;
-            }
-            return n;
-          };
-          const strong = (el: Element): boolean =>
-            !(el.getAttribute("role") === "progressbar" && el.hasAttribute("aria-valuenow")) ||
-            el.getAttribute("aria-busy") === "true" ||
-            el.getAttribute("data-loading") === "true";
-          const notFormControl = (el: Element): boolean => !el.matches(FORM_CONTROL);
-          const stillLoading = (): boolean => {
-            try {
-              if (count(STRONG, strong) > 0) return true;
-              if (count(SPINNER, notFormControl) > 0) return true;
-              return count(SOFT, notFormControl) >= 3;
-            } catch {
-              return false;
-            }
-          };
+          // This callback runs in the page and defines no named function:
+          // under tsx, esbuild wraps an arrow function assigned straight to a
+          // name in `__name(...)`, which does not exist in the page, and the
+          // check would throw (and the catch below take the page as ready).
+          // Helpers are arrow functions in an array literal, destructured
+          // into names, which esbuild leaves alone.
+          // tests/integration/page-checks-under-tsx.test.ts checks it.
+          const [rendered, count, strong, notFormControl, stillLoading] = [
+            (el: Element): boolean => {
+              const check = (el as Element & { checkVisibility?: (o: object) => boolean })
+                .checkVisibility;
+              if (typeof check === "function") {
+                return check.call(el, {
+                  checkOpacity: true,
+                  checkVisibilityCSS: true,
+                  opacityProperty: true,
+                  visibilityProperty: true,
+                });
+              }
+              if (el.getClientRects().length === 0) return false;
+              const style = getComputedStyle(el);
+              return style.visibility !== "hidden" && style.opacity !== "0";
+            },
+            (selector: string, keep: (el: Element) => boolean): number => {
+              let n = 0;
+              for (const el of Array.from(document.querySelectorAll(selector))) {
+                if (keep(el) && rendered(el)) n++;
+              }
+              return n;
+            },
+            (el: Element): boolean =>
+              !(el.getAttribute("role") === "progressbar" && el.hasAttribute("aria-valuenow")) ||
+              el.getAttribute("aria-busy") === "true" ||
+              el.getAttribute("data-loading") === "true",
+            (el: Element): boolean => !el.matches(FORM_CONTROL),
+            (): boolean => {
+              try {
+                if (count(STRONG, strong) > 0) return true;
+                if (count(SPINNER, notFormControl) > 0) return true;
+                return count(SOFT, notFormControl) >= 3;
+              } catch {
+                return false;
+              }
+            },
+          ] as const;
           // No loading indicators → already content-ready (zero cost).
           if (!stillLoading()) {
             resolve(true);

@@ -462,18 +462,27 @@ export class WhiteboxCollector {
     const raw = await withinReadLimit(this.mainPage
       .evaluate(
         ({ cap, withValues }: { cap: number; withValues: boolean }) => {
-          const dump = (s: any): Record<string, string> => {
-            const out: Record<string, string> = {};
-            if (!s) return out;
-            for (let i = 0; i < s.length; i++) {
-              const key = s.key(i);
-              if (key === null) continue;
-              const v = s.getItem(key) ?? "";
-              if (!withValues) out[key] = `[REDACTED:${v.length}]`;
-              else out[key] = v.length > cap ? `${v.slice(0, cap)}[…truncated ${v.length - cap} bytes]` : v;
-            }
-            return out;
-          };
+          // This callback runs in the page and defines no named function:
+          // under tsx, esbuild wraps an arrow function assigned straight to a
+          // name in `__name(...)`, which does not exist in the page, and the
+          // read would throw (and the catch below report no storage). The
+          // helper is an arrow function in an array literal, destructured
+          // into a name, which esbuild leaves alone.
+          // tests/integration/page-checks-under-tsx.test.ts checks it.
+          const [dump] = [
+            (s: any): Record<string, string> => {
+              const out: Record<string, string> = {};
+              if (!s) return out;
+              for (let i = 0; i < s.length; i++) {
+                const key = s.key(i);
+                if (key === null) continue;
+                const v = s.getItem(key) ?? "";
+                if (!withValues) out[key] = `[REDACTED:${v.length}]`;
+                else out[key] = v.length > cap ? `${v.slice(0, cap)}[…truncated ${v.length - cap} bytes]` : v;
+              }
+              return out;
+            },
+          ];
           return {
             local_storage: dump((globalThis as { localStorage?: unknown }).localStorage),
             session_storage: dump((globalThis as { sessionStorage?: unknown }).sessionStorage),

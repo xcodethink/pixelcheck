@@ -421,6 +421,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SIGTERM (129 on SIGHUP) once its browsers are closed, or after 5 seconds,
   whichever comes first; any browser still running is killed at exit. A
   second signal exits at once. An idle server exits at once, as before.
+- **Run from source, the page checks give the right answer again.** Under
+  tsx (`npm run audit` and the other source entry points), three checks
+  that run inside the page failed: esbuild wraps a named helper function in
+  `__name(...)`, which does not exist in the page. Each caller took the
+  failure as a clean result, so a page showing a spinner or only a loading
+  message was taken as ready, and the storage snapshot in an audit's
+  diagnostics was empty. The helpers no longer get the wrapper. The
+  published package was not affected: its build adds no wrapper.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

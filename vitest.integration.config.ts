@@ -70,6 +70,7 @@ export default defineConfig({
         "tests/integration/mcp-sigterm.test.ts",
         "tests/integration/close-hung-browser.test.ts",
         "tests/integration/close-hung-stagehand.test.ts",
+        "tests/integration/page-checks-under-tsx.test.ts",
     ],
     // Forks pool — fresh Node process per file.
     // vitest 4+ moved poolOptions to top-level `forks` / `threads` keys.

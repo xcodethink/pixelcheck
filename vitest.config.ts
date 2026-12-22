@@ -88,6 +88,7 @@ export default defineConfig({
       "tests/integration/mcp-sigterm.test.ts",
       "tests/integration/close-hung-browser.test.ts",
       "tests/integration/close-hung-stagehand.test.ts",
+      "tests/integration/page-checks-under-tsx.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
     // skip when neither AUDIT_E2E_REPLAY=1 nor AUDIT_E2E_RECORD=1 is
