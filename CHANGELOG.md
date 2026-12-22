@@ -67,7 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   '/reports/mcp'`, which reads as if the folder were only missing. The
   error now names the folder that is not writable and how to choose
   another: run from a writable folder, `--out` for the CLI, or the MCP
-  server's working directory in the client's configuration.
+  server's working directory in the client's configuration. The reports
+  folder and the advice are on a second line, which an MCP reply keeps in
+  full, and a permission error names the folder it was refused in even
+  where a writability check cannot see the rule (an ACL on Windows).
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them

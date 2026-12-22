@@ -844,26 +844,41 @@ function makeReportsFolder(dir: string): void {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code ?? "an error";
-    const blocker = unwritableAncestor(dir);
-    const cause = blocker ? `${blocker} is not writable by this process (${code})` : (err as Error).message;
+    const parent = nearestExistingFolder(dir);
+    // A permission error names the folder it was creating in, also where
+    // the access check cannot see the rule that refused it (an ACL on
+    // Windows); Node's ENOENT for a parent it could not create is caught by
+    // the access check.
+    const denied = DENIED_CODES.has(code) || !writable(parent);
+    // Line 1 stays short, since an MCP reply keeps only its first 200
+    // characters; the next line is kept whole.
+    const head = denied
+      ? `Could not create the reports folder: ${parent} is not writable by this process (${code}).`
+      : `Could not create the reports folder: ${(err as Error).message}`;
     const cwd = process.cwd();
     const fix = isInside(dir, cwd)
       ? `Reports go under the working directory, ${cwd}. Run from a folder you can write to, give the CLI another folder with --out, ` +
         "or set the MCP server's working directory (cwd) in the client's configuration."
       : "Choose a folder this process can write to.";
-    throw new Error(`Could not create the reports folder ${dir}: ${cause}. ${fix}`, { cause: err });
+    throw new Error(`${head}\nThe reports folder is ${dir}. ${fix}`, { cause: err });
   }
 }
 
-/** The nearest existing folder above `dir` when this process cannot write to it, else undefined. */
-function unwritableAncestor(dir: string): string | undefined {
+const DENIED_CODES = new Set(["EACCES", "EPERM", "EROFS"]);
+
+/** The nearest folder above `dir` that exists. */
+function nearestExistingFolder(dir: string): string {
   let d = path.dirname(dir);
   while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
+  return d;
+}
+
+function writable(dir: string): boolean {
   try {
-    fs.accessSync(d, fs.constants.W_OK);
-    return undefined;
+    fs.accessSync(dir, fs.constants.W_OK);
+    return true;
   } catch {
-    return d;
+    return false;
   }
 }
 
