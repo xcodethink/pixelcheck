@@ -23,6 +23,24 @@ const execFileAsync = promisify(execFile);
 /** How long a cancelled browser gets to close before its process group is killed. */
 export const CLOSE_GRACE_MS = 500;
 
+/**
+ * How long an ordinary close may take. A close normally takes a fraction of
+ * a second; a browser that has stopped answering held it for 30 seconds or
+ * more. Past the limit, a browser launched inside a tool call has its
+ * process group killed, so the long-lived MCP server does not keep it; one
+ * launched outside a call (no marker) is left to Playwright, which kills it
+ * when the process exits.
+ */
+export const CLOSE_LIMIT_MS = 5_000;
+
+/** The launch marker of each browser launched inside a call, for a close that hangs. */
+const markers = new WeakMap<object, string>();
+
+/** The marker switch `launched` was started with, when it was launched here. */
+export function markerOf(launched: object): string | undefined {
+  return markers.get(launched);
+}
+
 const MARKER_SWITCH = "--pixelcheck-launch-id";
 
 /** A Chromium switch that names one launch, so its process can be found. */
@@ -54,6 +72,7 @@ function isClosable(value: unknown): value is Closable {
  * any; without it a browser that does not close is left to Playwright.
  */
 export async function closeOnCallCancel<T>(launched: T, marker: string | undefined): Promise<T> {
+  if (marker && launched !== null && typeof launched === "object") markers.set(launched, marker);
   const signal = callSignal();
   if (!signal || !isClosable(launched)) return launched;
   if (signal.aborted) {
@@ -127,12 +146,12 @@ export async function killProcessGroup(marker: string): Promise<boolean> {
     if (!m[3]!.split(/\s+/).includes(marker)) continue;
     try {
       process.kill(-pgid, "SIGKILL");
-      log.info({ pgid }, "killed a cancelled browser that did not close");
+      log.info({ pgid }, "killed a browser that did not close");
       return true;
     } catch (err) {
       log.warn(
         { pgid, err: err instanceof Error ? err.message : String(err) },
-        "could not kill a cancelled browser",
+        "could not kill a browser that did not close",
       );
       return false;
     }
