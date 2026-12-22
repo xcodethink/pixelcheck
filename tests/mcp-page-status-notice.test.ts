@@ -9,7 +9,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-import { pageErrorStatus, pageStatusNotice } from "../src/mcp/page-status-notice.js";
+import { goesThroughUpstreamProxy, pageErrorStatus, pageStatusNotice } from "../src/mcp/page-status-notice.js";
 import { redactUrl } from "../src/core/url-redaction.js";
 
 const state = vi.hoisted(() => ({ reply: {} as Record<string, unknown> }));
@@ -127,6 +127,53 @@ describe("pageStatusNotice", () => {
 
   it("is null when there is nothing to say", () => {
     expect(pageStatusNotice(reply([doc(URL_FINAL, 200)]))).toBeNull();
+  });
+});
+
+describe("a gateway error through the proxy in the server's environment", () => {
+  const PROXY = "http://proxy.corp.test:3128";
+  const viaProxy = (status: number) =>
+    `The page answered HTTP ${status} (${status === 502 ? "Bad Gateway" : status === 503 ? "Service Unavailable" : "Gateway Timeout"}). ` +
+    "The request went through the proxy set by HTTPS_PROXY, HTTP_PROXY or ALL_PROXY in the PixelCheck MCP server's environment, " +
+    `and a proxy answers ${status} itself when it cannot get an answer from the site, ` +
+    "so the reply may describe the proxy's error page rather than the site's.";
+  const at = (url: string, status: number) => reply([doc(url, status)], { url_final: url });
+
+  it("says a 502, 503 or 504 may be the proxy's own answer", () => {
+    const env = { HTTPS_PROXY: PROXY };
+    for (const status of [502, 503, 504]) {
+      expect(pageStatusNotice(at(URL_FINAL, status), env)).toBe(viaProxy(status));
+    }
+  });
+
+  it("follows the proxy the guard picks for the scheme", () => {
+    // http goes through HTTP_PROXY or ALL_PROXY only; https through HTTPS_PROXY, then HTTP_PROXY.
+    expect(goesThroughUpstreamProxy("http://example.com/", { HTTP_PROXY: PROXY })).toBe(true);
+    expect(goesThroughUpstreamProxy("http://example.com/", { ALL_PROXY: PROXY })).toBe(true);
+    expect(goesThroughUpstreamProxy("http://example.com/", { HTTPS_PROXY: PROXY })).toBe(false);
+    expect(goesThroughUpstreamProxy("https://example.com/", { HTTP_PROXY: PROXY })).toBe(true);
+    expect(goesThroughUpstreamProxy("https://example.com/", { https_proxy: PROXY })).toBe(true);
+    expect(goesThroughUpstreamProxy("https://example.com/", { HTTPS_PROXY: "" })).toBe(false);
+    expect(goesThroughUpstreamProxy("https://example.com/", {})).toBe(false);
+  });
+
+  it("leaves out hosts NO_PROXY names and this machine, which are reached directly", () => {
+    const env = { HTTPS_PROXY: PROXY, HTTP_PROXY: PROXY, NO_PROXY: ".internal.test,example.org:8443" };
+    expect(goesThroughUpstreamProxy("https://app.internal.test/", env)).toBe(false);
+    expect(goesThroughUpstreamProxy("https://example.org:8443/", env)).toBe(false);
+    expect(goesThroughUpstreamProxy("https://example.org/", env)).toBe(true);
+    expect(goesThroughUpstreamProxy("http://localhost:3000/", env)).toBe(false);
+    expect(goesThroughUpstreamProxy("http://app.localhost:3000/", env)).toBe(false);
+    expect(goesThroughUpstreamProxy("http://127.0.0.1:3000/", env)).toBe(false);
+    expect(goesThroughUpstreamProxy("http://[::1]:3000/", env)).toBe(false);
+    expect(pageStatusNotice(at("http://localhost:3000/", 502), env)).toMatch(/the page the site sent/);
+    expect(pageStatusNotice(at("https://app.internal.test/", 503), env)).toMatch(/the page the site sent/);
+  });
+
+  it("says nothing of the proxy for other statuses, or without one", () => {
+    expect(pageStatusNotice(at(URL_FINAL, 404), { HTTPS_PROXY: PROXY })).toBe(NOT_FOUND);
+    expect(pageStatusNotice(at(URL_FINAL, 500), { HTTPS_PROXY: PROXY })).toMatch(/the page the site sent/);
+    expect(pageStatusNotice(at(URL_FINAL, 502), {})).toMatch(/the page the site sent/);
   });
 });
 

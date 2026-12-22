@@ -71,6 +71,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A 502, 503 or 504 through a proxy is not presented as the site's
+  answer.** When the proxy set by `HTTPS_PROXY`, `HTTP_PROXY` or
+  `ALL_PROXY` in the MCP server's environment cannot get an answer from a
+  site, it answers 502, 503 or 504 itself. The line that ends the reply of
+  `see`, `act`, `extract` and `diagnose` said the page answered that
+  status and that the reply describes "the page the site sent". When the
+  request went through that proxy, the line now says the status and the
+  page may be the proxy's own. Hosts `NO_PROXY` names and pages on this
+  machine are reached directly and keep the old wording, as do other
+  statuses.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
