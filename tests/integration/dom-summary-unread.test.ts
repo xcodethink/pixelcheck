@@ -106,6 +106,47 @@ describe("parts of the page the summary does not read", () => {
     );
   });
 
+  it("counts an open shadow root whose host has display: contents", async () => {
+    const outline = await outlineOf(`
+      <x-wrap id="w" style="display:contents"></x-wrap>
+      <script>
+        document.getElementById("w").attachShadow({ mode: "open" }).innerHTML =
+          "<div style='width:200px;height:40px'>Wrapped</div>";
+      </script>
+    `);
+    expect(outline).toContain("inside 1 shadow root are not in this summary");
+  });
+
+  it("counts a closed host with only whitespace or a comment between its tags", async () => {
+    const outline = await outlineOf(`
+      <x-a id="a">
+      </x-a>
+      <x-b id="b"><!-- slot --></x-b>
+      <script>
+        for (const id of ["a", "b"]) {
+          document.getElementById(id).attachShadow({ mode: "closed" }).innerHTML = "<button>Go</button>";
+        }
+      </script>
+    `);
+    expect(outline).toContain(
+      "inside 2 custom elements whose content cannot be read (probably a closed shadow root) are not in this summary",
+    );
+  });
+
+  it("does not count frames past the page's edge or clipped away by an ancestor", async () => {
+    const outline = await outlineOf(`
+      <iframe srcdoc="x" style="position:absolute;left:-9999px;width:300px;height:150px"></iframe>
+      <div style="height:0;overflow:hidden"><iframe srcdoc="x" style="width:300px;height:150px"></iframe></div>
+      <p>Hello</p>
+    `);
+    expect(outline).not.toContain("[Not Read]");
+  });
+
+  it("does not count a 0×0 frame that keeps the browser's default border", async () => {
+    const outline = await outlineOf(`<iframe srcdoc="x" style="width:0;height:0"></iframe><p>Hello</p>`);
+    expect(outline).not.toContain("[Not Read]");
+  });
+
   it("adds nothing to a page that has no frames or shadow roots", async () => {
     const outline = await outlineOf(`<h1>Plain</h1><p>Text only.</p><my-tag>light content</my-tag>`);
     expect(outline).not.toContain("[Not Read]");

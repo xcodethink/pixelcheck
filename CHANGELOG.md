@@ -109,8 +109,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there. The outline now ends with a `[Not Read]` section that counts the
   visible frames, open shadow roots and custom elements whose content
   cannot be read (probably a closed shadow root), and the controls count
-  reads `(none outside the parts listed under [Not Read])`. Hidden and
-  zero-size frames are not counted. A page without them is unchanged.
+  reads `(none outside the parts listed under [Not Read])`. A part is
+  counted when it can be seen, by the same rules as the summary's text:
+  hidden, zero-size, off-page and clipped-away frames are not counted, a
+  frame's size is its content box, and a host with `display: contents` is
+  measured by what it renders. A page without them is unchanged.
 - **The default wait no longer captures an empty shell without saying
   so.** After the `load` event the settle step ended once the DOM had
   been quiet for 300 ms, so an app that renders a second after load, or

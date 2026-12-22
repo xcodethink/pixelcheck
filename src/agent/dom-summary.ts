@@ -257,6 +257,68 @@ export async function extractDomSummary(
         // whatever the picture's opacity, and paint order: something under
         // the letters counts even when a negative z-index puts it behind an
         // opaque background above it.
+        // Whether `rect`, the box measured for `box` (or for what a
+        // display:contents element inside it renders), cannot be seen.
+        //
+        // Past the page's top or left edge, where scrolling cannot reach
+        // (left: -9999px).
+        //
+        // Clipped away by itself or an ancestor: clip: rect(0 0 0 0),
+        // clip-path: inset(50%), or a collapsed overflow:hidden panel.
+        // Inside a scroll container any part can be scrolled into view,
+        // so from there on the container's box is what is judged. Once
+        // an absolutely positioned or fixed box is passed, outer overflow
+        // may not apply, so it is no longer checked: this errs towards
+        // keeping text. <body> and <html> are left out; their overflow
+        // governs the window's scrolling.
+        const outOfSight = (box: Element, rect: DOMRect): boolean => {
+          if (rect.right + window.scrollX <= 0 || rect.bottom + window.scrollY <= 0) return true;
+          let left = rect.left;
+          let top = rect.top;
+          let right = rect.right;
+          let bottom = rect.bottom;
+          let escaped = false;
+          for (
+            let a: Element | null = box;
+            a && a !== document.body && a !== document.documentElement;
+            a = a.parentElement
+          ) {
+            const s = getComputedStyle(a);
+            const clipRect =
+              /^rect\(\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px\s*\)$/.exec(s.clip);
+            if (clipRect && (s.position === "absolute" || s.position === "fixed")) {
+              const [ct, cr, cb, cl] = clipRect.slice(1).map(Number) as [number, number, number, number];
+              if (cr <= cl || cb <= ct) return true;
+            }
+            const inset = /^inset\(\s*([\d.]+)%\s*\)$/.exec(s.clipPath);
+            if (inset && Number(inset[1]) >= 50) return true;
+            if (a !== box && !escaped) {
+              const ar = a.getBoundingClientRect();
+              if (/hidden|clip/.test(s.overflowX)) {
+                left = Math.max(left, ar.left);
+                right = Math.min(right, ar.right);
+              }
+              if (/hidden|clip/.test(s.overflowY)) {
+                top = Math.max(top, ar.top);
+                bottom = Math.min(bottom, ar.bottom);
+              }
+              if (/auto|scroll|overlay/.test(s.overflowX)) {
+                left = ar.left;
+                right = ar.right;
+              }
+              if (/auto|scroll|overlay/.test(s.overflowY)) {
+                top = ar.top;
+                bottom = ar.bottom;
+              }
+              if (right - left <= 0 || bottom - top <= 0) return true;
+            }
+            if (s.position === "absolute" || s.position === "fixed") escaped = true;
+          }
+          // What is left after clipping is the screen-reader-only 1px box
+          // (text nested inside it has a box of its own).
+          return right - left <= 1 && bottom - top <= 1;
+        };
+
         const jobs: Array<[Element, boolean]> = [];
         for (const o of owners) jobs.push([o, true]);
         for (const c of controls) jobs.push([c, false]);
@@ -381,73 +443,7 @@ export async function extractDomSummary(
           if (strict) {
             // The 1px box of the screen-reader-only recipe.
             if (rect.width <= 1 && rect.height <= 1) continue;
-            // Past the page's top or left edge, where scrolling cannot reach
-            // (left: -9999px).
-            if (rect.right + window.scrollX <= 0 || rect.bottom + window.scrollY <= 0) continue;
-
-            // Clipped away by itself or an ancestor: clip: rect(0 0 0 0),
-            // clip-path: inset(50%), or a collapsed overflow:hidden panel.
-            // Inside a scroll container any part can be scrolled into view,
-            // so from there on the container's box is what is judged. Once
-            // an absolutely positioned or fixed box is passed, outer overflow
-            // may not apply, so it is no longer checked: this errs towards
-            // keeping text. <body> and <html> are left out; their overflow
-            // governs the window's scrolling.
-            let left = rect.left;
-            let top = rect.top;
-            let right = rect.right;
-            let bottom = rect.bottom;
-            let clipped = false;
-            let escaped = false;
-            for (
-              let a: Element | null = box;
-              a && a !== document.body && a !== document.documentElement;
-              a = a.parentElement
-            ) {
-              const s = getComputedStyle(a);
-              const clipRect =
-                /^rect\(\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px\s*\)$/.exec(s.clip);
-              if (clipRect && (s.position === "absolute" || s.position === "fixed")) {
-                const [ct, cr, cb, cl] = clipRect.slice(1).map(Number) as [number, number, number, number];
-                if (cr <= cl || cb <= ct) {
-                  clipped = true;
-                  break;
-                }
-              }
-              const inset = /^inset\(\s*([\d.]+)%\s*\)$/.exec(s.clipPath);
-              if (inset && Number(inset[1]) >= 50) {
-                clipped = true;
-                break;
-              }
-              if (a !== box && !escaped) {
-                const ar = a.getBoundingClientRect();
-                if (/hidden|clip/.test(s.overflowX)) {
-                  left = Math.max(left, ar.left);
-                  right = Math.min(right, ar.right);
-                }
-                if (/hidden|clip/.test(s.overflowY)) {
-                  top = Math.max(top, ar.top);
-                  bottom = Math.min(bottom, ar.bottom);
-                }
-                if (/auto|scroll|overlay/.test(s.overflowX)) {
-                  left = ar.left;
-                  right = ar.right;
-                }
-                if (/auto|scroll|overlay/.test(s.overflowY)) {
-                  top = ar.top;
-                  bottom = ar.bottom;
-                }
-                if (right - left <= 0 || bottom - top <= 0) {
-                  clipped = true;
-                  break;
-                }
-              }
-              if (s.position === "absolute" || s.position === "fixed") escaped = true;
-            }
-            // What is left after clipping is the screen-reader-only 1px box
-            // (text nested inside it has a box of its own).
-            if (right - left <= 1 && bottom - top <= 1) clipped = true;
-            if (clipped) continue;
+            if (outOfSight(box, rect)) continue;
 
             // Too small to read, or painted in the colour of what is behind
             // it. White 1px text on a white page is how a page hides
@@ -855,15 +851,55 @@ export async function extractDomSummary(
         // The walk above stays in this document: it does not enter frames
         // or shadow roots. They are counted, so the summary can say what it
         // left out instead of reading as if they were not there. A closed
-        // shadow root cannot be seen from the page; an empty custom element
-        // that still takes up room is counted as one.
+        // shadow root cannot be seen from the page; a custom element with
+        // nothing inside it but whitespace or comments that still takes up
+        // room is counted as one.
+        //
+        // What a part renders is measured as for text: an element with
+        // display:contents has no box of its own, so it is measured by its
+        // children (for an open shadow root, the root's children) and judged
+        // by the nearest ancestor that has a box. A frame's own size is its
+        // content box: a 0×0 frame keeps the browser's default border.
+        const extent = (el: Element, depth: number): DOMRect | null => {
+          if (getComputedStyle(el).display !== "contents") {
+            const r = el.getBoundingClientRect();
+            return r.width === 0 && r.height === 0 ? null : r;
+          }
+          if (depth > 3) return null;
+          let left = Infinity;
+          let top = Infinity;
+          let right = -Infinity;
+          let bottom = -Infinity;
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const parts: Array<DOMRect | null> = [range.getBoundingClientRect()];
+          for (const child of Array.from(el.shadowRoot?.children ?? [])) parts.push(extent(child, depth + 1));
+          for (const p of parts) {
+            if (!p || (p.width === 0 && p.height === 0)) continue;
+            left = Math.min(left, p.left);
+            top = Math.min(top, p.top);
+            right = Math.max(right, p.right);
+            bottom = Math.max(bottom, p.bottom);
+          }
+          return right > left || bottom > top ? new DOMRect(left, top, right - left, bottom - top) : null;
+        };
         const onScreen = (el: Element): boolean => {
-          const r = el.getBoundingClientRect();
-          if (r.width <= 1 || r.height <= 1) return false;
-          const check = (el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
-          return typeof check === "function"
-            ? check.call(el, { checkOpacity: true, checkVisibilityCSS: true })
-            : true;
+          const own = getComputedStyle(el).visibility;
+          if (own === "hidden" || own === "collapse") return false;
+          let box: Element | null = el;
+          while (box && getComputedStyle(box).display === "contents") box = box.parentElement;
+          if (!box) return false;
+          const check = (box as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+          if (typeof check === "function" && !check.call(box, { checkOpacity: true, checkVisibilityCSS: true })) {
+            return false;
+          }
+          const r = extent(el, 0);
+          if (!r) return false;
+          const frame = el.tagName === "IFRAME" || el.tagName === "FRAME";
+          const width = frame ? el.clientWidth : r.width;
+          const height = frame ? el.clientHeight : r.height;
+          if (width <= 1 || height <= 1) return false;
+          return !outOfSight(box, r);
         };
         const unread = { frames: 0, openShadowRoots: 0, closedHosts: 0 };
         const all = document.querySelectorAll("*");
@@ -874,8 +910,15 @@ export async function extractDomSummary(
             if (onScreen(el)) unread.frames++;
           } else if (el.shadowRoot) {
             if (onScreen(el)) unread.openShadowRoots++;
-          } else if (tag.includes("-") && el.childNodes.length === 0 && onScreen(el)) {
-            unread.closedHosts++;
+          } else if (tag.includes("-")) {
+            let empty = true;
+            for (const n of Array.from(el.childNodes)) {
+              if (n.nodeType === Node.COMMENT_NODE) continue;
+              if (n.nodeType === Node.TEXT_NODE && !/\S/.test(n.textContent ?? "")) continue;
+              empty = false;
+              break;
+            }
+            if (empty && onScreen(el)) unread.closedHosts++;
           }
         }
 
