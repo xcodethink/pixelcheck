@@ -61,6 +61,7 @@ vi.mock("../src/core/visual-diff.js", () => ({
 }));
 
 import { executeStep, type StepContext } from "../src/handlers/index.js";
+import { BudgetExceededError } from "../src/core/cost-guard.js";
 
 // ─────────────────────────────────────────────────────────────
 // Test fixtures + stubs
@@ -339,6 +340,29 @@ describe("handleAct — 4-layer fallback", () => {
     expect(result.status).toBe("pass");
     expect(result.execution_method).toBe("stagehand");
     expect(ctx.stagehand.act).toHaveBeenCalled();
+  });
+
+  it("a budget refusal does not start the fallback layers", async () => {
+    const ctx = makeCtx();
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new BudgetExceededError("daily-usd", 5.1, 5),
+    );
+    const result = await executeStep(
+      {
+        id: "s1",
+        type: "act",
+        instruction: "click checkout",
+        selector_hint: "button.checkout",
+        retry: 0,
+      } as Step,
+      ctx,
+    );
+    expect(result.status).toBe("warn");
+    expect(result.error).toContain("Cost guard tripped");
+    expect(ctx.page.locator).not.toHaveBeenCalled();
+    expect(mockGenerateMutations).not.toHaveBeenCalled();
+    expect(mockAutoDiscoverSelectors).not.toHaveBeenCalled();
+    expect(mockRunComputerUseTask).not.toHaveBeenCalled();
   });
 
   it("Layer 3a selector_hint: stagehand fails, hint click succeeds", async () => {
@@ -1274,6 +1298,80 @@ describe("handleComputerUse", () => {
     );
     const args = mockRunComputerUseTask.mock.calls[0][0] as { task: string };
     expect(args.task).toBe("select pro");
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// Computer use that runs out of turns
+// ─────────────────────────────────────────────────────────────
+
+describe("computer use that uses all its turns without finishing", () => {
+  const outOfTurns = (turns: number) => ({
+    finalText: "(max iterations reached)",
+    iterations: turns,
+    costUsd: 0.03,
+    history: [],
+    reachedLimit: true,
+  });
+
+  it("an act step whose last fallback runs out of turns is not a pass", async () => {
+    const ctx = makeCtx();
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("stagehand fail"));
+    mockGenerateMutations.mockResolvedValueOnce([]);
+    mockAutoDiscoverSelectors.mockResolvedValueOnce([]);
+    mockRunComputerUseTask.mockResolvedValueOnce(outOfTurns(3));
+    const result = await executeStep(
+      { id: "s1", type: "act", instruction: "submit the order", retry: 0 } as Step,
+      ctx,
+    );
+    expect(result.status).toBe("warn");
+    expect(result.error).toMatch(/did not finish within 3 turns/);
+    expect(result.execution_method).toBeUndefined();
+    expect(ctx.cost.value).toBeCloseTo(0.03);
+  });
+
+  it("fails a critical act step whose last fallback runs out of turns", async () => {
+    const ctx = makeCtx();
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("stagehand fail"));
+    mockGenerateMutations.mockResolvedValueOnce([]);
+    mockAutoDiscoverSelectors.mockResolvedValueOnce([]);
+    mockRunComputerUseTask.mockResolvedValueOnce(outOfTurns(8));
+    const result = await executeStep(
+      { id: "s1", type: "act", instruction: "submit the order", critical: true, retry: 0 } as Step,
+      ctx,
+    );
+    expect(result.status).toBe("fail");
+    expect(result.error).toMatch(/did not finish within 8 turns/);
+  });
+
+  it("a computer_use step that runs out of turns is not a pass and is not run again", async () => {
+    const ctx = makeCtx();
+    mockRunComputerUseTask.mockResolvedValue(outOfTurns(15));
+    const result = await executeStep(
+      { id: "cu1", type: "computer_use", task: "book a table", retry: 2 } as Step,
+      ctx,
+    );
+    expect(result.status).toBe("warn");
+    expect(result.error).toMatch(/did not finish within 15 turns: "book a table"/);
+    expect(mockRunComputerUseTask).toHaveBeenCalledTimes(1);
+    expect(ctx.cost.value).toBeCloseTo(0.03);
+  });
+
+  it("a computer_use step that the model ends is still a pass", async () => {
+    const ctx = makeCtx();
+    mockRunComputerUseTask.mockResolvedValueOnce({
+      finalText: "Booked.",
+      iterations: 4,
+      costUsd: 0.02,
+      history: [],
+      reachedLimit: false,
+    });
+    const result = await executeStep(
+      { id: "cu1", type: "computer_use", task: "book a table", retry: 0 } as Step,
+      ctx,
+    );
+    expect(result.status).toBe("pass");
+    expect(result.output).toEqual({ finalText: "Booked.", iterations: 4, costUsd: 0.02, history: [] });
   });
 });
 

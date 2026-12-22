@@ -629,6 +629,8 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       const extractFn = opts._callExtract ?? opened.extract;
       const before = await opened.readMetrics();
       try {
+        // A reached run or daily cap stops the call before it spends.
+        getCostGuard().checkBudget();
         data = await extractFn({
           instruction: instructionUsed,
           schema: zodSchema,
