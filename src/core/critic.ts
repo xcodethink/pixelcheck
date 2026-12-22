@@ -61,6 +61,18 @@ export interface CriticResult {
   raw: VisionResponse;
 }
 
+/** A critic reply that could not be read. Carries the cost of the call. */
+export class CriticReplyError extends Error {
+  constructor(
+    message: string,
+    readonly costUsd: number,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = "CriticReplyError";
+  }
+}
+
 /**
  * Run a vision critic against a screenshot.
  */
@@ -104,29 +116,21 @@ export async function runCritic(opts: CriticOptions): Promise<CriticResult> {
     maxTokens: 4096,
   });
 
+  // A reply that cannot be read says nothing about the page. Returning no
+  // scores and a "low" issue let the step count as passed; it is now an
+  // error the step reports, with the cost of the call it already made.
   let verdict: VisionVerdict;
   try {
     const json = extractJson<unknown>(response.text);
     verdict = VisionVerdictSchema.parse(json);
   } catch (err) {
-    // Critic failed to return JSON — record as a warning issue but don't crash.
-    return {
-      schema_version: RESULT_SCHEMA_VERSION,
-      verdict: { scores: [], issues: [] },
-      scores: [],
-      issues: [
-        {
-          severity: "low",
-          step_id: opts.stepId,
-          description: `Vision critic returned malformed JSON: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-          recommendation: "Review critic prompt or model output stability.",
-        },
-      ],
-      costUsd: response.costUsd,
-      raw: response,
-    };
+    throw new CriticReplyError(
+      `The vision critic's reply could not be read (${
+        err instanceof Error ? err.message.split("\n")[0] : String(err)
+      }). Re-run the step; if it repeats, the model is not following the critic prompt.`,
+      response.costUsd,
+      { cause: err },
+    );
   }
 
   const scores: DimensionScore[] = verdict.scores.map((s) => ({

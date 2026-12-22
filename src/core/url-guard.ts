@@ -56,6 +56,7 @@ const METADATA_HOSTNAMES = new Set([
 /** Metadata over IPv6, as eight 16-bit groups. */
 const METADATA_IPV6 = [
   [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254], // AWS IMDS, fd00:ec2::254
+  [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0023], // AWS EKS Pod Identity agent, fd00:ec2::23
   [0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254], // GCP, fd20:ce::254 (IPv6-only instances)
   [0xfd00, 0x00c1, 0, 0, 0, 0, 0xa9fe, 0xa9fe], // Oracle Cloud, fd00:c1::a9fe:a9fe (IPv6-only VNICs)
 ];
@@ -414,9 +415,18 @@ function resolvedHint(cls: HostClass, thisMachineBlocked: boolean, parsed: URL, 
   if (cls === "link-local") return linkLocalHint(address ? (address.includes(":") ? `[${address}]` : address) : parsed.hostname);
   if (cls === "loopback") {
     const entry = `PIXELCHECK_ALLOW_HOSTS=${parsed.hostname.slice(0, 41)}:${port}`;
-    if (parsed.protocol === "https:") return `To open it by this name, set ${entry} in the PixelCheck MCP server's environment and restart it.`;
+    if (parsed.protocol === "https:") return `To open it by this name, set ${entry} in the PixelCheck MCP server's environment and restart it. ${NAME_FOLLOWS_DNS}`;
     const label = (parsed.hostname.split(".")[0] ?? "app").slice(0, 30);
-    return `Open it as http://localhost:${port}/ or http://${label}.localhost:${port}/ instead; by this name it opens only over https, with ${entry} set.`;
+    return `Open it as http://localhost:${port}/ or http://${label}.localhost:${port}/ instead; by this name it opens only over https, with ${entry} set. ${NAME_FOLLOWS_DNS}`;
   }
-  return `${ALLOW_PRIVATE_HINT} PIXELCHECK_ALLOW_HOSTS=${parsed.host} allows only this host.`;
+  if (classifyHost(parsed.hostname) !== null) return `${ALLOW_PRIVATE_HINT} PIXELCHECK_ALLOW_HOSTS=${parsed.host} allows only this host.`;
+  return `${ALLOW_PRIVATE_HINT} PIXELCHECK_ALLOW_HOSTS=${parsed.host} allows only this name. ${NAME_FOLLOWS_DNS}`;
 }
+
+/**
+ * An entry naming a host allows it at whatever private address the name
+ * resolves to, now or later, so a hint that suggests one says so: whoever
+ * controls the name's DNS can point it at another machine on the network.
+ */
+export const NAME_FOLLOWS_DNS =
+  "An entry for a name allows it at any private address the name resolves to, now or later, so add one only for a name you control.";
