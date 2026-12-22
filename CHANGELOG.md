@@ -69,8 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the MCP server. The limit aborts it: a browser still starting is killed
   (on macOS and Linux; on Windows it is closed when its launch returns),
   one that has started is closed, model calls stop, and the unit ends
-  with the time limit as its reason. What fails in the unit after that is
-  not reported as a crash of its own.
+  with the time limit as its reason. The cancel the unit then fails with
+  is not reported as a crash of its own; a failure from before the limit
+  still is, even when it surfaces after it.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them

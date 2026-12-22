@@ -854,19 +854,23 @@ describe("runAudit — execution failures", () => {
     }
   });
 
-  it("a browser setup the deadline breaks is not reported as a crash of its own", async () => {
+  it("a setup failure from before the deadline is still reported when its teardown ends after it", async () => {
     const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
     process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
     try {
-      // The deadline closes a browser that has started while Stagehand is
-      // still attaching; the setup then fails with an ordinary error.
-      launchStoppedBySignal(undefined, new Error("Target page, context or browser has been closed"));
+      // The setup fails on its own; tearing down what it launched takes
+      // until after the deadline, so the failure reaches the runner then.
+      // The setup reports a failure as the cancel only when the cancel came
+      // first, so this one arrives as itself.
+      vi.mocked(createStagehandWrapper).mockImplementationOnce((async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        throw new Error("Browser closed unexpectedly");
+      }) as unknown as typeof createStagehandWrapper);
       const { audit, executionFailures } = await within(run(mkScenario()), 2000);
       expect(executionFailures).toHaveLength(1);
-      expect(executionFailures[0]!.error).toMatch(/wall-clock deadline/);
-      expect(audit.results[0].issues.map((i) => i.description)).toEqual([
-        expect.stringMatching(/wall-clock deadline/),
-      ]);
+      const issues = audit.results[0].issues.map((i) => i.description);
+      expect(issues).toContain("Scenario crashed: Browser closed unexpectedly");
+      expect(issues.some((d) => /wall-clock deadline/.test(d))).toBe(true);
     } finally {
       if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
       else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;

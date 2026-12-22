@@ -32,7 +32,7 @@ import type { CriticResult } from "./critic.js";
 import type { DiffResult } from "./visual-diff.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 import { getCostGuard, withCostRun } from "./cost-guard.js";
-import { callSignal, runInCallScope } from "./call-scope.js";
+import { CallCancelledError, callSignal, runInCallScope } from "./call-scope.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
 import { SessionStore } from "../observer/session-store.js";
@@ -461,7 +461,7 @@ async function runOne(
   // that has started is closed, and model calls stop, so the unit does not
   // carry on past its deadline.
   const unitAbort = new AbortController();
-  // Set when the deadline fires. What fails in the unit after that is a
+  // Set when the deadline fires. The cancel the unit then fails with is a
   // symptom of the deadline, which records the reason and the issue.
   let deadlineFired = false;
   const outerSignal = callSignal();
@@ -645,10 +645,13 @@ async function runOne(
 
     recorder.flushConsoleLog();
   } catch (err) {
-    // A failure after the deadline fired is a symptom of it: the deadline
-    // records the reason and the issue. Decided now, so a crash from before
-    // the deadline keeps its reason while its screenshot is being taken.
-    const symptom = deadlineFired;
+    // The cancel the deadline sends is a symptom of it: the deadline records
+    // the reason and the issue. The browser setup reports a failure as the
+    // cancel only when it was caught after the cancel, so a failure from
+    // before the deadline that reaches here after it, once its teardown has
+    // finished, is still recorded. Decided now, so a crash from before the
+    // deadline keeps its reason while its screenshot is being taken.
+    const symptom = deadlineFired && err instanceof CallCancelledError;
     const description = `Scenario crashed: ${err instanceof Error ? err.message : String(err)}`;
     // The first failure recorded is the cause; a later one, including the
     // throw a deadline's forced close produces, does not replace its reason.
