@@ -92,7 +92,9 @@ Private addresses are refused unless the server's environment has
 `PIXELCHECK_ALLOW_PRIVATE=1`, or `PIXELCHECK_ALLOW_HOSTS` naming the host
 (`host` or `host:port`). Add it to the server's `env` in your client's
 configuration, then restart the server (Claude Code: `/mcp`) so it takes
-effect. Cloud metadata endpoints stay blocked. A link-local address
+effect. An entry for a name allows it at any private address the name
+resolves to, now or later, so name only hosts you control, not a name a
+page sent the browser to. Cloud metadata endpoints stay blocked. A link-local address
 (169.254.0.0/16), where clouds run internal services, opens only when
 `PIXELCHECK_ALLOW_HOSTS` names the address itself, such as `169.254.10.5`;
 `PIXELCHECK_ALLOW_PRIVATE=1` does not open it.

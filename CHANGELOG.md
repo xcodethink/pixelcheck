@@ -25,6 +25,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Hints that suggest a `PIXELCHECK_ALLOW_HOSTS` entry for a name say what
+  it allows.** When a name resolved to a private address, the refusal
+  suggested `PIXELCHECK_ALLOW_HOSTS=<name>` and said it "allows only this
+  host". An entry for a name allows it at any private address the name
+  resolves to, now or later, so whoever controls the name's DNS, such as
+  the site a page sent the browser to, can point it at another machine on
+  the network. The URL check's hints, the notice for requests a page made,
+  the README, `docs/TROUBLESHOOTING.md` and `list_capabilities` now say so,
+  and to add an entry only for a name you control.
 - **`doctor` no longer prints the proxy password.** The Network proxy check
   showed `HTTPS_PROXY` as written, so a proxy address with a login
   (`http://user:pass@proxy:8080`) reached the terminal and, through the MCP
@@ -60,6 +69,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A guard refusal keeps the port when the host is long.** The refused
+  place was cut to 60 characters as a whole, so a long host name pushed
+  the port out of the message. Only the host is cut now.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
