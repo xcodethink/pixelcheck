@@ -46,6 +46,19 @@ export function throwIfCallCancelled(): void {
 }
 
 /**
+ * What a failure caught inside the call is reported as: `CallCancelledError`
+ * when the call had already been cancelled when the failure was caught (the
+ * cancel closed what it was waiting on), otherwise the failure itself. Call
+ * it where the failure is caught, before cleanup that may outlast a cancel
+ * arriving later.
+ */
+export function cancelOr(err: unknown): unknown {
+  if (err instanceof CallCancelledError) return err;
+  const signal = scope.getStore();
+  return signal?.aborted ? new CallCancelledError(signal.reason) : err;
+}
+
+/**
  * `fetch` that also stops when the current call is cancelled: a request
  * made after the cancel never starts, and one in flight is aborted.
  * Outside a call it is plain `fetch`.

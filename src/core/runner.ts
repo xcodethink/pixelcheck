@@ -32,6 +32,7 @@ import type { CriticResult } from "./critic.js";
 import type { DiffResult } from "./visual-diff.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 import { getCostGuard, withCostRun } from "./cost-guard.js";
+import { CallCancelledError, callSignal, runInCallScope } from "./call-scope.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
 import { SessionStore } from "../observer/session-store.js";
@@ -454,8 +455,19 @@ async function runOne(
   const deadlineHit = new Promise<"__deadline__">((resolve) => {
     deadlineTimer = setTimeout(() => resolve("__deadline__"), unitDeadlineMs);
   });
+  // The unit runs with its own cancel signal, joined to the tool call's
+  // when there is one. The deadline aborts it: a browser still starting is
+  // then killed by its launcher (there is no wrapper yet to close), one
+  // that has started is closed, and model calls stop, so the unit does not
+  // carry on past its deadline.
+  const unitAbort = new AbortController();
+  // Set when the deadline fires. The cancel the unit then fails with is a
+  // symptom of the deadline, which records the reason and the issue.
+  let deadlineFired = false;
+  const outerSignal = callSignal();
+  const unitSignal = outerSignal ? AbortSignal.any([outerSignal, unitAbort.signal]) : unitAbort.signal;
 
-  const work = (async (): Promise<void> => {
+  const work = runInCallScope(unitSignal, async (): Promise<void> => {
   try {
     // Build admin/session cookies only when the scenario targets admin AND an
     // explicit admin_url is configured whose host matches the audit target.
@@ -633,16 +645,25 @@ async function runOne(
 
     recorder.flushConsoleLog();
   } catch (err) {
+    // The cancel the deadline sends is a symptom of it: the deadline records
+    // the reason and the issue. The browser setup reports a failure as the
+    // cancel only when it was caught after the cancel, so a failure from
+    // before the deadline that reaches here after it, once its teardown has
+    // finished, is still recorded. Decided now, so a crash from before the
+    // deadline keeps its reason while its screenshot is being taken.
+    const symptom = deadlineFired && err instanceof CallCancelledError;
     const description = `Scenario crashed: ${err instanceof Error ? err.message : String(err)}`;
     // The first failure recorded is the cause; a later one, including the
     // throw a deadline's forced close produces, does not replace its reason.
-    executionError ??= description;
+    if (!symptom) executionError ??= description;
     failureScreenshot = (await takeFailureScreenshot()) ?? failureScreenshot;
-    issues.push({
-      severity: "critical",
-      description,
-      recommendation: "Check the logs and verify environment / credentials.",
-    });
+    if (!symptom) {
+      issues.push({
+        severity: "critical",
+        description,
+        recommendation: "Check the logs and verify environment / credentials.",
+      });
+    }
   } finally {
     if (screencastHandle) {
       await screencastHandle.stop().catch(() => {});
@@ -655,7 +676,7 @@ async function runOne(
       }
     }
   }
-  })();
+  });
 
   const outcome = await Promise.race([
     work.then(() => "__done__" as const),
@@ -663,6 +684,7 @@ async function runOne(
   ]);
   if (deadlineTimer) clearTimeout(deadlineTimer);
   if (outcome === "__deadline__") {
+    deadlineFired = true;
     log.error(
       { scenarioId: opts.scenario.id, personaId: opts.persona.id, unitDeadlineMs },
       "unit exceeded wall-clock deadline — forcing teardown",
@@ -686,6 +708,9 @@ async function runOne(
     // then let the (now-unblocked) work promise unwind before we aggregate.
     if (screencastHandle) await screencastHandle.stop().catch(() => {});
     if (wrapper) await wrapper.close().catch(() => {});
+    // Then stop what has no wrapper to close: a browser still starting, or
+    // the rest of a unit whose browser started after the deadline.
+    unitAbort.abort(deadlineMessage);
     await work.catch(() => {});
     // Set after the work unwinds: the forced close makes the in-flight
     // operation throw, and that crash is a symptom of the deadline.
