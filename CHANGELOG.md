@@ -71,16 +71,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A 502, 503 or 504 through a proxy is not presented as the site's
-  answer.** When the proxy set by `HTTPS_PROXY`, `HTTP_PROXY` or
-  `ALL_PROXY` in the MCP server's environment cannot get an answer from a
-  site, it answers 502, 503 or 504 itself. The line that ends the reply of
-  `see`, `act`, `extract` and `diagnose` said the page answered that
-  status and that the reply describes "the page the site sent". When the
-  request went through that proxy, the line now says the status and the
-  page may be the proxy's own. Hosts `NO_PROXY` names and pages on this
-  machine are reached directly and keep the old wording, as do other
-  statuses.
+- **A 502, 503 or 504 the proxy may have sent itself is not presented as
+  the site's answer.** With `PIXELCHECK_UPSTREAM_RESOLVES=1`, the network
+  guard hands a plain-http request to the proxy set by `HTTP_PROXY` or
+  `ALL_PROXY` in the MCP server's environment, and that proxy fetches the
+  page itself; when it cannot get an answer from the site, it answers 502,
+  503 or 504 in its place. The line that ends the reply of `see`, `act`,
+  `extract` and `diagnose` said the page answered that status and that the
+  reply describes "the page the site sent". In that case the line now says
+  the status and the page may be the proxy's own. Everywhere else the
+  guard reaches the proxy through a tunnel, where the proxy only carries
+  the bytes and a proxy that cannot connect fails the call, so the wording
+  is unchanged; so it is for hosts `NO_PROXY` names, pages on this machine
+  and other statuses.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them

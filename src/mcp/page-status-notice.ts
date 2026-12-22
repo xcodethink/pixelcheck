@@ -19,8 +19,9 @@
  * requests left out. A page that changed its address with
  * `history.pushState` has no document request for it and gets no line.
  *
- * When the request went through a proxy set in the server's environment,
- * a 502, 503 or 504 may be the proxy's own answer, and the line says so.
+ * When the proxy set in the server's environment fetched a plain-http page
+ * itself (PIXELCHECK_UPSTREAM_RESOLVES=1), a 502, 503 or 504 may be the
+ * proxy's own answer, and the line says so.
  */
 import { STATUS_CODES } from "node:http";
 
@@ -76,28 +77,33 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const GATEWAY_ERRORS = new Set([502, 503, 504]);
 
 /**
- * Whether the network guard sends a request for `url` through the proxy
- * set in the server's environment, as it chooses one: HTTPS_PROXY (then
- * HTTP_PROXY) for https, HTTP_PROXY for http, ALL_PROXY for both, except
- * for hosts NO_PROXY names and for this machine, which is reached directly.
+ * Whether the network guard hands the request for `url` to the proxy set in
+ * the server's environment to fetch itself, so that a 502, 503 or 504 can be
+ * the proxy's own answer. The guard reaches that proxy through a tunnel to
+ * the address it checked, for https and plain http alike: the proxy then
+ * only carries the bytes, and one that cannot connect fails the tunnel,
+ * which fails the call. Only with PIXELCHECK_UPSTREAM_RESOLVES=1 does it send
+ * a plain-http request to the proxy by name, to the http:// proxy HTTP_PROXY
+ * (then ALL_PROXY) names, except for hosts NO_PROXY names and for this
+ * machine, which is reached directly.
  */
-export function goesThroughUpstreamProxy(url: string, env: NodeJS.ProcessEnv = process.env): boolean {
+export function proxyFetchedPage(url: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.PIXELCHECK_UPSTREAM_RESOLVES !== "1") return false;
   let u: URL;
   try {
     u = new URL(url);
   } catch {
     return false;
   }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+  if (u.protocol !== "http:") return false;
   const host = u.hostname;
   if (isLocalhostName(host)) return false;
   const cls = classifyHost(host);
   if (cls !== null && reachesThisMachine(cls)) return false;
   const upstream = upstreamFromEnv(env);
-  const proxy = u.protocol === "https:" ? (upstream.https ?? upstream.http) : upstream.http;
-  if (!proxy) return false;
-  const port = u.port ? Number(u.port) : u.protocol === "https:" ? 443 : 80;
-  return !bypassesUpstream(upstream.noProxy, host, port);
+  // Any other kind of proxy is not used: the request is refused instead.
+  if (upstream.http?.protocol !== "http:") return false;
+  return !bypassesUpstream(upstream.noProxy, host, u.port ? Number(u.port) : 80);
 }
 
 /** A line for the end of the reply when the page answered with an HTTP error status; otherwise null. */
@@ -108,10 +114,10 @@ export function pageStatusNotice(reply: PageReply, env: NodeJS.ProcessEnv = proc
   const answered = `The page answered HTTP ${status}${text ? ` (${text})` : ""}. `;
   // A proxy that cannot reach the site answers with one of these itself, and
   // the page log cannot tell its error page from the site's.
-  if (GATEWAY_ERRORS.has(status) && reply.url_final && goesThroughUpstreamProxy(reply.url_final, env)) {
+  if (GATEWAY_ERRORS.has(status) && reply.url_final && proxyFetchedPage(reply.url_final, env)) {
     return (
       answered +
-      "The request went through the proxy set by HTTPS_PROXY, HTTP_PROXY or ALL_PROXY in the PixelCheck MCP server's environment, " +
+      "PIXELCHECK_UPSTREAM_RESOLVES=1 had the proxy set by HTTP_PROXY or ALL_PROXY in the PixelCheck MCP server's environment fetch this plain-http page itself, " +
       `and a proxy answers ${status} itself when it cannot get an answer from the site, ` +
       "so the reply may describe the proxy's error page rather than the site's."
     );
