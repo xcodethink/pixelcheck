@@ -229,6 +229,43 @@ describe("a page that goes where the guard refuses after it settled", () => {
     expect(r.error).toContain("refused http://169.254.169.254");
   });
 
+  it("act: after a step's refusal no later step runs and nothing more is read of the page, with stop_on_error off", async () => {
+    const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: "#ffffff" } })
+      .png()
+      .toBuffer();
+    let calls = 0;
+    const { result } = runWithNetGuard(policy, async () => {
+      const { page, goRefused } = await openedPage();
+      (page as unknown as { screenshot: () => Promise<Buffer> }).screenshot = async () => png;
+      return act({
+        url: START,
+        steps: [
+          { type: "note", goal: "first" },
+          { type: "note", goal: "second" },
+        ],
+        stopOnError: false,
+        artifactsRoot: workspace,
+        _open: async () => openedFor(page),
+        _callVision: (async () => {
+          calls += 1;
+          goRefused();
+          return { text: GUARD_TEXT, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+        }) as never,
+      });
+    });
+    const r = await result;
+    expect(r.status).toBe("error");
+    expect(r.steps[0]!.status).toBe("error");
+    expect(r.steps[1]!.status).toBe("skipped");
+    expect(calls).toBe(1);
+    // As when a refusal ends the call before any step: no page fields.
+    expect(r.url_final).toBe(START);
+    expect(r.title).toBe("");
+    expect(r.dom).toBeNull();
+    expect(r.screenshot).toBeNull();
+    expect(r.layout).toBeUndefined();
+  });
+
   it("extract spends nothing when the page had already moved there", async () => {
     let called = false;
     const { result } = runWithNetGuard(policy, async () => {

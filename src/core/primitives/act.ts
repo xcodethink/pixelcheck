@@ -343,6 +343,11 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     try {
       const page = opened.page;
       let aborted = false;
+      // Set when a step's page went where the guard refuses. The page was
+      // left when the refusal was found, so no later step runs and nothing
+      // more is read of it: the call returns no page fields, as when a
+      // refusal ends it before any step.
+      let refused = false;
 
       for (let i = 0; i < opts.steps.length; i++) {
         const step = opts.steps[i]!;
@@ -376,6 +381,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           await throwIfGuardRefused(page);
         } catch (err) {
           if (!isGuardStop(err)) throw err;
+          refused = true;
           result = {
             index: result.index,
             type: result.type,
@@ -387,54 +393,56 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         }
         stepResults.push(result);
         costUsd += result.cost_usd;
-        if (result.status === "error" && stopOnError) {
+        if ((result.status === "error" && stopOnError) || refused) {
           aborted = true;
         }
       }
 
-      // The page may have gone somewhere the guard refuses since the last step.
-      await throwIfGuardRefused(page);
-      urlFinal = safePageUrl(page, opts.url);
-      title = await page.title().catch(() => "");
+      if (!refused) {
+        // The page may have gone somewhere the guard refuses since the last step.
+        await throwIfGuardRefused(page);
+        urlFinal = safePageUrl(page, opts.url);
+        title = await page.title().catch(() => "");
 
-      try {
-        const buf = await page.screenshot({ fullPage, type: "png" });
-        finalScreenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
-      } catch (err) {
-        log.warn(
-          { err: err instanceof Error ? err.message : String(err) },
-          "act: final screenshot failed",
-        );
-      }
-
-      if (includeDom) {
         try {
-          const summary = await extractDomSummary(page);
-          dom = {
-            interactive_count: summary.totalInteractive,
-            headings: summary.headings ?? [],
-            summary: summary.outline,
-            text_excerpt: summary.textContent || undefined,
-          };
+          const buf = await page.screenshot({ fullPage, type: "png" });
+          finalScreenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
         } catch (err) {
           log.warn(
             { err: err instanceof Error ? err.message : String(err) },
-            "act: DOM summary extraction failed",
+            "act: final screenshot failed",
           );
         }
+
+        if (includeDom) {
+          try {
+            const summary = await extractDomSummary(page);
+            dom = {
+              interactive_count: summary.totalInteractive,
+              headings: summary.headings ?? [],
+              summary: summary.outline,
+              text_excerpt: summary.textContent || undefined,
+            };
+          } catch (err) {
+            log.warn(
+              { err: err instanceof Error ? err.message : String(err) },
+              "act: DOM summary extraction failed",
+            );
+          }
+        }
+
+        // Measured after the DOM summary so the summary's page calls keep
+        // their order; a measuring failure leaves `layout` absent.
+        layout = await captureLayout({ page, runDir, fullPage, mainCapture: finalScreenshot });
+
+        if (includeConsole) {
+          const errs = opened.consoleErrors.slice();
+          consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
+        }
+
+        // Or while it was read: then what was read may be the guard's answer.
+        await throwIfGuardRefused(page);
       }
-
-      // Measured after the DOM summary so the summary's page calls keep
-      // their order; a measuring failure leaves `layout` absent.
-      layout = await captureLayout({ page, runDir, fullPage, mainCapture: finalScreenshot });
-
-      if (includeConsole) {
-        const errs = opened.consoleErrors.slice();
-        consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
-      }
-
-      // Or while it was read: then what was read may be the guard's answer.
-      await throwIfGuardRefused(page);
 
       if (stepResults.some((s) => s.status === "error")) {
         status = "error";
