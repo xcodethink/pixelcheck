@@ -211,6 +211,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Only the first match is clicked or filled, and nothing said so. The
   step's `output` now carries `matched` and a `warning` when the selector
   matched more than one element.
+- **The page summary says which parts of the page it did not read.** The
+  summary does not enter frames or shadow roots, so a page whose content
+  sits in an iframe or a web component got a summary with no headings,
+  `[Interactive Elements] (none)` and no text, as if that content was not
+  there. The outline now ends with a `[Not Read]` section that counts the
+  visible frames, open shadow roots and custom elements whose content
+  cannot be read (probably a closed shadow root), and the controls count
+  reads `(none outside the parts listed under [Not Read])`. A part is
+  counted when it can be seen, by the same rules as the summary's text:
+  hidden, zero-size, off-page and clipped-away frames are not counted, a
+  frame's size is its content box, and a host with `display: contents` is
+  measured by what it renders. A page without them is unchanged.
 - **The default wait no longer captures an empty shell without saying
   so.** After the `load` event the settle step ended once the DOM had
   been quiet for 300 ms, so an app that renders a second after load, or
