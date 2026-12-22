@@ -150,21 +150,35 @@ export function proxyUrl(value: string | undefined): URL | undefined {
  */
 export const UNREADABLE_PROXY_SCHEME = "pixelcheck-unreadable:";
 
+/**
+ * A proxy variable as it is set: the upper-case name first, then the
+ * lower-case one. A variable set to an empty or blank string counts as not
+ * set, so an empty `HTTPS_PROXY` does not hide `https_proxy`.
+ */
+export function proxyVariable(
+  env: NodeJS.ProcessEnv,
+  name: string,
+): { name: string; value: string } | undefined {
+  for (const n of [name, name.toLowerCase()]) {
+    const value = env[n];
+    if (value !== undefined && value.trim() !== "") return { name: n, value };
+  }
+  return undefined;
+}
+
 export function upstreamFromEnv(env: NodeJS.ProcessEnv): UpstreamProxies {
-  const pick = (name: string): string | undefined => env[name] ?? env[name.toLowerCase()];
   // The first of `names` that is set, read; one that cannot be read stands for itself.
   const proxyFrom = (...names: string[]): URL | undefined => {
     for (const name of names) {
-      const value = pick(name);
-      if (value === undefined || value.trim() === "") continue;
-      const shown = env[name] !== undefined ? name : name.toLowerCase();
-      return proxyUrl(value) ?? new URL(`${UNREADABLE_PROXY_SCHEME}${shown}`);
+      const found = proxyVariable(env, name);
+      if (!found) continue;
+      return proxyUrl(found.value) ?? new URL(`${UNREADABLE_PROXY_SCHEME}${found.name}`);
     }
     return undefined;
   };
   const https = proxyFrom("HTTPS_PROXY", "ALL_PROXY");
   const http = proxyFrom("HTTP_PROXY", "ALL_PROXY");
-  const noProxy = (pick("NO_PROXY") ?? "")
+  const noProxy = (proxyVariable(env, "NO_PROXY")?.value ?? "")
     .split(/[,\s]+/)
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);

@@ -260,7 +260,8 @@ describe("judge (stubbed vision)", () => {
     expect(r.verdicts.length).toBe(2);
     expect(r.findings.length).toBe(1);
     expect(r.findings[0]!.criterion_id).toBe("visual_hierarchy");
-    expect(r.summary).toBe("Solid first impression.");
+    // The stub scores 2 of the criteria; the summary says which were left out.
+    expect(r.summary).toMatch(/^Not scored: .+\. Solid first impression\.$/);
     expect(r.cost_usd).toBeCloseTo(0.0042, 5);
     // sidecar
     expect(fs.existsSync(path.join(r.artifacts_dir, "judge.json"))).toBe(true);
