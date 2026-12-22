@@ -28,6 +28,7 @@ import { redactDeep } from "./secrets.js";
 import { DEFAULT_LOCALE, t, type Locale } from "./i18n.js";
 import { summarizeWcag, wcagHelpUrl, type WcagSummary } from "./wcag.js";
 import { escapeHtml } from "./html-escape.js";
+import { averageUnitScore, isUnitScored } from "./unit-score.js";
 
 // Re-exported because this module used to own the definition.
 export { escapeHtml };
@@ -84,7 +85,8 @@ export function renderPdfHtml(
   const maxTopFindings = opts.maxTopFindings ?? 5;
   const locale = opts.locale ?? DEFAULT_LOCALE;
   const overall = computeOverallScore(audit);
-  const scoreColor = colourForScore(overall);
+  const anyScored = averageUnitScore(audit.results).average !== null;
+  const scoreColor = anyScored ? colourForScore(overall) : "#555";
   const topFindings = collectTopFindings(audit, maxTopFindings);
   const personasUsed = uniquePersonas(audit);
   const scenariosUsed = uniqueScenarios(audit);
@@ -315,6 +317,7 @@ function coverSection(
   const dateStr = audit.started_at.split("T")[0] ?? audit.started_at;
   const durationStr = `${(audit.duration_ms / 1000).toFixed(1)} s`;
   const cost = `$${audit.summary.total_cost_usd.toFixed(3)}`;
+  const anyScored = averageUnitScore(audit.results).average !== null;
 
   const logo = logoDataUri
     ? `<img src="${logoDataUri}" alt="logo" style="max-height: 36pt; margin-bottom: 18pt;">`
@@ -331,7 +334,7 @@ function coverSection(
     </div>
 
     <div class="score-block">
-      <div class="score-number" style="color: ${scoreColor};">${overall.toFixed(1)}</div>
+      <div class="score-number" style="color: ${scoreColor};">${anyScored ? overall.toFixed(1) : escapeHtml(t("not_scored", locale))}</div>
       <div class="score-label">${escapeHtml(t("overall_score", locale))} · ${escapeHtml(t("score_scale", locale))}</div>
     </div>
 
@@ -519,7 +522,7 @@ function renderScenarioBlock(r: ScenarioRunResult, locale: Locale): string {
       <h3>${escapeHtml(r.scenario_name)} <span style="color:#555; font-weight: 400;">×</span> ${escapeHtml(r.persona_display_name)}</h3>
       <span class="status ${r.status}">${escapeHtml(t(statusKey as "status_pass_full" | "status_warn_full" | "status_fail_full", locale))}</span>
     </div>
-    <div class="scenario-meta">${escapeHtml(t("score", locale))} ${r.overall_score.toFixed(1)} / 10  ·  ${escapeHtml(t("cost", locale))} $${r.cost_usd.toFixed(3)}  ·  ${(r.duration_ms / 1000).toFixed(1)} s  ·  ${r.steps.length} ${escapeHtml(t("steps", locale))}</div>
+    <div class="scenario-meta">${escapeHtml(t("score", locale))} ${isUnitScored(r) ? `${r.overall_score.toFixed(1)} / 10` : escapeHtml(t("not_scored", locale))}  ·  ${escapeHtml(t("cost", locale))} $${r.cost_usd.toFixed(3)}  ·  ${(r.duration_ms / 1000).toFixed(1)} s  ·  ${r.steps.length} ${escapeHtml(t("steps", locale))}</div>
     ${dimRows ? `<table class="dim-table">${dimRows}</table>` : ""}
     ${issuesText}
   </div>`;
@@ -555,10 +558,12 @@ function methodologySection(
 // Pure helpers
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * The average score of the units that were scored; 0 when none was. A
+ * unit with no scores is left out rather than counted as 0.
+ */
 export function computeOverallScore(audit: AuditRun): number {
-  if (audit.results.length === 0) return 0;
-  const sum = audit.results.reduce((acc, r) => acc + r.overall_score, 0);
-  return sum / audit.results.length;
+  return averageUnitScore(audit.results).average ?? 0;
 }
 
 export function colourForScore(score: number): string {

@@ -544,7 +544,7 @@ function getEventText(evt) {
   const d = evt.data || {};
   switch (evt.type) {
     case 'session:start': return (d.scenario_id || '') + ' x ' + (d.persona_id || '');
-    case 'session:end': return 'Status: ' + (d.status || '?') + ' Score: ' + (d.overall_score !== undefined ? Number(d.overall_score).toFixed(1) : '?');
+    case 'session:end': return 'Status: ' + (d.status || '?') + ' Score: ' + (d.overall_score !== undefined ? Number(d.overall_score).toFixed(1) : 'Not scored');
     case 'step:start': return (d.step_id || '') + ' (' + (d.step_type || '') + ') ' + (d.instruction || '').slice(0, 60);
     case 'step:complete': return (d.step_id || '') + ' ' + (d.status || 'pass') + ' ' + (d.duration_ms || 0) + 'ms';
     case 'step:failed': return (d.step_id || '') + ' ' + (d.error || 'failed').slice(0, 80);

@@ -632,3 +632,36 @@ describe("mixed text + tool_use blocks", () => {
     expect(result.iterations).toBe(2);
   });
 });
+
+describe("runComputerUseTask — whether the task ended or ran out of turns", () => {
+  beforeEach(() => {
+    mockCreate.mockReset();
+  });
+
+  it("says it reached the limit when the model still had actions to take", async () => {
+    mockCreate.mockResolvedValue(rsp([toolUse({ action: "screenshot" })]));
+    const { page } = mkPage();
+    const result = await runComputerUseTask({
+      page: page as never,
+      task: "loop",
+      model: "claude-sonnet-4-6",
+      maxIterations: 2,
+    });
+    expect(result.reachedLimit).toBe(true);
+  });
+
+  it("says it did not reach the limit when the model ends on the last turn", async () => {
+    mockCreate
+      .mockResolvedValueOnce(rsp([toolUse({ action: "screenshot" })]))
+      .mockResolvedValueOnce(rsp([textBlock("Done.")]));
+    const { page } = mkPage();
+    const result = await runComputerUseTask({
+      page: page as never,
+      task: "two turns",
+      model: "claude-sonnet-4-6",
+      maxIterations: 2,
+    });
+    expect(result.iterations).toBe(2);
+    expect(result.reachedLimit).toBe(false);
+  });
+});

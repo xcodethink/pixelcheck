@@ -34,7 +34,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type BrowserContext, type Page } from "playwright";
+import { type BrowserContext, type JSHandle, type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
@@ -42,7 +42,7 @@ import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
-import { extractDomSummary } from "../../agent/dom-summary.js";
+import { extractDomSummary, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
@@ -56,6 +56,7 @@ import {
   type WaitFor,
 } from "./see.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
+import { meterStagehandCall } from "../stagehand-spend.js";
 import { consoleErrorCount } from "../console-errors.js";
 
 const log = getLogger("primitive.act");
@@ -224,6 +225,12 @@ export interface OpenedPlaywright {
 export interface OpenedStagehand extends OpenedPlaywright {
   /** Run a Stagehand AI act() call against the active page. */
   stagehandAct: (instruction: string) => Promise<unknown>;
+  /**
+   * What the `stagehandAct` calls since the last call to this cost, in
+   * USD, and reset to 0. The default open path meters each call; a test
+   * seam may leave this out, and then a step reports 0.
+   */
+  takeSpendUsd?: () => number;
 }
 
 export type PlaywrightOpenFn = (cfg: OpenConfig) => Promise<OpenedPlaywright>;
@@ -525,6 +532,202 @@ interface RunStepCtx {
   engine: ActEngine;
 }
 
+/** How much of a field's value a `fill` step shows when it differs. */
+const FILL_VALUE_MAX = 100;
+/** How long a `fill` step waits to read the field back. */
+const FILL_READBACK_TIMEOUT_MS = 2000;
+
+/** What a `click` or `fill` step adds to its result when the page did not take it as asked. */
+interface StepNotice {
+  /** How many elements the selector matched, when more than one. */
+  matched?: number;
+  /** What the field holds after a `fill`, when that is not the value filled. */
+  value?: string;
+  /** The full length of what the field holds, in characters. */
+  value_length?: number;
+  warning: string;
+}
+
+/**
+ * How many elements Playwright found when it refused a strict call, read
+ * from its error ("page.click: Error: strict mode violation: ... resolved
+ * to 3 elements"); null for any other error. Only the first line is read:
+ * the call log below it quotes the selector, which may contain anything.
+ * Exported for tests.
+ */
+export function strictViolationCount(err: unknown): number | null {
+  if (!(err instanceof Error)) return null;
+  const first = err.message.split("\n", 1)[0] ?? "";
+  const m = /^\S+: Error: strict mode violation: .* resolved to (\d+) elements/.exec(first);
+  if (!m) return null;
+  return Math.max(2, Number(m[1]));
+}
+
+/**
+ * The least time the call on the first match gets after a strict refusal,
+ * in ms. The elements are there by then, so it is usually immediate; this
+ * keeps a refusal that came at the end of the timeout from leaving it none.
+ */
+const FIRST_MATCH_MIN_MS = 1000;
+
+/**
+ * Run a click or fill in Playwright's strict mode, which refuses when the
+ * selector matches more than one element at the moment it acts; then run it
+ * on the first match, as a call that is not strict does, and report how
+ * many there were. A count taken outside the call cannot tell the elements
+ * there when it acted from those that appeared while it waited or that the
+ * action itself added. Returns 1 when the strict call went through.
+ */
+async function actOnFirstMatch(
+  timeout: number,
+  run: (opts: { timeout: number; strict?: boolean }) => Promise<void>,
+): Promise<number> {
+  const deadline = Date.now() + timeout;
+  let matched: number | null;
+  try {
+    await run({ timeout, strict: true });
+    return 1;
+  } catch (err) {
+    matched = strictViolationCount(err);
+    if (matched === null) throw err;
+  }
+  await run({ timeout: timeout === 0 ? 0 : Math.max(FIRST_MATCH_MIN_MS, deadline - Date.now()) });
+  return matched;
+}
+
+/**
+ * The root element of the document a field is in, taken before a fill.
+ * The read-back checks that the field is still in the document this root
+ * belongs to: a navigation, a page restored from the back-forward cache
+ * and `document.write` all replace it, and then nothing is read back.
+ */
+interface DocumentRoot {
+  handle: JSHandle<HTMLElement>;
+  /**
+   * True when the root is the field's own document, which the selector
+   * found at once (a selector can reach into a frame). False when the
+   * field was not there yet and the root is the page's own document: a
+   * handle can only be compared in the document it came from, so a field
+   * that turns out to be in a frame is read back without the check.
+   */
+  ownDocument: boolean;
+}
+
+/** Null when the page cannot give a root; then nothing is read back. */
+async function documentRoot(page: Page, selector: string): Promise<DocumentRoot | null> {
+  try {
+    const handle = await page
+      .locator(selector)
+      .first()
+      .evaluateHandle((el) => el.ownerDocument.documentElement, undefined, { timeout: 50 });
+    return { handle, ownDocument: true };
+  } catch {
+    // Not there yet, or a stand-in page: use the page's document.
+  }
+  if (typeof page.evaluateHandle !== "function") return null;
+  try {
+    return { handle: await page.evaluateHandle(() => document.documentElement), ownDocument: false };
+  } catch {
+    return null;
+  }
+}
+
+function severalMatched(matched: number, done: "clicked" | "filled"): string {
+  return `The selector matched ${matched} elements; only the first one was ${done}.`;
+}
+
+/**
+ * Read a field back after `fill`. Playwright's `fill` succeeds when it has
+ * typed the value; a field may still cut it (`maxlength`), rewrite it (an
+ * input mask) or put its old value back (a controlled component). The step
+ * stays `ok` — that is the page working as written — and says what the
+ * field holds. Returns undefined when the value landed on a single match.
+ */
+async function describeFill(
+  page: Page,
+  selector: string,
+  wanted: string,
+  root: DocumentRoot | null,
+  matched: number,
+): Promise<StepNotice | undefined> {
+  let read: { value: string | null; sensitive: boolean; editable: boolean } | null = null;
+  try {
+    const field = page.locator(selector).first();
+    // One turn of the page's event loop first: a framework that re-renders
+    // the field after the input event has done so by then. The field is
+    // then looked up again, so a re-rendered one is the one read. The same
+    // call says whether the field is in the page's own document.
+    const inPageDocument = root
+      ? await field
+          .evaluate(
+            () => new Promise<boolean>((resolve) => setTimeout(() => resolve(window === window.top), 0)),
+            undefined,
+            { timeout: FILL_READBACK_TIMEOUT_MS },
+          )
+          .catch(() => null)
+      : null;
+    // Null when nothing matches the selector any more: the field is gone,
+    // and a second lookup would only wait out a second time limit.
+    if (root && inPageDocument !== null) {
+      const compareWith = root.ownDocument || inPageDocument ? root.handle : null;
+      read = await field
+        .evaluate(
+          (el, arg) => {
+            // A field of another document says nothing about this fill.
+            if (arg.root !== null && el.ownerDocument.documentElement !== arg.root) return null;
+            const hint = arg.hint;
+            const field = el as HTMLInputElement;
+            const hasValue = typeof field.value === "string";
+            const editable = !hasValue && (el as HTMLElement).isContentEditable;
+            const value = hasValue ? field.value : editable ? ((el as HTMLElement).innerText ?? "") : null;
+            const re = new RegExp(hint, "i");
+            const sensitive =
+              field.type === "password" ||
+              ["name", "id", "autocomplete", "placeholder", "aria-label"].some((a) =>
+                re.test(el.getAttribute(a) ?? ""),
+              );
+            return { value, sensitive, editable };
+          },
+          { hint: SENSITIVE_FIELD_HINT, root: compareWith },
+          { timeout: FILL_READBACK_TIMEOUT_MS },
+        );
+    }
+  } catch {
+    // The field is gone, or the document the root belonged to is (the
+    // fill navigated): there is nothing to compare.
+    read = null;
+  }
+  const notice: StepNotice = { warning: "" };
+  const warnings: string[] = [];
+  if (matched > 1) {
+    notice.matched = matched;
+    warnings.push(severalMatched(matched, "filled"));
+  }
+  // A browser stores line breaks as "\n". An editable element's text is
+  // read as rendered, where runs of white space may be collapsed or
+  // replaced, so it is compared without its white space.
+  const comparable = (s: string): string => {
+    const lf = s.replace(/\r\n?/g, "\n");
+    return read?.editable ? lf.replace(/\s+/g, " ").trim() : lf;
+  };
+  if (read && read.value !== null && comparable(read.value) !== comparable(wanted)) {
+    const held = read.value;
+    let shown = held;
+    if (held.length > FILL_VALUE_MAX) {
+      const code = held.charCodeAt(FILL_VALUE_MAX - 1);
+      shown = held.slice(0, code >= 0xd800 && code <= 0xdbff ? FILL_VALUE_MAX - 1 : FILL_VALUE_MAX) + "…";
+    }
+    notice.value = read.sensitive ? "[redacted]" : shown;
+    notice.value_length = held.length;
+    warnings.push(
+      "The field holds a different value than the one filled: the page cut, rewrote or refused it.",
+    );
+  }
+  if (warnings.length === 0) return undefined;
+  notice.warning = warnings.join(" ");
+  return notice;
+}
+
 async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
   const t0 = Date.now();
   const base = {
@@ -534,6 +737,8 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
     duration_ms: 0,
     cost_usd: 0,
   };
+  // What a Stagehand call spent, reported even when the step then fails.
+  let spentUsd = 0;
   try {
     switch (ctx.step.type) {
       case "goto": {
@@ -561,16 +766,30 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         };
       }
       case "click": {
-        await ctx.page.click(ctx.step.selector, {
-          timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
-        });
-        return { ...base, duration_ms: Date.now() - t0 };
+        const { selector } = ctx.step;
+        const page = ctx.page;
+        const matched = await actOnFirstMatch(ctx.step.timeout_ms ?? ctx.defaultTimeoutMs, (opts) =>
+          page.click(selector, opts),
+        );
+        return {
+          ...base,
+          duration_ms: Date.now() - t0,
+          ...(matched > 1 ? { output: { matched, warning: severalMatched(matched, "clicked") } } : {}),
+        };
       }
       case "fill": {
-        await ctx.page.fill(ctx.step.selector, ctx.step.value, {
-          timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
-        });
-        return { ...base, duration_ms: Date.now() - t0 };
+        const { selector, value } = ctx.step;
+        const page = ctx.page;
+        const root = await documentRoot(page, selector);
+        try {
+          const matched = await actOnFirstMatch(ctx.step.timeout_ms ?? ctx.defaultTimeoutMs, (opts) =>
+            page.fill(selector, value, opts),
+          );
+          const output = await describeFill(page, selector, value, root, matched);
+          return { ...base, duration_ms: Date.now() - t0, ...(output ? { output } : {}) };
+        } finally {
+          await root?.handle.dispose().catch(() => undefined);
+        }
       }
       case "press": {
         if (ctx.step.selector) {
@@ -638,7 +857,12 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
             "act step requires the stagehand engine; engine resolution returned playwright",
           );
         }
-        const out = await stagehandAct(ctx.step.instruction);
+        let out: unknown;
+        try {
+          out = await stagehandAct(ctx.step.instruction);
+        } finally {
+          spentUsd = (ctx.opened as OpenedStagehand).takeSpendUsd?.() ?? 0;
+        }
         // Stagehand reports an action it could not perform by resolving with
         // `success: false`, not by throwing. Record the step as an error so
         // `stopOnError` stops the sequence; retrying here is unsafe because
@@ -649,6 +873,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
             ...base,
             status: "error",
             duration_ms: Date.now() - t0,
+            cost_usd: spentUsd,
             error: notPerformed,
             output: out as unknown,
           };
@@ -656,6 +881,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         return {
           ...base,
           duration_ms: Date.now() - t0,
+          cost_usd: spentUsd,
           output: out as unknown,
         };
       }
@@ -689,6 +915,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       ...base,
       status: "error",
       duration_ms: Date.now() - t0,
+      cost_usd: spentUsd,
       error: describeError(err, {
         action: ctx.step.type,
         selector: (ctx.step as { selector?: string }).selector,
@@ -733,7 +960,7 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       "Stagehand not installed — `act` steps require @browserbasehq/stagehand. Run `npm install @browserbasehq/stagehand`.",
     );
   }
-  const { launchChromiumWithCdp, attachStagehandToCdp } = await import(
+  const { launchChromiumWithCdp, attachStagehandToCdp, DEFAULT_STAGEHAND_MODEL } = await import(
     "../stagehand-wrapper.js"
   );
 
@@ -754,16 +981,26 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       mod.Stagehand as import("../stagehand-wrapper.js").StagehandCtor,
       cdpWsUrl,
       // Same model the previous open path hard-coded for Stagehand.
-      { modelName: "claude-sonnet-4-6", apiKey: process.env.ANTHROPIC_API_KEY },
+      { modelName: DEFAULT_STAGEHAND_MODEL, apiKey: process.env.ANTHROPIC_API_KEY },
     );
     const playwright = opened;
+    let spentUsd = 0;
     return {
       ...playwright,
       // v3's act() is positional `act(instruction, options?)` on the
       // Stagehand instance. We let Stagehand resolve its active page itself;
       // passing our Playwright Page errors with "Failed to resolve V3 Page
       // from Playwright page". Same CDP target underneath either way.
-      stagehandAct: (instruction: string) => stagehand.act(instruction),
+      // The call is checked against the budget and its tokens charged.
+      stagehandAct: (instruction: string) =>
+        meterStagehandCall(stagehand, DEFAULT_STAGEHAND_MODEL, () => stagehand.act(instruction), (usd) => {
+          spentUsd += usd;
+        }),
+      takeSpendUsd: () => {
+        const usd = spentUsd;
+        spentUsd = 0;
+        return usd;
+      },
       close: async () => {
         // Stagehand only holds a CDP session on a browser it did not launch;
         // closing it first, then our context and browser, mirrors the

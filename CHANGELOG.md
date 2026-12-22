@@ -25,6 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **EKS Pod Identity's IPv6 address is refused as a metadata endpoint.**
+  `fd00:ec2::23`, the IPv6 address of the agent that hands pods their AWS
+  credentials, was treated as a private address, so
+  `PIXELCHECK_ALLOW_PRIVATE=1` opened it. It is now on the metadata list
+  next to its IPv4 address `169.254.170.23`, and no setting opens it.
+- **An empty proxy variable no longer hides the other spelling.** With
+  `HTTPS_PROXY` set to an empty string, the network guard did not read
+  `https_proxy` and went direct, or through `ALL_PROXY`, instead of through
+  the proxy that was set; `doctor` said no proxy was set. An empty or blank
+  `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` or `NO_PROXY` now counts as not
+  set, in the guard and in `doctor`.
 - **`doctor` no longer prints the proxy password.** The Network proxy check
   showed `HTTPS_PROXY` as written, so a proxy address with a login
   (`http://user:pass@proxy:8080`) reached the terminal and, through the MCP
@@ -44,9 +55,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed console messages, stack frames and request URLs as written. They are now redacted the same way. A scenario's
   `ignore_patterns` and a network criterion's `url_pattern` still match the
   URL as the page requested it, so their results do not change.
+- **Natural-language steps now count against the spending limits.** The
+  model calls behind `act`'s natural-language steps, and behind the
+  browser-automation calls of audits, explore runs and recordings, were
+  neither checked against the cost guard nor recorded in its ledger, so a
+  long sequence could keep spending after the run, daily or monthly limit
+  was reached. Each call is now checked before it starts and charged for
+  the tokens it used, also when it fails; a step the limit stops returns an
+  error that says so, and a step's `cost_usd` shows what it spent instead
+  of 0. A call that crosses a limit while it runs is charged and reported
+  as done, since it may already have acted, and the next call is refused;
+  a refused audit action does not try its fallback routes. `extract` checks the limit before its model call too. One `act`
+  call takes at most 100 steps and `explore_url` at most 100 actions; a
+  longer request is refused with a message that says how to split it.
 
 ### Fixed
 
+- **Audits that start in the same second each get their own report.** A
+  run's folder and id were its start time to the second plus the tag, so
+  parallel `audit_url` or `explore_url` calls (an AI client sends them
+  milliseconds apart), or two CLI runs started together, shared one
+  folder: they wrote one `audit.json`, overwrote each other's screenshots,
+  corrupted the network log, and every caller was pointed at the same
+  report. The folder is now created only if it does not exist yet; a run
+  that finds its name taken adds `-2`, `-3` and so on to the time
+  (`2026-12-21_095547-2_mcp`), and its `run_id` says so. The tag stored in
+  the history database stays the same. When two such reports were written
+  in the same millisecond, `pixelcheck explain` picks the later run by its
+  folder's time and number, not by sorting the names as text.
+- **The page summary says whether a checkbox or radio is checked.** In
+  `dom.summary`, a checkbox read `value="on"` whether it was checked or
+  not, so the summary after clicking it was the same as the one before. A
+  checkbox or radio line now carries `[checked]`, `[unchecked]` or, for a
+  checkbox in its indeterminate state, `[mixed]`, and shows `value=` only
+  when the page gave it one. Custom controls show `aria-checked` the same
+  way; `aria-pressed` shows as `[pressed]` or `[not pressed]` and
+  `aria-expanded` as `[expanded]` or `[collapsed]`. A `<select multiple>`
+  listed only its first selected option; it now lists them as
+  `selected=["a", "b"]` (the first 10, with the count when there are more)
+  and `selected=[]` when none is selected.
+- **A long field value is no longer cut without a mark.** A field's value
+  in `dom.summary` was cut at 30 characters with nothing to show it, so a
+  37-character email address looked as if the page had dropped its end. A
+  value now shows its first 100 characters, and one that is longer ends
+  with `…` followed by its full length, for example `(150 characters)`. A
+  control's own text, shown up to 60 characters, also ends with `…` when
+  it is cut. Masked values are unchanged.
+- **A `fill` step says when the field holds something else.** `act`
+  reported a bare `ok` for a `fill` whenever the typing went through, even
+  when the field cut the value (`maxlength`), rewrote it (an input mask) or
+  put its old value back. The step still reports `ok`, and its `output` now
+  carries a `warning`, the `value` the field holds (the first 100
+  characters; `[redacted]` for a password or other sensitive field) and its
+  `value_length`. Over MCP that value is fenced like other page text. A
+  `fill` whose value landed has no `output`, as before.
+- **A `click` or `fill` says when its selector matched several elements.**
+  Only the first match is clicked or filled, and nothing said so. The
+  step's `output` now carries `matched` and a `warning` when the selector
+  matched more than one element.
 - **The default wait no longer captures an empty shell without saying
   so.** After the `load` event the settle step ended once the DOM had
   been quiet for 300 ms, so an app that renders a second after load, or
@@ -119,6 +185,114 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   protocols on a plain request now gets a 502 instead of a wait. When the
   guard itself stops waiting for a slow answer, it ends what it passed on,
   as before.
+- **Prune deletes only the call folders PixelCheck made.** It deleted every
+  entry older than the retention window in each `AUDIT_<KIND>_DIR` folder,
+  judged by age alone. With one of these variables pointing at a shared
+  folder such as `./screenshots`, starting the MCP server removed the
+  user's own month-old files and folders for good, with one info-level log
+  line. Prune now deletes only folders named the way a call's folder is
+  named (`<UTC time>-<6 hex>`) and leaves anything else; `pixelcheck prune`
+  says how many other entries it left. Files you put in one of these
+  folders yourself are no longer cleaned up. The README and the variables'
+  descriptions now say to give each one a folder of its own.
+- **A computer-use step that runs out of turns is no longer a pass.** When
+  the model still had actions to take after its last allowed turn, a
+  `computer_use` step, and an `act` step that fell back to computer use,
+  were recorded as `pass`. They are now `warn`, or `fail` for a critical
+  step, with an error that says the task did not finish within its turns.
+  Such a step is not run again, since the page may be part-way through the
+  task. Audits that passed only because of this now show the step as not
+  done.
+- **An `act` step is no longer passed for clicking some element.** When
+  the step's own action failed, one fallback asked which elements "could
+  match" the instruction and clicked the first visible one, then recorded
+  `pass`, also for an instruction to type, choose an option or scroll. It
+  now asks what the instruction itself would do and clicks an element only
+  when every suggested action is a click; when any is to type, choose or
+  scroll, the step goes on to the next fallback.
+- **`diagnose` no longer reports 100 when the model's reply is unusable.**
+  A reply that could not be read as JSON, had no list of findings, or
+  listed only findings that could not be used (no valid severity,
+  dimension, title and description, no evidence the page's diagnostics
+  contain, or a dimension that was not checked) came back as
+  `status: "ok"`, `overall_health_score: 100`
+  and every dimension "No findings — dimension passes audit." It is now
+  `status: "error"` with the reason in `error`, `overall_health_score:
+  null` and no dimension scores; over MCP the reply is flagged as an error.
+  The cost of the call is still counted.
+- **`judge` scores only what the model actually scored.** A verdict
+  repeated for the same criterion counts once, so it cannot hide a
+  criterion the model left out. A `null` or non-numeric score is not
+  counted as 0, and a score outside 0–10 (for example a reply on a 0–100
+  scale) is dropped instead of being clamped to 10 or 0. When any
+  criterion is left unscored, `overall_score` is `null` instead of a
+  partial average, and `summary` starts with `Not scored:` and the
+  criterion ids. A reply that cannot be read, or that has no usable score
+  at all, is `status: "error"` with the reason in `error`; it used to be
+  `ok` with a "low" finding about the parse error, which read as a problem
+  on the page. The same rules apply to `visualScoring` in `see`, `act` and
+  `extract`.
+- **An audit step whose critic reply cannot be read no longer passes.**
+  The critic returned no scores and one "low" issue, and a step with no
+  scores counted as `pass`. The step now reports the error (`warn`, or
+  `fail` for a `critical` step), like any other step that could not run.
+  The cost of the call is still added to the run.
+- **`compare` in fast mode no longer leaves an empty `judge` result in
+  the cache.** Fast mode took each side's screenshot by running `judge`
+  with a stand-in model that returned nothing, and that result was cached
+  under the same key as a real `judge` of the page. A `judge` of the same
+  page with the same options within the cache's lifetime (24 hours by
+  default) came back with no scores, without calling the model. Fast mode
+  now takes its screenshots with `see`, which writes nothing to the cache.
+  Cache entries are tied to the release, so entries left by an earlier
+  version are not served after upgrading.
+- **A unit that was not scored no longer counts as a score of 0.** A
+  functional scenario with no visual review, or a unit whose review
+  failed, has no scores and an `overall_score` of 0. Every average counted
+  that 0: one unit at 8.0 next to one unscored unit made the run 4.0 in
+  history, trends, the PDF and `--min-score`, which then failed the build.
+  Averages now use only the scored units, and reports, `history`, `diff`,
+  JUnit and the live view show "Not scored" instead of 0.0. The JSON report
+  is unchanged (`scores: []`, `overall_score: 0`). SARIF and the `audit_url`
+  reply leave out `overall_score` for an unscored unit, and the `audit_url`
+  reply adds a warning saying so. A run in which no unit was scored is shown
+  as not scored, and gives no score change in `diff` and trends; the HTML
+  report's trend chart leaves its point out but keeps its place and counts it.
+- **A plain http page that does not answer no longer opens as an empty
+  page.** Over MCP, when the network guard could not get an answer from a
+  site it allowed (nothing listening, the connection closed, no answer in
+  time), it answered the browser with an empty 502 of its own, and the
+  call said `status: ok` with an empty page; without the guard the browser
+  reports the connection error. The same happened with the guard's 502 for
+  an answer it could not pass on. `see`, `act`, `extract` and the other
+  page tools now fail with the reason, for example "127.0.0.1:3000 refused
+  the connection: nothing is listening there", and name the address when
+  the page went there itself. https pages already failed with the
+  browser's error. A connection the guard keeps open between requests
+  that the site closed while it sat idle does not count as no answer: a
+  request without a body is sent again, once, on a new connection, as
+  browsers do.
+- **A page that answers 404 or 500 is no longer read as a normal page.**
+  The page still opens and the reply still says `status: "ok"`, since the
+  call worked; nothing in it said the page was the site's error page. Over
+  MCP, the reply of `see`, `act`, `extract` and `diagnose` now ends with
+  a line naming the status, for example "The page answered HTTP 404 (Not
+  Found).", taken from the page's network log. The result itself is
+  unchanged. The network log does not say which frame a document belongs
+  to, so the line is given only when every answer for the page's address
+  agrees, redirects aside. `judge` keeps no network log, so its reply has
+  no such line; neither does a reply whose answers for the page disagree,
+  include one with no status yet or one that failed, or whose network log
+  was cut at its 500-request limit, nor one for a page that changed its
+  address with `history.pushState` after it loaded.
+- **Documents and messages say what the code does.** The README said a run
+  below `--min-score` exits 1; it exits 3. The `AUDIT_HOME` warning said the
+  variable would be removed in v2.0; it is still read, and goes in a future
+  major release. SECURITY.md said the shipped dependencies had 17 low
+  advisories; `npm audit --omit=dev` now reports none, and the development
+  tools' advisories are listed as they are today. SECURITY.md now says how
+  the browser download is checked, and that it is not checked against a
+  per-file checksum because none is published.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
