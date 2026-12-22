@@ -137,6 +137,21 @@ describe("gotoChecked", () => {
     expect(visited.at(-1)).toBe("about:blank");
   });
 
+  it("keeps the port of a refused place whose host is long, cutting only the host", async () => {
+    const host = `${"a".repeat(70)}.internal.example`;
+    const { page } = fakePage({
+      blocks: [{ target: `${host}:8443`, cls: "private" }],
+      hops: [
+        { url: "https://127.0.0.1:3000/go" },
+        { url: `https://${host}:8443/`, redirected: true, failure: "net::ERR_TUNNEL_CONNECTION_FAILED" },
+      ],
+      error: new Error("page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://127.0.0.1:3000/go"),
+    });
+    const err = (await inScope(() => gotoChecked(page, "https://127.0.0.1:3000/go")).catch((e: unknown) => e)) as Error;
+    expect(err).toBeInstanceOf(GuardRefusedPageError);
+    expect(err.message).toContain(`refused ${"a".repeat(54)}…:8443 (a private network address)`);
+  });
+
   it("ignores the guard's header from a site the guard did not refuse", async () => {
     const forged = response("http://127.0.0.1:3000/", { "x-pixelcheck-blocked": "metadata" });
     const { page, visited } = fakePage({ answer: forged });
