@@ -12,12 +12,12 @@
  *   1. Read `PIXELCHECK_HOME` first (the v1+ canonical env var).
  *   2. Fall back to `AUDIT_HOME` (silent compat) — but emit a one-shot
  *      deprecation warning to stderr so v0.x users see it once per
- *      process and have a chance to migrate before the v2.0 sunset.
+ *      process and have a chance to migrate.
  *   3. Otherwise default to `~/.pixelcheck/`.
  *
- * Sunset target: v2.0 — `AUDIT_HOME` removed; only `PIXELCHECK_HOME`
- * recognised. The deprecation cycle gives users at least one full
- * v1.x minor cycle to migrate (per docs/DEPRECATION-POLICY.md).
+ * Sunset: the target was v2.0, and `AUDIT_HOME` is still read in 4.x.
+ * Removing it is a breaking change, so it goes in a future major release,
+ * not a patch or minor (per docs/DEPRECATION-POLICY.md).
  *
  * The warning is emitted at most once per Node process to avoid
  * flooding logs in long-running MCP server sessions.
@@ -54,10 +54,11 @@ export function pixelcheckHome(): string {
         {
           env_var: "AUDIT_HOME",
           replacement: "PIXELCHECK_HOME",
-          sunset_release: "v2.0",
+          sunset_release: "a future major release (was v2.0)",
           policy: "docs/DEPRECATION-POLICY.md",
         },
-        "AUDIT_HOME is deprecated and will be removed in v2.0. " +
+        "AUDIT_HOME is deprecated. It was due to be removed in v2.0 and is " +
+          "still read; it will be removed in a future major release. " +
           "Migrate by setting PIXELCHECK_HOME=$AUDIT_HOME (or unsetting " +
           "AUDIT_HOME to use the default ~/.pixelcheck/).",
       );

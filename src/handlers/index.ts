@@ -14,7 +14,7 @@ import type {
 import type { StagehandLike } from "../core/stagehand-wrapper.js";
 import type { Recorder } from "../core/recorder.js";
 import type { TempInbox } from "../core/email.js";
-import { runCritic, type CriticResult } from "../core/critic.js";
+import { CriticReplyError, runCritic, type CriticResult } from "../core/critic.js";
 import { parseAxeTags, expandAxeStandard } from "../core/wcag.js";
 import { runComputerUseTask } from "../core/computer-use.js";
 import { ComputerUseLimitError } from "../core/computer-use-limit.js";
@@ -491,14 +491,21 @@ async function handleAssertVisual(
   // Send: thumbnail (macro) + N segments (micro)
   const imageBuffers = [captured.thumbnail, ...captured.segments];
 
-  const critic = await runCritic({
-    model: ctx.models.critic,
-    persona: ctx.persona,
-    scenario: ctx.scenario,
-    instruction,
-    imageBuffers,
-    stepId: step.id,
-  });
+  let critic: Awaited<ReturnType<typeof runCritic>>;
+  try {
+    critic = await runCritic({
+      model: ctx.models.critic,
+      persona: ctx.persona,
+      scenario: ctx.scenario,
+      instruction,
+      imageBuffers,
+      stepId: step.id,
+    });
+  } catch (err) {
+    // An unreadable reply was still paid for; the step then reports the error.
+    if (err instanceof CriticReplyError) ctx.cost.value += err.costUsd;
+    throw err;
+  }
   ctx.criticResults.push(critic);
   ctx.cost.value += critic.costUsd;
 

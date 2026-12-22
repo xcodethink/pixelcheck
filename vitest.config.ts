@@ -72,6 +72,7 @@ export default defineConfig({
       "tests/integration/default-wait.test.ts",
       "tests/integration/default-wait-content.test.ts",
       "tests/integration/primitives-real-browser.test.ts",
+      "tests/integration/compare-fast-capture.test.ts",
       "tests/integration/mcp-failure-replies.test.ts",
       "tests/integration/audit-without-ffmpeg.test.ts",
       "tests/integration/mcp-stdio-see.test.ts",
@@ -82,6 +83,7 @@ export default defineConfig({
       "tests/integration/mcp-cancel.test.ts",
       "tests/integration/mcp-arg-check.test.ts",
       "tests/integration/console-flood.test.ts",
+      "tests/integration/mcp-page-status.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
     // skip when neither AUDIT_E2E_REPLAY=1 nor AUDIT_E2E_RECORD=1 is

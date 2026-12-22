@@ -739,7 +739,8 @@ async function runOne(
     scenario_id: opts.scenario.id,
     persona_id: opts.persona.id,
     status,
-    overall_score: overall,
+    // Absent when the unit was not scored: its 0 is not a score.
+    ...(scores.length > 0 ? { overall_score: overall } : {}),
     total_actions: stepResults.length,
     cost_usd: cost.value,
     issues_count: issues.length,
@@ -786,7 +787,8 @@ function printUnitSummary(r: ScenarioRunResult): void {
       scenarioId: r.scenario_id,
       personaId: r.persona_id,
       status: r.status,
-      score: Number(r.overall_score.toFixed(1)),
+      // Absent when the unit was not scored: its 0 is not a score.
+      ...(r.scores.length > 0 ? { score: Number(r.overall_score.toFixed(1)) } : {}),
       issuesCount: r.issues.length,
       costUsd: Number(r.cost_usd.toFixed(3)),
       durationMs: r.duration_ms,

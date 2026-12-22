@@ -21,7 +21,7 @@ import type {
   AgentConfig,
 } from "../core/types.js";
 import { executeStep, type StepContext } from "../handlers/index.js";
-import { runCritic, type CriticResult } from "../core/critic.js";
+import { CriticReplyError, runCritic, type CriticResult } from "../core/critic.js";
 import { Recorder } from "../core/recorder.js";
 import { waitForPageStable } from "../core/page-stability.js";
 import { extractDomSummary, formatDomSummary } from "./dom-summary.js";
@@ -600,8 +600,10 @@ export async function runAutonomousLoop(
       criticResults.push(criticResult);
       cost.value += criticResult.costUsd;
       issues.push(...criticResult.issues);
-    } catch {
-      // Non-fatal — critic failure doesn't invalidate the run
+    } catch (err) {
+      // Non-fatal — critic failure doesn't invalidate the run. An
+      // unreadable reply was still paid for.
+      if (err instanceof CriticReplyError) cost.value += err.costUsd;
     }
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
