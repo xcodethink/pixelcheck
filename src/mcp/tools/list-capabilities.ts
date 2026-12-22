@@ -108,7 +108,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_HOSTS",
       description:
-        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it.",
+        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it.",
       scope: "network",
       default: "",
       required: false,

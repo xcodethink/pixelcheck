@@ -16,6 +16,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 
 import type { PerformanceSignalCollector } from "../../agent/signals/performance.js";
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
+import { CLOSE_LIMIT_MS, closeNow, markerOf } from "./close-on-cancel.js";
 import type { GuardProxy } from "../net-guard/proxy.js";
 import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
@@ -37,6 +38,8 @@ export interface OpenPageConfig {
   waitFor: WaitFor;
   /** Wait for the page to settle after `load` (the default wait). */
   settle?: boolean;
+  /** Called with the new page before it navigates, to listen for what happens while it loads. */
+  onPage?: (page: Page) => void;
 }
 
 export interface OpenedPage {
@@ -74,7 +77,7 @@ export async function openPageOnBrowser(browser: Browser, cfg: OpenPageConfig): 
   try {
     return await openPage(browser, cfg);
   } catch (err) {
-    await browser.close().catch(() => {});
+    await closeNow(browser, markerOf(browser), CLOSE_LIMIT_MS);
     throw err;
   }
 }
@@ -120,6 +123,7 @@ async function openGuardedPage(
   registerGuard(context, guard);
   guard?.beginChain(cfg.url);
   const page = await context.newPage();
+  cfg.onPage?.(page);
 
   if (cfg.networkProfile) {
     const { resolveNetworkProfile } = await import("../network-profiles.js");
@@ -167,8 +171,13 @@ async function openGuardedPage(
     whitebox,
     performance,
     close: async () => {
-      await context.close().catch(() => {});
-      await browser.close().catch(() => {});
+      // A browser that has stopped answering holds close() for 30 s or
+      // more; past the limit its process group is killed.
+      const closeBoth = async () => {
+        await context.close().catch(() => {});
+        await browser.close();
+      };
+      await closeNow({ close: closeBoth }, markerOf(browser), CLOSE_LIMIT_MS);
       await guard?.close();
     },
   };

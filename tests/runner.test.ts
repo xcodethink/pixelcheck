@@ -121,6 +121,8 @@ vi.mock("../src/core/email.js", async () => {
 import { runAudit, claimRunDir } from "../src/core/runner.js";
 import { saveAuditToHistory, loadHistory } from "../src/core/history.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
+import { CallCancelledError, callSignal, runInCallScope } from "../src/core/call-scope.js";
+import { giveUpOn } from "../src/core/abandoned-pages.js";
 
 let tmp: string;
 
@@ -579,6 +581,43 @@ describe("runAudit — execution failures", () => {
     expect(executionFailures[0]!.error).toBe("Autonomous loop crashed: ANTHROPIC_API_KEY not set");
   });
 
+  it("a unit that ended on a refused page it gave up on takes no failure screenshot of it", async () => {
+    const crashed = {
+      stepResults: [],
+      criticResults: [],
+      issues: [],
+      agent_summary: {
+        mode: "autonomous",
+        total_actions: 1,
+        plan_count: 1,
+        convergence_reason: "error",
+        criteria_met: [],
+        criteria_missed: ["goal"],
+      },
+      crashError: "PixelCheck could not leave that page, so it closed it.",
+    };
+    const shots: string[] = [];
+    mockPageScreenshot.mockImplementation(async ({ path: target }) => {
+      shots.push(target);
+      fs.writeFileSync(target, "png");
+    });
+    const scenario = mkScenario({ mode: "autonomous", goal: "find the CTA" } as Partial<Scenario>);
+
+    // The same crash on a page that was not given up on is photographed.
+    mockAutonomousLoop.mockResolvedValueOnce(crashed);
+    await run(scenario);
+    expect(shots.filter((p) => p.endsWith("failure.png"))).toHaveLength(1);
+
+    shots.length = 0;
+    mockAutonomousLoop.mockImplementationOnce(async (opts: { page: object }) => {
+      giveUpOn(opts.page);
+      return crashed;
+    });
+    const { executionFailures } = await run(scenario);
+    expect(executionFailures).toHaveLength(1);
+    expect(shots.filter((p) => p.endsWith("failure.png"))).toEqual([]);
+  });
+
   it("a unit that finished and found a failing critical step is not listed", async () => {
     mockStepHandler.mockResolvedValueOnce(makeStepResult({ status: "fail", error: "viewport blank" }));
     const scenario = mkScenario({
@@ -792,6 +831,116 @@ describe("runAudit — execution failures", () => {
       if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
       else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
     }
+  });
+
+  /**
+   * A browser launch that settles only when the unit's signal is aborted,
+   * as the real launcher does once it kills a browser still starting; with
+   * `finishAfterMs` it also finishes on its own, later than the deadline.
+   */
+  function launchStoppedBySignal(finishAfterMs?: number, failure?: Error) {
+    const seen: { signal?: AbortSignal } = {};
+    vi.mocked(createStagehandWrapper).mockImplementationOnce((() => {
+      const signal = callSignal();
+      seen.signal = signal;
+      return new Promise((resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(failure ?? new CallCancelledError(signal.reason)), { once: true });
+        if (finishAfterMs !== undefined) {
+          setTimeout(() => {
+            if (signal?.aborted) return;
+            resolve({
+              page: { on: vi.fn(), off: vi.fn(), url: () => "https://example.com", screenshot: (o: { path: string }) => mockPageScreenshot(o) },
+              stagehand: {},
+              fingerprint: { id: "fp-test-123" },
+              close: mockStagehandClose,
+              harPath: "/tmp/run/network.har",
+            });
+          }, finishAfterMs);
+        }
+      });
+    }) as unknown as typeof createStagehandWrapper);
+    return seen;
+  }
+
+  /** `promise`, or a rejection once `ms` pass, so a unit that never stops fails the test instead of hanging it. */
+  function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    return Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`the unit did not stop within ${ms} ms`)), ms);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  it("the deadline stops a browser that is still starting", async () => {
+    const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+    process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+    try {
+      const seen = launchStoppedBySignal();
+      const { audit, executionFailures } = await within(run(mkScenario()), 2000);
+      expect(seen.signal).toBeDefined();
+      expect(executionFailures).toHaveLength(1);
+      expect(executionFailures[0]!.error).toMatch(/wall-clock deadline/);
+      // The launch stopped by the deadline is not reported as a crash of its own.
+      expect(audit.results[0].issues.map((i) => i.description)).toEqual([
+        expect.stringMatching(/wall-clock deadline/),
+      ]);
+    } finally {
+      if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+    }
+  });
+
+  it("a setup failure from before the deadline is still reported when its teardown ends after it", async () => {
+    const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+    process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+    try {
+      // The setup fails on its own; tearing down what it launched takes
+      // until after the deadline, so the failure reaches the runner then.
+      // The setup reports a failure as the cancel only when the cancel came
+      // first, so this one arrives as itself.
+      vi.mocked(createStagehandWrapper).mockImplementationOnce((async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        throw new Error("Browser closed unexpectedly");
+      }) as unknown as typeof createStagehandWrapper);
+      const { audit, executionFailures } = await within(run(mkScenario()), 2000);
+      expect(executionFailures).toHaveLength(1);
+      const issues = audit.results[0].issues.map((i) => i.description);
+      expect(issues).toContain("Scenario crashed: Browser closed unexpectedly");
+      expect(issues.some((d) => /wall-clock deadline/.test(d))).toBe(true);
+    } finally {
+      if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+    }
+  });
+
+  it("a browser that would finish starting after the deadline does not run the scenario", async () => {
+    const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+    process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+    try {
+      launchStoppedBySignal(150);
+      const { executionFailures } = await within(run(mkScenario()), 2000);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(mockStepHandler).not.toHaveBeenCalled();
+      expect(executionFailures).toHaveLength(1);
+      expect(executionFailures[0]!.error).toMatch(/wall-clock deadline/);
+    } finally {
+      if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+    }
+  });
+
+  it("a cancelled tool call still stops a browser starting inside a unit", async () => {
+    const seen = launchStoppedBySignal();
+    const call = new AbortController();
+    const running = runInCallScope(call.signal, () => run(mkScenario()));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    call.abort("client cancelled");
+    const { executionFailures } = await within(running, 2000);
+    expect(seen.signal?.aborted).toBe(true);
+    expect(executionFailures).toHaveLength(1);
+    expect(executionFailures[0]!.error).toBe("Scenario crashed: The tool call was cancelled: client cancelled");
   });
 });
 

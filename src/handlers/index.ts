@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import { createRequire } from "node:module";
-import type { Page } from "playwright";
+import type { Frame, Page, Response } from "playwright";
 import { gotoChecked, throwIfGuardRefused } from "../core/net-guard/navigation.js";
 import { beginChainFor } from "../core/net-guard/scope.js";
 import { assertModelVisitAllowed } from "../agent/model-visit.js";
@@ -23,6 +23,7 @@ import { withRetry } from "../core/retry.js";
 import { waitForMessage } from "../core/email.js";
 import { diffAgainstBaseline, type DiffResult } from "../core/visual-diff.js";
 import { waitForPageStable } from "../core/page-stability.js";
+import { giveUpOn, pageAbandoned } from "../core/abandoned-pages.js";
 import { BudgetExceededError } from "../core/cost-guard.js";
 import { generateMutations, autoDiscoverSelectors } from "../core/instruction-mutator.js";
 import {
@@ -113,10 +114,11 @@ export async function executeStep(
   } catch (err) {
     consoleErrors.push(...ctx.recorder.drainConsoleErrors());
     const message = err instanceof Error ? err.message : String(err);
-    // Take a failure screenshot for forensics
-    const failShot = await ctx.recorder
-      .screenshot(`${step.id}-FAIL`)
-      .catch(() => undefined);
+    // Take a failure screenshot for forensics, unless the page is a refused
+    // one PixelCheck gave up on: that page stays out of the report.
+    const failShot = pageAbandoned(ctx.page)
+      ? undefined
+      : await ctx.recorder.screenshot(`${step.id}-FAIL`).catch(() => undefined);
 
     return {
       step_id: step.id,
@@ -204,19 +206,83 @@ async function handleVisit(
     // A scenario's visit starts a new chain for the network guard.
     beginChainFor(ctx.page, url);
   }
+  const before = ctx.page.url();
+  // Whether the main frame committed a page for this visit: a redirect can
+  // land on the very URL the browser was already on, so a same URL does not
+  // mean the browser stayed where it was. The page that was open can also
+  // reload or change its address by itself meanwhile, which is not this
+  // visit's, so a navigation counts only after the final answer to a
+  // request this visit made.
+  let answered = false;
+  let committed = false;
+  const mainFrame = typeof ctx.page.mainFrame === "function" ? ctx.page.mainFrame() : undefined;
+  const target = withoutHash(url);
+  const onResponse = (response: Response): void => {
+    if (mainFrame && answersNavigation(response, mainFrame, target)) answered = true;
+  };
+  const onNavigated = (frame: Frame): void => {
+    if (frame === mainFrame && answered) committed = true;
+  };
+  if (mainFrame) {
+    ctx.page.on("response", onResponse);
+    ctx.page.on("framenavigated", onNavigated);
+  }
   try {
     await gotoChecked(ctx.page, url, {
       waitUntil: step.wait_until,
       timeout: step.timeout ?? 30_000,
     });
-  } finally {
+  } catch (err) {
     // Also when the navigation failed: it can time out on the page it was
-    // redirected to.
-    if (origin === "model") await leaveIfRefused(ctx, url);
+    // redirected to. One that failed before any page was committed (a
+    // timeout before the first response) left the browser on the page it
+    // was on, which this visit did not open: its own error is the one to
+    // report.
+    if (origin === "model" && (committed || ctx.page.url() !== before)) await leaveIfRefused(ctx, url);
+    throw err;
+  } finally {
+    if (mainFrame) {
+      ctx.page.off("response", onResponse);
+      ctx.page.off("framenavigated", onNavigated);
+    }
   }
+  if (origin === "model") await leaveIfRefused(ctx, url);
   await ctx.page.waitForTimeout(800);
   await throwIfGuardRefused(ctx.page);
   return { status: "pass", output: { url } };
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * Whether `response` is the final answer to a navigation of `frame` whose
+ * first request was for `target`: a redirect's answer is not, since the
+ * page comes after it.
+ */
+function answersNavigation(response: Response, frame: Frame, target: string): boolean {
+  // It runs inside the page's event emitter, so it never throws (a service
+  // worker's request, for one, has no frame).
+  try {
+    if (REDIRECT_STATUSES.has(response.status())) return false;
+    const request = response.request();
+    if (!request.isNavigationRequest() || request.frame() !== frame) return false;
+    let first = request;
+    for (let from = first.redirectedFrom(); from; from = from.redirectedFrom()) first = from;
+    return withoutHash(first.url()) === target;
+  } catch {
+    return false;
+  }
+}
+
+/** `url` in the form the browser requests it: normalized, without its fragment. */
+function withoutHash(url: string): string {
+  try {
+    const parsed = new URL(url);
+    parsed.hash = "";
+    return parsed.href;
+  } catch {
+    return url;
+  }
 }
 
 /**
@@ -234,8 +300,39 @@ async function leaveIfRefused(ctx: StepContext, url: string): Promise<void> {
   try {
     await assertModelVisitAllowed(landed, ctx.scenario.start_url);
   } catch (err) {
-    await ctx.page.goto("about:blank").catch(() => undefined);
+    if (!(await leavePage(ctx.page)) && err instanceof Error) {
+      err.message +=
+        "\nPixelCheck could not leave that page, so it closed it to keep the page out of the report; the rest of this unit cannot run.";
+    }
     throw err;
+  }
+}
+
+/** How long leaving a refused page may take before the page is closed instead. */
+const LEAVE_TIMEOUT_MS = 5_000;
+
+/**
+ * Leave a refused page for about:blank. When that fails (the page does not
+ * answer, or holds the navigation), close the page: the failure screenshot
+ * and the next round's snapshot would otherwise read the refused page.
+ * Closing can hang as well, so it is given the same time, and the page is
+ * marked given up on before it starts. Returns whether the page was left.
+ */
+async function leavePage(page: Page): Promise<boolean> {
+  try {
+    await page.goto("about:blank", { timeout: LEAVE_TIMEOUT_MS });
+    return true;
+  } catch {
+    giveUpOn(page);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      page.close().catch(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, LEAVE_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    return false;
   }
 }
 
