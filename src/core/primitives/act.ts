@@ -368,15 +368,22 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           engine,
         });
         // The page may have gone somewhere the guard refuses during the step
-        // (a link it clicked, a redirect it waited through): the step then
-        // fails with what was refused.
-        if (result.status === "ok") {
-          try {
-            await throwIfGuardRefused(page);
-          } catch (err) {
-            if (!isGuardStop(err)) throw err;
-            result = { ...result, status: "error", error: describeError(err, { action: step.type }) };
-          }
+        // (a link it clicked, a redirect it waited through), whether or not
+        // the step itself succeeded. The step then fails with what was
+        // refused, and what it read of the page (a note, a screenshot,
+        // Stagehand's output) is dropped: it may be the guard's answer.
+        try {
+          await throwIfGuardRefused(page);
+        } catch (err) {
+          if (!isGuardStop(err)) throw err;
+          result = {
+            index: result.index,
+            type: result.type,
+            status: "error",
+            duration_ms: result.duration_ms,
+            error: describeError(err, { action: step.type }),
+            cost_usd: result.cost_usd,
+          };
         }
         stepResults.push(result);
         costUsd += result.cost_usd;

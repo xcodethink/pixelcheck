@@ -15,11 +15,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Page } from "playwright";
+import type { BrowserContext, Page } from "playwright";
 
+import type { OpenedPage } from "../src/core/browser/open-page.js";
 import { gotoChecked } from "../src/core/net-guard/navigation.js";
 import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
 import { currentNetGuard, runWithNetGuard } from "../src/core/net-guard/scope.js";
+import sharp from "sharp";
+
+import { act } from "../src/core/primitives/act.js";
 import { extract } from "../src/core/primitives/extract.js";
 import { see } from "../src/core/primitives/see.js";
 import { _resetCacheForTests } from "../src/core/result-cache.js";
@@ -75,6 +79,21 @@ async function openedPage(): Promise<{ page: Page; goRefused: () => void; visite
     emit("response", { url: () => META, headers: () => ({ "x-pixelcheck-blocked": "metadata" }), request: () => req });
   };
   return { page: page as unknown as Page, goRefused, visited };
+}
+
+/**
+ * What `act`'s opener returns, for the fake page. With visual scoring and
+ * diagnostics off, `act` does not touch the context or the two collectors.
+ */
+function openedFor(page: Page): OpenedPage {
+  return {
+    page,
+    context: {} as BrowserContext,
+    consoleErrors: [],
+    whitebox: {} as OpenedPage["whitebox"],
+    performance: {} as OpenedPage["performance"],
+    close: async () => {},
+  };
 }
 
 let workspace: string;
@@ -141,6 +160,73 @@ describe("a page that goes where the guard refuses after it settled", () => {
     expect(r.data).toBeNull();
     expect(r.title).toBe("");
     expect(JSON.stringify(r)).not.toContain("PixelCheck blocked this request");
+  });
+
+  it("act: a step that read the guard's answer fails and keeps nothing it read", async () => {
+    const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: "#ffffff" } })
+      .png()
+      .toBuffer();
+    const { result } = runWithNetGuard(policy, async () => {
+      const { page, goRefused } = await openedPage();
+      (page as unknown as { screenshot: () => Promise<Buffer> }).screenshot = async () => png;
+      return act({
+        url: START,
+        steps: [{ type: "note", goal: "What does the page say?" }],
+        artifactsRoot: workspace,
+        _open: async () => openedFor(page),
+        // The page moves on while the model looks at it; the model then
+        // describes the guard's answer.
+        _callVision: (async () => {
+          goRefused();
+          return { text: GUARD_TEXT, inputTokens: 0, outputTokens: 0, costUsd: 0.001 };
+        }) as never,
+      });
+    });
+    const r = await result;
+    expect(r.status).toBe("error");
+    expect(r.error).toContain("refused http://169.254.169.254 (a cloud metadata endpoint)");
+    expect(r.steps[0]!.status).toBe("error");
+    expect(r.steps[0]!.note).toBeUndefined();
+    expect(r.steps[0]!.screenshot).toBeUndefined();
+    expect(r.steps[0]!.output).toBeUndefined();
+    expect(r.cost_usd).toBeCloseTo(0.001);
+    expect(JSON.stringify(r)).not.toContain("PixelCheck blocked this request");
+  });
+
+  it("act: a step that failed while the page moved there reports the refusal, with stop_on_error off", async () => {
+    const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: "#ffffff" } })
+      .png()
+      .toBuffer();
+    let calls = 0;
+    const { result } = runWithNetGuard(policy, async () => {
+      const { page, goRefused } = await openedPage();
+      (page as unknown as { screenshot: () => Promise<Buffer> }).screenshot = async () => png;
+      return act({
+        url: START,
+        steps: [
+          { type: "note", goal: "first" },
+          { type: "note", goal: "second" },
+        ],
+        stopOnError: false,
+        artifactsRoot: workspace,
+        _open: async () => openedFor(page),
+        _callVision: (async () => {
+          calls += 1;
+          if (calls === 1) {
+            // The first step fails on its own, after the page moved on.
+            goRefused();
+            throw new Error("vision call failed");
+          }
+          return { text: "a page", inputTokens: 0, outputTokens: 0, costUsd: 0 };
+        }) as never,
+      });
+    });
+    const r = await result;
+    expect(r.status).toBe("error");
+    expect(r.steps[0]!.status).toBe("error");
+    expect(r.steps[0]!.error).toContain("refused http://169.254.169.254 (a cloud metadata endpoint)");
+    expect(r.error).toContain("step 0 (note)");
+    expect(r.error).toContain("refused http://169.254.169.254");
   });
 
   it("extract spends nothing when the page had already moved there", async () => {
