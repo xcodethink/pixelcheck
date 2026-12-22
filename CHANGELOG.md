@@ -100,6 +100,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   results of `extract`, `judge` and `diagnose` are now kept apart by
   network profile, so a result taken at one speed is not returned for a
   call at another.
+- **A model-written visit that times out keeps its own error.** In
+  `audit_url`, `explore_url` and autonomous scenarios run from the CLI, a
+  visit that timed out before the page changed was checked against the
+  page the browser was still on, which the visit had not opened. When a
+  click had earlier taken the browser somewhere a model-written visit may
+  not open, the timeout was reported as that page's "Unsafe URL" and the
+  browser left it. The landing page is now checked only when the visit's
+  own navigation committed a page; a refused page it reached before it
+  timed out, even at the URL the browser was already on, is still left at
+  once. A reload or address change the open page made by itself meanwhile
+  does not count as the visit's.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
