@@ -315,6 +315,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hold a lock, and their locks are held however old. A lock from another
   process still goes by its age, since a live process id may belong to a
   new process that reused a crashed holder's id.
+- **`pixelcheck-mcp` exits on SIGTERM while a browser is open.** Playwright
+  listens for SIGTERM and SIGHUP while it has a browser open, and its
+  handler closes the browsers without exiting; with that listener there,
+  Node no longer ended the process, and the open stdin kept the server
+  running until the client killed it. The server now exits with 143 on
+  SIGTERM (129 on SIGHUP) once its browsers are closed, or after 5 seconds,
+  whichever comes first; any browser still running is killed at exit. A
+  second signal exits at once. An idle server exits at once, as before.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
