@@ -6,20 +6,28 @@
  * no longer ends the process, so the server kept running. These tests use a
  * stand-in for `process`; tests/integration/mcp-sigterm.test.ts sends the
  * real signal to the real server with a real browser open.
+ *
+ * They run on a fake clock: on a slow machine a real 20 ms wait can take
+ * longer than the 60 ms grace period, and the test then failed by chance.
  */
 
 import { EventEmitter } from "node:events";
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 
 import { exitOnStopSignals, type SignalTarget } from "../src/mcp/signal-exit.js";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => vi.advanceTimersByTime(ms);
 
 let uninstall: (() => void) | undefined;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
 
 afterEach(() => {
   uninstall?.();
   uninstall = undefined;
+  vi.useRealTimers();
 });
 
 function setup(opts: { graceMs?: number } = {}) {
@@ -47,29 +55,29 @@ describe("exitOnStopSignals", () => {
     expect(exits).toEqual([129]);
   });
 
-  it("waits while a browser is closing and exits once it is closed", async () => {
+  it("waits while a browser is closing and exits once it is closed", () => {
     const { target, exits } = setup();
     // What Playwright adds when it launches a browser.
     const browser = () => {};
     target.on("SIGTERM", browser);
 
     target.emit("SIGTERM", "SIGTERM");
-    await sleep(30);
+    sleep(30);
     expect(exits).toEqual([]);
 
     // What Playwright does after the last browser has closed.
     target.off("SIGTERM", browser);
-    await sleep(30);
+    sleep(30);
     expect(exits).toEqual([143]);
   });
 
-  it("exits after the grace period when a browser does not close", async () => {
+  it("exits after the grace period when a browser does not close", () => {
     const { target, exits } = setup({ graceMs: 60 });
     target.on("SIGTERM", () => {});
     target.emit("SIGTERM", "SIGTERM");
-    await sleep(20);
+    sleep(20);
     expect(exits).toEqual([]);
-    await sleep(80);
+    sleep(80);
     expect(exits).toEqual([143]);
   });
 
