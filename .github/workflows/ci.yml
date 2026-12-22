@@ -136,7 +136,7 @@ jobs:
 
       - name: Lint (eslint)
         # ESLint was configured but never enforced in CI.
-        # Run once on Ubuntu x Node 20 — lint results are platform-independent.
+        # Run once on Ubuntu x Node 22 — lint results are platform-independent.
         # Fails on errors; the no-console policy allows the CLI output layer.
         if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: npm run lint
@@ -183,7 +183,7 @@ jobs:
         run: npm run check:audit
 
       - name: License compliance (allowlist)
-        # Run only on Ubuntu × Node 20 — license metadata is the same
+        # Run only on Ubuntu × Node 22 — license metadata is the same
         # across platforms; running on every matrix config is wasteful.
         # Allowlist + rationale lives in
         # docs/THIRD_PARTY_LICENSES.md.
