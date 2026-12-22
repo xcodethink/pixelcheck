@@ -402,7 +402,7 @@ Fail your CI build if the experience drops below your bar:
 
 ```bash
 pixelcheck run --project projects/my-app --min-score 7.5
-# Exit code 1 if overall score < 7.5
+# Exit code 3 if overall score < 7.5 (1 if a scenario failed)
 ```
 
 ## Quick Start
@@ -555,7 +555,7 @@ Or dispatch to a central PixelCheck repo that audits all your projects:
         GH_TOKEN: ${{ secrets.GH_PAT }}
 ```
 
-Exit codes: `0` = pass, `1` = fail, `2` = warn.
+Exit codes: `0` = pass, `1` = fail, `2` = warn, `3` = overall score below `--min-score`. A failure (1) takes precedence over a score below the minimum (3), which takes precedence over warnings (2). See [docs/ci-integration.md](docs/ci-integration.md#exit-codes).
 
 ### CI output formats
 
@@ -752,6 +752,8 @@ When it connects, the server sends the client a short set of instructions (what 
 | `calibrate_critic` | meta | Run the critic calibration gate against labeled fixtures (returns pass/fail + agreement metrics). |
 | `get_last_report` | meta | Read the most recent audit's summary JSON from the local history DB. |
 | `doctor` | meta | You want to know whether PixelCheck is ready: Node, the browser (a real launch), the MCP page tools, the API key. `fix: true` downloads a missing browser. |
+
+A page tool's `status` says whether the call worked, not what the site answered: a URL that answers 404 or 500 still opens, and the reply describes the error page the site sent. When the page answered with a status of 400 or above, the reply of `see`, `act`, `extract` and `diagnose` ends with a line that names it, for example `The page answered HTTP 404 (Not Found).` The status comes from the reply's network log, which does not say which frame a document belongs to, so the line is given only when every answer for the page's address agrees (redirects aside). There is no line from `judge`, which keeps no log; none when those answers disagree, one has no status yet, or one failed; none when the log was cut at its 500-request limit, since the page's own answer may be among the requests left out; and none for a page that changed its address with `history.pushState` after it loaded.
 
 #### `see` — one-shot navigation snapshot
 

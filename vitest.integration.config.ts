@@ -64,6 +64,7 @@ export default defineConfig({
         "tests/integration/mcp-cancel.test.ts",
         "tests/integration/mcp-arg-check.test.ts",
         "tests/integration/console-flood.test.ts",
+        "tests/integration/mcp-page-status.test.ts",
         "tests/integration/lazy-load-scroll-bound.test.ts",
     ],
     // Forks pool — fresh Node process per file.
