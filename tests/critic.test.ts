@@ -50,7 +50,7 @@ vi.mock("../src/core/llm.js", async () => {
 });
 
 // Import AFTER vi.mock so the critic picks up the mocked callVision.
-import { runCritic } from "../src/core/critic.js";
+import { CriticReplyError, runCritic } from "../src/core/critic.js";
 import { RESULT_SCHEMA_VERSION } from "../src/core/result-schema.js";
 
 async function makePngBytes(width = 32, height = 32): Promise<Buffer> {
@@ -338,38 +338,37 @@ describe("runCritic — verdict.violations mapping", () => {
 // Malformed JSON fallback
 // ─────────────────────────────────────────────────────────────
 
-describe("runCritic — malformed-JSON resilience", () => {
-  it("returns a low-severity issue when the vision response is unparseable", async () => {
+describe("runCritic — malformed-JSON is an error", () => {
+  // A reply that cannot be read says nothing about the page. It used to come
+  // back as no scores and one "low" issue, which let the step count as passed.
+  async function critic(stepId: string) {
+    return runCritic({
+      model: "x",
+      persona: basePersona(),
+      scenario: baseScenario(),
+      instruction: "i",
+      imageBuffers: [await makePngBytes()],
+      stepId,
+    });
+  }
+
+  it("throws, with the cost of the call, when the vision response is unparseable", async () => {
     llmMock.next.value = {
       text: "the model wrote prose instead of JSON",
       inputTokens: 100,
       outputTokens: 50,
       costUsd: 0.005,
     };
-    const result = await runCritic({
-      model: "x",
-      persona: basePersona(),
-      scenario: baseScenario(),
-      instruction: "i",
-      imageBuffers: [await makePngBytes()],
-      stepId: "step-bad-json",
-    });
-
-    expect(result.scores).toEqual([]);
-    expect(result.issues).toHaveLength(1);
-    expect(result.issues[0]).toMatchObject({
-      severity: "low",
-      step_id: "step-bad-json",
-      description: expect.stringMatching(/malformed JSON/),
-    });
+    const err = await critic("step-bad-json").then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(CriticReplyError);
     // Cost is still recorded — we paid for the wasted call
-    expect(result.costUsd).toBe(0.005);
-    // Verdict is empty defaults
-    expect(result.verdict).toEqual({ scores: [], issues: [] });
-    expect(result.schema_version).toBe(RESULT_SCHEMA_VERSION);
+    expect((err as CriticReplyError).costUsd).toBe(0.005);
   });
 
-  it("returns malformed-JSON issue when JSON parses but fails schema validation", async () => {
+  it("throws when JSON parses but fails schema validation", async () => {
     llmMock.next.value = {
       text: JSON.stringify({
         scores: [{ dimension: "x", score: 99, justification: "j" }], // 99 > max 10
@@ -378,35 +377,18 @@ describe("runCritic — malformed-JSON resilience", () => {
       outputTokens: 0,
       costUsd: 0,
     };
-    const result = await runCritic({
-      model: "x",
-      persona: basePersona(),
-      scenario: baseScenario(),
-      instruction: "i",
-      imageBuffers: [await makePngBytes()],
-      stepId: "s-schema-fail",
-    });
-    expect(result.issues[0].severity).toBe("low");
-    expect(result.issues[0].description).toMatch(/malformed JSON/);
+    await expect(critic("s-schema-fail")).rejects.toBeInstanceOf(CriticReplyError);
   });
 
-  it("propagates the underlying parse error message in the issue description", async () => {
+  it("propagates the underlying parse error message in the error", async () => {
     llmMock.next.value = {
       text: "totally not json at all",
       inputTokens: 0,
       outputTokens: 0,
       costUsd: 0,
     };
-    const result = await runCritic({
-      model: "x",
-      persona: basePersona(),
-      scenario: baseScenario(),
-      instruction: "i",
-      imageBuffers: [await makePngBytes()],
-      stepId: "s",
-    });
-    // extractJson throws "No JSON object found" — the description quotes that
-    expect(result.issues[0].description).toMatch(/JSON/i);
+    // extractJson throws "No JSON object found" — the message quotes that
+    await expect(critic("s")).rejects.toThrow(/JSON/i);
   });
 });
 
@@ -687,5 +669,50 @@ describe("runCritic — callVision propagation", () => {
       outputTokens: 34,
       costUsd: 0.0042,
     });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// A reply that cannot be read is a failure, not a passing step
+// ─────────────────────────────────────────────────────────────
+
+describe("runCritic — a reply that cannot be read", () => {
+  it("throws, carrying the cost of the call, instead of returning no scores", async () => {
+    const { CriticReplyError } = await import("../src/core/critic.js");
+    llmMock.next.value = { text: "the model wrote prose", inputTokens: 1, outputTokens: 1, costUsd: 0.007 };
+    const err = await runCritic({
+      model: "x",
+      persona: basePersona(),
+      scenario: baseScenario(),
+      instruction: "i",
+      imageBuffers: [await makePngBytes()],
+      stepId: "s-prose",
+    }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(CriticReplyError);
+    expect((err as InstanceType<typeof CriticReplyError>).costUsd).toBe(0.007);
+    expect((err as Error).message).toMatch(/could not be read/i);
+  });
+
+  it("throws when the JSON breaks the verdict schema", async () => {
+    const { CriticReplyError } = await import("../src/core/critic.js");
+    llmMock.next.value = {
+      text: JSON.stringify({ scores: [{ dimension: "x", score: 99, justification: "j" }] }),
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+    };
+    await expect(
+      runCritic({
+        model: "x",
+        persona: basePersona(),
+        scenario: baseScenario(),
+        instruction: "i",
+        imageBuffers: [await makePngBytes()],
+        stepId: "s-schema",
+      }),
+    ).rejects.toBeInstanceOf(CriticReplyError);
   });
 });

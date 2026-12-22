@@ -50,7 +50,7 @@ import {
   type ExistingCapture,
   type JudgeOptions,
 } from "./judge.js";
-import type { SeePersonaHints, WaitFor } from "./see.js";
+import { see, type SeePersonaHints, type WaitFor } from "./see.js";
 
 const log = getLogger("primitive.compare");
 
@@ -446,24 +446,16 @@ function captureToScreenshot(
 }
 
 /**
- * Fast-mode capture path — run a minimal judge with the same rubric but
- * skip the synthesis call inside, because we'll do our own. We reuse
- * judge to keep the upstream `see` plumbing in one place; the rubric
- * vision call cost is recorded into the same daily ledger but is part
- * of fast-mode's accounting.
+ * Fast-mode capture: take each side's screenshot, DOM and console with
+ * `see` (no goal, so no model call). The synthesis call is the only
+ * vision call in fast mode.
  *
- * Implementation note: in fast mode we ALSO get a per-side judgement
- * (cheap because there's only the synthesis on top). That seems
- * counter to the "1 vision call" promise — so instead we use a
- * minimal capture path: judge with a no-op vision stub would
- * complicate cost accounting. The cleanest implementation is to
- * delegate capture to the upstream `see` directly.
- *
- * For v1.0 we just call judge in fast mode with a stub vision that
- * returns empty verdicts → costs become (judge upstream see capture =
- * 0 cost) + (synthesis = 1 vision call). Total: 1 vision call as
- * promised. The "judge" in fast mode is a capture proxy — not
- * embedded in the result.
+ * This used to run `judge` with a stand-in model that answered `{}`.
+ * That judge result went into the result cache under the same key as a
+ * real `judge` of the page, so a real `judge` within the cache's lifetime
+ * got back a result with no scores; and a judge that reports an
+ * unreadable reply as a failure made fast mode fail outright. A test that
+ * replaces judge (`_judge`) still has it called for the capture.
  */
 async function ensureCapture(
   side: CompareSideInput,
@@ -476,11 +468,34 @@ async function ensureCapture(
   if (!side.url) {
     throw new Error("compare: side has neither url nor capture");
   }
-  // Use judge with a no-op vision call to reuse its capture pipeline
-  // without spending an LLM call. The judge result is discarded; we only
-  // keep the screenshot/dom/console. We thread `judgeImpl` so the caller's
-  // test seam (`opts._judge`) is honoured here too — otherwise unit tests
-  // that stub _judge would fail in fast mode.
+  if (!opts._judge) {
+    const captured = await see({
+      url: side.url,
+      persona: side.persona,
+      viewport: side.viewport,
+      waitFor: opts.waitFor,
+      fullPage: opts.fullPage,
+      includeDom: opts.includeDom,
+      includeConsole: opts.includeConsole,
+      timeoutMs: opts.timeoutMs,
+      headless: opts.headless,
+      artifactsRoot,
+    });
+    if (captured.status !== "ok") {
+      throw new Error(`compare: capture failed for ${side.url}: ${captured.error ?? "unknown"}`);
+    }
+    if (!captured.screenshot) throw new Error(`compare: capture had no screenshot for ${side.url}`);
+    return {
+      url_input: captured.url_input,
+      url_final: captured.url_final,
+      title: captured.title,
+      screenshot_path: captured.screenshot.path,
+      loaded_at: captured.loaded_at,
+      dom: captured.dom,
+      console: captured.console,
+    };
+  }
+  // A test that replaces judge gets it called for the capture.
   const noop = async () => ({ text: "{}", inputTokens: 0, outputTokens: 0, costUsd: 0 });
   const captureJudge = await judgeImpl({
     url: side.url,
@@ -494,6 +509,7 @@ async function ensureCapture(
     headless: opts.headless,
     artifactsRoot,
     model,
+    cache: false,
     _callVision: noop,
   });
   if (captureJudge.status !== "ok") {

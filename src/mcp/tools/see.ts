@@ -23,6 +23,8 @@ import {
 } from "../../core/primitives/see.js";
 import { SeeResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { pageStatusNotice } from "../page-status-notice.js";
+import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
@@ -134,7 +136,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (w && h) opts.viewport = { width: w, height: h };
 
   const result = await see(opts);
-  return stampedTextResult("SeeResult", SeeResultSchema, markPageText(result));
+  return withNotice(stampedTextResult("SeeResult", SeeResultSchema, markPageText(result)), pageStatusNotice(result));
 }
 
 export const seeTool: ToolDefinition = {

@@ -18,6 +18,7 @@ import {
   type Cookie,
 } from "playwright";
 import type { Persona } from "./types.js";
+import { meterStagehandCall } from "./stagehand-spend.js";
 import { getLogger } from "./logger.js";
 
 /**
@@ -285,6 +286,9 @@ export type StagehandCtor = new (
   cfg: Record<string, unknown>,
 ) => StagehandV3Instance;
 
+/** The model Stagehand uses when the caller names none. */
+export const DEFAULT_STAGEHAND_MODEL = "claude-sonnet-4-6";
+
 /**
  * Build the Stagehand v3 constructor config for attaching to a browser we
  * launched ourselves. Shared by the session wrapper and the one-shot
@@ -301,7 +305,7 @@ export function buildStagehandConfig(
   // static modelToProviderMap, v3 routes through @ai-sdk/anthropic when
   // we prefix with "anthropic/" — works for newer models like
   // claude-sonnet-4-6 that the legacy map didn't list.
-  const baseModel = modelName ?? "claude-sonnet-4-6";
+  const baseModel = modelName ?? DEFAULT_STAGEHAND_MODEL;
   const stagehandModel = baseModel.includes("/")
     ? baseModel
     : `anthropic/${baseModel}`;
@@ -686,26 +690,31 @@ export async function createStagehandWrapper(
   // that same target as its own V3 Page. Same tab, two wrappers — works
   // correctly because recording (HAR / video / trace) is at the Playwright
   // BrowserContext layer and captures any driver's actions on the target.
+  //
+  // Every model call goes through the cost guard here, so the handlers and
+  // the instruction mutator are covered without each doing it.
+  const model = opts.modelName ?? DEFAULT_STAGEHAND_MODEL;
+  const metered = <R>(run: () => Promise<R>): Promise<R> => meterStagehandCall(stagehand, model, run);
   const adapter: StagehandLike = {
     page,
     context,
     act: (arg) => {
       const instruction = typeof arg === "string" ? arg : arg.action;
-      return stagehand.act(instruction);
+      return metered(() => stagehand.act(instruction));
     },
     extract: <T>(arg: unknown) => {
       if (typeof arg === "string") {
-        return stagehand.extract(arg) as Promise<T>;
+        return metered(() => stagehand.extract(arg) as Promise<T>);
       }
       const a = arg as { instruction: string; schema?: unknown };
       if (a.schema !== undefined) {
-        return stagehand.extract(a.instruction, a.schema) as Promise<T>;
+        return metered(() => stagehand.extract(a.instruction, a.schema) as Promise<T>);
       }
-      return stagehand.extract(a.instruction) as Promise<T>;
+      return metered(() => stagehand.extract(a.instruction) as Promise<T>);
     },
     observe: async (arg) => {
       const instruction = typeof arg === "string" ? arg : arg.instruction;
-      const r = (await stagehand.observe(instruction)) as Array<{
+      const r = (await metered(() => stagehand.observe(instruction))) as Array<{
         description?: string;
         selector?: string;
       }>;
