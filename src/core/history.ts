@@ -18,6 +18,7 @@ import type Database from "better-sqlite3";
 import { openManagedDatabase, type Migration } from "./db-migrate.js";
 import type { AuditRun } from "./types.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
+import { averageUnitScore, isRunScored } from "./unit-score.js";
 
 /**
  * Schema migrations. The PRAGMA user_version pragma tracks which have run.
@@ -103,11 +104,10 @@ export function saveAuditToHistory(
   const db = openDb(dbPath);
 
   try {
-    const overallScore =
-      audit.results.length > 0
-        ? audit.results.reduce((s, r) => s + r.overall_score, 0) /
-          audit.results.length
-        : 0;
+    // The average of the scored units. A unit that was not scored is left
+    // out, not counted as 0; a run with no scored unit stores 0, and has no
+    // dimension scores (see unit-score.ts).
+    const overallScore = averageUnitScore(audit.results).average ?? 0;
 
     const insertRun = db.prepare(`
       INSERT OR REPLACE INTO audit_runs
@@ -280,6 +280,7 @@ export function loadHistory(
 export interface RunDiff {
   runA: HistoryEntry;
   runB: HistoryEntry;
+  /** 0 when either run was not scored (no unit in it had a score). */
   scoreDelta: number;
   costDelta: number;
   durationDelta: number;
@@ -364,7 +365,9 @@ export function diffRuns(
       runA,
       runB,
       scoreDelta:
-        Math.round((runB.overallScore - runA.overallScore) * 10) / 10,
+        isRunScored(runA) && isRunScored(runB)
+          ? Math.round((runB.overallScore - runA.overallScore) * 10) / 10
+          : 0,
       costDelta:
         Math.round((runB.totalCostUsd - runA.totalCostUsd) * 1000) / 1000,
       durationDelta: runB.durationMs - runA.durationMs,

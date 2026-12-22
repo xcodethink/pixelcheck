@@ -334,7 +334,7 @@ function renderUnit(r, globalMax) {
   return '<div class="unit">' +
     '<div class="unit-hdr">' +
       '<h3>' + esc(r.scenario_name) + ' × ' + esc(r.persona_display_name) + '</h3>' +
-      '<span class="score-pill">' + r.overall_score.toFixed(1) + '/10 · $' + r.cost_usd.toFixed(3) + ' · ' + (r.duration_ms/1000).toFixed(1) + 's</span>' +
+      '<span class="score-pill">' + ((r.scores || []).length > 0 ? r.overall_score.toFixed(1) + '/10' : esc(t('not_scored'))) + ' · $' + r.cost_usd.toFixed(3) + ' · ' + (r.duration_ms/1000).toFixed(1) + 's</span>' +
       '<span class="status-badge status-' + esc(status) + '">' + esc(status.replace(/_/g, ' ')) + '</span>' +
     '</div>' +
     '<div class="unit-body">' +

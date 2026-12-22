@@ -109,8 +109,8 @@ jobs:
         # ran there. npm treats engines as a warning by default, so this
         # corrects the claim without hard-breaking any install.
         # Node 20 reached end-of-life on 2026-04-30 and was dropped in v2.0.0;
-        # engines.node declares >=22.0.0 and doctor's floor is pinned to it by
-        # tests/doctor-node-floor.test.ts.
+        # engines.node declares >=22.12.0, the oldest 22.x Stagehand supports,
+        # and doctor's floor is pinned to it by tests/doctor-node-floor.test.ts.
         #
         # Four steps below run once per push rather than once per cell, and
         # they say so by naming the lowest version in this list: lint,

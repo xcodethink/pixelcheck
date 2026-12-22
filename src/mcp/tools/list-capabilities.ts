@@ -108,7 +108,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_HOSTS",
       description:
-        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it.",
+        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it.",
       scope: "network",
       default: "",
       required: false,
@@ -203,14 +203,14 @@ function envTable(): Array<{
     // ── artifacts (per-primitive) ────────────────────────────────
     {
       name: "AUDIT_SEES_DIR",
-      description: "Override the artifacts root for `see` (one subdir per call).",
+      description: "Override the artifacts root for `see` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/sees",
       required: false,
     },
     {
       name: "AUDIT_ACTS_DIR",
-      description: "Override the artifacts root for `act` (one subdir per call).",
+      description: "Override the artifacts root for `act` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/acts",
       required: false,
@@ -218,28 +218,28 @@ function envTable(): Array<{
     {
       name: "AUDIT_EXTRACTS_DIR",
       description:
-        "Override the artifacts root for `extract` (one subdir per call, with data.json sidecar).",
+        "Override the artifacts root for `extract` (one subdir per call, with data.json sidecar). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/extracts",
       required: false,
     },
     {
       name: "AUDIT_JUDGES_DIR",
-      description: "Override the artifacts root for `judge` (one subdir per call).",
+      description: "Override the artifacts root for `judge` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/judges",
       required: false,
     },
     {
       name: "AUDIT_COMPARES_DIR",
-      description: "Override the artifacts root for `compare` (one subdir per call).",
+      description: "Override the artifacts root for `compare` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/compares",
       required: false,
     },
     {
       name: "AUDIT_DIAGNOSE_DIR",
-      description: "Override the artifacts root for `diagnose` (one subdir per call).",
+      description: "Override the artifacts root for `diagnose` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/diagnoses",
       required: false,

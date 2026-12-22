@@ -502,6 +502,22 @@ describe("extract — schema field plumbing", () => {
     expect(r.screenshot!.height).toBe(1);
   });
 
+  it("passes the persona's network profile to the browser", async () => {
+    const { open } = fakeOpenStagehand({});
+    const profiles: Array<string | undefined> = [];
+    await extract({
+      url: "https://x/",
+      schema: { type: "object", properties: { x: { type: "string" } } },
+      artifactsRoot: workspace,
+      persona: { id: "slow-mobile", network_profile: "slow-3g" },
+      _openStagehand: async (cfg) => {
+        profiles.push(cfg.networkProfile);
+        return open(cfg);
+      },
+    });
+    expect(profiles).toEqual(["slow-3g"]);
+  });
+
   it("nullifies dom and console when toggles off; still always takes final screenshot", async () => {
     const { open } = fakeOpenStagehand({});
     const r = await extract({

@@ -65,6 +65,11 @@ A hard scenario failure (1) takes precedence over a gate regression (3), which
 takes precedence over warnings (2). Code 3 lets CI distinguish a score
 regression from a functional failure.
 
+The overall score is the average of the units that were scored. A unit with
+no score (a functional scenario with no visual review, or one whose review
+failed) is left out rather than counted as 0, and the gate message says how
+many units were scored. A run in which no unit was scored exits 1.
+
 GitHub Actions will mark the job as failed for non-zero codes. You may want to allow exit code 2 to pass (warning-only) in your workflow:
 
 ```yaml

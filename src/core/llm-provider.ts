@@ -23,9 +23,9 @@
 
 import { callVision, estimateCost, type VisionRequest, type VisionResponse } from "./llm.js";
 import { getAnthropicClient } from "./llm.js";
-import { getCostGuard } from "./cost-guard.js";
+import { BudgetExceededError, getCostGuard } from "./cost-guard.js";
 import { getLogger } from "./logger.js";
-import { callScopedFetch, throwIfCallCancelled } from "./call-scope.js";
+import { CallCancelledError, callScopedFetch, throwIfCallCancelled } from "./call-scope.js";
 
 const log = getLogger("llm-provider");
 
@@ -352,6 +352,29 @@ export class OllamaApiError extends Error {
   }
 }
 
+/**
+ * What a caller can do about one provider's failure, or undefined when the
+ * error already says it (the cost guard names the setting to change) or
+ * there is nothing more specific to say than its own message.
+ */
+function whatToDo(provider: LLMProviderName, error: Error): string | undefined {
+  if (error instanceof BudgetExceededError) return undefined;
+  if (provider === "anthropic") {
+    if (error.message === "ANTHROPIC_API_KEY not set") return "set ANTHROPIC_API_KEY";
+    if ((error as { status?: unknown }).status === 401) {
+      return "the Anthropic API did not accept ANTHROPIC_API_KEY; check the key";
+    }
+    return "run `pixelcheck doctor`, which checks ANTHROPIC_API_KEY and that the Anthropic API can be reached";
+  }
+  if (error instanceof OllamaConnectionError) {
+    return "start Ollama (`ollama serve`), or set OLLAMA_BASE_URL to the address it runs at";
+  }
+  if (error instanceof OllamaApiError && error.statusCode === 404) {
+    return "pull the model first (`ollama pull <model>`); OLLAMA_MODEL names the vision model and OLLAMA_CHAT_MODEL the chat model";
+  }
+  return undefined;
+}
+
 export class AllProvidersFailedError extends Error {
   constructor(
     public readonly errors: Array<{
@@ -362,7 +385,18 @@ export class AllProvidersFailedError extends Error {
     const summary = errors
       .map((e) => `${e.provider}: ${e.error.message}`)
       .join("; ");
-    super(`All LLM providers failed: ${summary}`);
+    const steps = errors
+      .map((e) => {
+        const step = whatToDo(e.provider, e.error);
+        return step === undefined ? undefined : `${e.provider}: ${step}`;
+      })
+      .filter((s): s is string => s !== undefined);
+    const head = `All LLM providers failed: ${summary}`;
+    super(
+      steps.length > 0
+        ? `${head.replace(/\.$/, "")}. To fix: ${steps.join("; ")}.`
+        : head,
+    );
     this.name = "AllProvidersFailedError";
   }
 }
@@ -393,6 +427,12 @@ export class FallbackLLMProvider implements LLMProvider {
       try {
         return await provider.chat(messages, opts);
       } catch (err) {
+        // A cancelled call is not a provider failure: stop here and say so,
+        // rather than trying the next provider and reporting them all failed.
+        // The Anthropic SDK reports a cancel as its own abort error, so also
+        // check the call itself.
+        if (err instanceof CallCancelledError) throw err;
+        throwIfCallCancelled();
         const error = err instanceof Error ? err : new Error(String(err));
         errors.push({ provider: provider.name, error });
         log.warn(
@@ -416,6 +456,12 @@ export class FallbackLLMProvider implements LLMProvider {
       try {
         return await provider.vision(imageBase64, prompt, opts);
       } catch (err) {
+        // A cancelled call is not a provider failure: stop here and say so,
+        // rather than trying the next provider and reporting them all failed.
+        // The Anthropic SDK reports a cancel as its own abort error, so also
+        // check the call itself.
+        if (err instanceof CallCancelledError) throw err;
+        throwIfCallCancelled();
         const error = err instanceof Error ? err : new Error(String(err));
         errors.push({ provider: provider.name, error });
         log.warn(
