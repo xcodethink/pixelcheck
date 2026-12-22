@@ -36,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the proxy that was set; `doctor` said no proxy was set. An empty or blank
   `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` or `NO_PROXY` now counts as not
   set, in the guard and in `doctor`.
+- **Hints that suggest a `PIXELCHECK_ALLOW_HOSTS` entry for a name say what
+  it allows.** When a name resolved to a private address, the refusal
+  suggested `PIXELCHECK_ALLOW_HOSTS=<name>` and said it "allows only this
+  host". An entry for a name allows it at any private address the name
+  resolves to, now or later, so whoever controls the name's DNS, such as
+  the site a page sent the browser to, can point it at another machine on
+  the network. The URL check's hints, the notice for requests a page made,
+  the README, `docs/TROUBLESHOOTING.md` and `list_capabilities` now say so,
+  and to add an entry only for a name you control.
 - **`doctor` no longer prints the proxy password.** The Network proxy check
   showed `HTTPS_PROXY` as written, so a proxy address with a login
   (`http://user:pass@proxy:8080`) reached the terminal and, through the MCP
@@ -71,6 +80,95 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Closing a browser that has stopped answering no longer hangs the
+  call.** When `see`, `act` or `extract` closed their page, a browser that
+  had stopped answering held the close for 30 seconds or more, and only a
+  cancelled call killed it. The close now waits at most 5 seconds. Inside
+  an MCP tool call the browser's process group is then killed, so the
+  server keeps nothing; outside a call (the CLI) the close stops waiting
+  and Playwright kills the browser when the process exits. On the
+  Stagehand path (`extract`, and `act` with the `stagehand` engine) the
+  Stagehand session is closed first and is also waited for at most 5
+  seconds, and a page that failed to open no longer waits a second time
+  for its browser. Tools built on `see` (`judge`, `compare`, `diagnose`)
+  get the same limit.
+- **The HTML audit report says when the run did not cover its plan.** A
+  run where no unit ran (the budget cap stopped it before the first unit,
+  or no persona was found) showed only a row of zeros, with nothing to
+  say why. The report now says that no scenarios ran and how many were
+  planned, or, when some ran, how many planned units did not run. The
+  Markdown summary and the CLI already said so.
+- **The trends dashboard's `<html lang>` follows its locale.** It was
+  always `en`, so a screen reader or browser translation read a dashboard
+  in Chinese, Japanese, Spanish or German as English.
+- **`act` and `extract` use the persona's network profile.** A persona's
+  `network_profile` (`broadband`, `4g`, `3g`, `slow-3g`) slowed the page
+  in `see` and the tools built on it, but `act` (with either engine) and
+  `extract` opened the page at full speed. They now emulate it too, so a
+  `3g` persona loads the page the same way in every page tool. The cached
+  results of `extract`, `judge` and `diagnose` are now kept apart by
+  network profile, so a result taken at one speed is not returned for a
+  call at another.
+- **A model-written visit that times out keeps its own error.** In
+  `audit_url`, `explore_url` and autonomous scenarios run from the CLI, a
+  visit that timed out before the page changed was checked against the
+  page the browser was still on, which the visit had not opened. When a
+  click had earlier taken the browser somewhere a model-written visit may
+  not open, the timeout was reported as that page's "Unsafe URL" and the
+  browser left it. The landing page is now checked only when the visit's
+  own navigation committed a page; a refused page it reached before it
+  timed out, even at the URL the browser was already on, is still left at
+  once. A reload or address change the open page made by itself meanwhile
+  does not count as the visit's.
+- **An autonomous scenario's `start_url` fills in `${env.NAME}`.** The
+  bundled `10-autonomous-smoke` scenario starts at `${env.BASE_URL}`, but
+  `pixelcheck run` opened that text as written, so the run never reached
+  the site. The CLI now fills each `${env.NAME}` from the environment for
+  the scenarios it will run (after `--scenario`, `--mode`, `--persona` and
+  each scenario's `applies_to`), and stops before opening a browser with a
+  message that names the variable when it is not set. URLs given to `audit_url` and
+  `explore_url` are still used as written.
+- **An audit that cannot write its reports says where and what to do.**
+  When the reports folder could not be created (an MCP server started in a
+  folder it cannot write to, writing `./reports/mcp` there), the run
+  failed with Node's `ENOENT: no such file or directory, mkdir
+  '/reports/mcp'`, which reads as if the folder were only missing. The
+  error now names the folder that is not writable and how to choose
+  another: run from a writable folder, `--out` for the CLI, or the MCP
+  server's working directory in the client's configuration. The reports
+  folder and the advice are on a second line, which an MCP reply keeps in
+  full, and a permission error names the folder it was refused in even
+  where a writability check cannot see the rule (an ACL on Windows). A
+  reports folder that already exists is used without creating it again,
+  so a drive root given to `--out` on Windows is not reported as
+  unwritable.
+- **A guard refusal keeps the port when the host is long.** The refused
+  place was cut to 60 characters as a whole, so a long host name pushed
+  the port out of the message. Only the host is cut now.
+- **An audit unit's time limit also stops a browser that is still
+  starting.** When `PIXELCHECK_UNIT_DEADLINE_MS` ran out before the
+  browser had finished starting, there was nothing for the limit to
+  close, so the unit kept waiting on the launch; a browser that finished
+  starting after the limit then ran the whole scenario anyway. Each unit
+  now runs with its own cancel signal, joined to the tool call's inside
+  the MCP server. The limit aborts it: a browser still starting is killed
+  (on macOS and Linux; on Windows it is closed when its launch returns),
+  one that has started is closed, model calls stop, and the unit ends
+  with the time limit as its reason. The cancel the unit then fails with
+  is not reported as a crash of its own; a failure from before the limit
+  still is, even when it surfaces after it.
+- **A page that does not answer ends the call instead of holding it.**
+  While a page ran a script that did not return, or navigated to an
+  address that never answered, any script sent to it waited forever, and
+  so did `see`, `act` and `extract`: the settle step after `load`, the
+  reads after it (title, DOM summary, layout, performance timings, the
+  popups and storage the diagnostics read), the read-back after a `fill`
+  and a `press` step without a selector had no time limit, so the call
+  hung until the client cancelled it. Each of them now stops after 10 s,
+  the settle step treats an unanswered page as not settled, and the call
+  ends with "The page did not answer within 10 s while …" and why. A page screenshot that times out (Playwright's 30 s)
+  now says the page is busy, still navigating or still loading a web font,
+  instead of "No element matches the target".
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
@@ -126,6 +224,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs out, the result says `may_still_be_loading: true`. A page that
   keeps polling is still not flagged; one that holds a request open for
   good (long polling) now is.
+- **The Node.js floor is 22.12, the oldest 22.x the browser engine
+  supports.** `engines.node` said `>=22.0.0` and `doctor` passed any 22.x,
+  but Stagehand, which drives the browser, declares
+  `^20.19.0 || >=22.12.0`. On Node 22.0 to 22.11, `doctor` said the
+  environment was fine. `engines.node` is now `>=22.12.0`, and `doctor`
+  fails below 22.12 and says to upgrade. npm only warns about `engines`
+  unless `engine-strict` is set, so an install on an older 22.x still
+  goes through.
+  The example post-deploy workflow in `docs/integration/` set up Node 20;
+  it now sets up Node 22.
 - **`get_last_report` returns the audit an MCP client just ran.**
   `audit_url` and `explore_url` said they write history, but only the CLI
   saved runs to `./reports/history.db`. After an MCP audit,
@@ -283,6 +391,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tools' advisories are listed as they are today. SECURITY.md now says how
   the browser download is checked, and that it is not checked against a
   per-file checksum because none is published.
+- **When every model provider fails, the error says what to do.**
+  `AllProvidersFailedError` from `createProvider()`'s fallback chain listed
+  what went wrong with each provider and stopped there. It now ends with
+  a step for each failure it recognises: set `ANTHROPIC_API_KEY` when it is
+  missing, check it when the API does not accept it, run
+  `pixelcheck doctor` for any other Anthropic failure, start Ollama or set
+  `OLLAMA_BASE_URL` when Ollama cannot be reached, and pull the model when
+  Ollama does not have it. A cost-guard stop already names the setting to
+  change and gets no step. A cancelled tool call is now thrown as the
+  cancel, without trying the next provider; it used to be reported as
+  every provider failing.
+- **A lock a caller in the same process still holds is no longer taken
+  over.** The file lock behind the spend ledger, the first open of the
+  local databases (history, result cache) and the browser install judged
+  a lock abandoned once its
+  timestamp passed the stale age, even while its holder was still inside.
+  When the holder's refresh ran late (a stalled event loop, a machine that
+  slept), a second caller in the same process, such as another MCP tool
+  call, went in beside it. The process now knows which of its own callers
+  hold a lock, and their locks are held however old. A lock from another
+  process still goes by its age, since a live process id may belong to a
+  new process that reused a crashed holder's id.
+- **`pixelcheck-mcp` exits on SIGTERM while a browser is open.** Playwright
+  listens for SIGTERM and SIGHUP while it has a browser open, and its
+  handler closes the browsers without exiting; with that listener there,
+  Node no longer ended the process, and the open stdin kept the server
+  running until the client killed it. The server now exits with 143 on
+  SIGTERM (129 on SIGHUP) once its browsers are closed, or after 5 seconds,
+  whichever comes first; any browser still running is killed at exit. A
+  second signal exits at once. An idle server exits at once, as before.
 - **An `act` step says when the page opened a dialog.** PixelCheck
   dismisses every `alert()`, `confirm()` and `prompt()` dialog and accepts
   a `beforeunload` one, so the browser leaves the page, and nothing in the

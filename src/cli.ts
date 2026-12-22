@@ -11,7 +11,7 @@ import dotenv from "dotenv";
 import { loadProjectConfig, validateEnv } from "./core/config.js";
 import { ScenarioSchema } from "./core/types.js";
 import { loadPersonas } from "./core/persona.js";
-import { loadScenarios, buildExecutionMatrix } from "./core/scenario.js";
+import { loadScenarios, buildExecutionMatrix, fillMatrixStartUrls } from "./core/scenario.js";
 import { runAudit } from "./core/runner.js";
 import {
   writeJsonReport,
@@ -1571,7 +1571,9 @@ async function runCommand(opts: RunOpts): Promise<void> {
     allowedPersonaIds = new Set(opts.persona);
   }
 
-  const matrix = buildExecutionMatrix(scenarioList, allowedPersonaIds);
+  // An autonomous scenario's start_url may use `${env.X}`, as a visit step
+  // may; only the scenarios that will run need their variables set.
+  const matrix = fillMatrixStartUrls(buildExecutionMatrix(scenarioList, allowedPersonaIds));
 
   if (matrix.length === 0) {
     throw new Error(

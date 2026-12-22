@@ -151,6 +151,35 @@ export function renderRunWarnings(warnings: readonly string[]): string {
   );
 }
 
+/**
+ * A line under the summary cards when the run did not cover its plan: no
+ * unit ran at all, or some planned units did not run. Without it, a run
+ * that ran nothing showed only a row of zeros. Empty when every planned
+ * unit ran.
+ */
+function renderRunCoverage(summary: AuditRun["summary"]): string {
+  const { planned, total } = summary;
+  const why = "A unit is skipped when the budget cap stops new units or its persona is missing.";
+  let text: string;
+  if (total === 0) {
+    // A result written before `planned` existed does not say what was planned.
+    text =
+      planned === undefined
+        ? `No scenarios ran in this audit. ${why}`
+        : planned > 0
+          ? `No scenarios ran in this audit: none of the ${planned} planned unit(s) ran. ${why}`
+          : "No scenarios ran in this audit: it had no scenario and persona pairs to run.";
+  } else if (planned !== undefined && planned > total) {
+    text = `${planned - total} of ${planned} planned unit(s) did not run; the counts above cover the ${total} that did. ${why}`;
+  } else {
+    return "";
+  }
+  return (
+    `<p class="run-coverage" role="status" style="margin:16px 0 0;padding:10px 14px;` +
+    `border:1px solid #d29922;border-radius:6px;color:#d29922">${escapeHtml(text)}</p>`
+  );
+}
+
 function renderHtml(
   audit: AuditRun,
   runDir: string,
@@ -367,6 +396,7 @@ ${renderRunWarnings(warnings)}
     <div class="card"><div class="num">${audit.summary.total_issues}</div><div class="label">Issues</div></div>
     <div class="card"><div class="num" style="color:var(--fail)">${audit.summary.critical_issues}</div><div class="label">Critical</div></div>
   </div>
+  ${renderRunCoverage(audit.summary)}
   ${trendSection}
   ${sections}
 </div>

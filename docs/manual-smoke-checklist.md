@@ -20,6 +20,9 @@ npx tsx -e "import { startFixtureServer } from './tests/fixtures/test-site/serve
   startFixtureServer().then(s => console.log('Fixture up on', s.url));" &
 FIXTURE_PID=$!
 
+# The scenario's start_url is ${env.BASE_URL}: set it to the URL printed above
+export BASE_URL=http://127.0.0.1:<port>
+
 # Run the autonomous smoke scenario against the fixture
 pixelcheck run --scenario 10-autonomous-smoke --budget 0.5
 
