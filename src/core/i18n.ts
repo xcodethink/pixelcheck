@@ -121,6 +121,25 @@ export function lintTranslations(locale: Locale): string[] {
   return enKeys.filter((k) => !(k in dict));
 }
 
+/**
+ * What a page shows, in the report languages and a few other common ones,
+ * while its content is still on the way. The settle step keeps waiting
+ * while a visible element's only text is one of these, optionally
+ * followed by dots.
+ */
+export const LOADING_PLACEHOLDER_TEXTS: readonly string[] = [
+  "loading",
+  "please wait",
+  "cargando",
+  "carregando",
+  "chargement",
+  "wird geladen",
+  "加载中",
+  "載入中",
+  "読み込み中",
+  "đang tải",
+];
+
 // ─────────────────────────────────────────────────────────────
 // Translations
 //
@@ -165,6 +184,7 @@ const en = {
   run_label: "Run",
   scenarios: "Scenarios",
   score: "Score",
+  not_scored: "Not scored",
   score_scale: "0–10 scale",
   status: "Status",
   steps: "steps",
@@ -282,6 +302,7 @@ const zhCN: Record<keyof typeof en, string> = {
   run_label: "运行",
   scenarios: "场景",
   score: "评分",
+  not_scored: "未评分",
   score_scale: "0–10 分制",
   status: "状态",
   steps: "步骤",
@@ -386,6 +407,7 @@ const ja: Record<keyof typeof en, string> = {
   run_label: "実行",
   scenarios: "シナリオ",
   score: "スコア",
+  not_scored: "未評価",
   score_scale: "0–10 スケール",
   status: "ステータス",
   steps: "ステップ",
@@ -490,6 +512,7 @@ const es: Record<keyof typeof en, string> = {
   run_label: "Ejecución",
   scenarios: "Escenarios",
   score: "Puntuación",
+  not_scored: "Sin puntuación",
   score_scale: "Escala 0–10",
   status: "Estado",
   steps: "pasos",
@@ -595,6 +618,7 @@ const de: Record<keyof typeof en, string> = {
   run_label: "Lauf",
   scenarios: "Szenarien",
   score: "Punktzahl",
+  not_scored: "Nicht bewertet",
   score_scale: "Skala 0–10",
   status: "Status",
   steps: "Schritte",

@@ -242,6 +242,33 @@ describe("findLatestReport", () => {
     expect(result).toBe(audit2);
   });
 
+  it("breaks mtime ties by run order among runs started in the same second", () => {
+    // Runs that start in the same second get `<stamp>_<tag>`, then
+    // `<stamp>-2_<tag>` and so on. By string, `-10` sorts before `-2`.
+    const reportsDir = path.join(tmpRoot, "reports-same-second");
+    const names = [
+      "2026-12-21_120000_cli",
+      "2026-12-21_120000-2_cli",
+      "2026-12-21_120000-10_cli",
+      "2026-12-21_115959-11_cli",
+    ];
+    const sameTime = new Date("2026-12-21T12:00:01Z");
+    const audits = names.map((name) => {
+      const dir = path.join(reportsDir, name);
+      fs.mkdirSync(dir, { recursive: true });
+      const audit = path.join(dir, "audit.json");
+      fs.writeFileSync(audit, JSON.stringify(makeAuditFixture()));
+      fs.utimesSync(audit, sameTime, sameTime);
+      return audit;
+    });
+
+    expect(findLatestReport([reportsDir])).toBe(audits[2]);
+    fs.rmSync(path.dirname(audits[2]), { recursive: true });
+    expect(findLatestReport([reportsDir])).toBe(audits[1]);
+    fs.rmSync(path.dirname(audits[1]), { recursive: true });
+    expect(findLatestReport([reportsDir])).toBe(audits[0]);
+  });
+
   it("returns null for empty reports directory", () => {
     const reportsDir = path.join(tmpRoot, "reports");
     fs.mkdirSync(reportsDir, { recursive: true });
