@@ -61,6 +61,7 @@ vi.mock("../src/core/visual-diff.js", () => ({
 }));
 
 import { executeStep, type StepContext } from "../src/handlers/index.js";
+import { BudgetExceededError } from "../src/core/cost-guard.js";
 
 // ─────────────────────────────────────────────────────────────
 // Test fixtures + stubs
@@ -339,6 +340,29 @@ describe("handleAct — 4-layer fallback", () => {
     expect(result.status).toBe("pass");
     expect(result.execution_method).toBe("stagehand");
     expect(ctx.stagehand.act).toHaveBeenCalled();
+  });
+
+  it("a budget refusal does not start the fallback layers", async () => {
+    const ctx = makeCtx();
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new BudgetExceededError("daily-usd", 5.1, 5),
+    );
+    const result = await executeStep(
+      {
+        id: "s1",
+        type: "act",
+        instruction: "click checkout",
+        selector_hint: "button.checkout",
+        retry: 0,
+      } as Step,
+      ctx,
+    );
+    expect(result.status).toBe("warn");
+    expect(result.error).toContain("Cost guard tripped");
+    expect(ctx.page.locator).not.toHaveBeenCalled();
+    expect(mockGenerateMutations).not.toHaveBeenCalled();
+    expect(mockAutoDiscoverSelectors).not.toHaveBeenCalled();
+    expect(mockRunComputerUseTask).not.toHaveBeenCalled();
   });
 
   it("Layer 3a selector_hint: stagehand fails, hint click succeeds", async () => {
