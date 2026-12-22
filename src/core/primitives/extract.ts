@@ -65,6 +65,7 @@ import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
+import { readTitle, withinReadLimit } from "../page-read-limit.js";
 import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { openPageOnBrowser, type OpenedPage } from "../browser/open-page.js";
@@ -678,7 +679,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
         }
       }
 
-      title = await page.title().catch(() => "");
+      title = await readTitle(page);
 
       try {
         const buf = await page.screenshot({ fullPage, type: "png" });
@@ -692,7 +693,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
 
       if (includeDom) {
         try {
-          const summary = await extractDomSummary(page);
+          const summary = await withinReadLimit(extractDomSummary(page), "summarizing its content");
           dom = {
             interactive_count: summary.totalInteractive,
             headings: summary.headings ?? [],
