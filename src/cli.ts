@@ -1382,7 +1382,7 @@ personaCmd
 program
   .command("prune")
   .description(
-    "Delete primitive artifact directories (sees / acts / extracts / judges / compares) older than each kind's retention window (default 30 days, configurable via AUDIT_<KIND>_RETENTION_DAYS env vars; set to 0 to disable).",
+    "Delete the call directories of see / act / extract / judge / compare / diagnose that are older than each kind's retention window (default 30 days, configurable via AUDIT_<KIND>_RETENTION_DAYS env vars; set to 0 to disable). Only directories PixelCheck made are deleted; anything else in the folder is left alone.",
   )
   .action(async () => {
     const { pruneAllArtifacts, renderPruneReport } = await import(

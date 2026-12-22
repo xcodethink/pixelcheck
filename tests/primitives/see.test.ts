@@ -32,6 +32,7 @@ import {
 import type { ConsoleError } from "../../src/core/types.js";
 import { RESULT_SCHEMA_VERSION } from "../../src/core/result-schema.js";
 import { _resetCacheForTests } from "../../src/core/result-cache.js";
+import { AESTHETIC_CRITERIA } from "../../src/core/critics/aesthetic.js";
 
 // ─────────────────────────────────────────────────────────────
 // Test fakes
@@ -685,7 +686,13 @@ describe("see — visualScoring (PR-D)", () => {
     });
     expect(visionCalls).toBe(1);
     expect(r.diagnostics?.visual?.scored).toBe(true);
-    expect(r.diagnostics?.visual?.summary).toBe("Eager-mode test.");
+    // One verdict over the aesthetic rubric: the summary names the criteria
+    // left out before the model's own words.
+    expect(r.diagnostics?.visual?.summary).toBe(
+      `Not scored: ${AESTHETIC_CRITERIA.slice(1)
+        .map((c) => c.id)
+        .join(", ")}. Eager-mode test.`,
+    );
     expect(r.cost_usd).toBe(0.008);
   });
 

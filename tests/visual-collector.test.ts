@@ -142,7 +142,9 @@ describe("VisualCollector.score — happy path", () => {
     expect(env.cost_usd).toBe(0.013);
     expect(env.duration_ms).toBeGreaterThanOrEqual(0);
     expect(env.model).toBeTypeOf("string");
-    expect(env.overall_score).not.toBeNull();
+    // Two of the aesthetic rubric's criteria were scored: no overall score.
+    expect(env.overall_score).toBeNull();
+    expect(env.summary).toMatch(/^Not scored: /);
   });
 
   it("drops verdicts whose criterion_id is not in the rubric", async () => {
