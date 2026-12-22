@@ -42,6 +42,12 @@ import {
 import { terminalErrorReason } from "./core/retry.js";
 import { writeTrendsDashboard } from "./core/reporter-trends.js";
 import {
+  averageUnitScore,
+  isRunScored,
+  isUnitScored,
+  NOT_SCORED_TEXT,
+} from "./core/unit-score.js";
+import {
   renderDiffHtml,
   renderDiffJson,
   renderDiffMarkdown,
@@ -435,10 +441,15 @@ program
       ),
     );
     console.log(chalk.gray("  " + "-".repeat(80)));
+    let anyUnscored = false;
     for (const e of entries) {
       const date = e.startedAt.split("T")[0] ?? e.startedAt.slice(0, 10);
-      const score =
-        e.overallScore >= 8
+      // A run with no scored unit stores 0; show it as not scored, not as 0.0.
+      const scored = isRunScored(e);
+      if (!scored) anyUnscored = true;
+      const score = !scored
+        ? chalk.gray("-")
+        : e.overallScore >= 8
           ? chalk.green(e.overallScore.toFixed(1))
           : e.overallScore >= 5
             ? chalk.yellow(e.overallScore.toFixed(1))
@@ -446,6 +457,9 @@ program
       console.log(
         `  ${date}  | ${score.padStart(14)}  | ${String(e.passCount).padStart(4)} | ${String(e.warnCount).padStart(4)} | ${String(e.failCount).padStart(4)} | ${String(e.totalIssues).padStart(6)} | $${e.totalCostUsd.toFixed(3).padStart(6)} | ${e.tag ?? "-"}`,
       );
+    }
+    if (anyUnscored) {
+      console.log(chalk.gray(`\n  Score "-": ${NOT_SCORED_TEXT.toLowerCase()} (no unit in the run had a score).`));
     }
     console.log("");
   });
@@ -587,8 +601,12 @@ program
                   : chalk.red;
             return color(`${sign}${v}${unit}`);
           };
+          // A run with no scored unit has no score to compare.
+          const scoreA = isRunScored(result.runA) ? result.runA.overallScore.toFixed(1) : NOT_SCORED_TEXT;
+          const scoreB = isRunScored(result.runB) ? result.runB.overallScore.toFixed(1) : NOT_SCORED_TEXT;
+          const bothScored = isRunScored(result.runA) && isRunScored(result.runB);
           console.log(
-            `  Overall Score: ${result.runA.overallScore.toFixed(1)} → ${result.runB.overallScore.toFixed(1)} (${delta(result.scoreDelta, "")})`,
+            `  Overall Score: ${scoreA} → ${scoreB}${bothScored ? ` (${delta(result.scoreDelta, "")})` : ""}`,
           );
           console.log(
             `  Issues:        ${result.runA.totalIssues} → ${result.runB.totalIssues} (${delta(result.issuesDelta, "", true)})`,
@@ -1074,7 +1092,10 @@ program
       }
 
       console.log(chalk.cyan("\n[explore] Complete"));
-      console.log(`  Score: ${audit.results[0]?.overall_score.toFixed(1) ?? "N/A"}`);
+      const exploredUnit = audit.results[0];
+      console.log(
+        `  Score: ${!exploredUnit ? "N/A" : isUnitScored(exploredUnit) ? exploredUnit.overall_score.toFixed(1) : NOT_SCORED_TEXT}`,
+      );
       console.log(`  Cost: $${audit.summary.total_cost_usd.toFixed(3)}`);
       reportEnvironmentFailures(audit);
       for (const w of warnings) console.warn(chalk.yellow(`  [WARNING] ${w}`));
@@ -1361,7 +1382,7 @@ personaCmd
 program
   .command("prune")
   .description(
-    "Delete primitive artifact directories (sees / acts / extracts / judges / compares) older than each kind's retention window (default 30 days, configurable via AUDIT_<KIND>_RETENTION_DAYS env vars; set to 0 to disable).",
+    "Delete the call directories of see / act / extract / judge / compare / diagnose that are older than each kind's retention window (default 30 days, configurable via AUDIT_<KIND>_RETENTION_DAYS env vars; set to 0 to disable). Only directories PixelCheck made are deleted; anything else in the folder is left alone.",
   )
   .action(async () => {
     const { pruneAllArtifacts, renderPruneReport } = await import(
@@ -1877,12 +1898,11 @@ async function runCommand(opts: RunOpts): Promise<void> {
   }
   console.log("");
 
-  // Overall score for quality gate
-  const overallScore =
-    audit.results.length > 0
-      ? audit.results.reduce((s, r) => s + r.overall_score, 0) /
-        audit.results.length
-      : 0;
+  // Overall score for the quality gate: the average of the scored units. A
+  // unit that was not scored is left out, not counted as 0, so a passing
+  // functional scenario does not drag the score under --min-score.
+  const gateScore = averageUnitScore(audit.results);
+  const overallScore = gateScore.average ?? 0;
 
   // Exit-code contract (documented for CI):
   //   0 = clean pass
@@ -1906,7 +1926,10 @@ async function runCommand(opts: RunOpts): Promise<void> {
   if (opts.minScore !== undefined && overallScore < opts.minScore) {
     console.log(
       chalk.red(
-        `[QUALITY GATE] Overall score ${overallScore.toFixed(1)} < minimum ${opts.minScore} — failing build.`,
+        `[QUALITY GATE] Overall score ${overallScore.toFixed(1)} < minimum ${opts.minScore} — failing build.` +
+          (gateScore.scored < gateScore.total
+            ? ` (${gateScore.scored} of ${gateScore.total} units scored)`
+            : ""),
       ),
     );
     process.exit(3);

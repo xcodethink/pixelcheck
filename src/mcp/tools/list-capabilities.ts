@@ -203,14 +203,14 @@ function envTable(): Array<{
     // ── artifacts (per-primitive) ────────────────────────────────
     {
       name: "AUDIT_SEES_DIR",
-      description: "Override the artifacts root for `see` (one subdir per call).",
+      description: "Override the artifacts root for `see` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/sees",
       required: false,
     },
     {
       name: "AUDIT_ACTS_DIR",
-      description: "Override the artifacts root for `act` (one subdir per call).",
+      description: "Override the artifacts root for `act` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/acts",
       required: false,
@@ -218,28 +218,28 @@ function envTable(): Array<{
     {
       name: "AUDIT_EXTRACTS_DIR",
       description:
-        "Override the artifacts root for `extract` (one subdir per call, with data.json sidecar).",
+        "Override the artifacts root for `extract` (one subdir per call, with data.json sidecar). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/extracts",
       required: false,
     },
     {
       name: "AUDIT_JUDGES_DIR",
-      description: "Override the artifacts root for `judge` (one subdir per call).",
+      description: "Override the artifacts root for `judge` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/judges",
       required: false,
     },
     {
       name: "AUDIT_COMPARES_DIR",
-      description: "Override the artifacts root for `compare` (one subdir per call).",
+      description: "Override the artifacts root for `compare` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/compares",
       required: false,
     },
     {
       name: "AUDIT_DIAGNOSE_DIR",
-      description: "Override the artifacts root for `diagnose` (one subdir per call).",
+      description: "Override the artifacts root for `diagnose` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/diagnoses",
       required: false,
