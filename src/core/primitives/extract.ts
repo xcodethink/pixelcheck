@@ -528,6 +528,8 @@ function extractCacheKeyInputs(opts: ExtractOptions): unknown {
     locale: persona.locale ?? DEFAULT_LOCALE,
     timezone: persona.timezone ?? DEFAULT_TIMEZONE,
     user_agent: persona.user_agent,
+    // The page loads at this speed, so a result at another speed is not this one.
+    network_profile: persona.network_profile,
     persona_id: persona.id,
     model: opts.model ?? DEFAULT_MODEL,
     // PR-D / ADR-034: visual scoring inputs alter the result envelope
