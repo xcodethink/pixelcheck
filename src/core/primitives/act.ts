@@ -45,6 +45,7 @@ import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
 import { extractDomSummary, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
+import { readTitle, withinReadLimit } from "../page-read-limit.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
 import { RESULT_SCHEMA_VERSION } from "../result-schema.js";
@@ -379,7 +380,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       }
 
       urlFinal = safePageUrl(page, opts.url);
-      title = await page.title().catch(() => "");
+      title = await readTitle(page);
 
       try {
         const buf = await page.screenshot({ fullPage, type: "png" });
@@ -393,7 +394,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
 
       if (includeDom) {
         try {
-          const summary = await extractDomSummary(page);
+          const summary = await withinReadLimit(extractDomSummary(page), "summarizing its content");
           dom = {
             interactive_count: summary.totalInteractive,
             headings: summary.headings ?? [],
@@ -617,20 +618,30 @@ interface DocumentRoot {
   ownDocument: boolean;
 }
 
-/** Null when the page cannot give a root; then nothing is read back. */
+/**
+ * Null when the page cannot give a root, or does not answer; then nothing
+ * is read back. A locator's timeout covers finding the element, not the
+ * script run on it, so each read also has the page read limit.
+ */
 async function documentRoot(page: Page, selector: string): Promise<DocumentRoot | null> {
   try {
-    const handle = await page
-      .locator(selector)
-      .first()
-      .evaluateHandle((el) => el.ownerDocument.documentElement, undefined, { timeout: 50 });
+    const handle = await withinReadLimit(
+      page
+        .locator(selector)
+        .first()
+        .evaluateHandle((el) => el.ownerDocument.documentElement, undefined, { timeout: 50 }),
+      "finding the field's document",
+    );
     return { handle, ownDocument: true };
   } catch {
     // Not there yet, or a stand-in page: use the page's document.
   }
   if (typeof page.evaluateHandle !== "function") return null;
   try {
-    return { handle: await page.evaluateHandle(() => document.documentElement), ownDocument: false };
+    return {
+      handle: await withinReadLimit(page.evaluateHandle(() => document.documentElement), "finding its document"),
+      ownDocument: false,
+    };
   } catch {
     return null;
   }
@@ -662,19 +673,20 @@ async function describeFill(
     // then looked up again, so a re-rendered one is the one read. The same
     // call says whether the field is in the page's own document.
     const inPageDocument = root
-      ? await field
-          .evaluate(
+      ? await withinReadLimit(
+          field.evaluate(
             () => new Promise<boolean>((resolve) => setTimeout(() => resolve(window === window.top), 0)),
             undefined,
             { timeout: FILL_READBACK_TIMEOUT_MS },
-          )
-          .catch(() => null)
+          ),
+          "reading the filled field back",
+        ).catch(() => null)
       : null;
     // Null when nothing matches the selector any more: the field is gone,
     // and a second lookup would only wait out a second time limit.
     if (root && inPageDocument !== null) {
       const compareWith = root.ownDocument || inPageDocument ? root.handle : null;
-      read = await field
+      read = await withinReadLimit(field
         .evaluate(
           (el, arg) => {
             // A field of another document says nothing about this fill.
@@ -694,7 +706,7 @@ async function describeFill(
           },
           { hint: SENSITIVE_FIELD_HINT, root: compareWith },
           { timeout: FILL_READBACK_TIMEOUT_MS },
-        );
+        ), "reading the filled field back");
     }
   } catch {
     // The field is gone, or the document the root belonged to is (the
@@ -807,7 +819,9 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
               timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
             });
         } else {
-          await ctx.page.keyboard.press(ctx.step.key);
+          // Without a selector there is no element to wait for, and so no
+          // time limit: a key sent to a page that does not answer waits.
+          await withinReadLimit(ctx.page.keyboard.press(ctx.step.key), "pressing a key");
         }
         return { ...base, duration_ms: Date.now() - t0 };
       }
@@ -824,12 +838,12 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       }
       case "scroll": {
         if (ctx.step.to_bottom) {
-          await ctx.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+          await withinReadLimit(ctx.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)), "scrolling it");
         } else if (ctx.step.selector) {
           await ctx.page.locator(ctx.step.selector).first().scrollIntoViewIfNeeded();
         } else if (typeof ctx.step.delta_y === "number") {
           const dy = ctx.step.delta_y;
-          await ctx.page.evaluate((delta) => window.scrollBy(0, delta), dy);
+          await withinReadLimit(ctx.page.evaluate((delta) => window.scrollBy(0, delta), dy), "scrolling it");
         } else {
           // No to_bottom / selector / delta_y → there is nothing to scroll.
           // Reporting success would mask a misconfigured step; fail loudly
