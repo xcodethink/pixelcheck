@@ -386,6 +386,17 @@ full `--trace` output.
 
 ## Reports + output errors
 
+### `Could not create the reports folder`
+
+An audit writes its reports under the working directory: `./reports` for
+the CLI (or the folder `--out` names), and `./reports/mcp` or
+`./reports/mcp-explore` for `audit_url` and `explore_url`. When the process
+cannot write there, the run stops before it starts, and the error names
+the folder that is not writable. Run the CLI from a folder you can write
+to, or pass `--out <dir>`. For the MCP server, set its working directory
+(`cwd`) in your client's configuration to a folder you can write to, then
+restart the server.
+
 ### `audit.pdf` is missing
 
 PDF generation needs Chromium spawn — slower than HTML / JSON. Default

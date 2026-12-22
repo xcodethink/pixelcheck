@@ -100,6 +100,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   results of `extract`, `judge` and `diagnose` are now kept apart by
   network profile, so a result taken at one speed is not returned for a
   call at another.
+- **A model-written visit that times out keeps its own error.** In
+  `audit_url`, `explore_url` and autonomous scenarios run from the CLI, a
+  visit that timed out before the page changed was checked against the
+  page the browser was still on, which the visit had not opened. When a
+  click had earlier taken the browser somewhere a model-written visit may
+  not open, the timeout was reported as that page's "Unsafe URL" and the
+  browser left it. The landing page is now checked only when the visit's
+  own navigation committed a page; a refused page it reached before it
+  timed out, even at the URL the browser was already on, is still left at
+  once. A reload or address change the open page made by itself meanwhile
+  does not count as the visit's.
+- **An autonomous scenario's `start_url` fills in `${env.NAME}`.** The
+  bundled `10-autonomous-smoke` scenario starts at `${env.BASE_URL}`, but
+  `pixelcheck run` opened that text as written, so the run never reached
+  the site. The CLI now fills each `${env.NAME}` from the environment for
+  the scenarios it will run (after `--scenario`, `--mode`, `--persona` and
+  each scenario's `applies_to`), and stops before opening a browser with a
+  message that names the variable when it is not set. URLs given to `audit_url` and
+  `explore_url` are still used as written.
+- **An audit that cannot write its reports says where and what to do.**
+  When the reports folder could not be created (an MCP server started in a
+  folder it cannot write to, writing `./reports/mcp` there), the run
+  failed with Node's `ENOENT: no such file or directory, mkdir
+  '/reports/mcp'`, which reads as if the folder were only missing. The
+  error now names the folder that is not writable and how to choose
+  another: run from a writable folder, `--out` for the CLI, or the MCP
+  server's working directory in the client's configuration. The reports
+  folder and the advice are on a second line, which an MCP reply keeps in
+  full, and a permission error names the folder it was refused in even
+  where a writability check cannot see the rule (an ACL on Windows). A
+  reports folder that already exists is used without creating it again,
+  so a drive root given to `--out` on Windows is not reported as
+  unwritable.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
