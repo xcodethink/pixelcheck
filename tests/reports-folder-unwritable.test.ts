@@ -115,6 +115,13 @@ describe("a reports folder that mkdir refuses", () => {
     },
   );
 
+  it("a folder that exists is used as it is, even where mkdir refuses it (a drive root on Windows)", () => {
+    refuseMkdir(tmp, "EPERM");
+    const { runDir } = claimRunDir(tmp, "2026-12-22_090000", "mcp");
+    expect(path.dirname(runDir)).toBe(tmp);
+    expect(fs.statSync(runDir).isDirectory()).toBe(true);
+  });
+
   it("another error keeps Node's message", () => {
     const dir = path.join(tmp, "reports");
     refuseMkdir(dir, "ENOSPC");

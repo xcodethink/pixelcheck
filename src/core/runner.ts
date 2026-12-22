@@ -838,6 +838,9 @@ export function claimRunDir(
  * only missing.
  */
 function makeReportsFolder(dir: string): void {
+  // A folder that exists needs nothing made. On Windows, mkdir of a drive
+  // root fails with EPERM even where the drive is writable.
+  if (isFolder(dir)) return;
   try {
     // mode 0o700 — owner-only: per-run reports may contain
     // screenshots / DOM / LLM responses about user-private content.
@@ -865,6 +868,14 @@ function makeReportsFolder(dir: string): void {
 }
 
 const DENIED_CODES = new Set(["EACCES", "EPERM", "EROFS"]);
+
+function isFolder(dir: string): boolean {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
 
 /** The nearest folder above `dir` that exists. */
 function nearestExistingFolder(dir: string): string {
