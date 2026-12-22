@@ -71,6 +71,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A page cannot make PixelCheck report it as refused by the network
+  guard.** Inside an MCP tool call, a top-level answer carrying
+  `x-pixelcheck-blocked` or `x-pixelcheck-failed` is read as the guard's own
+  403 or 502 in place of the page. The guard dropped a site's copy of its
+  other two headers on plain http, but passed these two on. A page that
+  sent them, at an address the guard also had a record for, made the call
+  fail with "PixelCheck's network guard refused ...". The guard now drops a site's
+  copy of all four, and the headers are read on plain http only: over
+  https the guard only opens a tunnel and never writes the page's headers.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
