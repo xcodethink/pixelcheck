@@ -41,6 +41,7 @@ import {
   noVideoWarning,
 } from "./browser-install.js";
 import { scrubHarFile } from "./har-scrub.js";
+import { cancelOr, throwIfCallCancelled } from "./call-scope.js";
 
 const log = getLogger("stagehand-wrapper");
 
@@ -239,12 +240,15 @@ function getFreePort(maxTries = 20): Promise<number> {
  * port=N` flag advertises the right ws URL inside the /json/version
  * response payload.
  */
-async function waitForCdpWsEndpoint(
+export async function waitForCdpWsEndpoint(
   port: number,
   timeoutMs = 10_000,
 ): Promise<string> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    // A cancelled call (or a unit past its time limit) has closed the
+    // browser: its endpoint will not come up, so stop waiting for it.
+    throwIfCallCancelled();
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/version`);
       if (res.ok) {
@@ -574,9 +578,10 @@ export async function createStagehandWrapper(
         recordVideo: stealthOpts.recordVideo,
       });
     } catch (err) {
+      const failure = cancelOr(err);
       await browser.close().catch(() => undefined);
       releasePort();
-      throw err;
+      throw failure;
     }
   }
 
@@ -585,12 +590,15 @@ export async function createStagehandWrapper(
   // From here until we return the wrapper, the caller has no `close()` to
   // call — any setup step that throws must tear down what we launched, or
   // Chromium outlives the run (inside the MCP server: indefinitely).
+  // Whether the failure is the call's cancel is decided before the
+  // teardown, which a cancel arriving later must not change.
   const abortLaunch = async (err: unknown): Promise<never> => {
+    const failure = cancelOr(err);
     await context.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
     finishHar();
     releasePort();
-    throw err;
+    throw failure;
   };
 
   const page =
@@ -634,11 +642,12 @@ export async function createStagehandWrapper(
   } catch (err) {
     // Chromium launched but never advertised its CDP ws endpoint — tear
     // down so we don't leak the browser (and free the reserved port).
+    const failure = cancelOr(err);
     await context.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
     finishHar();
     releasePort();
-    throw err;
+    throw failure;
   }
   // Chromium now owns the port; concurrent units may reuse the number space.
   releasePort();
@@ -669,11 +678,12 @@ export async function createStagehandWrapper(
     // init hung or threw — tear down everything we launched (Stagehand's
     // CDP session + our Playwright browser) so a wedged init doesn't leak
     // Chromium past the runner's per-unit deadline.
+    const failure = cancelOr(err);
     await stagehand.close({ force: true }).catch(() => undefined);
     await context.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
     finishHar();
-    throw err;
+    throw failure;
   }
 
   // v2-style adapter: handlers / instruction-mutator / primitives keep
