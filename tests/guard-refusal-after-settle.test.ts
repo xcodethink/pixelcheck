@@ -266,6 +266,49 @@ describe("a page that goes where the guard refuses after it settled", () => {
     expect(r.layout).toBeUndefined();
   });
 
+  it("act: a goto step the guard refuses ends the sequence and nothing more is read of the page", async () => {
+    const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: "#ffffff" } })
+      .png()
+      .toBuffer();
+    const { result } = runWithNetGuard(policy, async () => {
+      const { page, goRefused } = await openedPage();
+      const fake = page as unknown as {
+        screenshot: () => Promise<Buffer>;
+        goto: (url: string) => Promise<null>;
+      };
+      fake.screenshot = async () => png;
+      const goto = fake.goto;
+      // Going to the metadata address: the guard refuses it, as goRefused plays.
+      fake.goto = async (url: string) => {
+        if (url === META) {
+          goRefused();
+          return null;
+        }
+        return goto(url);
+      };
+      return act({
+        url: START,
+        steps: [
+          { type: "goto", url: META },
+          { type: "wait", ms: 1 },
+        ],
+        stopOnError: false,
+        artifactsRoot: workspace,
+        _open: async () => openedFor(page),
+      });
+    });
+    const r = await result;
+    expect(r.status).toBe("error");
+    expect(r.steps[0]!.status).toBe("error");
+    expect(r.steps[0]!.error).toContain("refused http://169.254.169.254 (a cloud metadata endpoint)");
+    expect(r.steps[1]!.status).toBe("skipped");
+    expect(r.url_final).toBe(START);
+    expect(r.title).toBe("");
+    expect(r.dom).toBeNull();
+    expect(r.screenshot).toBeNull();
+    expect(r.layout).toBeUndefined();
+  });
+
   it("extract spends nothing when the page had already moved there", async () => {
     let called = false;
     const { result } = runWithNetGuard(policy, async () => {

@@ -375,6 +375,9 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           criticModel: opts.criticModel ?? DEFAULT_CRITIC_MODEL,
           callVisionImpl: opts._callVision ?? callVision,
           engine,
+          onGuardStop: () => {
+            refused = true;
+          },
         });
         // The page may have gone somewhere the guard refuses during the step
         // (a link it clicked, a redirect it waited through), whether or not
@@ -573,6 +576,9 @@ interface RunStepCtx {
   criticModel: string;
   callVisionImpl: typeof callVision;
   engine: ActEngine;
+  /** Told when the step failed because the guard refused its page (a
+   *  goto step finds that itself), which also left the page. */
+  onGuardStop: () => void;
 }
 
 /** How much of a field's value a `fill` step shows when it differs. */
@@ -954,6 +960,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       }
     }
   } catch (err) {
+    if (isGuardStop(err)) ctx.onGuardStop();
     return {
       ...base,
       status: "error",
