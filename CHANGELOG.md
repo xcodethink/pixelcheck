@@ -111,6 +111,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   timed out, even at the URL the browser was already on, is still left at
   once. A reload or address change the open page made by itself meanwhile
   does not count as the visit's.
+- **An autonomous scenario's `start_url` fills in `${env.NAME}`.** The
+  bundled `10-autonomous-smoke` scenario starts at `${env.BASE_URL}`, but
+  `pixelcheck run` opened that text as written, so the run never reached
+  the site. The CLI now fills each `${env.NAME}` from the environment for
+  the scenarios it will run (after `--scenario`, `--mode`, `--persona` and
+  each scenario's `applies_to`), and stops before opening a browser with a
+  message that names the variable when it is not set. URLs given to `audit_url` and
+  `explore_url` are still used as written.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
