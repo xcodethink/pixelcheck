@@ -225,6 +225,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now takes its screenshots with `see`, which writes nothing to the cache.
   Cache entries are tied to the release, so entries left by an earlier
   version are not served after upgrading.
+- **A unit that was not scored no longer counts as a score of 0.** A
+  functional scenario with no visual review, or a unit whose review
+  failed, has no scores and an `overall_score` of 0. Every average counted
+  that 0: one unit at 8.0 next to one unscored unit made the run 4.0 in
+  history, trends, the PDF and `--min-score`, which then failed the build.
+  Averages now use only the scored units, and reports, `history`, `diff`,
+  JUnit and the live view show "Not scored" instead of 0.0. The JSON report
+  is unchanged (`scores: []`, `overall_score: 0`). SARIF and the `audit_url`
+  reply leave out `overall_score` for an unscored unit, and the `audit_url`
+  reply adds a warning saying so. A run in which no unit was scored is shown
+  as not scored, and gives no score change in `diff` and trends; the HTML
+  report's trend chart leaves its point out but keeps its place and counts it.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
