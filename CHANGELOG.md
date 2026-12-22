@@ -66,8 +66,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cancelled call killed it. The close now waits at most 5 seconds. Inside
   an MCP tool call the browser's process group is then killed, so the
   server keeps nothing; outside a call (the CLI) the close stops waiting
-  and Playwright kills the browser when the process exits. Tools built on
-  `see` (`judge`, `compare`, `diagnose`) get the same limit.
+  and Playwright kills the browser when the process exits. On the
+  Stagehand path (`extract`, and `act` with the `stagehand` engine) the
+  Stagehand session is closed first and is also waited for at most 5
+  seconds, and a page that failed to open no longer waits a second time
+  for its browser. Tools built on `see` (`judge`, `compare`, `diagnose`)
+  get the same limit.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them

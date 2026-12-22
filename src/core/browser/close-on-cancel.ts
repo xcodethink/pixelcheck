@@ -33,6 +33,26 @@ export const CLOSE_GRACE_MS = 500;
  */
 export const CLOSE_LIMIT_MS = 5_000;
 
+/**
+ * Wait for `closing` for at most `limitMs`; past it the close goes on in the
+ * background. For a close that cannot kill anything itself: a Stagehand
+ * session closes over the browser's debugging connection, so a browser that
+ * has stopped answering can hold it as long as it holds the browser's close.
+ */
+export async function waitAtMost(closing: Promise<unknown>, limitMs: number = CLOSE_LIMIT_MS): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    closing.then(
+      () => undefined,
+      () => undefined,
+    ),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, limitMs);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
 /** The launch marker of each browser launched inside a call, for a close that hangs. */
 const markers = new WeakMap<object, string>();
 

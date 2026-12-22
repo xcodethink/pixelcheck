@@ -65,6 +65,7 @@ import { describeError } from "../error-text.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
+import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { openPageOnBrowser, type OpenedPage } from "../browser/open-page.js";
 import { estimateCost } from "../llm.js";
 import {
@@ -917,14 +918,16 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       },
       close: async () => {
         // Stagehand only holds a CDP session on a browser it did not
-        // launch; close it first, then our context and browser.
-        await stagehand.close({ force: true }).catch(() => {});
+        // launch; close it first, then our context and browser. Its close
+        // talks to the browser too, so it gets the same limit as the
+        // browser's own close.
+        await waitAtMost(stagehand.close({ force: true }));
         await playwright.close();
       },
     };
   } catch (err) {
     if (opened) await opened.close();
-    else await browser.close().catch(() => {});
+    else await closeNow(browser, markerOf(browser), CLOSE_LIMIT_MS);
     throw err;
   }
 };
