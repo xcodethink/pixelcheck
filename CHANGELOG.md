@@ -60,6 +60,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An audit unit's time limit also stops a browser that is still
+  starting.** When `PIXELCHECK_UNIT_DEADLINE_MS` ran out before the
+  browser had finished starting, there was nothing for the limit to
+  close, so the unit kept waiting on the launch; a browser that finished
+  starting after the limit then ran the whole scenario anyway. Each unit
+  now runs with its own cancel signal, joined to the tool call's inside
+  the MCP server. The limit aborts it: a browser still starting is killed
+  (on macOS and Linux; on Windows it is closed when its launch returns),
+  one that has started is closed, model calls stop, and the unit ends
+  with the time limit as its reason.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them

@@ -32,6 +32,7 @@ import type { CriticResult } from "./critic.js";
 import type { DiffResult } from "./visual-diff.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 import { getCostGuard, withCostRun } from "./cost-guard.js";
+import { CallCancelledError, callSignal, runInCallScope } from "./call-scope.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
 import { SessionStore } from "../observer/session-store.js";
@@ -454,8 +455,16 @@ async function runOne(
   const deadlineHit = new Promise<"__deadline__">((resolve) => {
     deadlineTimer = setTimeout(() => resolve("__deadline__"), unitDeadlineMs);
   });
+  // The unit runs with its own cancel signal, joined to the tool call's
+  // when there is one. The deadline aborts it: a browser still starting is
+  // then killed by its launcher (there is no wrapper yet to close), one
+  // that has started is closed, and model calls stop, so the unit does not
+  // carry on past its deadline.
+  const unitAbort = new AbortController();
+  const outerSignal = callSignal();
+  const unitSignal = outerSignal ? AbortSignal.any([outerSignal, unitAbort.signal]) : unitAbort.signal;
 
-  const work = (async (): Promise<void> => {
+  const work = runInCallScope(unitSignal, async (): Promise<void> => {
   try {
     // Build admin/session cookies only when the scenario targets admin AND an
     // explicit admin_url is configured whose host matches the audit target.
@@ -633,6 +642,8 @@ async function runOne(
 
     recorder.flushConsoleLog();
   } catch (err) {
+    // Stopped by the deadline, which records the reason and the issue.
+    if (err instanceof CallCancelledError && unitAbort.signal.aborted) return;
     const description = `Scenario crashed: ${err instanceof Error ? err.message : String(err)}`;
     // The first failure recorded is the cause; a later one, including the
     // throw a deadline's forced close produces, does not replace its reason.
@@ -655,7 +666,7 @@ async function runOne(
       }
     }
   }
-  })();
+  });
 
   const outcome = await Promise.race([
     work.then(() => "__done__" as const),
@@ -686,6 +697,9 @@ async function runOne(
     // then let the (now-unblocked) work promise unwind before we aggregate.
     if (screencastHandle) await screencastHandle.stop().catch(() => {});
     if (wrapper) await wrapper.close().catch(() => {});
+    // Then stop what has no wrapper to close: a browser still starting, or
+    // the rest of a unit whose browser started after the deadline.
+    unitAbort.abort(deadlineMessage);
     await work.catch(() => {});
     // Set after the work unwinds: the forced close makes the in-flight
     // operation throw, and that crash is a symptom of the deadline.

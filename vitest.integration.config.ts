@@ -60,6 +60,7 @@ export default defineConfig({
         "tests/integration/net-guard-loopback.test.ts",
         "tests/integration/mcp-page-text.test.ts",
         "tests/integration/cancel-browser.test.ts",
+        "tests/integration/unit-deadline-launch.test.ts",
         "tests/integration/mcp-cancel.test.ts",
         "tests/integration/mcp-arg-check.test.ts",
         "tests/integration/console-flood.test.ts",

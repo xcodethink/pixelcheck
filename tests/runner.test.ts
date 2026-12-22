@@ -121,6 +121,7 @@ vi.mock("../src/core/email.js", async () => {
 import { runAudit, claimRunDir } from "../src/core/runner.js";
 import { saveAuditToHistory, loadHistory } from "../src/core/history.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
+import { CallCancelledError, callSignal, runInCallScope } from "../src/core/call-scope.js";
 
 let tmp: string;
 
@@ -792,6 +793,93 @@ describe("runAudit — execution failures", () => {
       if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
       else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
     }
+  });
+
+  /**
+   * A browser launch that settles only when the unit's signal is aborted,
+   * as the real launcher does once it kills a browser still starting; with
+   * `finishAfterMs` it also finishes on its own, later than the deadline.
+   */
+  function launchStoppedBySignal(finishAfterMs?: number) {
+    const seen: { signal?: AbortSignal } = {};
+    vi.mocked(createStagehandWrapper).mockImplementationOnce((() => {
+      const signal = callSignal();
+      seen.signal = signal;
+      return new Promise((resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new CallCancelledError(signal.reason)), { once: true });
+        if (finishAfterMs !== undefined) {
+          setTimeout(() => {
+            if (signal?.aborted) return;
+            resolve({
+              page: { on: vi.fn(), off: vi.fn(), url: () => "https://example.com", screenshot: (o: { path: string }) => mockPageScreenshot(o) },
+              stagehand: {},
+              fingerprint: { id: "fp-test-123" },
+              close: mockStagehandClose,
+              harPath: "/tmp/run/network.har",
+            });
+          }, finishAfterMs);
+        }
+      });
+    }) as unknown as typeof createStagehandWrapper);
+    return seen;
+  }
+
+  /** `promise`, or a rejection once `ms` pass, so a unit that never stops fails the test instead of hanging it. */
+  function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    return Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`the unit did not stop within ${ms} ms`)), ms);
+      }),
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  it("the deadline stops a browser that is still starting", async () => {
+    const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+    process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+    try {
+      const seen = launchStoppedBySignal();
+      const { audit, executionFailures } = await within(run(mkScenario()), 2000);
+      expect(seen.signal).toBeDefined();
+      expect(executionFailures).toHaveLength(1);
+      expect(executionFailures[0]!.error).toMatch(/wall-clock deadline/);
+      // The launch stopped by the deadline is not reported as a crash of its own.
+      expect(audit.results[0].issues.map((i) => i.description)).toEqual([
+        expect.stringMatching(/wall-clock deadline/),
+      ]);
+    } finally {
+      if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+    }
+  });
+
+  it("a browser that would finish starting after the deadline does not run the scenario", async () => {
+    const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+    process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+    try {
+      launchStoppedBySignal(150);
+      const { executionFailures } = await within(run(mkScenario()), 2000);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(mockStepHandler).not.toHaveBeenCalled();
+      expect(executionFailures).toHaveLength(1);
+      expect(executionFailures[0]!.error).toMatch(/wall-clock deadline/);
+    } finally {
+      if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+    }
+  });
+
+  it("a cancelled tool call still stops a browser starting inside a unit", async () => {
+    const seen = launchStoppedBySignal();
+    const call = new AbortController();
+    const running = runInCallScope(call.signal, () => run(mkScenario()));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    call.abort("client cancelled");
+    const { executionFailures } = await within(running, 2000);
+    expect(seen.signal?.aborted).toBe(true);
+    expect(executionFailures).toHaveLength(1);
+    expect(executionFailures[0]!.error).toBe("Scenario crashed: The tool call was cancelled: client cancelled");
   });
 });
 
