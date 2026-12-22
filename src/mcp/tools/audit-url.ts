@@ -37,7 +37,8 @@ const inputSchema = {
     },
     budget_usd: {
       type: "number",
-      description: "Maximum USD to spend on this audit. Defaults to 2.0.",
+      description:
+        "USD this audit should spend at most. Once it is spent no new unit or step starts, so the one under way can go past it; AUDIT_COST_MAX_RUN_USD in the server's environment is the hard limit per call. Defaults to 2.0.",
     },
     cost_mode: {
       type: "string",
@@ -160,7 +161,7 @@ export const auditUrlTool: ToolDefinition = {
     max: 2.0,
     unit: "per_persona_scenario",
     notes:
-      "Full audit pipeline: navigation + scenario steps + critic vision pass + reporter. Cost scales with scenario step count. The per-call `budget_usd` cap (default $2) hard-limits worst case.",
+      "Full audit pipeline: navigation + scenario steps + critic vision pass + reporter. Cost scales with scenario step count. `budget_usd` (default $2) stops new units and steps once it is spent, so the one under way can take the run past it. The hard limit for one call is AUDIT_COST_MAX_RUN_USD in the server's environment (default $5); a `budget_usd` above it does not raise it.",
   },
   // The audit runs an autonomous agent loop (up to 15 actions) that clicks
   // and types on the page, so it can change state there.

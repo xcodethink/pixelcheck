@@ -330,6 +330,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   given 5 seconds as well), no failure screenshot is taken of it (neither
   the step's nor the unit's), and the error says so. The unit ends there with that error instead of going on
   to the agent's next step.
+- **`audit_url` and `explore_url` say what `budget_usd` limits.** Their
+  descriptions said the `budget_usd` cap "hard-limits worst case". It
+  stops new units and steps once it is spent, so the one under way can go
+  past it; the hard limit for one call is `AUDIT_COST_MAX_RUN_USD` in the
+  server's environment (default $5), and a `budget_usd` above it does not
+  raise it. The descriptions now say so. Spending is unchanged.
 - **`diagnose` no longer reports 100 when the model's reply is unusable.**
   A reply that could not be read as JSON, had no list of findings, or
   listed only findings that could not be used (no valid severity,
