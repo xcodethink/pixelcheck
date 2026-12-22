@@ -159,6 +159,15 @@ The page's name, or a name it redirected to, has no address that this
 machine can look up. Check the spelling. If the name is only known inside a
 network you reach through a proxy, see the proxy section above.
 
+### A page "refused the connection" or "closed the connection"
+
+The site did not answer: nothing was listening at that address and port,
+it closed the connection, or it did not answer in time. For a development
+server, check that it is running and on the port in the URL. Over MCP the
+network guard connects to the site for the browser and says which of these
+happened; the reply names the address the page went to when it was not the
+URL you gave.
+
 ### `The browser is not installed`
 
 Ask the agent to call the `doctor` tool with `fix: true`, or run
@@ -378,6 +387,17 @@ full `--trace` output.
 ---
 
 ## Reports + output errors
+
+### `Could not create the reports folder`
+
+An audit writes its reports under the working directory: `./reports` for
+the CLI (or the folder `--out` names), and `./reports/mcp` or
+`./reports/mcp-explore` for `audit_url` and `explore_url`. When the process
+cannot write there, the run stops before it starts, and the error names
+the folder that is not writable. Run the CLI from a folder you can write
+to, or pass `--out <dir>`. For the MCP server, set its working directory
+(`cwd`) in your client's configuration to a folder you can write to, then
+restart the server.
 
 ### `audit.pdf` is missing
 
