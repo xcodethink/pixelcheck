@@ -189,6 +189,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now asks what the instruction itself would do and clicks an element only
   when every suggested action is a click; when any is to type, choose or
   scroll, the step goes on to the next fallback.
+- **`diagnose` no longer reports 100 when the model's reply is unusable.**
+  A reply that could not be read as JSON, had no list of findings, or
+  listed only findings that could not be used (no valid severity,
+  dimension, title and description, no evidence the page's diagnostics
+  contain, or a dimension that was not checked) came back as
+  `status: "ok"`, `overall_health_score: 100`
+  and every dimension "No findings — dimension passes audit." It is now
+  `status: "error"` with the reason in `error`, `overall_health_score:
+  null` and no dimension scores; over MCP the reply is flagged as an error.
+  The cost of the call is still counted.
+- **`judge` scores only what the model actually scored.** A verdict
+  repeated for the same criterion counts once, so it cannot hide a
+  criterion the model left out. A `null` or non-numeric score is not
+  counted as 0, and a score outside 0–10 (for example a reply on a 0–100
+  scale) is dropped instead of being clamped to 10 or 0. When any
+  criterion is left unscored, `overall_score` is `null` instead of a
+  partial average, and `summary` starts with `Not scored:` and the
+  criterion ids. A reply that cannot be read, or that has no usable score
+  at all, is `status: "error"` with the reason in `error`; it used to be
+  `ok` with a "low" finding about the parse error, which read as a problem
+  on the page. The same rules apply to `visualScoring` in `see`, `act` and
+  `extract`.
+- **An audit step whose critic reply cannot be read no longer passes.**
+  The critic returned no scores and one "low" issue, and a step with no
+  scores counted as `pass`. The step now reports the error (`warn`, or
+  `fail` for a `critical` step), like any other step that could not run.
+  The cost of the call is still added to the run.
+- **`compare` in fast mode no longer leaves an empty `judge` result in
+  the cache.** Fast mode took each side's screenshot by running `judge`
+  with a stand-in model that returned nothing, and that result was cached
+  under the same key as a real `judge` of the page. A `judge` of the same
+  page with the same options within the cache's lifetime (24 hours by
+  default) came back with no scores, without calling the model. Fast mode
+  now takes its screenshots with `see`, which writes nothing to the cache.
+  Cache entries are tied to the release, so entries left by an earlier
+  version are not served after upgrading.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
