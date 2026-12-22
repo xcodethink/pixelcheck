@@ -149,9 +149,9 @@ describe("compressForVisionMulti — tall-page slicing", () => {
   it("returns thumbnail + slices for a very tall page, each API-safe", async () => {
     // Noise keeps every image above the size at which it is passed on as
     // it is, so each one goes through the JPEG encoder; noise is also that
-    // encoder's slowest input. 640 px wide is the narrowest page whose
-    // 1400 px slices stay above that size, and takes half the time 1280 px
-    // does (the slow CI runners took up to 36 s at 1280).
+    // encoder's slowest input. At 640 px wide each 1400 px slice (2.7 MB of
+    // noise) stays above that size, in half the time 1280 px takes (the
+    // slow CI runners took up to 36 s at 1280).
     const tall = await sharp(noiseRgb(640, 8600), {
       raw: { width: 640, height: 8600, channels: 3 },
     })
