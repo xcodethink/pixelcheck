@@ -9,7 +9,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { loopbackBlocked, reachesThisMachine } from "../url-guard.js";
+import { loopbackBlocked, NAME_FOLLOWS_DNS, reachesThisMachine } from "../url-guard.js";
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
 import {
   CLASS_TEXT,
@@ -168,7 +168,8 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
         "If a sign-in on another site sends the browser back to a second local port, add that port to PIXELCHECK_ALLOW_HOSTS, such as localhost:8080, and restart the server."
       : "") +
     (anyPrivate
-      ? "\nTo allow private hosts, set PIXELCHECK_ALLOW_HOSTS (host or host:port) or PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment and restart it; cloud metadata endpoints stay blocked."
+      ? "\nTo allow private hosts, set PIXELCHECK_ALLOW_HOSTS (host or host:port) or PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment and restart it; cloud metadata endpoints stay blocked. " +
+        NAME_FOLLOWS_DNS
       : "") +
     (anyLinkLocal
       ? "\nA link-local address opens only when PIXELCHECK_ALLOW_HOSTS names the address itself; PIXELCHECK_ALLOW_PRIVATE does not open it, since clouds run internal services there."

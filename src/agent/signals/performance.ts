@@ -16,6 +16,8 @@
 
 import type { Page } from "playwright";
 
+import { withinReadLimit } from "../../core/page-read-limit.js";
+
 export interface PerformanceSignal {
   lcp_ms: number | null;
   cls: number | null;
@@ -154,13 +156,16 @@ export class PerformanceSignalCollector {
    */
   async snapshot(): Promise<PerformanceSignal> {
     try {
-      const result = await this._page.evaluate(() => {
-        const collect = (window as unknown as { __avCollect?: () => PerformanceSignal }).__avCollect;
-        return collect ? collect() : null;
-      });
+      const result = await withinReadLimit(
+        this._page.evaluate(() => {
+          const collect = (window as unknown as { __avCollect?: () => PerformanceSignal }).__avCollect;
+          return collect ? collect() : null;
+        }),
+        "reading its performance timings",
+      );
       if (result) return result;
     } catch {
-      // Page may have been navigated; fall through to empty signal
+      // Page may have been navigated, or did not answer; fall through to empty signal
     }
     return emptySignal();
   }

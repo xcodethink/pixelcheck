@@ -64,7 +64,9 @@ import { getLogger } from "../logger.js";
 import { describeError } from "../error-text.js";
 import { extractDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
+import { readTitle, withinReadLimit } from "../page-read-limit.js";
 import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
+import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { openPageOnBrowser, type OpenedPage } from "../browser/open-page.js";
 import { estimateCost } from "../llm.js";
 import {
@@ -289,6 +291,8 @@ export interface OpenConfig {
   locale: string;
   timezone: string;
   userAgent?: string;
+  /** The persona's network profile (`slow-3g`, `3g`, ...), emulated on the page. */
+  networkProfile?: string;
   headless: boolean;
   timeoutMs: number;
   waitFor: WaitFor;
@@ -526,6 +530,8 @@ function extractCacheKeyInputs(opts: ExtractOptions): unknown {
     locale: persona.locale ?? DEFAULT_LOCALE,
     timezone: persona.timezone ?? DEFAULT_TIMEZONE,
     user_agent: persona.user_agent,
+    // The page loads at this speed, so a result at another speed is not this one.
+    network_profile: persona.network_profile,
     persona_id: persona.id,
     model: opts.model ?? DEFAULT_MODEL,
     // PR-D / ADR-034: visual scoring inputs alter the result envelope
@@ -614,6 +620,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       locale,
       timezone,
       userAgent,
+      networkProfile: persona.network_profile,
       headless,
       timeoutMs,
       waitFor,
@@ -668,7 +675,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
         }
       }
 
-      title = await page.title().catch(() => "");
+      title = await readTitle(page);
 
       try {
         const buf = await page.screenshot({ fullPage, type: "png" });
@@ -682,7 +689,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
 
       if (includeDom) {
         try {
-          const summary = await extractDomSummary(page);
+          const summary = await withinReadLimit(extractDomSummary(page), "summarizing its content");
           dom = {
             interactive_count: summary.totalInteractive,
             headings: summary.headings ?? [],
@@ -917,14 +924,16 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
       },
       close: async () => {
         // Stagehand only holds a CDP session on a browser it did not
-        // launch; close it first, then our context and browser.
-        await stagehand.close({ force: true }).catch(() => {});
+        // launch; close it first, then our context and browser. Its close
+        // talks to the browser too, so it gets the same limit as the
+        // browser's own close.
+        await waitAtMost(stagehand.close({ force: true }));
         await playwright.close();
       },
     };
   } catch (err) {
     if (opened) await opened.close();
-    else await browser.close().catch(() => {});
+    else await closeNow(browser, markerOf(browser), CLOSE_LIMIT_MS);
     throw err;
   }
 };

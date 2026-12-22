@@ -63,7 +63,7 @@ export function renderTrendsHtml(
   const summary = computeSummary(ordered);
 
   return [
-    HTML_OPEN,
+    htmlOpen(locale),
     `<title>${escapeHtml(t("trends_title", locale))}</title>`,
     `<style>${stylesheet()}</style>`,
     HTML_HEAD_CLOSE,
@@ -417,11 +417,14 @@ function formatTick(v: number): string {
 // HTML composition
 // ─────────────────────────────────────────────────────────────
 
-const HTML_OPEN = `<!doctype html>
-<html lang="en">
+/** The document's opening, with `lang` set to the locale its text is in. */
+function htmlOpen(locale: Locale): string {
+  return `<!doctype html>
+<html lang="${escapeHtml(locale)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">`;
+}
 
 const HTML_HEAD_CLOSE = `</head><body>`;
 
