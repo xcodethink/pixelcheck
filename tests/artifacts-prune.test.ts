@@ -40,13 +40,28 @@ function makeTmpHome(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "prune-test-"));
 }
 
+/**
+ * The directory name standing for `label`. Prune deletes only directories
+ * named the way a primitive names a call (`<UTC time>-<6 hex>`), so each
+ * label maps to one such name.
+ */
+const callNames = new Map<string, string>();
+function callName(label: string): string {
+  let name = callNames.get(label);
+  if (name === undefined) {
+    name = `2026-01-01T00-00-00-000Z-${(callNames.size + 1).toString(16).padStart(6, "0")}`;
+    callNames.set(label, name);
+  }
+  return name;
+}
+
 function makeEntry(
   dir: string,
   name: string,
   ageDays: number,
   bytes = 100,
 ): string {
-  const sub = path.join(dir, name);
+  const sub = path.join(dir, callName(name));
   fs.mkdirSync(sub, { recursive: true });
   const file = path.join(sub, "data.bin");
   fs.writeFileSync(file, Buffer.alloc(bytes));
@@ -128,7 +143,7 @@ describe("artifact dir resolution", () => {
       makeEntry(custom, "new", 1);
       const entry = pruneOneKind("diagnoses");
       expect(entry.deleted).toBe(1);
-      expect(fs.existsSync(path.join(custom, "new"))).toBe(true);
+      expect(fs.existsSync(path.join(custom, callName("new")))).toBe(true);
     } finally {
       delete process.env.AUDIT_DIAGNOSE_DIR;
       delete process.env.AUDIT_DIAGNOSE_RETENTION_DAYS;
@@ -151,7 +166,7 @@ describe("pruneOneKind", () => {
     makeEntry(dir, "old-call", 90);
     const entry = pruneOneKind("sees");
     expect(entry.skipped).toBe(true);
-    expect(fs.existsSync(path.join(dir, "old-call"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, callName("old-call")))).toBe(true);
   });
 
   it("deletes entries older than retention, keeps newer ones", () => {
@@ -164,8 +179,8 @@ describe("pruneOneKind", () => {
     expect(entry.scanned).toBe(2);
     expect(entry.deleted).toBe(1);
     expect(entry.bytesFreed).toBeGreaterThanOrEqual(200);
-    expect(fs.existsSync(path.join(dir, "old-call"))).toBe(false);
-    expect(fs.existsSync(path.join(dir, "fresh-call"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, callName("old-call")))).toBe(false);
+    expect(fs.existsSync(path.join(dir, callName("fresh-call")))).toBe(true);
   });
 
   it("deletes nothing when all entries are within retention", () => {
@@ -186,8 +201,8 @@ describe("pruneOneKind", () => {
     makeEntry(dir, "1-day-old", 1);
     const entry = pruneOneKind("sees");
     expect(entry.deleted).toBe(1);
-    expect(fs.existsSync(path.join(dir, "5-day-old"))).toBe(false);
-    expect(fs.existsSync(path.join(dir, "1-day-old"))).toBe(true);
+    expect(fs.existsSync(path.join(dir, callName("5-day-old")))).toBe(false);
+    expect(fs.existsSync(path.join(dir, callName("1-day-old")))).toBe(true);
   });
 
   it("uses injected `now` for deterministic tests", () => {
