@@ -38,6 +38,7 @@ const hoisted = vi.hoisted(() => {
     mockExtractDomSummary: vi.fn(async () => ({})),
     mockFormatDomSummary: vi.fn(() => "<dom>"),
     mockExecuteStep: vi.fn(),
+    mockPageAbandoned: vi.fn((_page: unknown) => false),
     mockRunCritic: vi.fn(),
     mockWaitForPageStable: vi.fn(async () => undefined),
     mockTakeSnapshot: vi.fn(async () => null),
@@ -130,6 +131,7 @@ vi.mock("../src/agent/dom-summary.js", () => ({
 
 vi.mock("../src/handlers/index.js", () => ({
   executeStep: (...args: unknown[]) => hoisted.mockExecuteStep(...args),
+  pageAbandoned: (page: unknown) => hoisted.mockPageAbandoned(page),
 }));
 
 vi.mock("../src/core/critic.js", () => ({
@@ -435,6 +437,30 @@ describe("runAutonomousLoop — steps the model wrote", () => {
 
     expect(mockExecuteStep).toHaveBeenCalled();
     for (const call of mockExecuteStep.mock.calls) expect(call[2]).toBe("model");
+  });
+
+  it("ends the unit when a step closed a refused page it could not leave", async () => {
+    const refusal =
+      "The page went to http://169.254.169.254/latest/meta-data/, which PixelCheck does not open. PixelCheck could not leave that page, so it closed it.";
+    mockExecuteStep.mockResolvedValueOnce({
+      step_id: "auto-1",
+      step_type: "visit",
+      status: "fail",
+      duration_ms: 100,
+      retries_used: 0,
+      error: refusal,
+    });
+    hoisted.mockPageAbandoned.mockReturnValue(true);
+    try {
+      const result = await runAutonomousLoop(makeOpts());
+      expect(mockExecuteStep).toHaveBeenCalledTimes(1);
+      expect(mockRunCritic).not.toHaveBeenCalled();
+      expect(result.agent_summary.convergence_reason).toBe("error");
+      expect(result.crashError).toContain(refusal);
+      expect(result.stepResults.at(-1)?.error).toBe(refusal);
+    } finally {
+      hoisted.mockPageAbandoned.mockReturnValue(false);
+    }
   });
 });
 

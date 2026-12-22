@@ -113,10 +113,11 @@ export async function executeStep(
   } catch (err) {
     consoleErrors.push(...ctx.recorder.drainConsoleErrors());
     const message = err instanceof Error ? err.message : String(err);
-    // Take a failure screenshot for forensics
-    const failShot = await ctx.recorder
-      .screenshot(`${step.id}-FAIL`)
-      .catch(() => undefined);
+    // Take a failure screenshot for forensics, unless the page is a refused
+    // one PixelCheck gave up on: that page stays out of the report.
+    const failShot = pageAbandoned(ctx.page)
+      ? undefined
+      : await ctx.recorder.screenshot(`${step.id}-FAIL`).catch(() => undefined);
 
     return {
       step_id: step.id,
@@ -245,18 +246,35 @@ async function leaveIfRefused(ctx: StepContext, url: string): Promise<void> {
 /** How long leaving a refused page may take before the page is closed instead. */
 const LEAVE_TIMEOUT_MS = 5_000;
 
+/** Pages PixelCheck gave up on because it could not leave a refused page there; nothing more is read from them. */
+const abandoned = new WeakSet<Page>();
+
+/** Whether PixelCheck gave up on `page` after a refused visit it could not leave: the unit cannot go on there. */
+export function pageAbandoned(page: Page): boolean {
+  return abandoned.has(page);
+}
+
 /**
  * Leave a refused page for about:blank. When that fails (the page does not
  * answer, or holds the navigation), close the page: the failure screenshot
  * and the next round's snapshot would otherwise read the refused page.
- * Returns whether the page was left.
+ * Closing can hang as well, so it is given the same time, and the page is
+ * marked given up on before it starts. Returns whether the page was left.
  */
 async function leavePage(page: Page): Promise<boolean> {
   try {
     await page.goto("about:blank", { timeout: LEAVE_TIMEOUT_MS });
     return true;
   } catch {
-    await page.close().catch(() => undefined);
+    abandoned.add(page);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      page.close().catch(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, LEAVE_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
     return false;
   }
 }

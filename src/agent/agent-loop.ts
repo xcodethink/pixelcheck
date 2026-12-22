@@ -20,7 +20,7 @@ import type {
   Issue,
   AgentConfig,
 } from "../core/types.js";
-import { executeStep, type StepContext } from "../handlers/index.js";
+import { executeStep, pageAbandoned, type StepContext } from "../handlers/index.js";
 import { CriticReplyError, runCritic, type CriticResult } from "../core/critic.js";
 import { Recorder } from "../core/recorder.js";
 import { waitForPageStable } from "../core/page-stability.js";
@@ -395,6 +395,13 @@ export async function runAutonomousLoop(
 
       // The model wrote this step: its text is used as written.
       const result = await executeStep(step, ctx, "model");
+      // A refused page PixelCheck could not leave was closed (see the
+      // handlers): there is nothing left to act on or read, so the unit ends
+      // here with the refusal as its error.
+      if (pageAbandoned(page)) {
+        stepResults.push(result);
+        throw new Error(result.error ?? "PixelCheck could not leave a refused page, so the rest of this unit cannot run.");
+      }
       // Snapshot signals captured during this action and reset per-action collectors.
       const postSnapshot = await takeSnapshot(page);
       const interactionSignal =
