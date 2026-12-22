@@ -17,7 +17,7 @@ describe("dialogWarning", () => {
     );
     expect(dialogWarning(new Map([["alert", 1]]))).toBe("The page opened an alert() dialog; PixelCheck closed it.");
     expect(dialogWarning(new Map([["beforeunload", 1]]))).toBe(
-      "The page asked before leaving (a beforeunload dialog); PixelCheck dismissed it, so the page stayed.",
+      "The page asked before leaving (a beforeunload dialog); PixelCheck accepted it, so the browser left the page.",
     );
   });
 
@@ -26,7 +26,7 @@ describe("dialogWarning", () => {
       "The page opened 3 confirm() dialogs; PixelCheck dismissed them, which the page takes as Cancel.",
     );
     expect(dialogWarning(new Map([["beforeunload", 2]]))).toBe(
-      "The page asked before leaving (2 beforeunload dialogs); PixelCheck dismissed them, so the page stayed.",
+      "The page asked before leaving (2 beforeunload dialogs); PixelCheck accepted them, so the browser left the page.",
     );
   });
 
@@ -41,6 +41,13 @@ describe("dialogWarning", () => {
     ).toBe(
       "The page opened 2 alert() dialogs; PixelCheck closed them. " +
         "The page opened a confirm() dialog; PixelCheck dismissed it, which the page takes as Cancel.",
+    );
+  });
+
+  it("words the dialogs a page opened while it loaded", () => {
+    expect(dialogWarning(new Map([["alert", 1], ["confirm", 1]]), { whileLoading: true })).toBe(
+      "While the page loaded, it opened an alert() dialog; PixelCheck closed it. " +
+        "While the page loaded, it opened a confirm() dialog; PixelCheck dismissed it, which the page takes as Cancel.",
     );
   });
 

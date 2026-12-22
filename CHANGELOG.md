@@ -190,15 +190,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when every suggested action is a click; when any is to type, choose or
   scroll, the step goes on to the next fallback.
 - **An `act` step says when the page opened a dialog.** PixelCheck
-  dismisses every `alert()`, `confirm()`, `prompt()` and `beforeunload`
-  dialog, and nothing in the result said so: a click on a button that asks
-  `confirm()` reported a bare `ok` while the page took the dismissal as
-  Cancel and did not do what it asked about. Dismissing is unchanged. The
-  step a dialog came in now carries an `output.warning` that names the kind
-  of dialog, how many there were and what dismissing them means, after any
-  warning the step already had. A dialog that comes after the last step is
-  told on that step. The dialog's own message is page text and is not
-  repeated.
+  dismisses every `alert()`, `confirm()` and `prompt()` dialog and accepts
+  a `beforeunload` one, so the browser leaves the page, and nothing in the
+  result said so: a click on a button that asks `confirm()` reported a bare
+  `ok` while the page took the dismissal as Cancel and did not do what it
+  asked about. How dialogs are answered is unchanged. The step a dialog
+  came in now carries an `output.warning` that names the kind of dialog,
+  how many there were and what the answer means, after any warning the step
+  already had. A dialog the page opens while it loads is told on the first
+  step, and one that comes after the last step (while the page is captured
+  and its diagnostics collected) on that step. The dialog's own message is
+  page text and is not repeated.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

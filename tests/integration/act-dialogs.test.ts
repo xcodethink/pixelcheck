@@ -33,15 +33,24 @@ const PAGE = `<!doctype html>
   <div id="out">none</div>
 </body></html>`;
 
+// An alert while the page loads; a page that asks before it is left; where that page is left for.
+const OTHER_PAGES: Record<string, string> = {
+  "/load-alert": `<!doctype html><title>load</title><script>alert("loading")</script><p>loaded</p>`,
+  "/guarded": `<!doctype html><title>guarded</title>
+    <script>addEventListener("beforeunload", (e) => { e.preventDefault(); e.returnValue = ""; });</script>
+    <button id="edit" type="button" onclick="this.textContent = 'edited'">Edit</button>`,
+  "/next": `<!doctype html><title>next</title><p>next page</p>`,
+};
+
 let server: http.Server;
 let base: string;
 let workspace: string;
 
 beforeAll(async () => {
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "act-dialogs-"));
-  server = http.createServer((_req, res) => {
+  server = http.createServer((req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end(PAGE);
+    res.end(OTHER_PAGES[req.url ?? ""] ?? PAGE);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
@@ -105,6 +114,38 @@ describe("act tells which dialogs it dismissed", () => {
     expect(r.steps[0]!.output).toBeUndefined();
     expect(warningOf(r, 1)).toBe(
       "The page opened a confirm() dialog; PixelCheck dismissed it, which the page takes as Cancel.",
+    );
+  }, 60_000);
+
+  it("a dialog the page opened while it loaded is told on the first step", async () => {
+    const r = await act({
+      url: `${base}load-alert`,
+      steps: [{ type: "wait", ms: 10 }],
+      artifactsRoot: workspace,
+      waitFor: "domcontentloaded",
+      timeoutMs: 15_000,
+    });
+    expect(r.status).toBe("ok");
+    expect(warningOf(r, 0)).toBe("While the page loaded, it opened an alert() dialog; PixelCheck closed it.");
+  }, 60_000);
+
+  it("a page that asks before it is left is still left, as with no one listening", async () => {
+    const r = await act({
+      url: `${base}guarded`,
+      steps: [
+        // The click gives the page the user activation Chromium needs before it asks.
+        { type: "click", selector: "#edit" },
+        { type: "goto", url: `${base}next` },
+      ],
+      artifactsRoot: workspace,
+      waitFor: "domcontentloaded",
+      timeoutMs: 15_000,
+    });
+    expect(r.status).toBe("ok");
+    expect(r.steps[1]!.status).toBe("ok");
+    expect(r.url_final).toBe(`${base}next`);
+    expect(warningOf(r, 1)).toBe(
+      "The page asked before leaving (a beforeunload dialog); PixelCheck accepted it, so the browser left the page.",
     );
   }, 60_000);
 

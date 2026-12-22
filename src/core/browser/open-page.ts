@@ -37,6 +37,8 @@ export interface OpenPageConfig {
   waitFor: WaitFor;
   /** Wait for the page to settle after `load` (the default wait). */
   settle?: boolean;
+  /** Called with the new page before it navigates, to listen for what happens while it loads. */
+  onPage?: (page: Page) => void;
 }
 
 export interface OpenedPage {
@@ -120,6 +122,7 @@ async function openGuardedPage(
   registerGuard(context, guard);
   guard?.beginChain(cfg.url);
   const page = await context.newPage();
+  cfg.onPage?.(page);
 
   if (cfg.networkProfile) {
     const { resolveNetworkProfile } = await import("../network-profiles.js");
