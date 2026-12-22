@@ -20,6 +20,7 @@ import {
 import type { Persona } from "./types.js";
 import { meterStagehandCall } from "./stagehand-spend.js";
 import { getLogger } from "./logger.js";
+import { waitAtMost } from "./browser/close-on-cancel.js";
 
 /**
  * Shape of the log records Stagehand hands to a host-supplied logger.
@@ -419,7 +420,8 @@ export async function attachStagehandToCdp(
       "stagehand.init()",
     );
   } catch (err) {
-    await stagehand.close({ force: true }).catch(() => undefined);
+    // Its close talks to the browser, which may be what stopped init.
+    await waitAtMost(stagehand.close({ force: true }));
     throw err;
   }
   return stagehand;

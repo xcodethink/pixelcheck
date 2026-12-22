@@ -71,6 +71,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Closing a browser that has stopped answering no longer hangs the
+  call.** When `see`, `act` or `extract` closed their page, a browser that
+  had stopped answering held the close for 30 seconds or more, and only a
+  cancelled call killed it. The close now waits at most 5 seconds. Inside
+  an MCP tool call the browser's process group is then killed, so the
+  server keeps nothing; outside a call (the CLI) the close stops waiting
+  and Playwright kills the browser when the process exits. On the
+  Stagehand path (`extract`, and `act` with the `stagehand` engine) the
+  Stagehand session is closed first and is also waited for at most 5
+  seconds, and a page that failed to open no longer waits a second time
+  for its browser. Tools built on `see` (`judge`, `compare`, `diagnose`)
+  get the same limit.
+- **The HTML audit report says when the run did not cover its plan.** A
+  run where no unit ran (the budget cap stopped it before the first unit,
+  or no persona was found) showed only a row of zeros, with nothing to
+  say why. The report now says that no scenarios ran and how many were
+  planned, or, when some ran, how many planned units did not run. The
+  Markdown summary and the CLI already said so.
+- **The trends dashboard's `<html lang>` follows its locale.** It was
+  always `en`, so a screen reader or browser translation read a dashboard
+  in Chinese, Japanese, Spanish or German as English.
+- **`act` and `extract` use the persona's network profile.** A persona's
+  `network_profile` (`broadband`, `4g`, `3g`, `slow-3g`) slowed the page
+  in `see` and the tools built on it, but `act` (with either engine) and
+  `extract` opened the page at full speed. They now emulate it too, so a
+  `3g` persona loads the page the same way in every page tool. The cached
+  results of `extract`, `judge` and `diagnose` are now kept apart by
+  network profile, so a result taken at one speed is not returned for a
+  call at another.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
