@@ -38,7 +38,11 @@ const inputSchema = {
         "One or more human-language success criteria the agent must satisfy.",
     },
     persona: { type: "string", description: "Persona id from list_personas. Optional." },
-    budget_usd: { type: "number", description: "Max USD. Default: 2.0." },
+    budget_usd: {
+      type: "number",
+      description:
+        "USD this run should spend at most. Once it is spent no new unit or step starts, so the one under way can go past it; AUDIT_COST_MAX_RUN_USD in the server's environment is the hard limit per call. Default: 2.0.",
+    },
     max_actions: {
       type: "integer",
       minimum: 1,
@@ -156,7 +160,7 @@ export const exploreUrlTool: ToolDefinition = {
     max: 2.0,
     unit: "per_call",
     notes:
-      "Autonomous agent loop with free-form goal — cost scales with action count and replan rate. The per-call `budget_usd` cap (default $2) hard-limits worst case.",
+      "Autonomous agent loop with free-form goal — cost scales with action count and replan rate. `budget_usd` (default $2) stops new units and steps once it is spent, so the one under way can take the run past it. The hard limit for one call is AUDIT_COST_MAX_RUN_USD in the server's environment (default $5); a `budget_usd` above it does not raise it.",
   },
   sideEffects: [
     "navigation",
