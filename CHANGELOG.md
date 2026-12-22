@@ -60,6 +60,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An audit no longer hangs on a page that keeps loading more as it is
+  scrolled.** Before its segment screenshots, an audit scrolls to the
+  bottom of the page so lazy images and lists load. A feed adds content
+  each time the bottom comes near, so that scroll never reached the end:
+  it ran until the unit's ten-minute deadline and the unit failed with
+  "Unit exceeded the 600s wall-clock deadline". The scroll now stops after
+  100 steps (about 10 seconds and 40,000 px), goes back to the top, and
+  the audit goes on; the log says it stopped early. PixelCheck also stops
+  waiting after 15 seconds if the page's own script stopped the scroll.
+  A page that ends within that distance is scrolled as before.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them

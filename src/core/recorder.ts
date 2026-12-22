@@ -13,6 +13,13 @@ import { getLogger } from "./logger.js";
 
 const log = getLogger("recorder");
 
+/** One scroll step while loading lazy content, every 100 ms. */
+const LAZY_SCROLL_STEP_PX = 400;
+/** 100 steps: about 10 seconds and 40,000 px, then the scroll stops. */
+const LAZY_SCROLL_MAX_STEPS = 100;
+/** How long to wait for that scroll before going on without it. */
+const LAZY_SCROLL_WAIT_MS = LAZY_SCROLL_MAX_STEPS * 100 + 5_000;
+
 /**
  * Recorder: attaches listeners to a Page and accumulates artifacts.
  */
@@ -352,32 +359,60 @@ export class Recorder {
    * Scroll to the bottom of the page, wait for lazy content, then back to top.
    * This is the standard idiom for triggering intersection-observer based
    * lazy loading. Used before any full-page or segmented screenshot.
+   *
+   * A page that adds content as it is scrolled (a feed) has no bottom, so the
+   * scroll stops after LAZY_SCROLL_MAX_STEPS steps either way. Without that
+   * limit it ran until the unit's wall-clock deadline and the unit failed.
+   * The steps are counted in the page, where its own code could stop the
+   * timer, so a timeout on this side ends the wait as well.
    */
   private async triggerLazyLoad(): Promise<void> {
+    let waitTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await this.page.evaluate(async () => {
-        await new Promise<void>((resolve) => {
-          let totalHeight = 0;
-          const distance = 400;
-          const timer = setInterval(() => {
-            const scrollHeight = Math.max(
-              document.body.scrollHeight,
-              document.documentElement.scrollHeight,
-            );
-            window.scrollBy(0, distance);
-            totalHeight += distance;
-            if (totalHeight >= scrollHeight + window.innerHeight) {
-              clearInterval(timer);
-              window.scrollTo(0, 0);
-              setTimeout(() => resolve(), 400);
-            }
-          }, 100);
-        });
+      const scroll = this.page.evaluate(
+        async ({ distance, maxSteps }) => {
+          return await new Promise<boolean>((resolve) => {
+            let totalHeight = 0;
+            let steps = 0;
+            const timer = setInterval(() => {
+              const scrollHeight = Math.max(
+                document.body.scrollHeight,
+                document.documentElement.scrollHeight,
+              );
+              window.scrollBy(0, distance);
+              totalHeight += distance;
+              steps++;
+              const reachedEnd = totalHeight >= scrollHeight + window.innerHeight;
+              if (reachedEnd || steps >= maxSteps) {
+                clearInterval(timer);
+                window.scrollTo(0, 0);
+                setTimeout(() => resolve(reachedEnd), 400);
+              }
+            }, 100);
+          });
+        },
+        { distance: LAZY_SCROLL_STEP_PX, maxSteps: LAZY_SCROLL_MAX_STEPS },
+      );
+      const timedOut = new Promise<"timeout">((resolve) => {
+        waitTimer = setTimeout(() => resolve("timeout"), LAZY_SCROLL_WAIT_MS);
       });
+      const outcome = await Promise.race([scroll, timedOut]);
+      if (outcome !== true) {
+        scroll.catch(() => undefined);
+        log.warn(
+          { maxSteps: LAZY_SCROLL_MAX_STEPS, stepPx: LAZY_SCROLL_STEP_PX, timedOut: outcome === "timeout" },
+          "stopped scrolling for lazy content before the end of the page; content further down may not have loaded",
+        );
+        if (outcome === "timeout") {
+          await this.page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
+        }
+      }
       // Extra settle for any post-scroll fetches to complete
       await this.page.waitForTimeout(600);
     } catch {
       // Page may have closed mid-scroll; not fatal
+    } finally {
+      if (waitTimer) clearTimeout(waitTimer);
     }
   }
 
