@@ -65,7 +65,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in `see` and the tools built on it, but `act` (with either engine) and
   `extract` opened the page at full speed. They now emulate it too, so a
   `3g` persona loads the page the same way in every page tool.
-
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
