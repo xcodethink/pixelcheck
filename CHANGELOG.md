@@ -169,8 +169,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with what was refused, and nothing read from the guard's answer is
   returned (a step's note, screenshot or output is dropped). After a step
   is refused, `act` runs no later step, even with `stop_on_error` off, and
-  reads nothing more of the page: the reply carries no page fields, as when
-  the refusal ends the call. `extract` checks before the model
+  reads nothing more of the page. However the refusal is found, the reply
+  carries no page fields: no title, DOM summary, console errors,
+  screenshot, layout or diagnostics. `extract` checks before the model
   call too, so nothing is spent on the guard's answer.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so

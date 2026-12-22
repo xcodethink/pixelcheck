@@ -309,6 +309,72 @@ describe("a page that goes where the guard refuses after it settled", () => {
     expect(r.layout).toBeUndefined();
   });
 
+  it("act: a refusal found while the final page is read returns no console errors", async () => {
+    const { result } = runWithNetGuard(policy, async () => {
+      const { page, goRefused } = await openedPage();
+      // The page moves on while act reads its title, after the check before
+      // the final read found nothing.
+      (page as unknown as { title: () => Promise<string> }).title = async () => {
+        goRefused();
+        return GUARD_TEXT;
+      };
+      const opened = openedFor(page);
+      opened.consoleErrors.push({
+        type: "requestfailed",
+        text: "GET http://169.254.169.254/latest/meta-data/ 403 (Forbidden)",
+        timestamp: new Date(0).toISOString(),
+      });
+      return act({
+        url: START,
+        steps: [{ type: "wait", ms: 1 }],
+        artifactsRoot: workspace,
+        _open: async () => opened,
+      });
+    });
+    const r = await result;
+    expect(r.status).toBe("error");
+    expect(r.error).toContain("refused http://169.254.169.254 (a cloud metadata endpoint)");
+    expect(r.console).toBeNull();
+    expect(JSON.stringify(r)).not.toContain("403 (Forbidden)");
+    expect(JSON.stringify(r)).not.toContain("PixelCheck blocked this request");
+  });
+
+  it("act: after a step's refusal no diagnostics are collected", async () => {
+    let collected = false;
+    const { result } = runWithNetGuard(policy, async () => {
+      const { page, goRefused } = await openedPage();
+      const fake = page as unknown as { goto: (url: string) => Promise<null> };
+      const goto = fake.goto;
+      fake.goto = async (url: string) => {
+        if (url === META) {
+          goRefused();
+          return null;
+        }
+        return goto(url);
+      };
+      const opened = openedFor(page);
+      // A popup left on the guard's answer.
+      opened.whitebox = {
+        collect: async () => {
+          collected = true;
+          return { popups: [{ title: GUARD_TEXT }], network: {}, cookies: [], storage: {} };
+        },
+      } as never;
+      return act({
+        url: START,
+        steps: [{ type: "goto", url: META }],
+        artifactsRoot: workspace,
+        _open: async () => opened,
+      });
+    });
+    const r = await result;
+    expect(r.status).toBe("error");
+    expect(r.steps[0]!.error).toContain("refused http://169.254.169.254 (a cloud metadata endpoint)");
+    expect(collected).toBe(false);
+    expect(r.diagnostics).toBeUndefined();
+    expect(JSON.stringify(r)).not.toContain("PixelCheck blocked this request");
+  });
+
   it("extract spends nothing when the page had already moved there", async () => {
     let called = false;
     const { result } = runWithNetGuard(policy, async () => {

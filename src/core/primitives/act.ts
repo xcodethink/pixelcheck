@@ -326,6 +326,12 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   /** ADR-034 Phase 0 — populated from WhiteboxCollector when default open
    *  paths are used. Test seams that omit `whitebox` get no diagnostics. */
   let diagnostics: ActResult["diagnostics"] = undefined;
+  // Set once the guard refused where the page went: while it opened, during
+  // a step, or while the final page was read. What was read of the page may
+  // then be the guard's answer in its place. No later step runs, nothing
+  // more is read, and the reply carries no page fields: they are cleared in
+  // one place, before the return, whichever way the refusal was found.
+  let refused = false;
 
   try {
     const opened = await openSession(engine, {
@@ -347,11 +353,6 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     try {
       const page = opened.page;
       let aborted = false;
-      // Set when a step's page went where the guard refuses. The page was
-      // left when the refusal was found, so no later step runs and nothing
-      // more is read of it: the call returns no page fields, as when a
-      // refusal ends it before any step.
-      let refused = false;
 
       for (let i = 0; i < opts.steps.length; i++) {
         const step = opts.steps[i]!;
@@ -468,7 +469,9 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         hasGoal: hasNoteStep,
       });
       const visualEnabled = visualMode !== "off";
-      if (opened.whitebox || opened.performance || visualEnabled) {
+      // After a refusal the popups, network log and storage may hold the
+      // guard's answer, and the reply would drop them: none is collected.
+      if (!refused && (opened.whitebox || opened.performance || visualEnabled)) {
         diagnostics = { collected_at: "always" };
         if (opened.whitebox) {
           try {
@@ -526,15 +529,20 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   } catch (err) {
     status = "error";
     errorMsg = describeError(err, { url: opts.url });
-    if (isGuardStop(err)) {
-      // What was read may be the guard's answer in place of the page.
-      urlFinal = opts.url;
-      title = "";
-      dom = null;
-      finalScreenshot = null;
-      layout = undefined;
-    }
+    if (isGuardStop(err)) refused = true;
     log.warn({ err: errorMsg, url: opts.url, runDir }, "act: navigation failed");
+  }
+
+  if (refused) {
+    // What was read may be the guard's answer in place of the page.
+    urlFinal = opts.url;
+    title = "";
+    dom = null;
+    consoleSection = null;
+    finalScreenshot = null;
+    layout = undefined;
+    mayStillBeLoading = false;
+    diagnostics = undefined;
   }
 
   const finishedAt = new Date().toISOString();
