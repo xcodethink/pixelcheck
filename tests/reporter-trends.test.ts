@@ -520,6 +520,15 @@ describe("renderTrendsHtml — i18n integration", () => {
     ];
   }
 
+  it("sets <html lang> to the locale its text is in", () => {
+    expect(renderTrendsHtml(buildHistory(), "demo-shop")).toContain('<html lang="en">');
+    for (const locale of ["zh-CN", "ja", "es", "de"] as const) {
+      const html = renderTrendsHtml(buildHistory(), "demo-shop", locale);
+      expect(html).toContain(`<html lang="${locale}">`);
+      expect(html).not.toContain('<html lang="en">');
+    }
+  });
+
   it("renders titles + cards in zh-CN", () => {
     const html = renderTrendsHtml(buildHistory(), "demo-shop", "zh-CN");
     expect(html).toContain("AI 浏览器审计 — 趋势");

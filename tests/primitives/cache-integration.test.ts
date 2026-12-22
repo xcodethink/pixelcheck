@@ -16,6 +16,7 @@ import { _resetCacheForTests } from "../../src/core/result-cache.js";
 import { see } from "../../src/core/primitives/see.js";
 import { extract } from "../../src/core/primitives/extract.js";
 import { judge } from "../../src/core/primitives/judge.js";
+import { diagnose } from "../../src/core/primitives/diagnose.js";
 
 // Re-enable the cache: the global setup disables it; integration here
 // flips it back on with a temp DB path so we don't pollute the user's
@@ -336,6 +337,25 @@ describe("extract — cache integration", () => {
     expect(calls).toBe(2);
     expect(a.cache!.key).not.toBe(b.cache!.key);
   });
+
+  it("a different network profile produces a different cache key", async () => {
+    const base = {
+      url: "https://fixture.example/",
+      schema: { type: "object", properties: { name: { type: "string" } } },
+      includeDom: false,
+      includeConsole: false,
+      artifactsRoot,
+      _openStagehand: fakeOpenStagehand(),
+      _callExtract: async () => ({ name: "Acme" }),
+    };
+    const fast = await extract({ ...base, persona: { id: "p" } });
+    const slow = await extract({ ...base, persona: { id: "p", network_profile: "3g" } });
+    expect(slow.cache!.hit).toBe(false);
+    expect(slow.cache!.key).not.toBe(fast.cache!.key);
+    // No profile adds nothing to the key, so earlier entries still match.
+    const again = await extract({ ...base, persona: { id: "p", network_profile: undefined } });
+    expect(again.cache!.key).toBe(fast.cache!.key);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -445,5 +465,78 @@ describe("judge — cache integration", () => {
     expect(a.cache!.hit).toBe(false);
     expect(b.cache!.hit).toBe(false);
     expect(a.cache!.key).not.toBe(b.cache!.key);
+  });
+
+  it("a different network profile produces a different cache key", async () => {
+    const opts = {
+      url: "https://fixture.example/",
+      rubrics: ["aesthetic" as const],
+      _see: fakeSee(),
+      _callVision: fakeVisionVerdict(),
+    };
+    const fast = await judge({ ...opts, persona: { id: "p" } });
+    const slow = await judge({ ...opts, persona: { id: "p", network_profile: "3g" } });
+    expect(slow.cache!.hit).toBe(false);
+    expect(slow.cache!.key).not.toBe(fast.cache!.key);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// diagnose — the cache key follows the persona's network profile
+// ─────────────────────────────────────────────────────────────
+
+describe("diagnose — cache integration", () => {
+  let env: ReturnType<typeof enableCacheWithTmpDb>;
+  let artifactsRoot: string;
+  beforeEach(() => {
+    env = enableCacheWithTmpDb();
+    artifactsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "diagnose-art-"));
+  });
+  afterEach(() => {
+    env.cleanup();
+    try {
+      fs.rmSync(artifactsRoot, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  });
+
+  function fakeSee(): Parameters<typeof diagnose>[0]["_see"] {
+    return (async () => {
+      const p = path.join(artifactsRoot, "fixture.png");
+      fs.writeFileSync(p, FIXTURE_BUFFER);
+      return {
+        schema_version: "1.1.0",
+        url_input: "https://fixture.example/",
+        url_final: "https://fixture.example/",
+        title: "Fixture",
+        loaded_at: new Date().toISOString(),
+        status: "ok" as const,
+        dom: null,
+        console: null,
+        screenshot: { path: p, sha256: "deadbeef", bytes: FIXTURE_BUFFER.length, width: 1, height: 1 },
+        note: null,
+        persona_id: "p",
+        artifacts_dir: artifactsRoot,
+        cost_usd: 0,
+        duration_ms: 1,
+      };
+    }) as any;
+  }
+
+  const vision: Parameters<typeof diagnose>[0]["_callVision"] = (async () => ({
+    model: "stub-vision",
+    text: JSON.stringify({ executive_summary: "ok", findings: [] }),
+    costUsd: 0.01,
+    usage: { input_tokens: 1, output_tokens: 1 },
+  })) as any;
+
+  it("a different network profile produces a different cache key", async () => {
+    const base = { url: "https://fixture.example/", artifactsRoot, _see: fakeSee(), _callVision: vision };
+    const fast = await diagnose({ ...base, persona: { id: "p" } });
+    const slow = await diagnose({ ...base, persona: { id: "p", network_profile: "3g" } });
+    expect(fast.cache).toBeDefined();
+    expect(slow.cache!.hit).toBe(false);
+    expect(slow.cache!.key).not.toBe(fast.cache!.key);
   });
 });

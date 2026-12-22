@@ -56,6 +56,7 @@ const METADATA_HOSTNAMES = new Set([
 /** Metadata over IPv6, as eight 16-bit groups. */
 const METADATA_IPV6 = [
   [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254], // AWS IMDS, fd00:ec2::254
+  [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0023], // AWS EKS Pod Identity agent, fd00:ec2::23
   [0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254], // GCP, fd20:ce::254 (IPv6-only instances)
   [0xfd00, 0x00c1, 0, 0, 0, 0, 0xa9fe, 0xa9fe], // Oracle Cloud, fd00:c1::a9fe:a9fe (IPv6-only VNICs)
 ];

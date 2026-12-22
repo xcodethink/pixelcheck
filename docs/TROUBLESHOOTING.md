@@ -157,6 +157,15 @@ The page's name, or a name it redirected to, has no address that this
 machine can look up. Check the spelling. If the name is only known inside a
 network you reach through a proxy, see the proxy section above.
 
+### A page "refused the connection" or "closed the connection"
+
+The site did not answer: nothing was listening at that address and port,
+it closed the connection, or it did not answer in time. For a development
+server, check that it is running and on the port in the URL. Over MCP the
+network guard connects to the site for the browser and says which of these
+happened; the reply names the address the page went to when it was not the
+URL you gave.
+
 ### `The browser is not installed`
 
 Ask the agent to call the `doctor` tool with `fix: true`, or run
