@@ -202,13 +202,19 @@ gone.
 
 A production-grade audit flagged that the CI comment
 overclaimed "0 vulnerabilities" when `npm audit` actually reports LOW
-advisories. For honesty, here is the full current state. Reproduce with
-`npm audit` (full tree) and `npm audit --production` (shipped tree).
+advisories. Reproduce with `npm audit` (full tree) and
+`npm audit --omit=dev` (shipped tree).
 
-### Production tree — 17 low, 1 root cause
+**State on 2026-12-21:** `npm audit --omit=dev` on the repository's lockfile
+reports no advisories at any level. The 17 low advisories below no longer
+appear for the pinned `@ai-sdk/provider-utils` 3.0.30. The rest of this
+section is the 2026-06-02 record, kept for why the override was not taken.
+A fresh install is a different tree; see "Accepted with an expiry" above.
 
-All 17 low advisories in the **production** tree trace to a single
-upstream issue and fan out across the AI-SDK family:
+### Production tree on 2026-06-02 — 17 low, 1 root cause
+
+All 17 low advisories in the **production** tree traced to a single
+upstream issue and fanned out across the AI-SDK family:
 
 | Advisory | Severity | Affected | Status |
 |---|---|---|---|
@@ -293,16 +299,25 @@ own pull requests, so a stable stagehand 4.x arrives as a PR to review.
 Taking it means checking that the audit clears at the same time — that is the
 point of the upgrade, not a side effect of it.
 
-### Dev-only tree — 1 moderate (NOT shipped)
+### Dev-only tree (NOT shipped)
 
-`npm audit` (full tree) additionally reports 1 **moderate**:
+On 2026-12-21, `npm audit` (full tree) reports 16 advisories, 15 moderate and
+1 high, all in development tools and what they pull in:
 
-| Advisory | Severity | Affected | Status |
-|---|---|---|---|
-| `brace-expansion` — large numeric range defeats the documented `max` DoS protection | moderate | dev-dependency transitive only | **Not in `--production`**, so not shipped to users and not gate-relevant. Picked up on the next dev-dep refresh. |
+| Tool (direct dev dependency) | Through | Highest severity |
+|---|---|---|
+| `@cyclonedx/cyclonedx-npm` (SBOM) | `@cyclonedx/cyclonedx-library`, `libxmljs2`, `node-gyp`, `make-fetch-happen`, `cacache`, `glob`, `minimatch`, `tar` | high (`tar`) |
+| `license-checker` | `read-installed`, `read-package-json`, `glob`, `minimatch` | moderate |
+| `typedoc` | `minimatch` | moderate |
+| `vitest`, `@vitest/coverage-v8` | `@vitest/mocker` | moderate |
 
-Because it is absent from the production tree, the
-`npm audit --production --audit-level=moderate` gate is unaffected.
+None of them is in the published package, so the gate, which audits the
+shipped tree (`--omit=dev`), is unaffected. They are picked up when
+Dependabot updates the tools.
+
+The one dev-only advisory recorded on 2026-06-02, a moderate in
+`brace-expansion` (a large numeric range defeats its `max` protection), is
+no longer reported.
 
 ---
 
@@ -322,6 +337,16 @@ Because it is absent from the production tree, the
   GitHub Releases
 - **Lockfile**: `package-lock.json` is committed; CI runs `npm ci`
   (lockfile-strict)
+- **Browser download**: `pixelcheck install`, and `doctor --fix` when the
+  browser is missing, download Chromium over HTTPS. The headless browser
+  comes from `cdn.playwright.dev`, Google's Chrome for Testing bucket or
+  Playwright's Microsoft mirror; a redirect to any other host is refused, and
+  the archive's size is checked. The full Chromium for `--headed` runs is
+  fetched by Playwright's own installer. Neither Playwright nor Chrome for Testing
+  publishes a checksum per file, so the download is not checked against one:
+  its integrity rests on HTTPS and these hosts, as Playwright's own installer
+  does. To use a browser you have checked yourself, point
+  `PLAYWRIGHT_BROWSERS_PATH` at it.
 
 ---
 
