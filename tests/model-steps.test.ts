@@ -229,6 +229,42 @@ describe("a model-written visit", () => {
     expect(goto.mock.calls.at(-1)![0]).toBe("about:blank");
   });
 
+  it("closes a refused page it cannot leave, so nothing reads it afterwards", async () => {
+    const { ctx } = makeCtx("https://shop.example/");
+    let current = "https://shop.example/";
+    const page = ctx.page as unknown as {
+      goto: (u: string, o?: { timeout?: number }) => Promise<unknown>;
+      close: () => Promise<void>;
+    };
+    const goto = vi.fn(async (u: string, _o?: { timeout?: number }) => {
+      if (u === "about:blank") throw new Error("page.goto: Timeout 5000ms exceeded.");
+      current = "http://169.254.169.254/latest/meta-data/";
+      return undefined;
+    });
+    const close = vi.fn(async () => undefined);
+    page.goto = goto;
+    page.close = close;
+    (ctx.page as unknown as { url: () => string }).url = () => current;
+
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("169.254.169.254");
+    expect(result.error).toContain("could not leave that page, so it closed it");
+    expect(goto.mock.calls.at(-1)![0]).toBe("about:blank");
+    expect(goto.mock.calls.at(-1)![1]).toEqual({ timeout: 5_000 });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not close a refused page it left", async () => {
+    const { ctx } = makeCtx("https://shop.example/", "http://169.254.169.254/latest/meta-data/");
+    const close = vi.fn(async () => undefined);
+    (ctx.page as unknown as { close: () => Promise<void> }).close = close;
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).not.toContain("could not leave");
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it("keeps the navigation's own error when it failed on the browser's error page", async () => {
     const failed = new Error("page.goto: net::ERR_NAME_NOT_RESOLVED at https://nowhere.example/");
     const { ctx, goto } = makeCtx("https://shop.example/", "chrome-error://chromewebdata/", failed);

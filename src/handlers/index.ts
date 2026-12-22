@@ -234,8 +234,30 @@ async function leaveIfRefused(ctx: StepContext, url: string): Promise<void> {
   try {
     await assertModelVisitAllowed(landed, ctx.scenario.start_url);
   } catch (err) {
-    await ctx.page.goto("about:blank").catch(() => undefined);
+    if (!(await leavePage(ctx.page)) && err instanceof Error) {
+      err.message +=
+        "\nPixelCheck could not leave that page, so it closed it to keep the page out of the report; the rest of this unit cannot run.";
+    }
     throw err;
+  }
+}
+
+/** How long leaving a refused page may take before the page is closed instead. */
+const LEAVE_TIMEOUT_MS = 5_000;
+
+/**
+ * Leave a refused page for about:blank. When that fails (the page does not
+ * answer, or holds the navigation), close the page: the failure screenshot
+ * and the next round's snapshot would otherwise read the refused page.
+ * Returns whether the page was left.
+ */
+async function leavePage(page: Page): Promise<boolean> {
+  try {
+    await page.goto("about:blank", { timeout: LEAVE_TIMEOUT_MS });
+    return true;
+  } catch {
+    await page.close().catch(() => undefined);
+    return false;
   }
 }
 
