@@ -139,6 +139,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs out, the result says `may_still_be_loading: true`. A page that
   keeps polling is still not flagged; one that holds a request open for
   good (long polling) now is.
+- **The Node.js floor is 22.12, the oldest 22.x the browser engine
+  supports.** `engines.node` said `>=22.0.0` and `doctor` passed any 22.x,
+  but Stagehand, which drives the browser, declares
+  `^20.19.0 || >=22.12.0`. On Node 22.0 to 22.11, `doctor` said the
+  environment was fine. `engines.node` is now `>=22.12.0`, and `doctor`
+  fails below 22.12 and says to upgrade. npm only warns about `engines`
+  unless `engine-strict` is set, so an install on an older 22.x still
+  goes through.
+  The example post-deploy workflow in `docs/integration/` set up Node 20;
+  it now sets up Node 22.
 - **`get_last_report` returns the audit an MCP client just ran.**
   `audit_url` and `explore_url` said they write history, but only the CLI
   saved runs to `./reports/history.db`. After an MCP audit,
@@ -288,6 +298,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   include one with no status yet or one that failed, or whose network log
   was cut at its 500-request limit, nor one for a page that changed its
   address with `history.pushState` after it loaded.
+- **Documents and messages say what the code does.** The README said a run
+  below `--min-score` exits 1; it exits 3. The `AUDIT_HOME` warning said the
+  variable would be removed in v2.0; it is still read, and goes in a future
+  major release. SECURITY.md said the shipped dependencies had 17 low
+  advisories; `npm audit --omit=dev` now reports none, and the development
+  tools' advisories are listed as they are today. SECURITY.md now says how
+  the browser download is checked, and that it is not checked against a
+  per-file checksum because none is published.
+- **When every model provider fails, the error says what to do.**
+  `AllProvidersFailedError` from `createProvider()`'s fallback chain listed
+  what went wrong with each provider and stopped there. It now ends with
+  a step for each failure it recognises: set `ANTHROPIC_API_KEY` when it is
+  missing, check it when the API does not accept it, run
+  `pixelcheck doctor` for any other Anthropic failure, start Ollama or set
+  `OLLAMA_BASE_URL` when Ollama cannot be reached, and pull the model when
+  Ollama does not have it. A cost-guard stop already names the setting to
+  change and gets no step. A cancelled tool call is now thrown as the
+  cancel, without trying the next provider; it used to be reported as
+  every provider failing.
+- **A lock a caller in the same process still holds is no longer taken
+  over.** The file lock behind the spend ledger, the first open of the
+  local databases (history, result cache) and the browser install judged
+  a lock abandoned once its
+  timestamp passed the stale age, even while its holder was still inside.
+  When the holder's refresh ran late (a stalled event loop, a machine that
+  slept), a second caller in the same process, such as another MCP tool
+  call, went in beside it. The process now knows which of its own callers
+  hold a lock, and their locks are held however old. A lock from another
+  process still goes by its age, since a live process id may belong to a
+  new process that reused a crashed holder's id.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
