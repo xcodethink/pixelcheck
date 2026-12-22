@@ -11,7 +11,7 @@
     "pixelcheck-mcp": "dist/mcp/server.js"
   },
   "engines": {
-    "node": ">=22.0.0",
+    "node": ">=22.12.0",
     "npm": ">=9.0.0"
   },
   "os": [

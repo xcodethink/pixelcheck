@@ -61,6 +61,9 @@ const NON_RETRYABLE_NAMES = new Set([
   // `maxRetriesCeiling: 0`, so PIXELCHECK_MAX_RETRIES cannot lift its zero
   // cap; this entry covers any other caller that reaches Stagehand's act.
   "StagehandActFailedError",
+  // A computer-use task used all its turns without finishing. The page may
+  // be part-way through it, so running it again is not safe either.
+  "ComputerUseLimitError",
   // An address PixelCheck refused: the URL check (UnsafeUrlError), or the
   // network guard refusing the page a navigation landed on
   // (GuardRefusedPageError). The policy does not change between attempts,

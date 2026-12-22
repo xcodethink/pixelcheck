@@ -16,6 +16,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 
 import type { PerformanceSignalCollector } from "../../agent/signals/performance.js";
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
+import { CLOSE_LIMIT_MS, closeNow, markerOf } from "./close-on-cancel.js";
 import type { GuardProxy } from "../net-guard/proxy.js";
 import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
@@ -74,7 +75,7 @@ export async function openPageOnBrowser(browser: Browser, cfg: OpenPageConfig): 
   try {
     return await openPage(browser, cfg);
   } catch (err) {
-    await browser.close().catch(() => {});
+    await closeNow(browser, markerOf(browser), CLOSE_LIMIT_MS);
     throw err;
   }
 }
@@ -167,8 +168,13 @@ async function openGuardedPage(
     whitebox,
     performance,
     close: async () => {
-      await context.close().catch(() => {});
-      await browser.close().catch(() => {});
+      // A browser that has stopped answering holds close() for 30 s or
+      // more; past the limit its process group is killed.
+      const closeBoth = async () => {
+        await context.close().catch(() => {});
+        await browser.close();
+      };
+      await closeNow({ close: closeBoth }, markerOf(browser), CLOSE_LIMIT_MS);
       await guard?.close();
     },
   };

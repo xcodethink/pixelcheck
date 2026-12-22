@@ -443,6 +443,8 @@ async function computeJudge(opts: JudgeOptions): Promise<JudgeResult> {
   } catch (err) {
     status = "error";
     errorMsg = err instanceof Error ? err.message : String(err);
+    // The call was made and paid for even though its reply was unusable.
+    if (err instanceof JudgeReplyError) costUsd += err.costUsd;
     log.warn(
       { err: errorMsg, url: opts.url, runDir },
       "judge: failed",
@@ -450,6 +452,17 @@ async function computeJudge(opts: JudgeOptions): Promise<JudgeResult> {
   }
 
   const overall = computeOverallScore(verdicts, criteria.length);
+  // No overall score is given for a partial judgment: counting a missing
+  // criterion as 0 understates the page, and averaging only the scored
+  // ones lets a model that skips a weak criterion overstate it. The
+  // summary says which criteria were left out.
+  if (status === "ok") {
+    const missing = unscoredCriteria(verdicts, criteria);
+    if (missing.length > 0) {
+      const note = `Not scored: ${missing.join(", ")}.`;
+      summary = summary ? `${note} ${summary}` : note;
+    }
+  }
   const durationMs = Date.now() - t0;
 
   // PR-D / ADR-034: judge IS visual scoring, so always emit a normalized
@@ -566,34 +579,44 @@ export async function runJudgeVision(args: {
     maxTokens: 4096,
   });
 
+  // A reply that cannot be read says nothing about the page: the judgment
+  // failed. It is not reported as a finding, which a caller reads as a
+  // problem on the page.
   let parsed: unknown;
   try {
     parsed = extractJson(resp.text);
   } catch (err) {
-    log.warn(
-      { err: err instanceof Error ? err.message : String(err) },
-      "judge: vision returned malformed JSON",
+    throw new JudgeReplyError(
+      `The vision model's reply could not be read as JSON (${
+        err instanceof Error ? err.message : String(err)
+      }). Re-run with cache_bust=true; if it repeats, the model is not following the judge prompt.`,
+      resp.costUsd,
+      { cause: err },
     );
-    return {
-      verdicts: [],
-      findings: [
-        {
-          severity: "low",
-          criterion_id: null,
-          description: `Vision critic returned malformed JSON: ${
-            err instanceof Error ? err.message : String(err)
-          }`,
-          recommendation: "Review judge prompt or model output stability.",
-        },
-      ],
-      summary: null,
-      costUsd: resp.costUsd,
-      raw: resp,
-    };
   }
 
-  return parseJudgeRawJson(parsed, args.criteria, resp);
+  const out = parseJudgeRawJson(parsed, args.criteria, resp);
+  if (out.verdicts.length === 0) {
+    throw new JudgeReplyError(
+      "The vision model's reply has no usable score: each verdict needs a known criterion_id and a score from 0 to 10. Re-run with cache_bust=true.",
+      resp.costUsd,
+    );
+  }
+  return out;
 }
+
+/** A judge reply that could not be scored. Carries the cost of the call. */
+export class JudgeReplyError extends Error {
+  constructor(
+    message: string,
+    readonly costUsd: number,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = "JudgeReplyError";
+  }
+}
+
 
 /**
  * Defensive parse: take the raw JSON the model emitted and coerce it
@@ -616,14 +639,24 @@ export function parseJudgeRawJson(
 
   const allowedIds = new Set(criteria.map((c) => c.id));
   const verdicts: JudgeVerdict[] = [];
+  const seen = new Set<string>();
   for (const v of verdictsIn) {
     if (!v || typeof v !== "object") continue;
     const o = v as Record<string, unknown>;
     const id = typeof o.criterion_id === "string" ? o.criterion_id : "";
-    if (!allowedIds.has(id)) continue;
-    const scoreRaw = typeof o.score === "number" ? o.score : Number(o.score);
-    if (!Number.isFinite(scoreRaw)) continue;
-    const score = Math.min(10, Math.max(0, scoreRaw));
+    // The first verdict for a criterion counts; a repeat cannot stand in
+    // for a criterion the model left out.
+    if (!allowedIds.has(id) || seen.has(id)) continue;
+    // A score must be a number on the 0–10 scale. `null` (could not
+    // judge) is not 0, and 75 is another scale, not 10.
+    const score =
+      typeof o.score === "number"
+        ? o.score
+        : typeof o.score === "string" && o.score.trim() !== ""
+          ? Number(o.score)
+          : NaN;
+    if (!Number.isFinite(score) || score < 0 || score > 10) continue;
+    seen.add(id);
     verdicts.push({
       criterion_id: id,
       score,
@@ -677,9 +710,14 @@ export function computeOverallScore(
   criteriaCount = 0,
 ): number | null {
   if (verdicts.length === 0) return null;
+  const scored = new Set(verdicts.map((v) => v.criterion_id)).size;
+  if (criteriaCount > 0 && scored < criteriaCount) return null;
   const sum = verdicts.reduce((acc, v) => acc + v.score, 0);
-  const denom = criteriaCount > 0
-    ? Math.max(verdicts.length, criteriaCount)
-    : verdicts.length;
-  return Number((sum / denom).toFixed(2));
+  return Number((sum / verdicts.length).toFixed(2));
+}
+
+/** The ids of the criteria no verdict scored, in rubric order. */
+export function unscoredCriteria(verdicts: JudgeVerdict[], criteria: JudgeCriterionSpec[]): string[] {
+  const scored = new Set(verdicts.map((v) => v.criterion_id));
+  return criteria.filter((c) => !scored.has(c.id)).map((c) => c.id);
 }
