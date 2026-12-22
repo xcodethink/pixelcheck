@@ -167,7 +167,7 @@ Style consistency comes from:
   ```ts
   import { foo } from "./bar.js";  // .js, NOT .ts
   ```
-- **No emojis** in source, fixtures, or commit messages — see CLAUDE.md.
+- **No emojis** in source, fixtures, or commit messages.
   Use `[INFO]` / `[WARNING]` / `[CRITICAL]` text labels instead.
 - **No 3rd-party numerics formatting libs** for trivial cases (use
   `n.toFixed(2)`, not `numeral.js`).
