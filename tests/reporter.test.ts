@@ -394,6 +394,17 @@ describe("writeHtmlReport — a run that did not cover its plan", () => {
     expect(coverage(html)).toBe("No scenarios ran in this audit: it had no scenario and persona pairs to run.");
   });
 
+  it("says no scenario ran, without a reason it cannot know, for a result with no planned count", () => {
+    // Read from disk: a result written before `planned` existed has none,
+    // though the type always has it.
+    const audit = mkAudit({ results: [], summary: { ...counts, total: 0 } as AuditRun["summary"] });
+    const html = fs.readFileSync(writeHtmlReport(audit, tmp), "utf8");
+    expect(coverage(html)).toBe(
+      "No scenarios ran in this audit. " +
+        "A unit is skipped when the budget cap stops new units or its persona is missing.",
+    );
+  });
+
   it("says how many planned units did not run when some did", () => {
     const audit = mkAudit({ summary: { ...counts, pass: 1, total: 1, planned: 3 } });
     const html = fs.readFileSync(writeHtmlReport(audit, tmp), "utf8");
