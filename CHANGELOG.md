@@ -421,6 +421,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SIGTERM (129 on SIGHUP) once its browsers are closed, or after 5 seconds,
   whichever comes first; any browser still running is killed at exit. A
   second signal exits at once. An idle server exits at once, as before.
+- **An `act` step says when the page opened a dialog.** PixelCheck
+  dismisses every `alert()`, `confirm()` and `prompt()` dialog and accepts
+  a `beforeunload` one, so the browser leaves the page, and nothing in the
+  result said so: a click on a button that asks `confirm()` reported a bare
+  `ok` while the page took the dismissal as Cancel and did not do what it
+  asked about. How dialogs are answered is unchanged. The step a dialog
+  came in now carries an `output.warning` that names the kind of dialog,
+  how many there were and what the answer means, after any warning the step
+  already had. A dialog the page opens while it loads is told on the first
+  step, and one that comes after the last step (while the page is captured
+  and its diagnostics collected) on that step. The dialog's own message is
+  page text and is not repeated.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

@@ -65,6 +65,7 @@ export default defineConfig({
       "tests/integration/dom-summary-content.test.ts",
       "tests/integration/dom-summary-controls.test.ts",
       "tests/integration/act-fill-readback.test.ts",
+      "tests/integration/act-dialogs.test.ts",
       "tests/integration/har-scrub.test.ts",
       "tests/integration/screenshot-size.test.ts",
       "tests/integration/error-replies.test.ts",
