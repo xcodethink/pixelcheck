@@ -44,9 +44,111 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listed console messages, stack frames and request URLs as written. They are now redacted the same way. A scenario's
   `ignore_patterns` and a network criterion's `url_pattern` still match the
   URL as the page requested it, so their results do not change.
+- **Natural-language steps now count against the spending limits.** The
+  model calls behind `act`'s natural-language steps, and behind the
+  browser-automation calls of audits, explore runs and recordings, were
+  neither checked against the cost guard nor recorded in its ledger, so a
+  long sequence could keep spending after the run, daily or monthly limit
+  was reached. Each call is now checked before it starts and charged for
+  the tokens it used, also when it fails; a step the limit stops returns an
+  error that says so, and a step's `cost_usd` shows what it spent instead
+  of 0. A call that crosses a limit while it runs is charged and reported
+  as done, since it may already have acted, and the next call is refused;
+  a refused audit action does not try its fallback routes. `extract` checks the limit before its model call too. One `act`
+  call takes at most 100 steps and `explore_url` at most 100 actions; a
+  longer request is refused with a message that says how to split it.
 
 ### Fixed
 
+- **Audits that start in the same second each get their own report.** A
+  run's folder and id were its start time to the second plus the tag, so
+  parallel `audit_url` or `explore_url` calls (an AI client sends them
+  milliseconds apart), or two CLI runs started together, shared one
+  folder: they wrote one `audit.json`, overwrote each other's screenshots,
+  corrupted the network log, and every caller was pointed at the same
+  report. The folder is now created only if it does not exist yet; a run
+  that finds its name taken adds `-2`, `-3` and so on to the time
+  (`2026-12-21_095547-2_mcp`), and its `run_id` says so. The tag stored in
+  the history database stays the same. When two such reports were written
+  in the same millisecond, `pixelcheck explain` picks the later run by its
+  folder's time and number, not by sorting the names as text.
+- **The page summary says whether a checkbox or radio is checked.** In
+  `dom.summary`, a checkbox read `value="on"` whether it was checked or
+  not, so the summary after clicking it was the same as the one before. A
+  checkbox or radio line now carries `[checked]`, `[unchecked]` or, for a
+  checkbox in its indeterminate state, `[mixed]`, and shows `value=` only
+  when the page gave it one. Custom controls show `aria-checked` the same
+  way; `aria-pressed` shows as `[pressed]` or `[not pressed]` and
+  `aria-expanded` as `[expanded]` or `[collapsed]`. A `<select multiple>`
+  listed only its first selected option; it now lists them as
+  `selected=["a", "b"]` (the first 10, with the count when there are more)
+  and `selected=[]` when none is selected.
+- **A long field value is no longer cut without a mark.** A field's value
+  in `dom.summary` was cut at 30 characters with nothing to show it, so a
+  37-character email address looked as if the page had dropped its end. A
+  value now shows its first 100 characters, and one that is longer ends
+  with `…` followed by its full length, for example `(150 characters)`. A
+  control's own text, shown up to 60 characters, also ends with `…` when
+  it is cut. Masked values are unchanged.
+- **A `fill` step says when the field holds something else.** `act`
+  reported a bare `ok` for a `fill` whenever the typing went through, even
+  when the field cut the value (`maxlength`), rewrote it (an input mask) or
+  put its old value back. The step still reports `ok`, and its `output` now
+  carries a `warning`, the `value` the field holds (the first 100
+  characters; `[redacted]` for a password or other sensitive field) and its
+  `value_length`. Over MCP that value is fenced like other page text. A
+  `fill` whose value landed has no `output`, as before.
+- **A `click` or `fill` says when its selector matched several elements.**
+  Only the first match is clicked or filled, and nothing said so. The
+  step's `output` now carries `matched` and a `warning` when the selector
+  matched more than one element.
+- **The default wait no longer captures an empty shell without saying
+  so.** After the `load` event the settle step ended once the DOM had
+  been quiet for 300 ms, so an app that renders a second after load, or
+  once a request comes back, was captured with no content and without
+  `may_still_be_loading`; a page that only said "Loading…" was not
+  flagged either. Within the same 3-second budget the step now also waits
+  for the page's unfinished fetch and XHR requests, for an empty app
+  mount point on the page (`#app`, `#root`, ...) to get content, and for
+  text that only says it is loading to go, also when an icon sits beside
+  it. If one is still there when the budget
+  runs out, the result says `may_still_be_loading: true`. A page that
+  keeps polling is still not flagged; one that holds a request open for
+  good (long polling) now is.
+- **`get_last_report` returns the audit an MCP client just ran.**
+  `audit_url` and `explore_url` said they write history, but only the CLI
+  saved runs to `./reports/history.db`. After an MCP audit,
+  `get_last_report` answered "no audits found in history", or returned an
+  older CLI run from the same directory as if it were the latest. Both
+  tools now save each run there, next to the CLI's runs, with project name
+  `mcp`. If saving fails, the audit still succeeds; `audit_url` says so in
+  `warnings`. When `./reports` has no `.gitignore`, PixelCheck writes one
+  that ignores the folder, as it already does for the report folders, so
+  `git add .` does not commit the database's URLs and issue text. This
+  check, for report folders too, now looks through links: a `reports` link
+  to the project folder, a folder above it or the top of a repository gets
+  no `.gitignore`.
+- **A page that floods the console no longer floods the reply.** `see`,
+  `act` and `extract` kept every console error, page error and failed
+  request: a page in an error loop gave one `see` a reply of about 5 MB,
+  a 15-second `act` one of about 90 MB, and the server's memory grew by
+  more than a gigabyte and stayed there. They now keep the first 50
+  distinct errors, cut each text and location to 1,000 characters (marked
+  with "…"), and only count the rest: `console.errors_count` is the full
+  number, so `errors_count` above the length of `errors` means some were
+  left out. Audit steps keep the same limits per step, and the log says
+  how many errors a step had.
+- **A tall page reaches the vision model without gaps.** A page taller
+  than one image goes to the model as a small thumbnail plus up to 8
+  slices, and the prompt says the slices are one continuous page. Past
+  about 11,200 px the slices kept their normal height and were spread
+  out, which left gaps between them: a 16,000 px page was 70% covered and
+  a 30,000 px page 37%, and what sat in a gap was only in the thumbnail,
+  too small to read. The slices are now made taller instead, so they
+  cover every row; on such a page they are scaled down, and the prompt
+  tells the model to say so when text is too small to read rather than
+  guess. This applies to `judge`, `diagnose`, `see` with a goal and `act`
+  note steps. The number of images sent is unchanged.
 - **A page that breaks its own answer no longer stops the MCP server.**
   Inside an MCP tool call, pages load through the network guard, which
   passes each answer on as it arrives. When a site's answer failed after
@@ -72,6 +174,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says how many other entries it left. Files you put in one of these
   folders yourself are no longer cleaned up. The README and the variables'
   descriptions now say to give each one a folder of its own.
+- **A computer-use step that runs out of turns is no longer a pass.** When
+  the model still had actions to take after its last allowed turn, a
+  `computer_use` step, and an `act` step that fell back to computer use,
+  were recorded as `pass`. They are now `warn`, or `fail` for a critical
+  step, with an error that says the task did not finish within its turns.
+  Such a step is not run again, since the page may be part-way through the
+  task. Audits that passed only because of this now show the step as not
+  done.
+- **An `act` step is no longer passed for clicking some element.** When
+  the step's own action failed, one fallback asked which elements "could
+  match" the instruction and clicked the first visible one, then recorded
+  `pass`, also for an instruction to type, choose an option or scroll. It
+  now asks what the instruction itself would do and clicks an element only
+  when every suggested action is a click; when any is to type, choose or
+  scroll, the step goes on to the next fallback.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

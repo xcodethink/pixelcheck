@@ -281,7 +281,7 @@ export function buildJudgeUserPrompt(
   const multiNote = multiImage
     ? `
 
-This page is too tall to capture in one legible image, so it is provided as MULTIPLE images: the FIRST image is a low-resolution full-page thumbnail for macro context (layout / where sections are) — do NOT read fine text from it. The REMAINING images are high-resolution vertical slices (top → bottom, ~20% overlap) — read exact text only from these. Together they are one continuous page; score it as a whole and do not double-count content that appears in the overlap between slices.`
+This page is too tall to capture in one legible image, so it is provided as MULTIPLE images: the FIRST image is a low-resolution full-page thumbnail for macro context (layout / where sections are) — do NOT read fine text from it. The REMAINING images are vertical slices (top → bottom, each overlapping the next by about 20%) that together cover the whole page — read exact text only from these. On a very tall page the slices are scaled down; where text is too small to read, say so instead of guessing. Together they are one continuous page; score it as a whole and do not double-count content that appears in the overlap between slices.`
     : "";
 
   return `Score the ${target} on these criteria: ${ids}.${multiNote}

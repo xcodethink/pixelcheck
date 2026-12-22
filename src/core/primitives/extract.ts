@@ -82,6 +82,7 @@ import {
   type WaitFor,
 } from "./see.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
+import { consoleErrorCount } from "../console-errors.js";
 
 const log = getLogger("primitive.extract");
 
@@ -628,6 +629,8 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       const extractFn = opts._callExtract ?? opened.extract;
       const before = await opened.readMetrics();
       try {
+        // A reached run or daily cap stops the call before it spends.
+        getCostGuard().checkBudget();
         data = await extractFn({
           instruction: instructionUsed,
           schema: zodSchema,
@@ -700,7 +703,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();
-        consoleSection = { errors_count: errs.length, errors: errs };
+        consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
       }
 
       // Persist the raw extracted payload as artifact for replay / debug.
