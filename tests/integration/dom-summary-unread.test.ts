@@ -133,6 +133,22 @@ describe("parts of the page the summary does not read", () => {
     );
   });
 
+  it("counts a closed host whose only children are elements that do not render", async () => {
+    const outline = await outlineOf(`
+      <x-a id="a"><style>p { color: red }</style></x-a>
+      <x-b id="b"><template><p>Later</p></template></x-b>
+      <x-c id="c"><script type="application/json">{}</script></x-c>
+      <script>
+        for (const id of ["a", "b", "c"]) {
+          document.getElementById(id).attachShadow({ mode: "closed" }).innerHTML = "<button>Go</button>";
+        }
+      </script>
+    `);
+    expect(outline).toContain(
+      "inside 3 custom elements whose content cannot be read (probably a closed shadow root) are not in this summary",
+    );
+  });
+
   it("does not count frames past the page's edge or clipped away by an ancestor", async () => {
     const outline = await outlineOf(`
       <iframe srcdoc="x" style="position:absolute;left:-9999px;width:300px;height:150px"></iframe>

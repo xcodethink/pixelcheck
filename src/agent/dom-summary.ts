@@ -174,8 +174,13 @@ export async function extractDomSummary(
   const url = page.url();
 
   // Everything inside this callback runs in the page. It defines no named
-  // functions: esbuild wraps those in `__name(...)`, which does not exist in
-  // the page, and the whole evaluate would throw. Loops stand in for helpers.
+  // functions: under tsx, esbuild wraps a function declaration, and an arrow
+  // function assigned straight to a name, in `__name(...)`, which does not
+  // exist in the page, and the whole evaluate would throw. Helpers are arrow
+  // functions in an array literal, destructured into names
+  // (`const [a, b] = [(…) => …, (…) => …]`), which esbuild leaves alone.
+  // tests/integration/dom-summary-under-tsx.test.ts loads this file through
+  // tsx to check it.
   const raw: RawSummary | null = await page
     .evaluate(
       ({
@@ -271,53 +276,55 @@ export async function extractDomSummary(
         // may not apply, so it is no longer checked: this errs towards
         // keeping text. <body> and <html> are left out; their overflow
         // governs the window's scrolling.
-        const outOfSight = (box: Element, rect: DOMRect): boolean => {
-          if (rect.right + window.scrollX <= 0 || rect.bottom + window.scrollY <= 0) return true;
-          let left = rect.left;
-          let top = rect.top;
-          let right = rect.right;
-          let bottom = rect.bottom;
-          let escaped = false;
-          for (
-            let a: Element | null = box;
-            a && a !== document.body && a !== document.documentElement;
-            a = a.parentElement
-          ) {
-            const s = getComputedStyle(a);
-            const clipRect =
-              /^rect\(\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px\s*\)$/.exec(s.clip);
-            if (clipRect && (s.position === "absolute" || s.position === "fixed")) {
-              const [ct, cr, cb, cl] = clipRect.slice(1).map(Number) as [number, number, number, number];
-              if (cr <= cl || cb <= ct) return true;
+        const [outOfSight] = [
+          (box: Element, rect: DOMRect): boolean => {
+            if (rect.right + window.scrollX <= 0 || rect.bottom + window.scrollY <= 0) return true;
+            let left = rect.left;
+            let top = rect.top;
+            let right = rect.right;
+            let bottom = rect.bottom;
+            let escaped = false;
+            for (
+              let a: Element | null = box;
+              a && a !== document.body && a !== document.documentElement;
+              a = a.parentElement
+            ) {
+              const s = getComputedStyle(a);
+              const clipRect =
+                /^rect\(\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px,?\s*(-?[\d.]+)px\s*\)$/.exec(s.clip);
+              if (clipRect && (s.position === "absolute" || s.position === "fixed")) {
+                const [ct, cr, cb, cl] = clipRect.slice(1).map(Number) as [number, number, number, number];
+                if (cr <= cl || cb <= ct) return true;
+              }
+              const inset = /^inset\(\s*([\d.]+)%\s*\)$/.exec(s.clipPath);
+              if (inset && Number(inset[1]) >= 50) return true;
+              if (a !== box && !escaped) {
+                const ar = a.getBoundingClientRect();
+                if (/hidden|clip/.test(s.overflowX)) {
+                  left = Math.max(left, ar.left);
+                  right = Math.min(right, ar.right);
+                }
+                if (/hidden|clip/.test(s.overflowY)) {
+                  top = Math.max(top, ar.top);
+                  bottom = Math.min(bottom, ar.bottom);
+                }
+                if (/auto|scroll|overlay/.test(s.overflowX)) {
+                  left = ar.left;
+                  right = ar.right;
+                }
+                if (/auto|scroll|overlay/.test(s.overflowY)) {
+                  top = ar.top;
+                  bottom = ar.bottom;
+                }
+                if (right - left <= 0 || bottom - top <= 0) return true;
+              }
+              if (s.position === "absolute" || s.position === "fixed") escaped = true;
             }
-            const inset = /^inset\(\s*([\d.]+)%\s*\)$/.exec(s.clipPath);
-            if (inset && Number(inset[1]) >= 50) return true;
-            if (a !== box && !escaped) {
-              const ar = a.getBoundingClientRect();
-              if (/hidden|clip/.test(s.overflowX)) {
-                left = Math.max(left, ar.left);
-                right = Math.min(right, ar.right);
-              }
-              if (/hidden|clip/.test(s.overflowY)) {
-                top = Math.max(top, ar.top);
-                bottom = Math.min(bottom, ar.bottom);
-              }
-              if (/auto|scroll|overlay/.test(s.overflowX)) {
-                left = ar.left;
-                right = ar.right;
-              }
-              if (/auto|scroll|overlay/.test(s.overflowY)) {
-                top = ar.top;
-                bottom = ar.bottom;
-              }
-              if (right - left <= 0 || bottom - top <= 0) return true;
-            }
-            if (s.position === "absolute" || s.position === "fixed") escaped = true;
-          }
-          // What is left after clipping is the screen-reader-only 1px box
-          // (text nested inside it has a box of its own).
-          return right - left <= 1 && bottom - top <= 1;
-        };
+            // What is left after clipping is the screen-reader-only 1px box
+            // (text nested inside it has a box of its own).
+            return right - left <= 1 && bottom - top <= 1;
+          },
+        ];
 
         const jobs: Array<[Element, boolean]> = [];
         for (const o of owners) jobs.push([o, true]);
@@ -656,15 +663,17 @@ export async function extractDomSummary(
                 : "";
           // Cut on a character boundary: never between the two halves of a
           // surrogate pair.
-          const head = (str: string, max: number): string => {
-            if (str.length <= max) return str;
-            const code = str.charCodeAt(max - 1);
-            return str.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
-          };
-          const ariaState = (name: string, allowed: string[]): string => {
-            const v = (el.getAttribute(name) ?? "").trim().toLowerCase();
-            return allowed.includes(v) ? v : "";
-          };
+          const [head, ariaState] = [
+            (str: string, max: number): string => {
+              if (str.length <= max) return str;
+              const code = str.charCodeAt(max - 1);
+              return str.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
+            },
+            (name: string, allowed: string[]): string => {
+              const v = (el.getAttribute(name) ?? "").trim().toLowerCase();
+              return allowed.includes(v) ? v : "";
+            },
+          ];
           const box = el as HTMLInputElement;
           const checked = !isTickable
             ? ariaState("aria-checked", ["true", "false", "mixed"])
@@ -851,56 +860,60 @@ export async function extractDomSummary(
         // The walk above stays in this document: it does not enter frames
         // or shadow roots. They are counted, so the summary can say what it
         // left out instead of reading as if they were not there. A closed
-        // shadow root cannot be seen from the page; a custom element with
-        // nothing inside it but whitespace or comments that still takes up
-        // room is counted as one.
+        // shadow root cannot be seen from the page; a custom element that
+        // still takes up room with nothing inside it that renders (only
+        // whitespace, comments, or script, style, template, noscript, link
+        // or meta elements) is counted as one.
+        const UNRENDERED = "script,style,template,noscript,link,meta";
         //
         // What a part renders is measured as for text: an element with
         // display:contents has no box of its own, so it is measured by its
         // children (for an open shadow root, the root's children) and judged
         // by the nearest ancestor that has a box. A frame's own size is its
         // content box: a 0×0 frame keeps the browser's default border.
-        const extent = (el: Element, depth: number): DOMRect | null => {
-          if (getComputedStyle(el).display !== "contents") {
-            const r = el.getBoundingClientRect();
-            return r.width === 0 && r.height === 0 ? null : r;
-          }
-          if (depth > 3) return null;
-          let left = Infinity;
-          let top = Infinity;
-          let right = -Infinity;
-          let bottom = -Infinity;
-          const range = document.createRange();
-          range.selectNodeContents(el);
-          const parts: Array<DOMRect | null> = [range.getBoundingClientRect()];
-          for (const child of Array.from(el.shadowRoot?.children ?? [])) parts.push(extent(child, depth + 1));
-          for (const p of parts) {
-            if (!p || (p.width === 0 && p.height === 0)) continue;
-            left = Math.min(left, p.left);
-            top = Math.min(top, p.top);
-            right = Math.max(right, p.right);
-            bottom = Math.max(bottom, p.bottom);
-          }
-          return right > left || bottom > top ? new DOMRect(left, top, right - left, bottom - top) : null;
-        };
-        const onScreen = (el: Element): boolean => {
-          const own = getComputedStyle(el).visibility;
-          if (own === "hidden" || own === "collapse") return false;
-          let box: Element | null = el;
-          while (box && getComputedStyle(box).display === "contents") box = box.parentElement;
-          if (!box) return false;
-          const check = (box as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
-          if (typeof check === "function" && !check.call(box, { checkOpacity: true, checkVisibilityCSS: true })) {
-            return false;
-          }
-          const r = extent(el, 0);
-          if (!r) return false;
-          const frame = el.tagName === "IFRAME" || el.tagName === "FRAME";
-          const width = frame ? el.clientWidth : r.width;
-          const height = frame ? el.clientHeight : r.height;
-          if (width <= 1 || height <= 1) return false;
-          return !outOfSight(box, r);
-        };
+        const [extent, onScreen] = [
+          (el: Element, depth: number): DOMRect | null => {
+            if (getComputedStyle(el).display !== "contents") {
+              const r = el.getBoundingClientRect();
+              return r.width === 0 && r.height === 0 ? null : r;
+            }
+            if (depth > 3) return null;
+            let left = Infinity;
+            let top = Infinity;
+            let right = -Infinity;
+            let bottom = -Infinity;
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const parts: Array<DOMRect | null> = [range.getBoundingClientRect()];
+            for (const child of Array.from(el.shadowRoot?.children ?? [])) parts.push(extent(child, depth + 1));
+            for (const p of parts) {
+              if (!p || (p.width === 0 && p.height === 0)) continue;
+              left = Math.min(left, p.left);
+              top = Math.min(top, p.top);
+              right = Math.max(right, p.right);
+              bottom = Math.max(bottom, p.bottom);
+            }
+            return right > left || bottom > top ? new DOMRect(left, top, right - left, bottom - top) : null;
+          },
+          (el: Element): boolean => {
+            const own = getComputedStyle(el).visibility;
+            if (own === "hidden" || own === "collapse") return false;
+            let box: Element | null = el;
+            while (box && getComputedStyle(box).display === "contents") box = box.parentElement;
+            if (!box) return false;
+            const check = (box as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+            if (typeof check === "function" && !check.call(box, { checkOpacity: true, checkVisibilityCSS: true })) {
+              return false;
+            }
+            const r = extent(el, 0);
+            if (!r) return false;
+            const frame = el.tagName === "IFRAME" || el.tagName === "FRAME";
+            const width = frame ? el.clientWidth : r.width;
+            const height = frame ? el.clientHeight : r.height;
+            if (width <= 1 || height <= 1) return false;
+            return !outOfSight(box, r);
+          },
+        ];
         const unread = { frames: 0, openShadowRoots: 0, closedHosts: 0 };
         const all = document.querySelectorAll("*");
         for (let i = 0; i < all.length && i < nodeCap; i++) {
@@ -915,6 +928,7 @@ export async function extractDomSummary(
             for (const n of Array.from(el.childNodes)) {
               if (n.nodeType === Node.COMMENT_NODE) continue;
               if (n.nodeType === Node.TEXT_NODE && !/\S/.test(n.textContent ?? "")) continue;
+              if (n.nodeType === Node.ELEMENT_NODE && (n as Element).matches(UNRENDERED)) continue;
               empty = false;
               break;
             }
