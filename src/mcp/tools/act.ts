@@ -22,6 +22,8 @@ import {
 import type { WaitFor } from "../../core/primitives/see.js";
 import { ActResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { pageStatusNotice } from "../page-status-notice.js";
+import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
@@ -104,6 +106,13 @@ const stepShape = {
   required: ["type"],
 };
 
+/**
+ * The most steps one call may run. A step that calls a model costs money,
+ * and the cost guard is checked between calls, not over the whole list;
+ * this keeps one call's worst case bounded.
+ */
+export const MAX_ACT_STEPS = 100;
+
 const inputSchema = {
   type: "object",
   properties: {
@@ -113,7 +122,8 @@ const inputSchema = {
     },
     steps: {
       type: "array",
-      description: "Ordered sequence of actions.",
+      description: `Ordered sequence of actions, at most ${MAX_ACT_STEPS}.`,
+      maxItems: MAX_ACT_STEPS,
       items: stepShape,
     },
     persona: {
@@ -181,6 +191,11 @@ function asObject(v: unknown): Record<string, unknown> | undefined {
 function coerceSteps(raw: unknown): ActStep[] {
   if (!Array.isArray(raw)) {
     throw new Error("steps must be an array");
+  }
+  if (raw.length > MAX_ACT_STEPS) {
+    throw new Error(
+      `steps has ${raw.length} entries; one act call runs at most ${MAX_ACT_STEPS}. Split the sequence into several calls.`,
+    );
   }
   const out: ActStep[] = [];
   for (let i = 0; i < raw.length; i++) {
@@ -297,7 +312,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (w && h) opts.viewport = { width: w, height: h };
 
   const result = await act(opts);
-  return stampedTextResult("ActResult", ActResultSchema, markPageText(result));
+  return withNotice(stampedTextResult("ActResult", ActResultSchema, markPageText(result)), pageStatusNotice(result));
 }
 
 export const actTool: ToolDefinition = {

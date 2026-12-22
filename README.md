@@ -753,6 +753,8 @@ When it connects, the server sends the client a short set of instructions (what 
 | `get_last_report` | meta | Read the most recent audit's summary JSON from the local history DB. |
 | `doctor` | meta | You want to know whether PixelCheck is ready: Node, the browser (a real launch), the MCP page tools, the API key. `fix: true` downloads a missing browser. |
 
+A page tool's `status` says whether the call worked, not what the site answered: a URL that answers 404 or 500 still opens, and the reply describes the error page the site sent. When the page answered with a status of 400 or above, the reply of `see`, `act`, `extract` and `diagnose` ends with a line that names it, for example `The page answered HTTP 404 (Not Found).` The status comes from the reply's network log, which does not say which frame a document belongs to, so the line is given only when every answer for the page's address agrees (redirects aside). There is no line from `judge`, which keeps no log; none when those answers disagree, one has no status yet, or one failed; none when the log was cut at its 500-request limit, since the page's own answer may be among the requests left out; and none for a page that changed its address with `history.pushState` after it loaded.
+
 #### `see` — one-shot navigation snapshot
 
 The lightest tool in the kit. Call it when you want to ask "what's on this page right now?" without spinning up a full audit.
@@ -1099,9 +1101,11 @@ See [ADR-015](docs/decisions/ADR-015-result-cache.md) for design.
 
 ## Artifact retention
 
-Each MCP primitive call (`see` / `act` / `extract` / `judge` / `compare`) writes a per-call subdirectory under `~/.pixelcheck/<kind>/` containing screenshots, DOM dumps, payload JSON, and the LLM response. Long-running MCP servers can accumulate gigabytes over a month. PixelCheck enforces a 30-day retention window by default and prunes lazily.
+Each MCP primitive call (`see` / `act` / `extract` / `judge` / `compare` / `diagnose`) writes a per-call subdirectory under `~/.pixelcheck/<kind>/` containing screenshots, DOM dumps, payload JSON, and the LLM response. Long-running MCP servers can accumulate gigabytes over a month. PixelCheck enforces a 30-day retention window by default and prunes lazily.
 
-`diagnose` writes to `~/.pixelcheck/diagnoses/` (`$AUDIT_DIAGNOSE_DIR`), which is not pruned yet. `audit_url` and `explore_url` write their reports to `./reports/mcp/` and `./reports/mcp-explore/` in the server's working directory, like a CLI run.
+Prune deletes only the call directories PixelCheck made, whose names have the form `<UTC time>-<6 hex>` (for example `2026-12-21T07-37-26-123Z-a1b2c3`). Anything else in the folder is left alone, whatever its age. Still, give each `AUDIT_<KIND>_DIR` a folder of its own: a deleted call directory is gone for good, not moved to the trash.
+
+`diagnose` writes to `~/.pixelcheck/diagnoses/` (`$AUDIT_DIAGNOSE_DIR`). `audit_url` and `explore_url` write their reports to `./reports/mcp/` and `./reports/mcp-explore/` in the server's working directory, like a CLI run; prune does not touch them.
 
 ```bash
 pixelcheck prune          # explicit cleanup; prints summary, exit 1 on errors
