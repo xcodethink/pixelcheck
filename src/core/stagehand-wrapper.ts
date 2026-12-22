@@ -40,6 +40,7 @@ import {
   noVideoWarning,
 } from "./browser-install.js";
 import { scrubHarFile } from "./har-scrub.js";
+import { throwIfCallCancelled } from "./call-scope.js";
 
 const log = getLogger("stagehand-wrapper");
 
@@ -238,12 +239,15 @@ function getFreePort(maxTries = 20): Promise<number> {
  * port=N` flag advertises the right ws URL inside the /json/version
  * response payload.
  */
-async function waitForCdpWsEndpoint(
+export async function waitForCdpWsEndpoint(
   port: number,
   timeoutMs = 10_000,
 ): Promise<string> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    // A cancelled call (or a unit past its time limit) has closed the
+    // browser: its endpoint will not come up, so stop waiting for it.
+    throwIfCallCancelled();
     try {
       const res = await fetch(`http://127.0.0.1:${port}/json/version`);
       if (res.ok) {

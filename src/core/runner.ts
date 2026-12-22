@@ -32,7 +32,7 @@ import type { CriticResult } from "./critic.js";
 import type { DiffResult } from "./visual-diff.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 import { getCostGuard, withCostRun } from "./cost-guard.js";
-import { CallCancelledError, callSignal, runInCallScope } from "./call-scope.js";
+import { callSignal, runInCallScope } from "./call-scope.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
 import { SessionStore } from "../observer/session-store.js";
@@ -461,6 +461,9 @@ async function runOne(
   // that has started is closed, and model calls stop, so the unit does not
   // carry on past its deadline.
   const unitAbort = new AbortController();
+  // Set when the deadline fires. What fails in the unit after that is a
+  // symptom of the deadline, which records the reason and the issue.
+  let deadlineFired = false;
   const outerSignal = callSignal();
   const unitSignal = outerSignal ? AbortSignal.any([outerSignal, unitAbort.signal]) : unitAbort.signal;
 
@@ -642,18 +645,22 @@ async function runOne(
 
     recorder.flushConsoleLog();
   } catch (err) {
-    // Stopped by the deadline, which records the reason and the issue.
-    if (err instanceof CallCancelledError && unitAbort.signal.aborted) return;
+    // A failure after the deadline fired is a symptom of it: the deadline
+    // records the reason and the issue. Decided now, so a crash from before
+    // the deadline keeps its reason while its screenshot is being taken.
+    const symptom = deadlineFired;
     const description = `Scenario crashed: ${err instanceof Error ? err.message : String(err)}`;
     // The first failure recorded is the cause; a later one, including the
     // throw a deadline's forced close produces, does not replace its reason.
-    executionError ??= description;
+    if (!symptom) executionError ??= description;
     failureScreenshot = (await takeFailureScreenshot()) ?? failureScreenshot;
-    issues.push({
-      severity: "critical",
-      description,
-      recommendation: "Check the logs and verify environment / credentials.",
-    });
+    if (!symptom) {
+      issues.push({
+        severity: "critical",
+        description,
+        recommendation: "Check the logs and verify environment / credentials.",
+      });
+    }
   } finally {
     if (screencastHandle) {
       await screencastHandle.stop().catch(() => {});
@@ -674,6 +681,7 @@ async function runOne(
   ]);
   if (deadlineTimer) clearTimeout(deadlineTimer);
   if (outcome === "__deadline__") {
+    deadlineFired = true;
     log.error(
       { scenarioId: opts.scenario.id, personaId: opts.persona.id, unitDeadlineMs },
       "unit exceeded wall-clock deadline — forcing teardown",

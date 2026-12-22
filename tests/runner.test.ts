@@ -800,13 +800,13 @@ describe("runAudit — execution failures", () => {
    * as the real launcher does once it kills a browser still starting; with
    * `finishAfterMs` it also finishes on its own, later than the deadline.
    */
-  function launchStoppedBySignal(finishAfterMs?: number) {
+  function launchStoppedBySignal(finishAfterMs?: number, failure?: Error) {
     const seen: { signal?: AbortSignal } = {};
     vi.mocked(createStagehandWrapper).mockImplementationOnce((() => {
       const signal = callSignal();
       seen.signal = signal;
       return new Promise((resolve, reject) => {
-        signal?.addEventListener("abort", () => reject(new CallCancelledError(signal.reason)), { once: true });
+        signal?.addEventListener("abort", () => reject(failure ?? new CallCancelledError(signal.reason)), { once: true });
         if (finishAfterMs !== undefined) {
           setTimeout(() => {
             if (signal?.aborted) return;
@@ -845,6 +845,25 @@ describe("runAudit — execution failures", () => {
       expect(executionFailures).toHaveLength(1);
       expect(executionFailures[0]!.error).toMatch(/wall-clock deadline/);
       // The launch stopped by the deadline is not reported as a crash of its own.
+      expect(audit.results[0].issues.map((i) => i.description)).toEqual([
+        expect.stringMatching(/wall-clock deadline/),
+      ]);
+    } finally {
+      if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+    }
+  });
+
+  it("a browser setup the deadline breaks is not reported as a crash of its own", async () => {
+    const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+    process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+    try {
+      // The deadline closes a browser that has started while Stagehand is
+      // still attaching; the setup then fails with an ordinary error.
+      launchStoppedBySignal(undefined, new Error("Target page, context or browser has been closed"));
+      const { audit, executionFailures } = await within(run(mkScenario()), 2000);
+      expect(executionFailures).toHaveLength(1);
+      expect(executionFailures[0]!.error).toMatch(/wall-clock deadline/);
       expect(audit.results[0].issues.map((i) => i.description)).toEqual([
         expect.stringMatching(/wall-clock deadline/),
       ]);
