@@ -34,6 +34,7 @@ vi.mock("../src/core/email.js", async () => ({
 vi.mock("../src/core/page-stability.js", () => ({ waitForPageStable: vi.fn(async () => undefined) }));
 
 import { executeStep, type StepContext } from "../src/handlers/index.js";
+import { pageAbandoned } from "../src/core/abandoned-pages.js";
 
 const SECRET = "value-from-the-server-env";
 
@@ -227,6 +228,197 @@ describe("a model-written visit", () => {
     expect(result.status).not.toBe("pass");
     expect(result.error).toContain("169.254.169.254");
     expect(goto.mock.calls.at(-1)![0]).toBe("about:blank");
+  });
+
+  it("closes a refused page it cannot leave, so nothing reads it afterwards", async () => {
+    const { ctx } = makeCtx("https://shop.example/");
+    let current = "https://shop.example/";
+    const page = ctx.page as unknown as {
+      goto: (u: string, o?: { timeout?: number }) => Promise<unknown>;
+      close: () => Promise<void>;
+    };
+    const goto = vi.fn(async (u: string, _o?: { timeout?: number }) => {
+      if (u === "about:blank") throw new Error("page.goto: Timeout 5000ms exceeded.");
+      current = "http://169.254.169.254/latest/meta-data/";
+      return undefined;
+    });
+    const close = vi.fn(async () => undefined);
+    page.goto = goto;
+    page.close = close;
+    (ctx.page as unknown as { url: () => string }).url = () => current;
+
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("169.254.169.254");
+    expect(result.error).toContain("could not leave that page, so it closed it");
+    expect(goto.mock.calls.at(-1)![0]).toBe("about:blank");
+    expect(goto.mock.calls.at(-1)![1]).toEqual({ timeout: 5_000 });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  /** A context whose visit lands on a refused page that about:blank cannot replace. */
+  function stuckOnRefusedPage(close: () => Promise<void>): StepContext {
+    const { ctx } = makeCtx("https://shop.example/");
+    let current = "https://shop.example/";
+    const page = ctx.page as unknown as {
+      goto: (u: string) => Promise<unknown>;
+      close: () => Promise<void>;
+      url: () => string;
+    };
+    page.goto = async (u: string) => {
+      if (u === "about:blank") throw new Error("page.goto: Timeout 5000ms exceeded.");
+      current = "http://169.254.169.254/latest/meta-data/";
+      return undefined;
+    };
+    page.close = close;
+    page.url = () => current;
+    return ctx;
+  }
+
+  it("takes no failure screenshot of a refused page it closed, and marks the page given up on", async () => {
+    const ctx = stuckOnRefusedPage(async () => undefined);
+    expect(pageAbandoned(ctx.page)).toBe(false);
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.error).toContain("could not leave that page, so it closed it");
+    expect(result.screenshot).toBeUndefined();
+    const shots = (ctx.recorder.screenshot as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+    expect(shots.filter((name) => name.endsWith("-FAIL"))).toEqual([]);
+    expect(pageAbandoned(ctx.page)).toBe(true);
+  });
+
+  it("stops waiting for a close that does not finish", async () => {
+    vi.useFakeTimers();
+    try {
+      const ctx = stuckOnRefusedPage(() => new Promise<void>(() => undefined));
+      let settled = false;
+      const running = executeStep(visit("https://93.184.215.14/go"), ctx, "model").then((r) => {
+        settled = true;
+        return r;
+      });
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      const result = await running;
+      expect(result.error).toContain("could not leave that page, so it closed it");
+      expect(pageAbandoned(ctx.page)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not mark a refused page it left as given up on", async () => {
+    const { ctx } = makeCtx("https://shop.example/", "http://169.254.169.254/latest/meta-data/");
+    await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(pageAbandoned(ctx.page)).toBe(false);
+  });
+
+  it("does not close a refused page it left", async () => {
+    const { ctx } = makeCtx("https://shop.example/", "http://169.254.169.254/latest/meta-data/");
+    const close = vi.fn(async () => undefined);
+    (ctx.page as unknown as { close: () => Promise<void> }).close = close;
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).not.toContain("could not leave");
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("keeps the navigation's own error when it timed out before the page changed", async () => {
+    const timeout = new Error("page.goto: Timeout 30000ms exceeded.");
+    const { ctx } = makeCtx("https://shop.example/");
+    // The page a click led to earlier, which a model-written visit may not open.
+    const goto = vi.fn(async (_url: string) => {
+      throw timeout;
+    });
+    Object.assign(ctx.page, { url: () => "http://127.0.0.1:6379/", goto });
+    const result = await executeStep(visit("https://93.184.215.14/slow"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("Timeout 30000ms exceeded");
+    expect(result.error).not.toContain("6379");
+    expect(goto.mock.calls.map((c) => c[0])).not.toContain("about:blank");
+  });
+
+  /**
+   * A page whose navigations a test drives: `respond` emits the final
+   * answer to a navigation request, and `navigate` the main frame's
+   * commit, as Playwright's "response" and "framenavigated" events do.
+   */
+  function drivenPage(ctx: StepContext, at: string) {
+    const mainFrame = {};
+    const listeners: Record<string, Array<(arg: unknown) => void>> = { response: [], framenavigated: [] };
+    const state = { current: at };
+    const emit = (event: string, arg: unknown) => {
+      for (const l of [...listeners[event]!]) l(arg);
+    };
+    const request = (url: string, redirectedFrom: unknown = null) => ({
+      url: () => url,
+      isNavigationRequest: () => true,
+      frame: () => mainFrame,
+      redirectedFrom: () => redirectedFrom,
+    });
+    Object.assign(ctx.page, {
+      url: () => state.current,
+      mainFrame: () => mainFrame,
+      on: (event: string, l: (arg: unknown) => void) => listeners[event]!.push(l),
+      off: (event: string, l: (arg: unknown) => void) => listeners[event]!.splice(listeners[event]!.indexOf(l), 1),
+    });
+    return {
+      state,
+      listeners,
+      /** The final answer to a request for `url`, redirected there from `from` if given. */
+      respond: (url: string, from?: string) =>
+        emit("response", { status: () => 200, request: () => request(url, from ? request(from) : null) }),
+      navigate: (url: string) => {
+        state.current = url;
+        emit("framenavigated", mainFrame);
+      },
+    };
+  }
+
+  it("leaves a refused page a redirect committed before the timeout, even at the URL it was on", async () => {
+    const { ctx } = makeCtx("https://shop.example/");
+    const refused = "http://127.0.0.1:6379/";
+    const page = drivenPage(ctx, refused);
+    // The visit is redirected back to the refused page the browser was on,
+    // which is committed again; then the navigation times out.
+    const goto = vi.fn(async (u: string) => {
+      if (u === "about:blank") {
+        page.state.current = u;
+        return undefined;
+      }
+      page.respond(refused, u);
+      page.navigate(refused);
+      throw new Error("page.goto: Timeout 30000ms exceeded.");
+    });
+    Object.assign(ctx.page, { goto });
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("6379");
+    expect(goto.mock.calls.map((c) => c[0])).toContain("about:blank");
+    expect(page.listeners.response).toHaveLength(0);
+    expect(page.listeners.framenavigated).toHaveLength(0);
+  });
+
+  it("keeps the navigation's own error when the page already open navigated by itself before the timeout", async () => {
+    const { ctx } = makeCtx("https://shop.example/");
+    const refused = "http://127.0.0.1:6379/";
+    const page = drivenPage(ctx, refused);
+    // The open page reloads itself while the visit's own request gets no
+    // answer; then the navigation times out.
+    const goto = vi.fn(async (u: string) => {
+      if (u === "about:blank") {
+        page.state.current = u;
+        return undefined;
+      }
+      page.respond(refused);
+      page.navigate(refused);
+      throw new Error("page.goto: Timeout 30000ms exceeded.");
+    });
+    Object.assign(ctx.page, { goto });
+    const result = await executeStep(visit("https://93.184.215.14/slow"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("Timeout 30000ms exceeded");
+    expect(result.error).not.toContain("6379");
+    expect(goto.mock.calls.map((c) => c[0])).not.toContain("about:blank");
   });
 
   it("keeps the navigation's own error when it failed on the browser's error page", async () => {

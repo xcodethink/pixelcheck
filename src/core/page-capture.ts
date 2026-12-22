@@ -14,6 +14,7 @@ import * as path from "node:path";
 import type { Page } from "playwright";
 
 import { readPngSize } from "./image.js";
+import { withinReadLimit } from "./page-read-limit.js";
 
 export interface CaptureInfo {
   path: string;
@@ -54,16 +55,20 @@ export function saveCapture(buf: Buffer, filePath: string): CaptureInfo {
 
 /**
  * Measure how wide the page is against the viewport. Returns undefined when
- * the page cannot be measured (closed, navigating, or a test stub that does
- * not answer with two widths), so a measuring failure never fails the call.
+ * the page cannot be measured (closed, navigating, not answering within the
+ * read limit, or a test stub that does not answer with two widths), so a
+ * measuring failure never fails the call.
  */
 export async function measureLayout(page: Page): Promise<PageLayout | undefined> {
   let raw: unknown;
   try {
-    raw = await page.evaluate(() => ({
-      layoutViewportWidth: window.innerWidth,
-      layoutScrollWidth: document.documentElement.scrollWidth,
-    }));
+    raw = await withinReadLimit(
+      page.evaluate(() => ({
+        layoutViewportWidth: window.innerWidth,
+        layoutScrollWidth: document.documentElement.scrollWidth,
+      })),
+      "measuring its layout",
+    );
   } catch {
     return undefined;
   }
