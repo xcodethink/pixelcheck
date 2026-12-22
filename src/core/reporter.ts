@@ -545,7 +545,8 @@ function renderTrendSection(history: HistoryEntry[]): string {
 
   return `<div class="trend-section">
     <h2>Quality Trend (Last ${sorted.length} Runs)</h2>
-    <div class="trend-chart">${svg}${unscoredNote}</div>
+    <div class="trend-chart">${svg}</div>
+    ${unscoredNote}
     ${reliabilitySection}
     <table class="trend-table">
       <thead>

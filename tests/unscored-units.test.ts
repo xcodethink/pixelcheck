@@ -166,6 +166,11 @@ describe("history leaves unscored units out of a run's score", () => {
     const html = fs.readFileSync(writeHtmlReport(latest, runDir, reports), "utf-8");
     expect(html).toContain("Quality Trend (Last 3 Runs)");
     expect(html).toContain("1 of 3 runs was not scored and is not plotted.");
+    // The chart box is a fixed 200px with overflow hidden, so the note sits
+    // after it, where it cannot be cut off.
+    const chart = html.match(/<div class="trend-chart">[\s\S]*?<\/svg><\/div>/)?.[0] ?? "";
+    expect(chart).not.toBe("");
+    expect(chart).not.toContain("not plotted");
     // Oldest run at the left edge, newest at the right edge; the gap is the unscored run.
     const xs = [...html.matchAll(/<circle cx="([\d.]+)"/g)].map((m) => Number(m[1]));
     expect(xs).toEqual([30, 570]);
