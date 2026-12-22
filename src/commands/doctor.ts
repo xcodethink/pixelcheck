@@ -123,6 +123,10 @@ export interface DoctorProbes {
 /**
  * The floor `package.json` actually declares.
  *
+ * It is 22.12, not 22.0: the browser-automation engine (Stagehand) declares
+ * `^20.19.0 || >=22.12.0`, so on 22.0 to 22.11 doctor said the environment
+ * was fine and the engine was then run on a Node it does not support.
+ *
  * This check used to accept Node 18 and print "(>= 18 required)", which is a
  * doctor telling a user their environment is fine when the package they just
  * installed disagrees. `engines.node` has said `>=22.0.0` since v2.0.0, and `>=20.0.0` before that;
@@ -136,29 +140,39 @@ export interface DoctorProbes {
  * contract test below pins the two together.
  */
 const MIN_NODE_MAJOR = 22;
+const MIN_NODE_MINOR = 12;
+const MIN_NODE = `${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}`;
+
+/** Whether a Node version (`22.12.0`, `v24.1.0`) is at or above the floor. */
+export function meetsNodeFloor(version: string): boolean {
+  const [major = NaN, minor = NaN] = version.replace(/^v/, "").split(".").map((n) => parseInt(n, 10));
+  if (Number.isNaN(major) || Number.isNaN(minor)) return false;
+  return major > MIN_NODE_MAJOR || (major === MIN_NODE_MAJOR && minor >= MIN_NODE_MINOR);
+}
 
 function checkNodeVersion(): DoctorCheck {
   const v = process.versions.node;
-  const major = parseInt(v.split(".")[0]!, 10);
-  if (major >= MIN_NODE_MAJOR) {
+  if (meetsNodeFloor(v)) {
     return {
       name: "Node.js version",
       status: "ok",
-      message: `v${v} (>= ${MIN_NODE_MAJOR} required)`,
+      message: `v${v} (>= ${MIN_NODE} required)`,
     };
   }
   return {
     name: "Node.js version",
     status: "fail",
-    message: `v${v} is below the supported floor of ${MIN_NODE_MAJOR}`,
+    message: `v${v} is below the supported floor of ${MIN_NODE}`,
     remedy:
-      `Upgrade to Node.js ${MIN_NODE_MAJOR}+. Node 20 reached end-of-life on ` +
+      `Upgrade to Node.js ${MIN_NODE} or later. Node 20 reached end-of-life on ` +
       "2026-04-30 and is no longer supported as of v2.0.0. See docs/INSTALLATION.md.",
   };
 }
 
 /** Exported so a test can pin it against `engines.node`. */
 export const _MIN_NODE_MAJOR_FOR_TESTS = MIN_NODE_MAJOR;
+/** The full floor, `22.12`, for the same test. */
+export const _MIN_NODE_FOR_TESTS = MIN_NODE;
 
 function checkPlatform(): DoctorCheck {
   const supported = ["darwin", "linux", "win32"];

@@ -126,6 +126,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs out, the result says `may_still_be_loading: true`. A page that
   keeps polling is still not flagged; one that holds a request open for
   good (long polling) now is.
+- **The Node.js floor is 22.12, the oldest 22.x the browser engine
+  supports.** `engines.node` said `>=22.0.0` and `doctor` passed any 22.x,
+  but Stagehand, which drives the browser, declares
+  `^20.19.0 || >=22.12.0`. On Node 22.0 to 22.11, `doctor` said the
+  environment was fine. `engines.node` is now `>=22.12.0`, and `doctor`
+  fails below 22.12 and says to upgrade. npm only warns about `engines`
+  unless `engine-strict` is set, so an install on an older 22.x still
+  goes through.
+  The example post-deploy workflow in `docs/integration/` set up Node 20;
+  it now sets up Node 22.
 - **`get_last_report` returns the audit an MCP client just ran.**
   `audit_url` and `explore_url` said they write history, but only the CLI
   saved runs to `./reports/history.db`. After an MCP audit,
