@@ -14,7 +14,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium, type Browser } from "playwright";
 
 import { settleAfterLoad, trackRequests } from "../../src/core/page-settle.js";
+import { act } from "../../src/core/primitives/act.js";
 import { see } from "../../src/core/primitives/see.js";
+import { WhiteboxCollector } from "../../src/core/whitebox-collector.js";
 
 let server: http.Server;
 let base: string;
@@ -29,6 +31,7 @@ beforeAll(async () => {
     };
     // Once loaded, a script that never returns keeps the page busy.
     if (req.url === "/busy") return html("<h1>Busy</h1><script>addEventListener('load', () => setTimeout(() => { for (;;) {} }, 50))</script>");
+    if (req.url === "/busy-form") return html("<input id='name'><script>addEventListener('load', () => setTimeout(() => { for (;;) {} }, 50))</script>");
     // Once loaded, the page navigates to an address that never answers.
     if (req.url === "/moves-on") return html("<h1>Moving on</h1><script>addEventListener('load', () => setTimeout(() => { location.href = '/never' }, 50))</script>");
     if (req.url === "/never") return;
@@ -67,5 +70,48 @@ describe("a page that does not answer", () => {
     // Its 3 s budget, plus a second for each script the page did not answer.
     expect(Date.now() - started).toBeLessThan(8_000);
     expect(settled).toBe(false);
+  }, 60_000);
+
+  it("act: a fill and a key press on a busy page each end with the reason, and so does the call", async () => {
+    const started = Date.now();
+    const r = await act({
+      url: `${base}/busy-form`,
+      steps: [
+        { type: "fill", selector: "#name", value: "Ada", timeout_ms: 2_000 },
+        { type: "press", key: "Enter" },
+      ],
+      stopOnError: false,
+      artifactsRoot: workspace,
+      timeoutMs: 15_000,
+    });
+    expect(Date.now() - started).toBeLessThan(60_000);
+    expect(r.status).toBe("error");
+    expect(r.steps.map((s) => s.status)).toEqual(["error", "error"]);
+    expect(r.steps[1]!.error).toMatch(/^The page did not answer within 10 s while pressing a key/);
+    expect(r.error).toMatch(/The page did not answer within 10 s while reading its title/);
+  }, 90_000);
+
+  it("diagnostics of a page and a popup that do not answer end with what could be read", async () => {
+    browser ??= await chromium.launch({ headless: true });
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      const whitebox = new WhiteboxCollector(context, page);
+      whitebox.attach();
+      await page.goto(`${base}/busy`, { waitUntil: "load" });
+      const popup = await context.newPage();
+      await popup.goto(`${base}/busy`, { waitUntil: "load" });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const started = Date.now();
+      const data = await whitebox.collect();
+      // One read limit for the popup's title (its text is not asked for)
+      // and one for the page's storage, side by side.
+      expect(Date.now() - started).toBeLessThan(25_000);
+      expect(data.storage).toMatchObject({ local_storage: {}, session_storage: {} });
+      expect(data.popups).toHaveLength(1);
+      expect(data.popups[0]).toMatchObject({ title: "", body_text: "", closed: false });
+    } finally {
+      await context.close().catch(() => {});
+    }
   }, 60_000);
 });

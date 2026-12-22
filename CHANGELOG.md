@@ -63,12 +63,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A page that does not answer ends the call instead of holding it.**
   While a page ran a script that did not return, or navigated to an
   address that never answered, any script sent to it waited forever, and
-  so did `see`, `act` and `extract`: the settle step after `load` and the
-  reads after it (title, DOM summary, layout, performance timings) had no
-  time limit, so the call hung until the client cancelled it. Each read
-  now stops after 10 s, the settle step treats an unanswered page as not
-  settled, and the call ends with "The page did not answer within 10 s
-  while …" and why. A page screenshot that times out (Playwright's 30 s)
+  so did `see`, `act` and `extract`: the settle step after `load`, the
+  reads after it (title, DOM summary, layout, performance timings, the
+  popups and storage the diagnostics read), the read-back after a `fill`
+  and a `press` step without a selector had no time limit, so the call
+  hung until the client cancelled it. Each of them now stops after 10 s,
+  the settle step treats an unanswered page as not settled, and the call
+  ends with "The page did not answer within 10 s while …" and why. A page screenshot that times out (Playwright's 30 s)
   now says the page is busy, still navigating or still loading a web font,
   instead of "No element matches the target".
 - **Audits that start in the same second each get their own report.** A
