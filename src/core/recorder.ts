@@ -19,6 +19,10 @@ const LAZY_SCROLL_STEP_PX = 400;
 const LAZY_SCROLL_MAX_STEPS = 100;
 /** How long to wait for that scroll before going on without it. */
 const LAZY_SCROLL_WAIT_MS = LAZY_SCROLL_MAX_STEPS * 100 + 5_000;
+/** Where the page keeps the scroll's timer, so the scroll can be stopped when the wait for it ends first. */
+const LAZY_SCROLL_TIMER_KEY = "__pixelcheckLazyScrollTimer";
+/** How long stopping that scroll may take; a page too busy to answer is left as it is. */
+const LAZY_SCROLL_STOP_MS = 2_000;
 
 /**
  * Recorder: attaches listeners to a Page and accumulates artifacts.
@@ -370,7 +374,7 @@ export class Recorder {
     let waitTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       const scroll = this.page.evaluate(
-        async ({ distance, maxSteps }) => {
+        async ({ distance, maxSteps, key }) => {
           return await new Promise<boolean>((resolve) => {
             let totalHeight = 0;
             let steps = 0;
@@ -385,13 +389,15 @@ export class Recorder {
               const reachedEnd = totalHeight >= scrollHeight + window.innerHeight;
               if (reachedEnd || steps >= maxSteps) {
                 clearInterval(timer);
+                delete (window as unknown as Record<string, unknown>)[key];
                 window.scrollTo(0, 0);
                 setTimeout(() => resolve(reachedEnd), 400);
               }
             }, 100);
+            (window as unknown as Record<string, unknown>)[key] = timer;
           });
         },
-        { distance: LAZY_SCROLL_STEP_PX, maxSteps: LAZY_SCROLL_MAX_STEPS },
+        { distance: LAZY_SCROLL_STEP_PX, maxSteps: LAZY_SCROLL_MAX_STEPS, key: LAZY_SCROLL_TIMER_KEY },
       );
       const timedOut = new Promise<"timeout">((resolve) => {
         waitTimer = setTimeout(() => resolve("timeout"), LAZY_SCROLL_WAIT_MS);
@@ -404,7 +410,24 @@ export class Recorder {
           "stopped scrolling for lazy content before the end of the page; content further down may not have loaded",
         );
         if (outcome === "timeout") {
-          await this.page.evaluate(() => window.scrollTo(0, 0)).catch(() => undefined);
+          // The scroll's timer may still be running (a busy page slows it
+          // down): stop it, so the page does not keep moving while it is
+          // photographed, and go back to the top.
+          let stopTimer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            this.page
+              .evaluate((key) => {
+                const w = window as unknown as Record<string, unknown>;
+                clearInterval(w[key] as ReturnType<typeof setInterval> | undefined);
+                delete w[key];
+                window.scrollTo(0, 0);
+              }, LAZY_SCROLL_TIMER_KEY)
+              .catch(() => undefined),
+            new Promise<void>((resolve) => {
+              stopTimer = setTimeout(resolve, LAZY_SCROLL_STOP_MS);
+            }),
+          ]);
+          clearTimeout(stopTimer);
         }
       }
       // Extra settle for any post-scroll fetches to complete

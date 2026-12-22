@@ -40,6 +40,19 @@ const NO_TIMER = `<!doctype html><html><body style="margin:0">
 <script>window.setInterval = () => 0;</script>
 </body></html>`;
 
+// A long page that is busy: every tick of a timer it is given waits 400 ms
+// first, so the 100 steps take far longer than PixelCheck waits for them.
+const BUSY = `<!doctype html><html><body style="margin:0">
+<div style="height:60000px">tall</div>
+<script>
+const realSetInterval = window.setInterval;
+window.setInterval = (fn, ms) => realSetInterval(() => {
+  const end = Date.now() + 400;
+  while (Date.now() < end) {}
+  fn();
+}, ms);
+</script></body></html>`;
+
 // A page that ends, with an image that only loads when scrolled to.
 const ENDS = `<!doctype html><html><body style="margin:0">
 <div style="height:3000px">top</div>
@@ -62,7 +75,9 @@ afterAll(async () => {
   for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-async function capture(html: string): Promise<{ ms: number; segments: number; height: number; text: string; scrollY: number }> {
+async function capture(
+  html: string,
+): Promise<{ ms: number; segments: number; height: number; text: string; scrollY: number; movedAfter: number }> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lazy-scroll-"));
   dirs.push(dir);
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
@@ -75,7 +90,10 @@ async function capture(html: string): Promise<{ ms: number; segments: number; he
     const height = await page.evaluate(() => document.documentElement.scrollHeight);
     const text = await page.evaluate(() => document.body.innerText);
     const scrollY = await page.evaluate(() => window.scrollY);
-    return { ms, segments: shot.segments.length, height, text, scrollY };
+    // Whether anything still scrolls the page once the capture is done.
+    await page.waitForTimeout(1_500);
+    const movedAfter = (await page.evaluate(() => window.scrollY)) - scrollY;
+    return { ms, segments: shot.segments.length, height, text, scrollY, movedAfter };
   } finally {
     await page.close();
   }
@@ -98,6 +116,15 @@ describe("the scroll before an audit's segment screenshots", () => {
     expect(r.segments).toBeGreaterThan(0);
     expect(r.scrollY).toBe(0);
   }, 60_000);
+
+  it("stops the scroll on a busy page when the wait for it ends first", async () => {
+    const r = await capture(BUSY);
+    // 15 s of waiting, then the shots. A scroll left running keeps the page
+    // busy until its 100 steps are done, about 40 s.
+    expect(r.ms).toBeLessThan(32_000);
+    expect(r.segments).toBeGreaterThan(0);
+    expect(r.movedAfter).toBe(0);
+  }, 90_000);
 
   it("still scrolls a page that ends all the way down and back", async () => {
     const r = await capture(ENDS);

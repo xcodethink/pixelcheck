@@ -79,8 +79,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Unit exceeded the 600s wall-clock deadline". The scroll now stops after
   100 steps (about 10 seconds and 40,000 px), goes back to the top, and
   the audit goes on; the log says it stopped early. PixelCheck also stops
-  waiting after 15 seconds if the page's own script stopped the scroll.
-  A page that ends within that distance is scrolled as before.
+  waiting after 15 seconds, when the page's own script stopped the scroll
+  or a busy page slowed it down, and then stops the scroll, so the page
+  does not keep moving while it is photographed. A page that ends within
+  that distance is scrolled as before.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
