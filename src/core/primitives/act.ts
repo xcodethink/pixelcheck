@@ -44,6 +44,7 @@ import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
 import { extractDomSummary, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
+import { readTitle, withinReadLimit } from "../page-read-limit.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
 import { RESULT_SCHEMA_VERSION } from "../result-schema.js";
@@ -375,7 +376,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       }
 
       urlFinal = safePageUrl(page, opts.url);
-      title = await page.title().catch(() => "");
+      title = await readTitle(page);
 
       try {
         const buf = await page.screenshot({ fullPage, type: "png" });
@@ -389,7 +390,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
 
       if (includeDom) {
         try {
-          const summary = await extractDomSummary(page);
+          const summary = await withinReadLimit(extractDomSummary(page), "summarizing its content");
           dom = {
             interactive_count: summary.totalInteractive,
             headings: summary.headings ?? [],
@@ -820,12 +821,12 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       }
       case "scroll": {
         if (ctx.step.to_bottom) {
-          await ctx.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+          await withinReadLimit(ctx.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)), "scrolling it");
         } else if (ctx.step.selector) {
           await ctx.page.locator(ctx.step.selector).first().scrollIntoViewIfNeeded();
         } else if (typeof ctx.step.delta_y === "number") {
           const dy = ctx.step.delta_y;
-          await ctx.page.evaluate((delta) => window.scrollBy(0, delta), dy);
+          await withinReadLimit(ctx.page.evaluate((delta) => window.scrollBy(0, delta), dy), "scrolling it");
         } else {
           // No to_bottom / selector / delta_y → there is nothing to scroll.
           // Reporting success would mask a misconfigured step; fail loudly

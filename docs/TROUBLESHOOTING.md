@@ -328,6 +328,20 @@ Page is slower than the step's timeout, or the selector is wrong:
 For semantic / NL steps that resolve to a selector at runtime (`act`),
 the timeout governs the entire AI + click cycle.
 
+### `The page did not answer within 10 s while …` or `Taking the screenshot timed out`
+
+The page was busy running a script of its own that did not return, or it
+was navigating to an address that never answered. A script PixelCheck sends
+to such a page is not run, so each read of it (its title, the DOM summary,
+the layout) stops after 10 s, a screenshot after 30 s, and the call ends
+with this error instead of waiting until the client gives up. The settle
+step after `load` treats a page that does not answer as not settled
+(`may_still_be_loading: true`).
+
+Retry once the page has finished loading. If it never does, look at the
+page itself: a script in an endless loop, or a redirect to a server that
+does not respond.
+
 ### Screenshots are all-white / all-black
 
 Page took a screenshot before render finished. Two fixes:
