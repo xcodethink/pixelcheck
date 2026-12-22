@@ -308,6 +308,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now asks what the instruction itself would do and clicks an element only
   when every suggested action is a click; when any is to type, choose or
   scroll, the step goes on to the next fallback.
+- **A refused page the CLI cannot leave is closed.** When a visit the
+  model wrote was redirected to an address the URL check refuses, the run
+  went to `about:blank` and reported the refusal. If the page did not let
+  go (a page whose script keeps the browser busy does not), the failure
+  was ignored and the page stayed: the unit's failure screenshot and the
+  agent's next look at the page read the refused page. Leaving now waits
+  at most 5 seconds; a page that is still there is closed (closing is
+  given 5 seconds as well), no failure screenshot is taken of it (neither
+  the step's nor the unit's), and the error says so. The unit ends there with that error instead of going on
+  to the agent's next step.
 - **`diagnose` no longer reports 100 when the model's reply is unusable.**
   A reply that could not be read as JSON, had no list of findings, or
   listed only findings that could not be used (no valid severity,

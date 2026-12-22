@@ -23,6 +23,7 @@ import { withRetry } from "../core/retry.js";
 import { waitForMessage } from "../core/email.js";
 import { diffAgainstBaseline, type DiffResult } from "../core/visual-diff.js";
 import { waitForPageStable } from "../core/page-stability.js";
+import { giveUpOn, pageAbandoned } from "../core/abandoned-pages.js";
 import { BudgetExceededError } from "../core/cost-guard.js";
 import { generateMutations, autoDiscoverSelectors } from "../core/instruction-mutator.js";
 import {
@@ -113,10 +114,11 @@ export async function executeStep(
   } catch (err) {
     consoleErrors.push(...ctx.recorder.drainConsoleErrors());
     const message = err instanceof Error ? err.message : String(err);
-    // Take a failure screenshot for forensics
-    const failShot = await ctx.recorder
-      .screenshot(`${step.id}-FAIL`)
-      .catch(() => undefined);
+    // Take a failure screenshot for forensics, unless the page is a refused
+    // one PixelCheck gave up on: that page stays out of the report.
+    const failShot = pageAbandoned(ctx.page)
+      ? undefined
+      : await ctx.recorder.screenshot(`${step.id}-FAIL`).catch(() => undefined);
 
     return {
       step_id: step.id,
@@ -298,8 +300,39 @@ async function leaveIfRefused(ctx: StepContext, url: string): Promise<void> {
   try {
     await assertModelVisitAllowed(landed, ctx.scenario.start_url);
   } catch (err) {
-    await ctx.page.goto("about:blank").catch(() => undefined);
+    if (!(await leavePage(ctx.page)) && err instanceof Error) {
+      err.message +=
+        "\nPixelCheck could not leave that page, so it closed it to keep the page out of the report; the rest of this unit cannot run.";
+    }
     throw err;
+  }
+}
+
+/** How long leaving a refused page may take before the page is closed instead. */
+const LEAVE_TIMEOUT_MS = 5_000;
+
+/**
+ * Leave a refused page for about:blank. When that fails (the page does not
+ * answer, or holds the navigation), close the page: the failure screenshot
+ * and the next round's snapshot would otherwise read the refused page.
+ * Closing can hang as well, so it is given the same time, and the page is
+ * marked given up on before it starts. Returns whether the page was left.
+ */
+async function leavePage(page: Page): Promise<boolean> {
+  try {
+    await page.goto("about:blank", { timeout: LEAVE_TIMEOUT_MS });
+    return true;
+  } catch {
+    giveUpOn(page);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      page.close().catch(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, LEAVE_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    return false;
   }
 }
 
