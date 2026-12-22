@@ -258,17 +258,18 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
  * page comes after it.
  */
 function answersNavigation(response: Response, frame: Frame, target: string): boolean {
-  if (REDIRECT_STATUSES.has(response.status())) return false;
-  const request = response.request();
+  // It runs inside the page's event emitter, so it never throws (a service
+  // worker's request, for one, has no frame).
   try {
+    if (REDIRECT_STATUSES.has(response.status())) return false;
+    const request = response.request();
     if (!request.isNavigationRequest() || request.frame() !== frame) return false;
+    let first = request;
+    for (let from = first.redirectedFrom(); from; from = from.redirectedFrom()) first = from;
+    return withoutHash(first.url()) === target;
   } catch {
-    // A service worker's request has no frame.
     return false;
   }
-  let first = request;
-  for (let from = first.redirectedFrom(); from; from = from.redirectedFrom()) first = from;
-  return withoutHash(first.url()) === target;
 }
 
 /** `url` in the form the browser requests it: normalized, without its fragment. */
