@@ -189,6 +189,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now asks what the instruction itself would do and clicks an element only
   when every suggested action is a click; when any is to type, choose or
   scroll, the step goes on to the next fallback.
+- **The README says what an entry for an `https` port on this machine
+  opens.** It said an entry such as `localhost:8443` does not open the
+  port to pages from elsewhere. That holds over plain http and `ws`, where
+  the guard reads the request; an `https` or `wss` port takes a connection
+  from any page once an entry names it, because the guard cannot read
+  inside TLS, as the 4.0.0 notes say. The code is unchanged.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
