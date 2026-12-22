@@ -32,6 +32,8 @@ import {
 import type { WaitFor } from "../../core/primitives/see.js";
 import { ExtractResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { pageStatusNotice } from "../page-status-notice.js";
+import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
@@ -171,7 +173,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (w && h) opts.viewport = { width: w, height: h };
 
   const result = await extract(opts);
-  return stampedTextResult("ExtractResult", ExtractResultSchema, markPageText(result));
+  return withNotice(stampedTextResult("ExtractResult", ExtractResultSchema, markPageText(result)), pageStatusNotice(result));
 }
 
 export const extractTool: ToolDefinition = {

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AV Fixture — Fetch too slow</title>
+</head>
+<body>
+<h1>Report</h1>
+<div id="panel"><p>shell</p></div>
+<script>
+  // Two 2 s requests one after the other: the content arrives after the
+  // settle budget, so the capture must say the page may still be loading.
+  fetch("/api/slow")
+    .then(function () { return fetch("/api/slow"); })
+    .then(function () { document.getElementById("panel").innerHTML = "<p>Report ready.</p>"; });
+</script>
+</body>
+</html>

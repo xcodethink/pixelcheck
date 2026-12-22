@@ -17,6 +17,8 @@ import { requireString, resolvePersonaWithNotice } from "../helpers.js";
 import { withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 import { throwIfCallCancelled } from "../../core/call-scope.js";
+import { isUnitScored } from "../../core/unit-score.js";
+import { saveMcpAuditToHistory } from "../history-save.js";
 
 const inputSchema = {
   type: "object",
@@ -119,18 +121,27 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const runDir = path.join(outRoot, audit.run_id);
   const jsonPath = writeJsonReport(audit, runDir);
   const spaPath = writeSpaReport(audit, runDir, { warnings });
+  const historyWarning = await saveMcpAuditToHistory(audit);
+  if (historyWarning) warnings.push(historyWarning);
   const r = audit.results[0];
+  // A unit with no score has `overall_score: 0`, which reads as a page that
+  // scored 0. Leave the field out and say why instead.
+  const scored = r !== undefined && isUnitScored(r);
+  const replyWarnings =
+    r !== undefined && !scored
+      ? [...warnings, "Not scored: no score came back for this page, so overall_score is omitted."]
+      : warnings;
   return withNotice(
     stampedTextResult("AuditUrlResult", AuditUrlResultSchema, {
       status: r?.status,
-      overall_score: r?.overall_score,
+      ...(scored ? { overall_score: r.overall_score } : {}),
       cost_usd: audit.summary.total_cost_usd,
       issues: r?.issues.length ?? 0,
       critical_issues: audit.summary.critical_issues,
       report_json: jsonPath,
       report_html: spaPath,
       ...presetFailureFields({ label: "audit", url, audit, executionFailures }),
-      ...(warnings.length > 0 ? { warnings } : {}),
+      ...(replyWarnings.length > 0 ? { warnings: replyWarnings } : {}),
     }),
     personaNotice ?? null,
   );

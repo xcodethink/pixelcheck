@@ -36,6 +36,12 @@ export interface ComputerUseResult {
   iterations: number;
   costUsd: number;
   history: Array<{ role: string; summary: string }>;
+  /**
+   * True when the loop stopped because it used all its turns while the
+   * model still had actions to take, so the task is not known to be done.
+   * False when the model ended the task itself.
+   */
+  reachedLimit: boolean;
 }
 
 interface AnyContentBlock {
@@ -158,7 +164,7 @@ export async function runComputerUseTask(
 
     if (toolUses.length === 0) {
       // Done
-      return { finalText, iterations: iter + 1, costUsd: totalCost, history };
+      return { finalText, iterations: iter + 1, costUsd: totalCost, history, reachedLimit: false };
     }
 
     // Execute each tool use sequentially
@@ -219,6 +225,7 @@ export async function runComputerUseTask(
     iterations: maxIter,
     costUsd: totalCost,
     history,
+    reachedLimit: true,
   };
 }
 
