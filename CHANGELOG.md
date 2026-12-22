@@ -303,6 +303,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tools' advisories are listed as they are today. SECURITY.md now says how
   the browser download is checked, and that it is not checked against a
   per-file checksum because none is published.
+- **When every model provider fails, the error says what to do.**
+  `AllProvidersFailedError` from `createProvider()`'s fallback chain listed
+  what went wrong with each provider and stopped there. It now ends with
+  a step for each failure it recognises: set `ANTHROPIC_API_KEY` when it is
+  missing, check it when the API does not accept it, run
+  `pixelcheck doctor` for any other Anthropic failure, start Ollama or set
+  `OLLAMA_BASE_URL` when Ollama cannot be reached, and pull the model when
+  Ollama does not have it. A cost-guard stop already names the setting to
+  change and gets no step. A cancelled tool call is now thrown as the
+  cancel, without trying the next provider; it used to be reported as
+  every provider failing.
+- **A lock a caller in the same process still holds is no longer taken
+  over.** The file lock behind the spend ledger, the first open of the
+  local databases (history, result cache) and the browser install judged
+  a lock abandoned once its
+  timestamp passed the stale age, even while its holder was still inside.
+  When the holder's refresh ran late (a stalled event loop, a machine that
+  slept), a second caller in the same process, such as another MCP tool
+  call, went in beside it. The process now knows which of its own callers
+  hold a lock, and their locks are held however old. A lock from another
+  process still goes by its age, since a live process id may belong to a
+  new process that reused a crashed holder's id.
+- **`pixelcheck-mcp` exits on SIGTERM while a browser is open.** Playwright
+  listens for SIGTERM and SIGHUP while it has a browser open, and its
+  handler closes the browsers without exiting; with that listener there,
+  Node no longer ended the process, and the open stdin kept the server
+  running until the client killed it. The server now exits with 143 on
+  SIGTERM (129 on SIGHUP) once its browsers are closed, or after 5 seconds,
+  whichever comes first; any browser still running is killed at exit. A
+  second signal exits at once. An idle server exits at once, as before.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
