@@ -46,6 +46,9 @@ const mockState = vi.hoisted(() => {
     stagehandInitCalls: number;
     stagehandCloseCalls: number;
     stagehandInitShouldHang: boolean;
+    // Run inside stagehand.init() / stagehand.close() when set
+    onStagehandInit: (() => Promise<void>) | null;
+    onStagehandClose: (() => void) | null;
     StagehandShouldBeUndefined: boolean;
     // Tokens each act / extract / observe call adds to the fake's counters
     tokensPerAiCall: number;
@@ -72,6 +75,8 @@ const mockState = vi.hoisted(() => {
     stagehandInitCalls: 0,
     stagehandCloseCalls: 0,
     stagehandInitShouldHang: false,
+    onStagehandInit: null,
+    onStagehandClose: null,
     StagehandShouldBeUndefined: false,
     tokensPerAiCall: 0,
     aiCalls: 0,
@@ -171,9 +176,11 @@ vi.mock("@browserbasehq/stagehand", async () => {
         await new Promise(() => {});
       }
       mockState.capture.stagehandInitCalls++;
+      if (mockState.capture.onStagehandInit) await mockState.capture.onStagehandInit();
     }
     async close() {
       mockState.capture.stagehandCloseCalls++;
+      mockState.capture.onStagehandClose?.();
     }
     // Token counters as Stagehand v3 keeps them; each AI call adds
     // `tokensPerAiCall` prompt tokens and a tenth of that as completion.
@@ -232,6 +239,7 @@ afterEach(() => {
 // ─────────────────────────────────────────────────────────────
 
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
+import { CallCancelledError, runInCallScope } from "../src/core/call-scope.js";
 import { BudgetExceededError, CostGuard, _setCostGuardForTests } from "../src/core/cost-guard.js";
 import { estimateCost } from "../src/core/llm.js";
 
@@ -276,6 +284,8 @@ beforeEach(() => {
   c.stagehandInitCalls = 0;
   c.stagehandCloseCalls = 0;
   c.stagehandInitShouldHang = false;
+  c.onStagehandInit = null;
+  c.onStagehandClose = null;
   c.StagehandShouldBeUndefined = false;
   c.tokensPerAiCall = 0;
   c.aiCalls = 0;
@@ -785,6 +795,36 @@ describe("createStagehandWrapper — failure modes", () => {
     // No leak: the Stagehand CDP session + our Playwright context/browser
     // are all closed on the timeout path.
     expect(mockState.capture.stagehandCloseCalls).toBe(1);
+    expect(mockState.capture.contextCloseCalls).toBe(1);
+    expect(mockState.capture.browserCloseCalls).toBe(1);
+  });
+
+  it("a setup that fails after its call was cancelled fails with the cancel, and still tears down", async () => {
+    const call = new AbortController();
+    // The cancel closes the browser Stagehand is attaching to, so its
+    // init fails with an ordinary error.
+    mockState.capture.onStagehandInit = async () => {
+      call.abort("over the time limit");
+      throw new Error("Target page, context or browser has been closed");
+    };
+    await expect(
+      runInCallScope(call.signal, () => createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch })),
+    ).rejects.toThrow(new CallCancelledError("over the time limit"));
+    expect(mockState.capture.stagehandCloseCalls).toBe(1);
+    expect(mockState.capture.contextCloseCalls).toBe(1);
+    expect(mockState.capture.browserCloseCalls).toBe(1);
+  });
+
+  it("a setup that failed before its call was cancelled keeps its own error when the cancel lands during teardown", async () => {
+    const call = new AbortController();
+    mockState.capture.onStagehandInit = async () => {
+      throw new Error("init failed on its own");
+    };
+    mockState.capture.onStagehandClose = () => call.abort("over the time limit");
+    await expect(
+      runInCallScope(call.signal, () => createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch })),
+    ).rejects.toThrow("init failed on its own");
+    expect(call.signal.aborted).toBe(true);
     expect(mockState.capture.contextCloseCalls).toBe(1);
     expect(mockState.capture.browserCloseCalls).toBe(1);
   });
