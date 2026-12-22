@@ -10,6 +10,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   _resetInterpolatedEnvKeysForTests,
+  buildExecutionMatrix,
+  fillMatrixStartUrls,
   fillStartUrl,
   loadScenarioFile,
   readInterpolatedEnvKeys,
@@ -56,5 +58,38 @@ describe("fillStartUrl", () => {
     expect(fillStartUrl(plain, {})).toBe(plain);
     const scripted = { ...smoke, mode: "scripted", start_url: "${env.BASE_URL}" } as Scenario;
     expect(fillStartUrl(scripted, {})).toBe(scripted);
+  });
+});
+
+describe("fillMatrixStartUrls", () => {
+  const forPersona = (id: string, personaId: string, startUrl: string): Scenario => ({
+    ...smoke,
+    id,
+    start_url: startUrl,
+    applies_to: { personas: [personaId] },
+  });
+  const shop = forPersona("shop", "us-desktop", "${env.SHOP_URL}");
+  const admin = forPersona("admin", "jp-mobile", "${env.ADMIN_URL}");
+  const env = { SHOP_URL: "https://shop.example/" };
+
+  it("fills only the scenarios that will run", () => {
+    const matrix = fillMatrixStartUrls(buildExecutionMatrix([shop, admin], new Set(["us-desktop"])), env);
+    expect(matrix.map((u) => [u.scenario.id, u.personaId, u.scenario.start_url])).toEqual([
+      ["shop", "us-desktop", "https://shop.example/"],
+    ]);
+  });
+
+  it("names the missing variable of a scenario that will run", () => {
+    expect(() =>
+      fillMatrixStartUrls(buildExecutionMatrix([shop, admin], new Set(["us-desktop", "jp-mobile"])), env),
+    ).toThrow("Scenario admin: start_url uses ${env.ADMIN_URL}, but that variable is not set.");
+  });
+
+  it("fills a scenario once for all its personas", () => {
+    const both = { ...shop, applies_to: { personas: ["us-desktop", "jp-mobile"] } };
+    const matrix = fillMatrixStartUrls(buildExecutionMatrix([both], new Set(["us-desktop", "jp-mobile"])), env);
+    expect(matrix).toHaveLength(2);
+    expect(matrix[0]!.scenario).toBe(matrix[1]!.scenario);
+    expect(matrix[0]!.scenario.start_url).toBe("https://shop.example/");
   });
 });

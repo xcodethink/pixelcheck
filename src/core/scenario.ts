@@ -152,6 +152,27 @@ export function fillStartUrl(scenario: Scenario, env: NodeJS.ProcessEnv = proces
 }
 
 /**
+ * The execution matrix with each autonomous scenario's `start_url` filled
+ * (see `fillStartUrl`). Only the scenarios in the matrix are filled, so a
+ * scenario that `--persona` or its own `applies_to` leaves out does not need
+ * its variables set. Each scenario is filled once.
+ */
+export function fillMatrixStartUrls<T extends { scenario: Scenario }>(
+  matrix: T[],
+  env: NodeJS.ProcessEnv = process.env,
+): T[] {
+  const filled = new Map<Scenario, Scenario>();
+  return matrix.map((unit) => {
+    let scenario = filled.get(unit.scenario);
+    if (!scenario) {
+      scenario = fillStartUrl(unit.scenario, env);
+      filled.set(unit.scenario, scenario);
+    }
+    return { ...unit, scenario };
+  });
+}
+
+/**
  * Check if a scenario uses autonomous mode.
  */
 export function isAutonomous(scenario: Scenario): boolean {
