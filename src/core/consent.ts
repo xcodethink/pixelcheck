@@ -10,13 +10,20 @@
  * ~/.pixelcheck/consent.json; legacy ~/.ai-browser-auditor/consent.json
  * still read for backward compat via AUDIT_HOME env var).
  *
- * Bypass paths (in this priority):
- *   1. AUDIT_AUTO_CONSENT=1 env var — writes consent marker without prompting
- *   2. CLI flag --auto-consent — same as env var
- *   3. Non-TTY stdin (CI / MCP server / scripted) — implicit auto-consent
- *      with a logged warning
- *   4. Existing valid consent.json — silent skip
+ * Resolution (in this order):
+ *   1. Existing valid consent.json — silent skip
+ *   2. AUDIT_AUTO_CONSENT=1 env var — writes consent marker without prompting
+ *   3. CLI flag --auto-consent — same as env var
+ *   4. Non-TTY stdin (CI, scripts) with none of the above — refused with
+ *      ConsentDeclinedError and a logged warning; nothing is sent
  *   5. Otherwise — interactive prompt to stdout/stderr
+ *
+ * Only the CLI asks. The MCP server does not call this: a client that
+ * starts the server has chosen to use it, and the first reply that used a
+ * model ends with a one-time note on where page content went
+ * (src/mcp/data-notice.ts; README and PRIVACY.md say so). The "non-tty"
+ * value of `agreed_via` is read in markers written before the CLI stopped
+ * granting consent on a non-TTY.
  *
  * Consent marker shape (versioned):
  *   {
@@ -169,7 +176,7 @@ const PROMPT_TEXT = [
  *   1. Existing valid consent at current version — return immediately
  *   2. AUDIT_AUTO_CONSENT=1 env — write + return
  *   3. --auto-consent CLI flag — write + return
- *   4. Non-TTY stdin — write with logged warning + return (CI / MCP)
+ *   4. Non-TTY stdin — throw ConsentDeclinedError with a logged warning
  *   5. Interactive prompt — write if "y"/"yes" + return; throw on "n"
  *
  * Throws if the user explicitly declines.
