@@ -32,6 +32,7 @@ import type { CriticResult } from "./critic.js";
 import type { DiffResult } from "./visual-diff.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 import { getCostGuard, withCostRun } from "./cost-guard.js";
+import { pageAbandoned } from "./abandoned-pages.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
 import { SessionStore } from "../observer/session-store.js";
@@ -436,6 +437,9 @@ async function runOne(
     if (failureCapture) return failureCapture;
     const page = wrapper?.page;
     if (!page) return Promise.resolve(undefined);
+    // A refused page PixelCheck gave up on may still be open while it closes:
+    // it stays out of the report.
+    if (pageAbandoned(page)) return Promise.resolve(undefined);
     failureCapture = captureFailureScreenshot(page, unitDir);
     return failureCapture;
   };

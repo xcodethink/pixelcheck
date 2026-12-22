@@ -33,7 +33,8 @@ vi.mock("../src/core/email.js", async () => ({
 }));
 vi.mock("../src/core/page-stability.js", () => ({ waitForPageStable: vi.fn(async () => undefined) }));
 
-import { executeStep, pageAbandoned, type StepContext } from "../src/handlers/index.js";
+import { executeStep, type StepContext } from "../src/handlers/index.js";
+import { pageAbandoned } from "../src/core/abandoned-pages.js";
 
 const SECRET = "value-from-the-server-env";
 

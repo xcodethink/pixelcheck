@@ -23,6 +23,7 @@ import { withRetry } from "../core/retry.js";
 import { waitForMessage } from "../core/email.js";
 import { diffAgainstBaseline, type DiffResult } from "../core/visual-diff.js";
 import { waitForPageStable } from "../core/page-stability.js";
+import { giveUpOn, pageAbandoned } from "../core/abandoned-pages.js";
 import { BudgetExceededError } from "../core/cost-guard.js";
 import { generateMutations, autoDiscoverSelectors } from "../core/instruction-mutator.js";
 import {
@@ -246,14 +247,6 @@ async function leaveIfRefused(ctx: StepContext, url: string): Promise<void> {
 /** How long leaving a refused page may take before the page is closed instead. */
 const LEAVE_TIMEOUT_MS = 5_000;
 
-/** Pages PixelCheck gave up on because it could not leave a refused page there; nothing more is read from them. */
-const abandoned = new WeakSet<Page>();
-
-/** Whether PixelCheck gave up on `page` after a refused visit it could not leave: the unit cannot go on there. */
-export function pageAbandoned(page: Page): boolean {
-  return abandoned.has(page);
-}
-
 /**
  * Leave a refused page for about:blank. When that fails (the page does not
  * answer, or holds the navigation), close the page: the failure screenshot
@@ -266,7 +259,7 @@ async function leavePage(page: Page): Promise<boolean> {
     await page.goto("about:blank", { timeout: LEAVE_TIMEOUT_MS });
     return true;
   } catch {
-    abandoned.add(page);
+    giveUpOn(page);
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       page.close().catch(() => undefined),

@@ -121,6 +121,7 @@ vi.mock("../src/core/email.js", async () => {
 import { runAudit, claimRunDir } from "../src/core/runner.js";
 import { saveAuditToHistory, loadHistory } from "../src/core/history.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
+import { giveUpOn } from "../src/core/abandoned-pages.js";
 
 let tmp: string;
 
@@ -577,6 +578,43 @@ describe("runAudit — execution failures", () => {
     const { executionFailures } = await run(scenario);
     expect(executionFailures).toHaveLength(1);
     expect(executionFailures[0]!.error).toBe("Autonomous loop crashed: ANTHROPIC_API_KEY not set");
+  });
+
+  it("a unit that ended on a refused page it gave up on takes no failure screenshot of it", async () => {
+    const crashed = {
+      stepResults: [],
+      criticResults: [],
+      issues: [],
+      agent_summary: {
+        mode: "autonomous",
+        total_actions: 1,
+        plan_count: 1,
+        convergence_reason: "error",
+        criteria_met: [],
+        criteria_missed: ["goal"],
+      },
+      crashError: "PixelCheck could not leave that page, so it closed it.",
+    };
+    const shots: string[] = [];
+    mockPageScreenshot.mockImplementation(async ({ path: target }) => {
+      shots.push(target);
+      fs.writeFileSync(target, "png");
+    });
+    const scenario = mkScenario({ mode: "autonomous", goal: "find the CTA" } as Partial<Scenario>);
+
+    // The same crash on a page that was not given up on is photographed.
+    mockAutonomousLoop.mockResolvedValueOnce(crashed);
+    await run(scenario);
+    expect(shots.filter((p) => p.endsWith("failure.png"))).toHaveLength(1);
+
+    shots.length = 0;
+    mockAutonomousLoop.mockImplementationOnce(async (opts: { page: object }) => {
+      giveUpOn(opts.page);
+      return crashed;
+    });
+    const { executionFailures } = await run(scenario);
+    expect(executionFailures).toHaveLength(1);
+    expect(shots.filter((p) => p.endsWith("failure.png"))).toEqual([]);
   });
 
   it("a unit that finished and found a failing critical step is not listed", async () => {

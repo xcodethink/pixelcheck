@@ -20,7 +20,8 @@ import type {
   Issue,
   AgentConfig,
 } from "../core/types.js";
-import { executeStep, pageAbandoned, type StepContext } from "../handlers/index.js";
+import { executeStep, type StepContext } from "../handlers/index.js";
+import { pageAbandoned } from "../core/abandoned-pages.js";
 import { CriticReplyError, runCritic, type CriticResult } from "../core/critic.js";
 import { Recorder } from "../core/recorder.js";
 import { waitForPageStable } from "../core/page-stability.js";

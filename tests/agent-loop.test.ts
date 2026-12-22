@@ -131,6 +131,9 @@ vi.mock("../src/agent/dom-summary.js", () => ({
 
 vi.mock("../src/handlers/index.js", () => ({
   executeStep: (...args: unknown[]) => hoisted.mockExecuteStep(...args),
+}));
+
+vi.mock("../src/core/abandoned-pages.js", () => ({
   pageAbandoned: (page: unknown) => hoisted.mockPageAbandoned(page),
 }));
 
