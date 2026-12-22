@@ -147,8 +147,13 @@ describe("compressForVisionMulti — tall-page slicing", () => {
   });
 
   it("returns thumbnail + slices for a very tall page, each API-safe", async () => {
-    const tall = await sharp(noiseRgb(1280, 8600), {
-      raw: { width: 1280, height: 8600, channels: 3 },
+    // Noise keeps every image above the size at which it is passed on as
+    // it is, so each one goes through the JPEG encoder; noise is also that
+    // encoder's slowest input. 640 px wide is the narrowest page whose
+    // 1400 px slices stay above that size, and takes half the time 1280 px
+    // does (the slow CI runners took up to 36 s at 1280).
+    const tall = await sharp(noiseRgb(640, 8600), {
+      raw: { width: 640, height: 8600, channels: 3 },
     })
       .png({ compressionLevel: 6 })
       .toBuffer();
@@ -159,6 +164,7 @@ describe("compressForVisionMulti — tall-page slicing", () => {
     expect(out.length).toBeLessThanOrEqual(1 + 8); // thumbnail + MAX_SLICES
 
     for (const img of out) {
+      expect(img.mediaType).toBe("image/jpeg");
       expect(img.bytes).toBeLessThanOrEqual(5_000_000);
       const meta = await sharp(Buffer.from(img.base64, "base64")).metadata();
       expect(meta.width ?? 0).toBeLessThanOrEqual(8000);
