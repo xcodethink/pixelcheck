@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BrowserContext, Page } from "playwright";
 
 import type { OpenedPage } from "../src/core/browser/open-page.js";
-import { gotoChecked } from "../src/core/net-guard/navigation.js";
+import { gotoChecked, isGuardStop, NoAnswerError } from "../src/core/net-guard/navigation.js";
 import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
 import { currentNetGuard, runWithNetGuard } from "../src/core/net-guard/scope.js";
 import sharp from "sharp";
@@ -257,5 +257,15 @@ describe("a page that goes where the guard refuses after it settled", () => {
     expect(r.status).toBe("error");
     expect(r.error).toContain("refused http://169.254.169.254 (a cloud metadata endpoint)");
     expect(called).toBe(false);
+  });
+});
+
+describe("what counts as the guard answering in place of the page", () => {
+  it("includes a site that gave no answer, which the guard answers with its own 502", () => {
+    expect(isGuardStop(new NoAnswerError("Could not open http://127.0.0.1:3000/"))).toBe(true);
+  });
+
+  it("does not include a step's own failure", () => {
+    expect(isGuardStop(new Error("vision call failed"))).toBe(false);
   });
 });
