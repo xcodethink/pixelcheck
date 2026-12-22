@@ -243,6 +243,8 @@ export interface OpenConfig {
   locale: string;
   timezone: string;
   userAgent?: string;
+  /** The persona's network profile (`slow-3g`, `3g`, ...), emulated on the page. */
+  networkProfile?: string;
   headless: boolean;
   timeoutMs: number;
   waitFor: WaitFor;
@@ -332,6 +334,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       locale,
       timezone,
       userAgent,
+      networkProfile: persona.network_profile,
       headless,
       timeoutMs,
       waitFor,
