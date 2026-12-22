@@ -244,6 +244,36 @@ describe("a model-written visit", () => {
     expect(goto.mock.calls.map((c) => c[0])).not.toContain("about:blank");
   });
 
+  it("leaves a refused page a redirect committed before the timeout, even at the URL it was on", async () => {
+    const { ctx } = makeCtx("https://shop.example/");
+    const refused = "http://127.0.0.1:6379/";
+    const mainFrame = {};
+    const listeners: Array<(frame: unknown) => void> = [];
+    let current = refused;
+    // The visit is redirected back to the refused page the browser was on,
+    // which is committed again; then the navigation times out.
+    const goto = vi.fn(async (u: string) => {
+      if (u === "about:blank") {
+        current = u;
+        return undefined;
+      }
+      for (const l of listeners) l(mainFrame);
+      throw new Error("page.goto: Timeout 30000ms exceeded.");
+    });
+    Object.assign(ctx.page, {
+      url: () => current,
+      goto,
+      mainFrame: () => mainFrame,
+      on: (_event: string, l: (frame: unknown) => void) => listeners.push(l),
+      off: (_event: string, l: (frame: unknown) => void) => listeners.splice(listeners.indexOf(l), 1),
+    });
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("6379");
+    expect(goto.mock.calls.map((c) => c[0])).toContain("about:blank");
+    expect(listeners).toHaveLength(0);
+  });
+
   it("keeps the navigation's own error when it failed on the browser's error page", async () => {
     const failed = new Error("page.goto: net::ERR_NAME_NOT_RESOLVED at https://nowhere.example/");
     const { ctx, goto } = makeCtx("https://shop.example/", "chrome-error://chromewebdata/", failed);

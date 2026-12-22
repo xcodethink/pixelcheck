@@ -67,8 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   click had earlier taken the browser somewhere a model-written visit may
   not open, the timeout was reported as that page's "Unsafe URL" and the
   browser left it. The landing page is now checked only when the
-  navigation got there; a refused page the navigation reached before it
-  timed out is still left at once.
+  navigation committed a page; a refused page the navigation reached
+  before it timed out, even at the URL the browser was already on, is
+  still left at once.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them

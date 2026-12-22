@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import { createRequire } from "node:module";
-import type { Page } from "playwright";
+import type { Frame, Page } from "playwright";
 import { gotoChecked, throwIfGuardRefused } from "../core/net-guard/navigation.js";
 import { beginChainFor } from "../core/net-guard/scope.js";
 import { assertModelVisitAllowed } from "../agent/model-visit.js";
@@ -205,6 +205,15 @@ async function handleVisit(
     beginChainFor(ctx.page, url);
   }
   const before = ctx.page.url();
+  // Whether the main frame committed a page during the visit: a redirect can
+  // land on the very URL the browser was already on, so a same URL does not
+  // mean the browser stayed where it was.
+  let committed = false;
+  const mainFrame = typeof ctx.page.mainFrame === "function" ? ctx.page.mainFrame() : undefined;
+  const onNavigated = (frame: Frame): void => {
+    if (frame === mainFrame) committed = true;
+  };
+  if (mainFrame) ctx.page.on("framenavigated", onNavigated);
   try {
     await gotoChecked(ctx.page, url, {
       waitUntil: step.wait_until,
@@ -212,11 +221,14 @@ async function handleVisit(
     });
   } catch (err) {
     // Also when the navigation failed: it can time out on the page it was
-    // redirected to. One that failed before the page changed (a timeout
-    // before the first response) left the browser on the page it was on,
-    // which this visit did not open: its own error is the one to report.
-    if (origin === "model" && ctx.page.url() !== before) await leaveIfRefused(ctx, url);
+    // redirected to. One that failed before any page was committed (a
+    // timeout before the first response) left the browser on the page it
+    // was on, which this visit did not open: its own error is the one to
+    // report.
+    if (origin === "model" && (committed || ctx.page.url() !== before)) await leaveIfRefused(ctx, url);
     throw err;
+  } finally {
+    if (mainFrame) ctx.page.off("framenavigated", onNavigated);
   }
   if (origin === "model") await leaveIfRefused(ctx, url);
   await ctx.page.waitForTimeout(800);
