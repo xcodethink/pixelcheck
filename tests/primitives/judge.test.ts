@@ -238,7 +238,9 @@ describe("judge — parseJudgeRawJson", () => {
     costUsd: 0,
   };
 
-  it("clamps scores into 0..10", () => {
+  it("drops scores outside 0..10 instead of clamping them", () => {
+    // 11 or -2 is not a score on the 0–10 scale; clamping it to 10 or 0
+    // would report a judgment the model did not make.
     const raw = {
       verdicts: [
         { criterion_id: "visual_hierarchy", score: 11, rationale: "hi", evidence: [] },
@@ -247,8 +249,7 @@ describe("judge — parseJudgeRawJson", () => {
       findings: [],
     };
     const out = parseJudgeRawJson(raw, criteria, fakeResp);
-    expect(out.verdicts[0]!.score).toBe(10);
-    expect(out.verdicts[1]!.score).toBe(0);
+    expect(out.verdicts).toEqual([]);
   });
 
   it("drops verdicts with unknown criterion_id", () => {
@@ -324,14 +325,15 @@ describe("judge — computeOverallScore", () => {
 
   it("does not let a missing verdict inflate the score (E6)", () => {
     // 3 criteria were expected, but the model only returned 2 (both high).
-    // Averaging over the 2 present would read 8.0; scaling to the full
-    // rubric treats the omitted criterion as 0 → 16/3 = 5.33.
+    // Averaging over the 2 present would read 8.0, and counting the omitted
+    // criterion as 0 would read 5.33; neither is a judgment of the page, so
+    // there is no overall score.
     const v = [
       { criterion_id: "a", score: 8, rationale: "", evidence: [] },
       { criterion_id: "b", score: 8, rationale: "", evidence: [] },
     ];
     expect(computeOverallScore(v)).toBeCloseTo(8.0, 2); // legacy (no count)
-    expect(computeOverallScore(v, 3)).toBeCloseTo(5.33, 2); // scaled to rubric
+    expect(computeOverallScore(v, 3)).toBeNull(); // one criterion not scored
   });
 
   it("never divides by less than the verdicts present", () => {
@@ -405,7 +407,7 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
         return null as unknown as SeeResult;
       }) as unknown) as typeof import("../../src/core/primitives/see.js").see,
       _callVision: visionStub(
-        JSON.stringify({ verdicts: [], findings: [], summary: null }),
+        JSON.stringify({ verdicts: AESTHETIC_CRITERIA.map((c) => ({ criterion_id: c.id, score: 8, rationale: "", evidence: [] })), findings: [], summary: null }),
       ),
     } satisfies JudgeOptions);
 
@@ -531,7 +533,9 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
       url: "https://example.com",
       artifactsRoot: workspace,
       _see: fakeSee({ screenshot_path: screenshotPath }),
-      _callVision: visionStub(JSON.stringify({ verdicts: [], findings: [], summary: "ok" })),
+      _callVision: visionStub(
+        JSON.stringify({ verdicts: AESTHETIC_CRITERIA.map((c) => ({ criterion_id: c.id, score: 8, rationale: "", evidence: [] })), findings: [], summary: "ok" }),
+      ),
     });
     const sidecar = path.join(r.artifacts_dir, "judge.json");
     expect(fs.existsSync(sidecar)).toBe(true);
@@ -563,7 +567,7 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
     expect(r.model).toBe("claude-haiku-4-5-20251001");
   });
 
-  it("vision returns malformed JSON → result still ok with empty verdicts + diagnostic finding", async () => {
+  it("vision returns malformed JSON → status error, no verdicts, no finding about the page", async () => {
     const screenshotPath = path.join(workspace, "ss.png");
     const r = await judge({
       url: "https://example.com",
@@ -571,16 +575,16 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
       _see: fakeSee({ screenshot_path: screenshotPath }),
       _callVision: visionStub("totally not json", 0.003),
     });
-    expect(r.status).toBe("ok");
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/could not be read/i);
     expect(r.verdicts).toEqual([]);
-    expect(r.findings.length).toBe(1);
-    expect(r.findings[0]!.severity).toBe("low");
-    expect(r.findings[0]!.description.toLowerCase()).toContain("malformed");
+    expect(r.findings).toEqual([]);
+    expect(r.overall_score).toBeNull();
     // cost still recorded
     expect(r.cost_usd).toBeCloseTo(0.003, 5);
   });
 
-  it("overall_score scales partial verdicts to the full rubric (E6)", async () => {
+  it("overall_score is null when the verdicts do not cover the rubric (E6)", async () => {
     const screenshotPath = path.join(workspace, "ss.png");
     const mock = JSON.stringify({
       verdicts: [
@@ -596,9 +600,14 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
       _see: fakeSee({ screenshot_path: screenshotPath }),
       _callVision: visionStub(mock),
     });
-    // Only 2 of the aesthetic rubric's criteria were scored; the rest count
-    // as 0 so an incomplete judgment can't inflate the headline score.
-    expect(r.overall_score).toBeCloseTo(14 / AESTHETIC_CRITERIA.length, 2);
+    // Only 2 of the aesthetic rubric's criteria were scored: there is no
+    // overall score, and the summary names the ones left out.
+    expect(r.overall_score).toBeNull();
+    expect(r.summary).toBe(
+      `Not scored: ${AESTHETIC_CRITERIA.filter((c) => c.id !== "visual_hierarchy" && c.id !== "typography")
+        .map((c) => c.id)
+        .join(", ")}.`,
+    );
   });
 
   // ── PR-D / ADR-034 — diagnostics.visual mirror ───────────────
@@ -637,13 +646,14 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
     expect(r.diagnostics?.visual?.verdicts[0]?.label).toBe("Visual hierarchy");
     expect(r.diagnostics?.visual?.verdicts[0]?.kind).toBe("aesthetic");
     expect(r.diagnostics?.visual?.findings).toHaveLength(1);
-    expect(r.diagnostics?.visual?.summary).toBe("Strong layout overall.");
-    // One verdict (score 9) over the full aesthetic rubric — scaled down so a
-    // single returned verdict can't read as a perfect overall score (E6).
-    expect(r.diagnostics?.visual?.overall_score).toBeCloseTo(
-      9 / AESTHETIC_CRITERIA.length,
-      2,
+    // One verdict over the full aesthetic rubric: no overall score, and the
+    // summary names the criteria left out before the model's own words (E6).
+    expect(r.diagnostics?.visual?.summary).toBe(
+      `Not scored: ${AESTHETIC_CRITERIA.slice(1)
+        .map((c) => c.id)
+        .join(", ")}. Strong layout overall.`,
     );
+    expect(r.diagnostics?.visual?.overall_score).toBeNull();
   });
 
   it("emits a vision_error diagnostics.visual envelope when status='error' (PR-D)", async () => {
@@ -662,3 +672,109 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
   });
 });
 
+
+// ─────────────────────────────────────────────────────────────
+// What the model returns is checked before it is scored
+// ─────────────────────────────────────────────────────────────
+
+describe("judge — a reply that cannot be scored as asked", () => {
+  const FOUR = [
+    { id: "c1", label: "One", description: "First criterion." },
+    { id: "c2", label: "Two", description: "Second criterion." },
+    { id: "c3", label: "Three", description: "Third criterion." },
+    { id: "c4", label: "Four", description: "Fourth criterion." },
+  ];
+
+  async function judgeWith(reply: string) {
+    const screenshotPath = path.join(workspace, "ss.png");
+    return judge({
+      url: "https://example.com",
+      artifactsRoot: workspace,
+      rubrics: [],
+      customCriteria: FOUR,
+      _see: fakeSee({ screenshot_path: screenshotPath }),
+      _callVision: visionStub(reply, 0.004),
+    });
+  }
+
+  const v = (id: string, score: unknown) => ({ criterion_id: id, score, rationale: "r", evidence: [] });
+
+  it("scores the page when every criterion has one valid verdict", async () => {
+    const r = await judgeWith(
+      JSON.stringify({ verdicts: [v("c1", 8), v("c2", 8), v("c3", 8), v("c4", 8)], findings: [], summary: "Fine." }),
+    );
+    expect(r.criteria.map((c) => c.id)).toEqual(["c1", "c2", "c3", "c4"]);
+    expect(r.status).toBe("ok");
+    expect(r.overall_score).toBe(8);
+    expect(r.summary).toBe("Fine.");
+  });
+
+  it("gives no overall score when a criterion was not scored, and names it", async () => {
+    const r = await judgeWith(
+      JSON.stringify({ verdicts: [v("c1", 8), v("c2", 8), v("c3", 8)], findings: [], summary: "Mostly fine." }),
+    );
+    expect(r.status).toBe("ok");
+    expect(r.verdicts.map((x) => x.criterion_id)).toEqual(["c1", "c2", "c3"]);
+    expect(r.overall_score).toBeNull();
+    expect(r.summary).toContain("Not scored: c4");
+    expect(r.summary).toContain("Mostly fine.");
+    expect(r.diagnostics?.visual?.overall_score).toBeNull();
+  });
+
+  it("does not turn a null score into 0", async () => {
+    const r = await judgeWith(
+      JSON.stringify({ verdicts: [v("c1", 8), v("c2", 8), v("c3", 8), v("c4", null)], findings: [], summary: null }),
+    );
+    expect(r.verdicts.map((x) => x.criterion_id)).toEqual(["c1", "c2", "c3"]);
+    expect(r.verdicts.every((x) => x.score === 8)).toBe(true);
+    expect(r.overall_score).toBeNull();
+    expect(r.summary).toBe("Not scored: c4.");
+  });
+
+  it("does not let a repeated verdict hide a missing one", async () => {
+    const r = await judgeWith(
+      JSON.stringify({ verdicts: [v("c1", 8), v("c1", 9), v("c2", 8), v("c3", 8)], findings: [], summary: null }),
+    );
+    expect(r.verdicts.map((x) => x.criterion_id)).toEqual(["c1", "c2", "c3"]);
+    expect(r.verdicts[0]!.score).toBe(8);
+    expect(r.overall_score).toBeNull();
+    expect(r.summary).toContain("c4");
+  });
+
+  it("drops a score outside 0–10 instead of clamping it", async () => {
+    const r = await judgeWith(
+      JSON.stringify({ verdicts: [v("c1", 8), v("c2", 8), v("c3", 8), v("c4", 75)], findings: [], summary: null }),
+    );
+    expect(r.verdicts.map((x) => x.criterion_id)).toEqual(["c1", "c2", "c3"]);
+    expect(r.overall_score).toBeNull();
+  });
+
+  it("fails when no verdict is usable (a 0–100 scale)", async () => {
+    const r = await judgeWith(
+      JSON.stringify({ verdicts: [v("c1", 80), v("c2", 75), v("c3", 60), v("c4", 90)], findings: [], summary: null }),
+    );
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/no usable score/i);
+    expect(r.verdicts).toEqual([]);
+    expect(r.overall_score).toBeNull();
+    expect(r.diagnostics?.visual?.scored).toBe(false);
+    expect(r.cost_usd).toBeCloseTo(0.004, 5);
+  });
+
+  it("fails when the reply is not JSON, and reports no finding about the page", async () => {
+    const r = await judgeWith("Sorry, I cannot score this page.");
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/could not be read/i);
+    expect(r.findings).toEqual([]);
+    expect(r.overall_score).toBeNull();
+    expect(r.diagnostics?.visual?.scored).toBe(false);
+    expect(r.cost_usd).toBeCloseTo(0.004, 5);
+  });
+
+  it("fails when the reply is an empty object", async () => {
+    const r = await judgeWith("{}");
+    expect(r.status).toBe("error");
+    expect(r.verdicts).toEqual([]);
+    expect(r.overall_score).toBeNull();
+  });
+});

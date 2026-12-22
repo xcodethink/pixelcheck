@@ -403,7 +403,7 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
   let status: DiagnoseResult["status"] = "ok";
   let errorMsg: string | undefined;
   let findings: DiagnoseFinding[] = [];
-  let executiveSummary = "Diagnose did not produce a summary.";
+  let executiveSummary: string;
 
   try {
     const seeImpl = opts._see ?? see;
@@ -468,42 +468,39 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
     });
     costUsd += resp.costUsd;
 
+    // A reply that cannot be read, or that has no list of findings, says
+    // nothing about the page: the diagnosis failed. Scoring it would rate
+    // every dimension "passes" and the page 100.
     let parsed: unknown;
     try {
       parsed = extractJson(resp.text);
     } catch (jsonErr) {
-      log.warn(
-        { err: jsonErr instanceof Error ? jsonErr.message : String(jsonErr) },
-        "diagnose: vision returned malformed JSON",
+      throw new Error(
+        `The vision model's reply could not be read as JSON (${
+          jsonErr instanceof Error ? jsonErr.message : String(jsonErr)
+        }). Re-run with cache_bust=true; if it repeats, the model is not following the diagnose prompt.`,
+        { cause: jsonErr },
       );
-      // Degrade — emit a single low-severity finding documenting the parser failure.
-      findings = [
-        {
-          id: "diagnose_parser_failure",
-          severity: "low",
-          dimension: "cross_cutting",
-          title: "Diagnose vision call returned malformed JSON",
-          description:
-            "The diagnostic vision model returned a response that could not be parsed as JSON. " +
-            "Findings could not be enumerated for this run.",
-          root_cause: "Model output stability / prompt formatting issue.",
-          recommendation:
-            "Re-run with cache_bust=true. If the failure repeats, file a bug with the artifacts dir.",
-          confidence: 1.0,
-          evidence_refs: [],
-          standards_mapping: [],
-        },
-      ];
-      executiveSummary =
-        "Diagnose was unable to produce findings: the vision model returned malformed output.";
     }
-
-    if (parsed) {
-      const parseOut = parseDiagnoseRawJson(parsed, diagnostics);
-      findings = parseOut.findings;
-      executiveSummary =
-        parseOut.executiveSummary || "Diagnose produced findings but no executive summary.";
+    const listed =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>).findings
+        : undefined;
+    if (!Array.isArray(listed)) {
+      throw new Error(
+        "The vision model's reply has no list of findings. Re-run with cache_bust=true; if it repeats, the model is not following the diagnose prompt.",
+      );
     }
+    const parseOut = parseDiagnoseRawJson(parsed, diagnostics);
+    if (listed.length > 0 && parseOut.findings.length === 0) {
+      throw new Error(
+        `None of the ${listed.length} findings in the vision model's reply could be used. A finding is dropped when it lacks a valid severity, dimension, title or description, when a finding above low severity cites no evidence the page's diagnostics contain, or when it names a dimension that was not checked. Re-run with cache_bust=true.`,
+      );
+    }
+    findings = parseOut.findings;
+    executiveSummary =
+      parseOut.executiveSummary ||
+      (findings.length > 0 ? "Diagnose produced findings but no executive summary." : "No findings.");
   } catch (err) {
     status = "error";
     errorMsg = err instanceof Error ? err.message : String(err);
