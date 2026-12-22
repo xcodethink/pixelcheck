@@ -36,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the proxy that was set; `doctor` said no proxy was set. An empty or blank
   `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` or `NO_PROXY` now counts as not
   set, in the guard and in `doctor`.
+- **Hints that suggest a `PIXELCHECK_ALLOW_HOSTS` entry for a name say what
+  it allows.** When a name resolved to a private address, the refusal
+  suggested `PIXELCHECK_ALLOW_HOSTS=<name>` and said it "allows only this
+  host". An entry for a name allows it at any private address the name
+  resolves to, now or later, so whoever controls the name's DNS, such as
+  the site a page sent the browser to, can point it at another machine on
+  the network. The URL check's hints, the notice for requests a page made,
+  the README, `docs/TROUBLESHOOTING.md` and `list_capabilities` now say so,
+  and to add an entry only for a name you control.
 - **`doctor` no longer prints the proxy password.** The Network proxy check
   showed `HTTPS_PROXY` as written, so a proxy address with a login
   (`http://user:pass@proxy:8080`) reached the terminal and, through the MCP
@@ -133,6 +142,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reports folder that already exists is used without creating it again,
   so a drive root given to `--out` on Windows is not reported as
   unwritable.
+- **A guard refusal keeps the port when the host is long.** The refused
+  place was cut to 60 characters as a whole, so a long host name pushed
+  the port out of the message. Only the host is cut now.
+- **An audit unit's time limit also stops a browser that is still
+  starting.** When `PIXELCHECK_UNIT_DEADLINE_MS` ran out before the
+  browser had finished starting, there was nothing for the limit to
+  close, so the unit kept waiting on the launch; a browser that finished
+  starting after the limit then ran the whole scenario anyway. Each unit
+  now runs with its own cancel signal, joined to the tool call's inside
+  the MCP server. The limit aborts it: a browser still starting is killed
+  (on macOS and Linux; on Windows it is closed when its launch returns),
+  one that has started is closed, model calls stop, and the unit ends
+  with the time limit as its reason. The cancel the unit then fails with
+  is not reported as a crash of its own; a failure from before the limit
+  still is, even when it surfaces after it.
+- **A page that does not answer ends the call instead of holding it.**
+  While a page ran a script that did not return, or navigated to an
+  address that never answered, any script sent to it waited forever, and
+  so did `see`, `act` and `extract`: the settle step after `load`, the
+  reads after it (title, DOM summary, layout, performance timings, the
+  popups and storage the diagnostics read), the read-back after a `fill`
+  and a `press` step without a selector had no time limit, so the call
+  hung until the client cancelled it. Each of them now stops after 10 s,
+  the settle step treats an unanswered page as not settled, and the call
+  ends with "The page did not answer within 10 s while …" and why. A page screenshot that times out (Playwright's 30 s)
+  now says the page is busy, still navigating or still loading a web font,
+  instead of "No element matches the target".
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
@@ -284,6 +320,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now asks what the instruction itself would do and clicks an element only
   when every suggested action is a click; when any is to type, choose or
   scroll, the step goes on to the next fallback.
+- **A refused page the CLI cannot leave is closed.** When a visit the
+  model wrote was redirected to an address the URL check refuses, the run
+  went to `about:blank` and reported the refusal. If the page did not let
+  go (a page whose script keeps the browser busy does not), the failure
+  was ignored and the page stayed: the unit's failure screenshot and the
+  agent's next look at the page read the refused page. Leaving now waits
+  at most 5 seconds; a page that is still there is closed (closing is
+  given 5 seconds as well), no failure screenshot is taken of it (neither
+  the step's nor the unit's), and the error says so. The unit ends there with that error instead of going on
+  to the agent's next step.
 - **`diagnose` no longer reports 100 when the model's reply is unusable.**
   A reply that could not be read as JSON, had no list of findings, or
   listed only findings that could not be used (no valid severity,
@@ -397,6 +443,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SIGTERM (129 on SIGHUP) once its browsers are closed, or after 5 seconds,
   whichever comes first; any browser still running is killed at exit. A
   second signal exits at once. An idle server exits at once, as before.
+- **An `act` step says when the page opened a dialog.** PixelCheck
+  dismisses every `alert()`, `confirm()` and `prompt()` dialog and accepts
+  a `beforeunload` one, so the browser leaves the page, and nothing in the
+  result said so: a click on a button that asks `confirm()` reported a bare
+  `ok` while the page took the dismissal as Cancel and did not do what it
+  asked about. How dialogs are answered is unchanged. The step a dialog
+  came in now carries an `output.warning` that names the kind of dialog,
+  how many there were and what the answer means, after any warning the step
+  already had. A dialog the page opens while it loads is told on the first
+  step, and one that comes after the last step (while the page is captured
+  and its diagnostics collected) on that step. The dialog's own message is
+  page text and is not repeated.
+- **The README says what an entry for an `https` port on this machine
+  opens.** It said an entry such as `localhost:8443` does not open the
+  port to pages from elsewhere. That holds over plain http and `ws`, where
+  the guard reads the request; an `https` or `wss` port takes a connection
+  from any page once an entry names it, because the guard cannot read
+  inside TLS, as the 4.0.0 notes say. The code is unchanged.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

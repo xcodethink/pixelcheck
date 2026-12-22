@@ -23,6 +23,15 @@
 
 import type { Page } from "playwright";
 
+import { PageNotAnsweringError, withinReadLimit } from "./page-read-limit.js";
+
+/**
+ * How much longer than a phase's own wait its script may take to answer.
+ * Each phase's script ends itself in time, but a page that is busy or
+ * still navigating never runs it, and Playwright waits for it forever.
+ */
+const ANSWER_MARGIN_MS = 1000;
+
 export interface StabilityOptions {
   /** Max time to wait for stability (ms). Default 8000. */
   timeout?: number;
@@ -64,6 +73,15 @@ export async function waitForPageStable(
     totalMs: 0,
   };
   const start = Date.now();
+  // False once a phase's script went unanswered: the page will not answer
+  // the next one either, so the remaining script phases are not run and
+  // count as not ready.
+  let answering = true;
+  const unanswered = (err: unknown): boolean => {
+    if (!(err instanceof PageNotAnsweringError)) return false;
+    answering = false;
+    return true;
+  };
 
   // Phase 1: Network idle
   if (!opts?.skipNetwork) {
@@ -78,7 +96,7 @@ export async function waitForPageStable(
   // Phase 2: DOM stable (no layout mutations for 300ms)
   if (!opts?.skipDom) {
     try {
-      const settled = await page.evaluate((waitMs: number) => {
+      const settled = await withinReadLimit(page.evaluate((waitMs: number) => {
         return new Promise<boolean>((resolve) => {
           let timer: ReturnType<typeof setTimeout>;
           const deadline = setTimeout(() => {
@@ -109,20 +127,21 @@ export async function waitForPageStable(
             resolve(true);
           }, 300);
         });
-      }, phaseTimeout);
+      }, phaseTimeout), "waiting for it to stop changing", phaseTimeout + ANSWER_MARGIN_MS);
       report.domStable = settled;
     } catch (err) {
-      // Closed page/context → genuinely unstable. Other errors �� assume stable
-      // to avoid blocking the step on an unrelated evaluation failure.
+      // Closed page/context, or a page that does not answer → genuinely
+      // unstable. Other errors → assume stable to avoid blocking the step
+      // on an unrelated evaluation failure.
       const msg = err instanceof Error ? err.message : "";
-      report.domStable = !msg.includes("has been closed") && !msg.includes("Target closed");
+      report.domStable = !unanswered(err) && !msg.includes("has been closed") && !msg.includes("Target closed");
     }
   }
 
   // Phase 3: Framework hydration signals
-  if (!opts?.skipHydration) {
+  if (!opts?.skipHydration && answering) {
     try {
-      report.hydrated = await page.evaluate(() => {
+      report.hydrated = await withinReadLimit(page.evaluate(() => {
         // Next.js: __NEXT_DATA__ exists and hydration flag is set
         if ((window as any).__NEXT_DATA__) {
           const root = document.getElementById("__next");
@@ -153,9 +172,9 @@ export async function waitForPageStable(
 
         // Fallback: document.readyState is complete
         return document.readyState === "complete";
-      });
-    } catch {
-      report.hydrated = true; // Assume hydrated if evaluation fails
+      }), "checking that its app has started", phaseTimeout + ANSWER_MARGIN_MS);
+    } catch (err) {
+      report.hydrated = !unanswered(err); // Assume hydrated if evaluation fails
     }
   }
 
@@ -185,10 +204,10 @@ export async function waitForPageStable(
   //   - A progress bar with `aria-valuenow`: a determinate bar ("60%
   //     complete") is a static display. ARIA marks an indeterminate one, the
   //     loading kind, by leaving the value out.
-  if (!opts?.skipContentReady) {
+  if (!opts?.skipContentReady && answering) {
     const contentBudget = opts?.contentReadyTimeout ?? 8000;
     try {
-      report.contentReady = await page.evaluate((maxMs: number) => {
+      report.contentReady = await withinReadLimit(page.evaluate((maxMs: number) => {
         return new Promise<boolean>((resolve) => {
           const STRONG = '[aria-busy="true"],[data-loading="true"],[role="progressbar"]';
           const SPINNER = '.animate-spin,[class*="spinner" i]';
@@ -251,10 +270,11 @@ export async function waitForPageStable(
             }
           }, 150);
         });
-      }, contentBudget);
-    } catch {
-      // Eval failure (CSP / closed context) → don't block the gate.
-      report.contentReady = true;
+      }, contentBudget), "waiting for its content to load", contentBudget + ANSWER_MARGIN_MS);
+    } catch (err) {
+      // Eval failure (CSP / closed context) → don't block the gate. A page
+      // that does not answer has not shown its content.
+      report.contentReady = !unanswered(err);
     }
   }
 

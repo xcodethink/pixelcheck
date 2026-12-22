@@ -92,7 +92,9 @@ Private addresses are refused unless the server's environment has
 `PIXELCHECK_ALLOW_PRIVATE=1`, or `PIXELCHECK_ALLOW_HOSTS` naming the host
 (`host` or `host:port`). Add it to the server's `env` in your client's
 configuration, then restart the server (Claude Code: `/mcp`) so it takes
-effect. Cloud metadata endpoints stay blocked. A link-local address
+effect. An entry for a name allows it at any private address the name
+resolves to, now or later, so name only hosts you control, not a name a
+page sent the browser to. Cloud metadata endpoints stay blocked. A link-local address
 (169.254.0.0/16), where clouds run internal services, opens only when
 `PIXELCHECK_ALLOW_HOSTS` names the address itself, such as `169.254.10.5`;
 `PIXELCHECK_ALLOW_PRIVATE=1` does not open it.
@@ -336,6 +338,20 @@ Page is slower than the step's timeout, or the selector is wrong:
 
 For semantic / NL steps that resolve to a selector at runtime (`act`),
 the timeout governs the entire AI + click cycle.
+
+### `The page did not answer within 10 s while …` or `Taking the screenshot timed out`
+
+The page was busy running a script of its own that did not return, or it
+was navigating to an address that never answered. A script PixelCheck sends
+to such a page is not run, so each read of it (its title, the DOM summary,
+the layout) stops after 10 s, a screenshot after 30 s, and the call ends
+with this error instead of waiting until the client gives up. The settle
+step after `load` treats a page that does not answer as not settled
+(`may_still_be_loading: true`).
+
+Retry once the page has finished loading. If it never does, look at the
+page itself: a script in an endless loop, or a redirect to a server that
+does not respond.
 
 ### Screenshots are all-white / all-black
 
