@@ -23,6 +23,7 @@ import { withRetry } from "../core/retry.js";
 import { waitForMessage } from "../core/email.js";
 import { diffAgainstBaseline, type DiffResult } from "../core/visual-diff.js";
 import { waitForPageStable } from "../core/page-stability.js";
+import { BudgetExceededError } from "../core/cost-guard.js";
 import { generateMutations, autoDiscoverSelectors } from "../core/instruction-mutator.js";
 import {
   stagehandActFailure,
@@ -269,8 +270,11 @@ async function handleAct(
     return { status: "pass", output: result, execution_method: "stagehand" };
   } catch (stagehandErr) {
     // A rejection from a later layer that already reported "not performed"
-    // must surface as is, not start the cascade over.
+    // must surface as is, not start the cascade over. So must a budget
+    // refusal: the run is out of money, and no other route should try the
+    // action instead.
     if (stagehandErr instanceof StagehandActFailedError) throw stagehandErr;
+    if (stagehandErr instanceof BudgetExceededError) throw stagehandErr;
     // Primary failed — cascade through fallback layers
     const primaryError =
       stagehandErr instanceof Error ? stagehandErr.message : String(stagehandErr);
@@ -317,6 +321,7 @@ async function handleAct(
             };
           } catch (mutationErr) {
             if (mutationErr instanceof StagehandActFailedError) throw mutationErr;
+            if (mutationErr instanceof BudgetExceededError) throw mutationErr;
             // This mutation also failed — try next
             continue;
           }
@@ -324,6 +329,7 @@ async function handleAct(
       }
     } catch (mutationErr) {
       if (mutationErr instanceof StagehandActFailedError) throw mutationErr;
+      if (mutationErr instanceof BudgetExceededError) throw mutationErr;
       // Mutation generation itself failed — continue to Layer 3c
     }
 

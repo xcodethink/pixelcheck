@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Page, Frame } from "playwright";
 import type { ConsoleError } from "./types.js";
-import { redactConsoleError } from "./console-redaction.js";
+import { ConsoleErrorLog } from "./console-errors.js";
 // The previous version of the redaction pass swallowed its failures under a
 // comment saying the caller should log them, to avoid coupling this file to
 // the logger. No caller did, so a security control could fail for the life of
@@ -17,7 +17,9 @@ const log = getLogger("recorder");
  * Recorder: attaches listeners to a Page and accumulates artifacts.
  */
 export class Recorder {
-  private consoleErrors: ConsoleError[] = [];
+  // Kept within limits per step (see console-errors.ts): a page in an
+  // error loop otherwise grows this by thousands of entries a second.
+  private consoleErrors = new ConsoleErrorLog();
   private screenshotIndex = 0;
 
   constructor(
@@ -33,31 +35,31 @@ export class Recorder {
   private attachListeners(): void {
     this.page.on("console", (msg) => {
       if (msg.type() === "error") {
-        this.consoleErrors.push(redactConsoleError({
+        this.consoleErrors.add({
           type: "console",
           text: msg.text(),
           location: msg.location()?.url,
           timestamp: new Date().toISOString(),
-        }));
+        });
       }
     });
 
     this.page.on("pageerror", (err) => {
-      this.consoleErrors.push(redactConsoleError({
+      this.consoleErrors.add({
         type: "pageerror",
         text: err.message,
         location: err.stack,
         timestamp: new Date().toISOString(),
-      }));
+      });
     });
 
     this.page.on("requestfailed", (req) => {
       const failure = req.failure();
-      this.consoleErrors.push(redactConsoleError({
+      this.consoleErrors.add({
         type: "requestfailed",
         text: `${failure?.errorText ?? "unknown"} ${req.url()}`,
         timestamp: new Date().toISOString(),
-      }));
+      });
     });
   }
 
@@ -423,16 +425,23 @@ export class Recorder {
    * Drain accumulated console errors and reset the buffer.
    */
   drainConsoleErrors(): ConsoleError[] {
-    const out = this.consoleErrors;
-    this.consoleErrors = [];
-    return out;
+    const drained = this.consoleErrors;
+    this.consoleErrors = new ConsoleErrorLog();
+    const left = drained.count - drained.entries.length;
+    if (left > 0) {
+      log.warn(
+        { kept: drained.entries.length, total: drained.count },
+        `the page logged ${drained.count} errors; kept the first ${drained.entries.length} distinct ones`,
+      );
+    }
+    return drained.entries;
   }
 
   /**
    * Get all console errors without draining.
    */
   getConsoleErrors(): ConsoleError[] {
-    return [...this.consoleErrors];
+    return [...this.consoleErrors.entries];
   }
 
   /**
@@ -440,7 +449,7 @@ export class Recorder {
    */
   flushConsoleLog(): string {
     const logPath = path.join(this.artifactsDir, "console.log");
-    const content = this.consoleErrors
+    const content = this.consoleErrors.entries
       .map(
         (e) =>
           `[${e.timestamp}] [${e.type}] ${e.text}${e.location ? ` @ ${e.location}` : ""}`,

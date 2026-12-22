@@ -101,11 +101,49 @@ interface RawControl {
   href: string;
   /** The `href` resolved against the document. */
   absHref: string;
+  /** The first `CONTROL_TEXT_MAX` characters of the control's text. */
   text: string;
+  /** True when the control's text is longer than `text`. */
+  textCut: boolean;
   /** Already masked in the page when the field is sensitive. */
   value: string;
+  /** The value's full length when `value` holds only its start, else 0. */
+  valueTotal: number;
   disabled: boolean;
+  /**
+   * Whether the control is ticked: a checkbox or radio's live state (a
+   * checkbox in its indeterminate state is "mixed"), or `aria-checked` on
+   * anything else. Empty when the control has no such state.
+   */
+  checked: "" | "true" | "false" | "mixed";
+  /** `aria-pressed`, when it holds one of its defined values. */
+  pressed: "" | "true" | "false" | "mixed";
+  /** `aria-expanded`, when it holds one of its defined values. */
+  expanded: "" | "true" | "false";
+  /**
+   * The values of the selected options of a `<select multiple>`, at most
+   * `SELECTED_MAX` of them; null for every other control, and for a
+   * sensitive field.
+   */
+  selected: string[] | null;
+  /** How many options of a `<select multiple>` are selected. */
+  selectedTotal: number;
 }
+
+/**
+ * A field whose name, id, `autocomplete`, placeholder or label matches this
+ * holds something that must not be shown: its value is masked. Passed into
+ * the page as a string, so every reader of field values uses one list.
+ */
+export const SENSITIVE_FIELD_HINT =
+  "pass|pwd|otp|2fa|mfa|cvc|cvv|card|ssn|secret|token|auth|session|\\bpin\\b|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number";
+
+/** How much of a control's own text its line shows. */
+const CONTROL_TEXT_MAX = 60;
+/** How much of a field's value its line shows. */
+const CONTROL_VALUE_MAX = 100;
+/** How many selected options of a `<select multiple>` its line lists. */
+const SELECTED_MAX = 10;
 
 interface RawSummary {
   title: string;
@@ -138,7 +176,22 @@ export async function extractDomSummary(
   // the page, and the whole evaluate would throw. Loops stand in for helpers.
   const raw: RawSummary | null = await page
     .evaluate(
-      ({ maxEl, maxText, lineMax, headingMax, headingsMax, nodeCap, minFontPx, minContrast, minChromaGap, painterCap }) => {
+      ({
+        maxEl,
+        maxText,
+        lineMax,
+        headingMax,
+        headingsMax,
+        nodeCap,
+        minFontPx,
+        minContrast,
+        minChromaGap,
+        painterCap,
+        textMax,
+        valueMax,
+        selectedMax,
+        sensitiveHint,
+      }) => {
         const root = document.body;
         const SKIP = "script,style,noscript,template,textarea,select,datalist,svg title,svg desc";
 
@@ -546,8 +599,15 @@ export async function extractDomSummary(
           href: string;
           absHref: string;
           text: string;
+          textCut: boolean;
           value: string;
+          valueTotal: number;
           disabled: boolean;
+          checked: "" | "true" | "false" | "mixed";
+          pressed: "" | "true" | "false" | "mixed";
+          expanded: "" | "true" | "false";
+          selected: string[] | null;
+          selectedTotal: number;
         }> = [];
         let totalInteractive = 0;
         const listedInFull = new Set<Element>();
@@ -555,8 +615,7 @@ export async function extractDomSummary(
         // LLM. The screenshot path masks password/secret/card inputs; this
         // text path must too, or a typed password/OTP/token/server-reflected
         // secret leaks even with --redact-inputs on.
-        const SENSITIVE_HINT =
-          /pass|pwd|otp|2fa|mfa|cvc|cvv|card|ssn|secret|token|auth|session|\bpin\b|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number/i;
+        const SENSITIVE_HINT = new RegExp(sensitiveHint, "i");
         for (const el of controls) {
           if (!usable.has(el)) continue;
           totalInteractive++;
@@ -586,10 +645,49 @@ export async function extractDomSummary(
             SENSITIVE_HINT.test(fieldAutocomplete) ||
             SENSITIVE_HINT.test(placeholder) ||
             SENSITIVE_HINT.test(ariaLabel);
-          const rawValue =
-            tag === "input" || tag === "select" || tag === "textarea"
-              ? ((el as HTMLInputElement).value ?? "")
-              : "";
+          const isTickable = tag === "input" && (type === "checkbox" || type === "radio");
+          const isMultiSelect = tag === "select" && (el as HTMLSelectElement).multiple;
+          // An unticked checkbox with no `value` attribute still has the
+          // value "on": that is the browser's default, not the page's data.
+          const rawValue = isMultiSelect
+            ? ""
+            : isTickable
+              ? (el.getAttribute("value") ?? "")
+              : tag === "input" || tag === "select" || tag === "textarea"
+                ? ((el as HTMLInputElement).value ?? "")
+                : "";
+          // Cut on a character boundary: never between the two halves of a
+          // surrogate pair.
+          const head = (str: string, max: number): string => {
+            if (str.length <= max) return str;
+            const code = str.charCodeAt(max - 1);
+            return str.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
+          };
+          const ariaState = (name: string, allowed: string[]): string => {
+            const v = (el.getAttribute(name) ?? "").trim().toLowerCase();
+            return allowed.includes(v) ? v : "";
+          };
+          const box = el as HTMLInputElement;
+          const checked = !isTickable
+            ? ariaState("aria-checked", ["true", "false", "mixed"])
+            : type === "checkbox" && box.indeterminate
+              ? "mixed"
+              : box.checked
+                ? "true"
+                : "false";
+          let selected: string[] | null = null;
+          let selectedTotal = 0;
+          if (isMultiSelect && !isSensitiveField) {
+            const chosen = Array.from((el as HTMLSelectElement).selectedOptions);
+            selectedTotal = chosen.length;
+            // A cut option value ends with "…", so it does not read as the
+            // whole value.
+            selected = chosen
+              .slice(0, selectedMax)
+              .map((o) => (o.value.length > valueMax ? `${head(o.value, valueMax)}…` : o.value));
+          }
+          const fullText = (el.textContent ?? "").trim().replace(/\s+/g, " ");
+          const shownValue = head(rawValue, valueMax);
           interactive.push({
             tag,
             id: el.id ?? "",
@@ -599,13 +697,24 @@ export async function extractDomSummary(
             placeholder,
             href,
             absHref,
-            text: (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60),
-            value: !rawValue ? "" : isSensitiveField ? "[redacted]" : rawValue.slice(0, 30),
+            text: head(fullText, textMax).trimEnd(),
+            textCut: fullText.length > textMax,
+            value: isSensitiveField
+              ? rawValue || (isMultiSelect && (el as HTMLSelectElement).selectedOptions.length > 0)
+                ? "[redacted]"
+                : ""
+              : shownValue,
+            valueTotal: !isSensitiveField && shownValue.length < rawValue.length ? rawValue.length : 0,
             disabled: Boolean((el as HTMLButtonElement).disabled),
+            checked: checked as "" | "true" | "false" | "mixed",
+            pressed: ariaState("aria-pressed", ["true", "false", "mixed"]) as "" | "true" | "false" | "mixed",
+            expanded: ariaState("aria-expanded", ["true", "false"]) as "" | "true" | "false",
+            selected,
+            selectedTotal,
           });
-          // The list shows a control's first 60 characters; when that is
-          // all of its text, the text need not be repeated below.
-          if ((el.textContent ?? "").trim().replace(/\s+/g, " ").length <= 60) listedInFull.add(el);
+          // The list shows the start of a control's text; when that is all
+          // of its text, the text need not be repeated below.
+          if (fullText.length <= textMax) listedInFull.add(el);
         }
 
         // ── 4. Group visible text into lines ──────────────────────
@@ -759,6 +868,10 @@ export async function extractDomSummary(
         headingMax: HEADING_MAX,
         headingsMax: HEADINGS_MAX,
         nodeCap: TEXT_NODE_CAP,
+        textMax: CONTROL_TEXT_MAX,
+        valueMax: CONTROL_VALUE_MAX,
+        selectedMax: SELECTED_MAX,
+        sensitiveHint: SENSITIVE_FIELD_HINT,
         minFontPx: MIN_FONT_PX,
         minContrast: MIN_CONTRAST,
         minChromaGap: MIN_CHROMA_GAP,
@@ -877,9 +990,27 @@ function formatControl(c: RawControl, pageUrl: string): string {
     c.placeholder ? ` placeholder=${quote(c.placeholder)}` : "",
     href ? ` href=${quote(href)}` : "",
     c.disabled ? " [disabled]" : "",
+    c.checked === "true"
+      ? " [checked]"
+      : c.checked === "false"
+        ? " [unchecked]"
+        : c.checked === "mixed"
+          ? " [mixed]"
+          : "",
+    c.pressed === "true"
+      ? " [pressed]"
+      : c.pressed === "false"
+        ? " [not pressed]"
+        : c.pressed === "mixed"
+          ? " [pressed: mixed]"
+          : "",
+    c.expanded === "true" ? " [expanded]" : c.expanded === "false" ? " [collapsed]" : "",
     ">",
-    c.text ? ` ${quote(c.text)}` : "",
-    c.value ? ` value=${quote(c.value)}` : "",
+    c.text ? ` ${quote(c.textCut ? `${c.text}…` : c.text)}` : "",
+    c.value ? ` value=${quote(c.valueTotal > 0 ? `${c.value}…` : c.value)}` : "",
+    c.value && c.valueTotal > 0 ? ` (${c.valueTotal} characters)` : "",
+    Array.isArray(c.selected) ? ` selected=[${c.selected.map((v) => quote(String(v))).join(", ")}]` : "",
+    Array.isArray(c.selected) && c.selectedTotal > c.selected.length ? ` (${c.selectedTotal} selected)` : "",
   ]
     .filter(Boolean)
     .join("");
