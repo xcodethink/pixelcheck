@@ -35,8 +35,12 @@ export type Verdict =
    * names); absent when the name did not resolve here.
    */
   | { allow: true; address?: string }
-  /** `address` is what the name led to; `localhost` for a `*.localhost` name. */
-  | { allow: false; cls: HostClass; address?: string };
+  /**
+   * `address` is what the name led to; `localhost` for a `*.localhost` name.
+   * `rebound`: the name led to a public address earlier in the call, and
+   * only an entry naming `address` itself would open it.
+   */
+  | { allow: false; cls: HostClass; address?: string; rebound?: true };
 
 /** An address as `URL.hostname` spells it: IPv6 in brackets. */
 export function hostOf(address: string): string {
@@ -62,8 +66,23 @@ function ipLiteral(host: string): string | null {
  * across 169.254.0.0/16, so neither `allowPrivate` nor a rule naming a host
  * that resolves there opens one. Any other non-public class is allowed by
  * `allowPrivate` or by a rule naming the host or the address.
+ *
+ * `publicNames` holds the names that led to a public address earlier in
+ * the call; a name is added when it does. Such a name is not let in at an
+ * address that only a rule naming the address opens. A site can answer
+ * with its own address first, so its page loads, then point its name at a
+ * private address a rule names (DNS rebinding), and the page would read
+ * that machine as its own origin. `allowPrivate` and a rule naming the
+ * host still open it, and so does the rule for a name that has led only
+ * to private addresses in the call, such as an internal name whose first
+ * answer is that address.
  */
-export async function judgeHost(policy: NetGuardPolicy, host: string, port: number): Promise<Verdict> {
+export async function judgeHost(
+  policy: NetGuardPolicy,
+  host: string,
+  port: number,
+  publicNames?: Set<string>,
+): Promise<Verdict> {
   const name = host.toLowerCase().replace(/\.+$/, "");
   /** Whether a `cls` address is allowed, reached by `name` (and, for a resolved name, at `address`). */
   const allowed = (cls: HostClass, address?: string): boolean => {
@@ -97,11 +116,23 @@ export async function judgeHost(policy: NetGuardPolicy, host: string, port: numb
   for (const address of addresses) {
     if (classifyHost(hostOf(address)) === "metadata") return { allow: false, cls: "metadata", address };
   }
+  // Opened by `allowPrivate` or a rule naming the host, not only by a rule
+  // naming the address. A link-local address a name leads to never is.
+  const openedForName = (cls: HostClass): boolean =>
+    cls !== "link-local" && (policy.allowPrivate || hostAllowed(policy.allowHosts, name, port));
+  const wasPublic = publicNames?.has(name) === true;
   let refused: { cls: HostClass; address: string } | undefined;
+  // Named in the refusal first: without it the address would have opened.
+  let rebound: { cls: HostClass; address: string; rebound: true } | undefined;
   for (const address of addresses) {
     const cls = classifyHost(hostOf(address));
-    if (cls === null || allowed(cls, address)) return { allow: true, address };
-    refused ??= { cls, address };
+    if (cls === null) {
+      publicNames?.add(name);
+      return { allow: true, address };
+    }
+    if (!allowed(cls, address)) refused ??= { cls, address };
+    else if (!wasPublic || openedForName(cls)) return { allow: true, address };
+    else rebound ??= { cls, address, rebound: true };
   }
-  return { allow: false, ...refused! };
+  return { allow: false, ...(rebound ?? refused!) };
 }

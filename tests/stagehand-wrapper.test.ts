@@ -321,10 +321,16 @@ describe("createStagehandWrapper — happy path", () => {
   });
 
   it("calls stagehand.init() exactly once and injects the stealth init script via Playwright context", async () => {
-    await createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch });
-    expect(mockState.capture.stagehandInitCalls).toBe(1);
-    expect(mockState.capture.addInitScriptCalls).toHaveLength(1);
-    expect(mockState.capture.addInitScriptCalls[0].length).toBeGreaterThan(0);
+    // The script is injected only when PIXELCHECK_STEALTH=1.
+    vi.stubEnv("PIXELCHECK_STEALTH", "1");
+    try {
+      await createStagehandWrapper({ persona: basePersona(), artifactsDir: scratch });
+      expect(mockState.capture.stagehandInitCalls).toBe(1);
+      expect(mockState.capture.addInitScriptCalls).toHaveLength(1);
+      expect(mockState.capture.addInitScriptCalls[0].length).toBeGreaterThan(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("launches non-persistent chromium when no userDataDir is provided", async () => {

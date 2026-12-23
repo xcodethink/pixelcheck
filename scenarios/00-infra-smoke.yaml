@@ -3,7 +3,7 @@ name: Infrastructure Smoke Test (no LLM)
 priority: P0
 goal: |
   Exercise every non-LLM part of the auditor against a real deployment:
-  browser launch, stealth fingerprint, persona locale, video/HAR/console
+  browser launch, persona device and locale, video/HAR/console
   recording, screenshots with SHA-256, visual diff baseline. This scenario
   uses ZERO LLM calls and costs $0. Used for first-run verification before
   configuring an Anthropic API key.

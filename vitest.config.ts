@@ -82,6 +82,7 @@ export default defineConfig({
       "tests/integration/mcp-stdio-see.test.ts",
       "tests/integration/net-guard.test.ts",
       "tests/integration/net-guard-loopback.test.ts",
+      "tests/integration/net-guard-flood.test.ts",
       "tests/integration/mcp-page-text.test.ts",
       "tests/integration/cancel-browser.test.ts",
       "tests/integration/unit-deadline-launch.test.ts",
@@ -93,6 +94,7 @@ export default defineConfig({
       "tests/integration/close-hung-browser.test.ts",
       "tests/integration/close-hung-stagehand.test.ts",
       "tests/integration/page-checks-under-tsx.test.ts",
+      "tests/integration/lazy-scroll-before-full-page.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
     // skip when neither AUDIT_E2E_REPLAY=1 nor AUDIT_E2E_RECORD=1 is

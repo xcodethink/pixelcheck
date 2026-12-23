@@ -2,7 +2,7 @@
 
 A persona is a YAML file in `personas/` describing a synthetic user identity. The auditor uses it to:
 
-1. Pick a stealth fingerprint (device + UA + WebGL etc)
+1. Pick a device profile (UA, pixel ratio, touch); its stealth patches (WebGL etc) apply only when `PIXELCHECK_STEALTH=1`
 2. Configure browser locale, timezone, viewport, language, proxy
 3. Inform the vision critic's perspective ("evaluate from this user's viewpoint")
 4. Filter which scenarios apply (a Power-tier-only scenario excludes Free personas)

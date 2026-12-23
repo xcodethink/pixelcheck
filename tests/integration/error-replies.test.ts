@@ -93,7 +93,9 @@ describe("act", () => {
       steps: [{ type: "click", selector: "#go", timeout_ms: 1500 }],
     });
     const first = error.split("\n")[0]!;
-    expect(first).toMatch(/^step 0 \(click\): Click on #go did not happen: <div class="cookie-banner">/);
+    // The element is fenced page text, named in the step's error; this one
+    // line only says it is there, so it stays within 200 characters.
+    expect(first).toMatch(/^step 0 \(click\): Click on #go did not happen: an element named in the step's error is covering it\./);
     expect(first).toMatch(/is covering it\. Dismiss that first/);
   }, 30_000);
 

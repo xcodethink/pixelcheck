@@ -98,6 +98,7 @@ import { blockedNotice, closeScope, failedNotice, runWithNetGuard } from "../cor
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { exitOnStopSignals } from "./signal-exit.js";
 import { makeDataNotice, modelToolNames } from "./data-notice.js";
+import { PageCallQueue } from "./page-call-queue.js";
 import {
   makeInstalledVersionCheck,
   parseServerArgs,
@@ -257,6 +258,9 @@ export function toolCallContext(
  * one call's spend never counts against another's run cap. The daily
  * ledger is still shared (and write-locked).
  *
+ * Calls to tools that open pages run at most four at once; the rest wait
+ * their turn in the order they arrived (page-call-queue.ts).
+ *
  * The SDK's ServerResult union also covers task and progress shapes that
  * a tool reply never takes, hence the cast on the way out.
  */
@@ -266,6 +270,7 @@ export function makeCallToolHandler(
   dataNotice: (name: string, result: ToolResult<ToolContent>) => string | null,
   installedVersionNotice: () => string | null,
 ): (req: CallToolRequest, extra: CallExtra) => Promise<ServerResult> {
+  const pageCalls = new PageCallQueue();
   return (req, extra) => {
     const { name, arguments: args = {} } = req.params;
     const ctx = toolCallContext(extra, clientInfo());
@@ -280,9 +285,10 @@ export function makeCallToolHandler(
         if (tool && !tool.strictArgs) problems = argProblems(tool, args);
         if (refusal) return errorResult(refusal);
         // The call scope carries the cancel signal to the browser launcher,
-        // the model client and the result cache (see call-scope.ts).
+        // the model client and the result cache (see call-scope.ts). A call
+        // that opens pages first waits for a place (page-call-queue.ts).
         return tool
-          ? await runInCallScope(ctx.signal, () => tool.handler(args, ctx))
+          ? await pageCalls.run(tool, ctx.signal, () => runInCallScope(ctx.signal, () => tool.handler(args, ctx)))
           : errorResult(`unknown tool: ${name}`);
       });
       try {

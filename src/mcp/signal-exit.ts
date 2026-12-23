@@ -16,6 +16,7 @@
  * open the exit is immediate, as it was.
  */
 
+import { isDeleteAtExitListener } from "../core/delete-at-exit.js";
 import { getLogger } from "../core/logger.js";
 
 const log = getLogger("mcp.signal");
@@ -64,7 +65,10 @@ export function exitOnStopSignals(opts: StopSignalOptions = {}): () => void {
       stopping = true;
       log.info({ signal }, "stopping on signal");
       const deadline = Date.now() + graceMs;
-      const browserClosing = () => target.listeners(signal).some((l) => l !== handler && !before.has(l));
+      // The listener that deletes a unit's browser profile at a signal is not
+      // a browser closing.
+      const browserClosing = () =>
+        target.listeners(signal).some((l) => l !== handler && !before.has(l) && !isDeleteAtExitListener(l));
       const check = (): void => {
         if (!browserClosing() || Date.now() >= deadline) {
           exit(code);

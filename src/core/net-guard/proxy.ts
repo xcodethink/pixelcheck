@@ -37,18 +37,27 @@ import type { Duplex } from "node:stream";
 import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostOf, judgeHost } from "./judge.js";
 import { bypassesUpstream, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
+import { addGuardRecord, clipTarget, newGuardRecords } from "./records.js";
 
 export interface BlockedRequest {
-  /** `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss, ws). */
+  /**
+   * `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss,
+   * ws); cut to 512 characters, marked with "…".
+   */
   target: string;
   cls: HostClass;
   /** The address the name resolved to, when that is what was refused. */
   address?: string;
+  /** The name led to a public address earlier in the call; only an entry naming `address` itself would open it. */
+  rebound?: true;
 }
 
 /** A request the upstream proxy could not carry. */
 export interface FailedRequest {
-  /** `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss, ws). */
+  /**
+   * `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss,
+   * ws); cut to 512 characters, marked with "…".
+   */
   target: string;
   /** The upstream proxy as `scheme://host:port`, never with its login. */
   via: string;
@@ -73,9 +82,9 @@ export interface GuardProxy {
    * origin, and to no other.
    */
   beginChain(url: string): void;
-  /** Requests refused so far, oldest first. */
+  /** Requests refused so far, oldest first: the first 50, and the rest only counted (records.ts). */
   readonly blocked: readonly BlockedRequest[];
-  /** Requests the upstream proxy could not carry so far, oldest first. */
+  /** Requests the upstream proxy could not carry so far, oldest first: the first 50, and the rest only counted. */
   readonly failed: readonly FailedRequest[];
   /** Stop listening and drop every open connection. Never throws. */
   close(): Promise<void>;
@@ -85,6 +94,12 @@ export interface GuardProxyOptions {
   policy: NetGuardPolicy;
   /** Forward through this proxy instead of the environment's (a persona's proxy). */
   upstream?: URL;
+  /**
+   * Names that led to a public address earlier in the call, shared by every
+   * guard the call starts (see `judgeHost`); a guard started without one
+   * keeps its own.
+   */
+  publicNames?: Set<string>;
   onBlock?: (blocked: BlockedRequest) => void;
   onFail?: (failed: FailedRequest) => void;
 }
@@ -278,6 +293,22 @@ function shownUpstream(up: URL): string {
   return `${up.protocol}//${up.host}`;
 }
 
+/**
+ * The body of the guard's 502 when the upstream proxy could not carry a
+ * request. The page under test can read this body, so it does not give the
+ * proxy's address; the record `fail` keeps for the reply does. A variable
+ * that held no address is named, since its name says nothing about where
+ * the proxy is. An error `upstreamReason` has no words for carries Node's
+ * own message, which can give the proxy's address and port
+ * (`connect EHOSTUNREACH 10.0.0.5:3128`), so the page is told only that the
+ * proxy failed.
+ */
+function upstreamFailedPage(host: string, up: URL, reason: string): string {
+  const which = up.protocol === UNREADABLE_PROXY_SCHEME ? `the proxy in ${up.pathname}` : "the proxy";
+  const said = reason.startsWith("failed: ") ? "failed" : reason;
+  return `PixelCheck could not reach ${host}: ${which} ${said}.`;
+}
+
 /** Why the upstream could not carry a request, completing "the proxy <via> …". */
 function upstreamReason(err: unknown): string {
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
@@ -373,6 +404,7 @@ function connectDirect(address: string, port: number): Promise<net.Socket> {
 /** Start a guard proxy for one browser context. */
 export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardProxy> {
   const { policy } = opts;
+  const publicNames = opts.publicNames ?? new Set<string>();
 
   const username = `pc-${randomBytes(6).toString("hex")}`;
   const password = randomBytes(18).toString("base64url");
@@ -382,8 +414,8 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     return got.length === expected.length && timingSafeEqual(got, expected);
   };
 
-  const blocked: BlockedRequest[] = [];
-  const failed: FailedRequest[] = [];
+  const blocked = newGuardRecords<BlockedRequest>();
+  const failed = newGuardRecords<FailedRequest>();
 
   // Loopback origins ("scheme:port") the caller gave in the current chain.
   // localhost, 127.0.0.0/8 and [::1] count as the same host.
@@ -459,18 +491,22 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   /** Where to connect for a request the chain rules let through. */
   const chainAddress = (host: string, verdict: { address?: string }): string =>
     isExplicitLoopback(host) ? loopbackAddress(host) : (verdict.address ?? "localhost");
+  // A record's target holds a path the page chose: a long one is cut before
+  // it is kept, and only the first records are kept (records.ts).
   const block = (entry: BlockedRequest): void => {
-    blocked.push(entry);
-    opts.onBlock?.(entry);
+    const target = clipTarget(entry.target);
+    const record = target === entry.target ? entry : { ...entry, target };
+    addGuardRecord(blocked, record);
+    opts.onBlock?.(record);
   };
   const fail = (target: string, up: URL, reason: string): void => {
     const entry: FailedRequest = {
-      target,
+      target: clipTarget(target),
       via: shownUpstream(up),
       from: opts.upstream && up === opts.upstream ? "persona" : "environment",
       reason,
     };
-    failed.push(entry);
+    addGuardRecord(failed, entry);
     opts.onFail?.(entry);
   };
   const chainable = (up: URL): boolean => up.protocol === "http:";
@@ -516,16 +552,25 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       const port = Number(url.port || 80);
-      let verdict = await judgeHost(policy, url.hostname, port);
+      let verdict = await judgeHost(policy, url.hostname, port, publicNames);
       if (chainRules(url.hostname, port, verdict, false) && loopbackRequestAllowed(req.headers, "http", url.hostname, port)) {
         verdict = { allow: true, address: chainAddress(url.hostname, verdict) };
       }
       if (!verdict.allow) {
         const target = `${url.origin}${url.pathname}`;
-        block({ target, cls: verdict.cls, ...(verdict.address ? { address: verdict.address } : {}) });
+        block({
+          target,
+          cls: verdict.cls,
+          ...(verdict.address ? { address: verdict.address } : {}),
+          ...(verdict.rebound ? { rebound: true } : {}),
+        });
         res
           .writeHead(403, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-blocked": verdict.cls })
-          .end(`PixelCheck blocked this request: ${url.host} is ${CLASS_TEXT[verdict.cls]}.`);
+          .end(
+            verdict.rebound
+              ? `PixelCheck blocked this request: ${url.host} led to a public address earlier in this call and now leads to ${CLASS_TEXT[verdict.cls]}.`
+              : `PixelCheck blocked this request: ${url.host} is ${CLASS_TEXT[verdict.cls]}.`,
+          );
         return;
       }
       const headers: http.OutgoingHttpHeaders = {};
@@ -538,7 +583,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         fail(asked, up, unchainableReason(up));
         res
           .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
-          .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${unchainableReason(up)}.`);
+          .end(upstreamFailedPage(url.host, up, unchainableReason(up)));
         return;
       }
       // Through an upstream, by name only when PIXELCHECK_UPSTREAM_RESOLVES=1;
@@ -551,7 +596,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
           fail(asked, up, reason);
           res
             .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
-            .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${reason}.`);
+            .end(upstreamFailedPage(url.host, up, reason));
         };
         if (!verdict.address) {
           upstreamFailed(UNRESOLVED_HERE);
@@ -615,7 +660,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             fail(asked, up!, reason);
             res
               .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
-              .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up!)} ${reason}.`);
+              .end(upstreamFailedPage(url.host, up!, reason));
             return;
           }
           const back: http.OutgoingHttpHeaders = {};
@@ -720,7 +765,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       }
       const port = Number(url.port || 443);
       const target = `${url.hostname}:${port}`;
-      const verdict = await judgeHost(policy, url.hostname, port);
+      const verdict = await judgeHost(policy, url.hostname, port, publicNames);
       if (chainRules(url.hostname, port, verdict, true)) {
         // Answer first: the client says what the tunnel is for only once it is open.
         socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -751,7 +796,12 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       if (!verdict.allow) {
-        block({ target, cls: verdict.cls, ...(verdict.address ? { address: verdict.address } : {}) });
+        block({
+          target,
+          cls: verdict.cls,
+          ...(verdict.address ? { address: verdict.address } : {}),
+          ...(verdict.rebound ? { rebound: true } : {}),
+        });
         socket.end(`HTTP/1.1 403 Forbidden\r\nX-PixelCheck-Blocked: ${verdict.cls}\r\n\r\n`);
         return;
       }

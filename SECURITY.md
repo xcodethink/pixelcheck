@@ -346,7 +346,33 @@ no longer reported.
   publishes a checksum per file, so the download is not checked against one:
   its integrity rests on HTTPS and these hosts, as Playwright's own installer
   does. To use a browser you have checked yourself, point
-  `PLAYWRIGHT_BROWSERS_PATH` at it.
+  `PLAYWRIGHT_BROWSERS_PATH` at it. The archive is written to a new folder
+  that only your user can open, and the folder is deleted once the archive
+  is unpacked, so another account on the machine cannot replace the archive
+  between the download and the unpacking.
+
+---
+
+## While a browser is open: its debugging port
+
+Audits and explorations (`audit_url`, `explore_url` and the CLI),
+`extract`, and `act` calls that contain an `act` step drive the browser
+through Stagehand, which connects to Chromium's DevTools debugging port.
+Chromium opens that port on `127.0.0.1`, without a password, for as long
+as the browser is open, usually the length of one call or one audit unit.
+While it is open, a program on the same machine that finds the port can
+connect to the browser and read what it holds, including the cookies of
+the sites it visited.
+
+- Programs running as your own user can already read the browser's files,
+  so the port adds little for them.
+- Other accounts on the same machine can reach the port while the browser
+  is open. On a machine you share with other users, run these tools under
+  an account of their own, or in a container.
+- The port is not reachable from other machines.
+- `see`, `judge`, `compare`, `diagnose`, and `act` calls without an `act`
+  step do not open the port: Playwright drives their browser through a
+  pipe.
 
 ---
 

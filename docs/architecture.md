@@ -19,7 +19,7 @@
 │  └─ L4: Auto Computer Use    (Sonnet lightweight / Opus critical)│
 ├──────────────────────────────────────────────────────────────────┤
 │  Core services                                                    │
-│  ├─ Stagehand wrapper  (Stagehand 3.x + post-init stealth)       │
+│  ├─ Stagehand wrapper  (Stagehand 3.x + opt-in stealth)          │
 │  ├─ Computer Use loop  (Playwright-backed action handlers)       │
 │  ├─ Vision critic      (Claude vision + 5-dim scoring)           │
 │  ├─ axe-core engine    (WCAG accessibility analysis)             │
@@ -47,8 +47,8 @@
 2. **Resolve fingerprint** — pick a device profile matching `persona.ua_class` or `device_class`
 3. **Build launch opts** — `stealth-core.buildStealthLaunchOptions()` produces a Stagehand-compatible config (proxy, viewport, locale, timezone, recordHar, recordVideo, args including `--user-agent=...`)
 4. **Construct Stagehand** — `new Stagehand({ env: "LOCAL", localBrowserLaunchOptions, modelName: "claude-sonnet-4-6", ... })`
-5. **Init Stagehand** — Stagehand launches its own Chromium with our stealth args
-6. **Inject 15 stealth patches** — `stagehand.context.addInitScript(buildStealthScript(fp))`
+5. **Init Stagehand** — Stagehand launches its own Chromium with our launch args (the stealth ones only when `PIXELCHECK_STEALTH=1`)
+6. **Inject 15 stealth patches, only when `PIXELCHECK_STEALTH=1`** — `stagehand.context.addInitScript(buildStealthScript(fp))`
 7. **Inject cookies** — admin cookies if scenario targets `/admin`
 8. **Inject temp inbox** — if scenario has any `check_email` step, create a mail.tm inbox upfront
 9. **Attach Recorder** — listen to `console`/`pageerror`/`requestfailed` on the page
@@ -82,7 +82,7 @@ Claude returns { action: "left_click", coordinate: [x, y] }
   → return image to Claude
 ```
 
-This means Computer Use shares the **same stealth-fingerprint browser** as Stagehand — same cookies, same localStorage, same login state. No Docker, no Xvfb, no second browser. Code is in [src/core/computer-use.ts](../src/core/computer-use.ts).
+This means Computer Use shares the **same browser** as Stagehand — same cookies, same localStorage, same login state. No Docker, no Xvfb, no second browser. Code is in [src/core/computer-use.ts](../src/core/computer-use.ts).
 
 The handler covers all 16 action types from `computer_20251124`: screenshot, left/right/middle/double/triple click, drag, mouse_move, type, key, hold_key, scroll, wait, mouse down/up, zoom.
 
@@ -254,9 +254,11 @@ That's it — `tools/list` and the dispatcher both pick it up automatically. No 
 
 The SDK does not send a reply to a cancelled request, so whatever a cancelled handler returns is dropped.
 
+**Page calls at once.** The dispatcher runs at most four calls to tools that launch a browser (`requires.browser`: `see`, `act`, `extract`, `judge`, `compare`, `diagnose`, `audit_url`, `explore_url`, `doctor`) at once (`src/mcp/page-call-queue.ts`). Further calls wait and start in the order they arrived, one each time a running call ends, whether it returned or threw. A call holds one place whatever it opens: `compare` opens two browsers on one place, because a place per browser could leave two `compare` calls each holding one and waiting for a second. A call cancelled while it waits leaves the queue with `CallCancelledError` and never reaches its tool. The wait comes before the handler, so the limits a tool sets (`timeout_ms`, an audit unit's deadline) start when the call starts. Other tools never wait.
+
 **Image replies.** `ToolResult` holds text blocks by default. A tool that can reply with an image declares `ToolDefinition<ToolContent>` and returns `ToolResult<ToolContent>`; the dispatcher and the notice helpers pass either kind through unchanged, adding their notices as text blocks after the tool's own.
 
-**Page text is fenced.** In the replies of `see`, `act`, `extract`, `judge`, `compare` and `diagnose`, every string a page controls is wrapped as `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>` (`src/mcp/page-text.ts`): the title, `dom.headings`, `dom.summary` (which carries `placeholder` and `aria-label` values), `dom.text_excerpt`, console messages, and the title and text of popups (with the popup's own origin). It is the fence the audit prompts already use (`src/agent/untrusted-content.ts`) plus the page's origin. The token is random and new for every reply, and `<<<UNTRUSTED` / `<<<END` inside page text is rewritten (`<<<END-REDACTED:…`) so it cannot close the fence. Empty strings stay empty and the JSON shape is unchanged. Only MCP replies are fenced; the primitives, the library and the CLI return plain strings. The server's `instructions` describe the fence. This helps a model keep page text as data; it is not a boundary.
+**Page text is fenced.** In the replies of `see`, `act`, `extract`, `judge`, `compare` and `diagnose`, every string a page controls is wrapped as `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>` (`src/mcp/page-text.ts`): the title, `dom.headings`, `dom.summary` (which carries `placeholder` and `aria-label` values), `dom.text_excerpt`, console messages and their locations, the title and text of popups (with the popup's own origin), cookie names and storage keys, and the part of an error message the page or a model wrote. What a model wrote about the page (notes, step reports, verdicts, findings, summaries) is fenced too; `compare`'s verdicts on the pair name both origins. `url_final`, request URLs, popup addresses and `extract`'s `data` are left as they are, and the instructions name them as page data. It is the fence the audit prompts already use (`src/agent/untrusted-content.ts`) plus the page's origin. The token is random and new for every reply, and `<<<UNTRUSTED` / `<<<END` inside page text is rewritten (`<<<END-REDACTED:…`) so it cannot close the fence. Empty strings stay empty and the JSON shape is unchanged. Only MCP replies are fenced; the primitives, the library and the CLI return plain strings. The server's `instructions` describe the fence. This helps a model keep page text as data; it is not a boundary.
 
 **Argument check.** Before a call runs, the dispatcher checks its arguments against the tool's `inputSchema` (`src/mcp/arg-check.ts`, Ajv against a copy of the schema in which every object rejects fields it does not declare, except `capture`, which takes a whole earlier result; `tools/list` still sends the schema unchanged). It also applies two rules a schema cannot state: a viewport is applied only when both sides are non-zero numbers, and a `wait_for` that is not `load`, `domcontentloaded` or `networkidle` is used as a CSS selector. The arguments are never changed. For the original tools the call runs exactly as before, and the reply gains one text block after the tool's own blocks and before the server's notices that names each argument the tool could not use and why (`fullPage` is not a parameter, `"false"` is not a boolean, one side of a viewport, a misspelt `networkIdle`). A tool that sets `strictArgs` is refused instead when its arguments break the schema; new tools set it.
 
@@ -290,7 +292,7 @@ Adding a new primitive is a four-commit recipe: schema entry in `result-schema.t
 
 `list_capabilities` is a `meta` tool that returns what `tools/list` does not carry: every shipped tool's kind, dependency declarations, result-schema title and cost band, plus the public env-var table and live cache state. The reply is compact JSON under 10,000 characters (a test holds it there); it leaves out each tool's description and input schema, which `tools/list` already sends, and the cacheability, side-effect set and cost notes, which stay on the registry.
 
-**Static vs live.** Per-tool fields (`cost_estimate_usd`, `requires`) are static metadata declared on each `ToolDefinition` literal. The env table is a hand-curated list in `src/mcp/tools/list-capabilities.ts` covering every `AUDIT_*` / `LOG_*` / `ANTHROPIC_API_KEY` env var the codebase reads, plus `PIXELCHECK_ALLOW_PRIVATE`, `PIXELCHECK_ALLOW_HOSTS`, `PIXELCHECK_BLOCK_LOOPBACK`, `PIXELCHECK_SKIP_BROWSER_DOWNLOAD` and `PIXELCHECK_HOME` — a completeness test in `tests/list-capabilities.test.ts` forces the set to stay in sync. The `cache.{enabled, ttl_ms_default, path}` block is read live from `process.env` so the report reflects the calling process's actual configuration.
+**Static vs live.** Per-tool fields (`cost_estimate_usd`, `requires`) are static metadata declared on each `ToolDefinition` literal. The env table is a hand-curated list in `src/mcp/tools/list-capabilities.ts` covering every `AUDIT_*` / `LOG_*` / `ANTHROPIC_API_KEY` env var the codebase reads, plus `PIXELCHECK_ALLOW_PRIVATE`, `PIXELCHECK_ALLOW_HOSTS`, `PIXELCHECK_BLOCK_LOOPBACK`, `PIXELCHECK_SKIP_BROWSER_DOWNLOAD`, `PIXELCHECK_STEALTH` and `PIXELCHECK_HOME` — a completeness test in `tests/list-capabilities.test.ts` forces the set to stay in sync. The `cache.{enabled, ttl_ms_default, path}` block is read live from `process.env` so the report reflects the calling process's actual configuration.
 
 **Privacy.** `requires.api_keys` declares a *static dependency* on env-var names; it does NOT probe whether each is currently set (would leak secret-presence to every caller). The env table follows the same rule: secret names appear, values never do. The result-cache file path *is* exposed because paths are not secrets — agents writing diagnostic / cleanup scripts genuinely need them. A planted-secret test in `tests/list-capabilities.test.ts` asserts that a fake `ANTHROPIC_API_KEY=sk-ant-FAKE-LEAK-SENTINEL-…` value never appears in output, while the *name* `ANTHROPIC_API_KEY` does.
 

@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { ScenarioSchema, type Scenario } from "./types.js";
+import { isSecretCredentialName } from "./url-redaction.js";
 
 export function loadScenarios(dir: string): Map<string, Scenario> {
   if (!fs.existsSync(dir)) {
@@ -126,6 +127,55 @@ export function substituteTemplate(
       return _match;
     },
   );
+}
+
+/**
+ * A step's text for a model, filled as `substituteTemplate` fills it except
+ * that no secret is written into it. Each `${env.X}` that is set becomes the
+ * placeholder `%X%`, and each `${persona.test_credentials.name}` that is
+ * secret (every one but an account name; see `isSecretCredentialName`) becomes
+ * `%persona.test_credentials.name%`; the values go in `variables` under those
+ * names. The browser agent puts a placeholder's value into what it types
+ * without the model seeing it; a model that only reads the text gets the
+ * placeholder. An `${env.X}` filled this way is recorded like any other, so
+ * its value still joins the report's redaction patterns.
+ */
+export function substituteTemplateForModel(
+  input: string,
+  context: Parameters<typeof substituteTemplate>[1],
+): { text: string; variables: Record<string, string> } {
+  const variables: Record<string, string> = {};
+  const has = (name: string) => Object.prototype.hasOwnProperty.call(variables, name);
+  const placeholder = (name: string, value: string): string => {
+    let key = name;
+    for (let n = 2; has(key) && variables[key] !== value; n++) key = `${name}_${n}`;
+    variables[key] = value;
+    return `%${key}%`;
+  };
+  const held = input.replace(/\$\{([\w.]+)\}/g, (match, expr: string) => {
+    const [root, ...rest] = expr.split(".");
+    if (root === "env" && context.env) {
+      const key = rest.join(".");
+      const value = context.env[key];
+      if (value === undefined) return match;
+      interpolatedEnvKeys.add(key);
+      return placeholder(key, value);
+    }
+    if (root === "persona" && context.persona && rest.length === 2 && rest[0] === "test_credentials") {
+      const credentials = context.persona.test_credentials;
+      const name = rest[1]!;
+      if (
+        credentials &&
+        typeof credentials === "object" &&
+        Object.prototype.hasOwnProperty.call(credentials, name) &&
+        isSecretCredentialName(name)
+      ) {
+        return placeholder(expr, String((credentials as Record<string, unknown>)[name]));
+      }
+    }
+    return match;
+  });
+  return { text: substituteTemplate(held, context), variables };
 }
 
 /**
