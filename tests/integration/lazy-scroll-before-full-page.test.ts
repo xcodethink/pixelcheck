@@ -192,6 +192,29 @@ describe("scrollForLazyContent", () => {
     }
   }, 30_000);
 
+  it("scrolls at once on a page that asks for smooth scrolling", async () => {
+    const page = await pageWith(ENDS.replace("</head>", "<style>html{scroll-behavior:smooth}</style></head>"));
+    try {
+      await page.evaluate(() => window.scrollTo({ top: 1000, behavior: "instant" }));
+      const scrolled: number[] = [];
+      await page.exposeFunction("recordScroll", (y: number) => scrolled.push(y));
+      await page.evaluate(() =>
+        window.addEventListener("scroll", () =>
+          (window as unknown as { recordScroll(y: number): void }).recordScroll(window.scrollY),
+        ),
+      );
+      expect(await scrollForLazyContent(page, { returnTo: "start" })).toBe("reached-end");
+      expect(await page.evaluate(() => document.getElementById("lazy")!.textContent)).toBe("loaded");
+      expect(await page.evaluate(() => window.scrollY)).toBe(1000);
+      // Every step lands where it was asked to, 400 px on from the last, or
+      // at the bottom: the page is never caught partway through an animation.
+      const bottom = Math.max(...scrolled);
+      expect(scrolled.filter((y) => (y - 1000) % 400 !== 0 && y !== bottom)).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
   it("stops on a page that keeps adding content", async () => {
     const page = await pageWith(FEED);
     try {

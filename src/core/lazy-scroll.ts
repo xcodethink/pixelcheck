@@ -55,14 +55,17 @@ export async function scrollForLazyContent(
               document.body.scrollHeight,
               document.documentElement.scrollHeight,
             );
-            window.scrollBy(0, distance);
+            // "instant": a page that asks for smooth scrolling would
+            // otherwise animate each step, and the count of steps would run
+            // ahead of where the page is.
+            window.scrollBy({ top: distance, behavior: "instant" });
             totalHeight += distance;
             steps++;
             const reachedEnd = totalHeight >= scrollHeight + window.innerHeight;
             if (reachedEnd || steps >= maxSteps) {
               clearInterval(timer);
               delete (window as unknown as Record<string, unknown>)[key];
-              window.scrollTo(startX, startY);
+              window.scrollTo({ left: startX, top: startY, behavior: "instant" });
               setTimeout(() => resolve(reachedEnd), 400);
             }
           }, 100);
@@ -95,8 +98,8 @@ export async function scrollForLazyContent(
                 | undefined;
               if (state) clearInterval(state.timer);
               delete w[key];
-              if (toTop) window.scrollTo(0, 0);
-              else if (state) window.scrollTo(state.x, state.y);
+              if (toTop) window.scrollTo({ left: 0, top: 0, behavior: "instant" });
+              else if (state) window.scrollTo({ left: state.x, top: state.y, behavior: "instant" });
             }, { key: LAZY_SCROLL_STATE_KEY, toTop })
             .catch(() => undefined),
           new Promise<void>((resolve) => {
