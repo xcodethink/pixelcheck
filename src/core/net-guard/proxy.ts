@@ -283,11 +283,15 @@ function shownUpstream(up: URL): string {
  * request. The page under test can read this body, so it does not give the
  * proxy's address; the record `fail` keeps for the reply does. A variable
  * that held no address is named, since its name says nothing about where
- * the proxy is.
+ * the proxy is. An error `upstreamReason` has no words for carries Node's
+ * own message, which can give the proxy's address and port
+ * (`connect EHOSTUNREACH 10.0.0.5:3128`), so the page is told only that the
+ * proxy failed.
  */
 function upstreamFailedPage(host: string, up: URL, reason: string): string {
   const which = up.protocol === UNREADABLE_PROXY_SCHEME ? `the proxy in ${up.pathname}` : "the proxy";
-  return `PixelCheck could not reach ${host}: ${which} ${reason}.`;
+  const said = reason.startsWith("failed: ") ? "failed" : reason;
+  return `PixelCheck could not reach ${host}: ${which} ${said}.`;
 }
 
 /** Why the upstream could not carry a request, completing "the proxy <via> …". */

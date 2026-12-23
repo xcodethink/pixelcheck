@@ -172,6 +172,26 @@ describe("an upstream that fails", () => {
     expect(g.failed[0]?.via).toBe(`http://127.0.0.1:${port}`);
   });
 
+  it("does not pass Node's message for an error it has no words for to the page", async () => {
+    // Node's message for such an error can give the proxy's address and port
+    // (`connect EHOSTUNREACH 10.0.0.5:3128`). A proxy that answers with bytes
+    // that are not HTTP gives one of those errors on every machine.
+    const upstream = net.createServer((socket) => socket.once("data", () => socket.end("not a proxy\r\n\r\n")));
+    const port = await listen(upstream);
+    try {
+      const up = new URL(`http://127.0.0.1:${port}`);
+      g = await startGuardProxy({ policy: policy({ upstream: { https: up, http: up, noProxy: [] } }) });
+      const plain = await viaProxy(g, "http://public.test/x");
+      expect(plain.status).toBe(502);
+      expect(plain.body).toBe("PixelCheck could not reach public.test: the proxy failed.");
+      // The reply still gets Node's message, from the record.
+      expect(g.failed[0]?.reason).toMatch(/^failed: \S/);
+      expect(g.failed[0]?.via).toBe(`http://127.0.0.1:${port}`);
+    } finally {
+      await close(upstream);
+    }
+  });
+
   it("records a proxy with nothing listening, for tunnels and plain requests, without its login", async () => {
     const dead = new URL(`http://user:s3cret@127.0.0.1:${await deadPort()}`);
     g = await startGuardProxy({ policy: policy({ upstream: { https: dead, http: dead, noProxy: [] } }) });
