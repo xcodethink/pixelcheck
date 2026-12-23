@@ -61,9 +61,11 @@ AUDIT_DEBUG=1
 
 Don't commit your real API key. In CI, `ANTHROPIC_API_KEY` is a secret of
 the `model-eval` environment, which only protected branches can use. Only
-the scheduled workflows that make real model calls
+the two workflows that make real model calls
 (`.github/workflows/calibration.yml` and `injection-asr.yml`) reference it,
-never a workflow that pull requests trigger. Without the key those two
+never a workflow that pull requests trigger. They run only when started by
+hand: the repository keeps no model key, since PixelCheck's MCP tools are
+meant to be driven by the developer's own AI. Without the key those two
 workflows fail rather than report a pass.
 
 ---
