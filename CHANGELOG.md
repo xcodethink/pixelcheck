@@ -169,6 +169,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ends with "The page did not answer within 10 s while …" and why. A page screenshot that times out (Playwright's 30 s)
   now says the page is busy, still navigating or still loading a web font,
   instead of "No element matches the target".
+- **An audit no longer hangs on a page that keeps loading more as it is
+  scrolled.** Before its segment screenshots, an audit scrolls to the
+  bottom of the page so lazy images and lists load. A feed adds content
+  each time the bottom comes near, so that scroll never reached the end:
+  it ran until the unit's ten-minute deadline and the unit failed with
+  "Unit exceeded the 600s wall-clock deadline". The scroll now stops after
+  100 steps (about 10 seconds and 40,000 px), goes back to the top, and
+  the audit goes on; the log says it stopped early. PixelCheck also stops
+  waiting after 15 seconds, when the page's own script stopped the scroll
+  or a busy page slowed it down, and then stops the scroll, so the page
+  does not keep moving while it is photographed. A page that ends within
+  that distance is scrolled as before.
+- **A 502, 503 or 504 the proxy may have sent itself is not presented as
+  the site's answer.** With `PIXELCHECK_UPSTREAM_RESOLVES=1`, the network
+  guard hands a plain-http request to the proxy set by `HTTP_PROXY` or
+  `ALL_PROXY` in the MCP server's environment, and that proxy fetches the
+  page itself; when it cannot get an answer from the site, it answers 502,
+  503 or 504 in its place. The line that ends the reply of `see`, `act`,
+  `extract` and `diagnose` said the page answered that status and that the
+  reply describes "the page the site sent". In that case the line now says
+  the status and the page may be the proxy's own. Everywhere else the
+  guard reaches the proxy through a tunnel, where the proxy only carries
+  the bytes and a proxy that cannot connect fails the call, so the wording
+  is unchanged; so it is for hosts `NO_PROXY` names, pages on this machine
+  and other statuses.
+- **A page cannot make PixelCheck report it as refused by the network
+  guard.** Inside an MCP tool call, a top-level answer carrying
+  `x-pixelcheck-blocked` or `x-pixelcheck-failed` is read as the guard's own
+  403 or 502 in place of the page. The guard dropped a site's copy of its
+  other two headers on plain http, but passed these two on. A page that
+  sent them, at an address the guard also had a record for, made the call
+  fail with "PixelCheck's network guard refused ...". The guard now drops a site's
+  copy of all four, and the headers are read on plain http only: over
+  https the guard only opens a tunnel and never writes the page's headers.
 - **A page that goes where the network guard refuses after it settled
   fails the call.** The guard's check ran once the page had settled, and
   after an `act` goto step. A page that sent the browser to a refused
@@ -227,6 +261,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Only the first match is clicked or filled, and nothing said so. The
   step's `output` now carries `matched` and a `warning` when the selector
   matched more than one element.
+- **The page summary says which parts of the page it did not read.** The
+  summary does not enter frames or shadow roots, so a page whose content
+  sits in an iframe or a web component got a summary with no headings,
+  `[Interactive Elements] (none)` and no text, as if that content was not
+  there. The outline now ends with a `[Not Read]` section that counts the
+  visible frames, open shadow roots and custom elements whose content
+  cannot be read (probably a closed shadow root), and the controls count
+  reads `(none outside the parts listed under [Not Read])`. A part is
+  counted when it can be seen, by the same rules as the summary's text:
+  hidden, zero-size, off-page and clipped-away frames are not counted, a
+  frame's size is its content box, and a host with `display: contents` is
+  measured by what it renders. A page without them is unchanged.
 - **The default wait no longer captures an empty shell without saying
   so.** After the `load` event the settle step ended once the DOM had
   been quiet for 300 ms, so an app that renders a second after load, or
@@ -324,6 +370,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now asks what the instruction itself would do and clicks an element only
   when every suggested action is a click; when any is to type, choose or
   scroll, the step goes on to the next fallback.
+- **A refused page the CLI cannot leave is closed.** When a visit the
+  model wrote was redirected to an address the URL check refuses, the run
+  went to `about:blank` and reported the refusal. If the page did not let
+  go (a page whose script keeps the browser busy does not), the failure
+  was ignored and the page stayed: the unit's failure screenshot and the
+  agent's next look at the page read the refused page. Leaving now waits
+  at most 5 seconds; a page that is still there is closed (closing is
+  given 5 seconds as well), no failure screenshot is taken of it (neither
+  the step's nor the unit's), and the error says so. The unit ends there with that error instead of going on
+  to the agent's next step.
+- **`audit_url` and `explore_url` say what `budget_usd` limits.** Their
+  descriptions said the `budget_usd` cap "hard-limits worst case". It
+  stops new units and steps once it is spent, so the one under way can go
+  past it; the hard limit for one call is `AUDIT_COST_MAX_RUN_USD` in the
+  server's environment (default $5), and a `budget_usd` above it does not
+  raise it. The descriptions now say so. Spending is unchanged.
 - **`diagnose` no longer reports 100 when the model's reply is unusable.**
   A reply that could not be read as JSON, had no list of findings, or
   listed only findings that could not be used (no valid severity,
@@ -437,6 +499,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SIGTERM (129 on SIGHUP) once its browsers are closed, or after 5 seconds,
   whichever comes first; any browser still running is killed at exit. A
   second signal exits at once. An idle server exits at once, as before.
+- **An `act` step says when the page opened a dialog.** PixelCheck
+  dismisses every `alert()`, `confirm()` and `prompt()` dialog and accepts
+  a `beforeunload` one, so the browser leaves the page, and nothing in the
+  result said so: a click on a button that asks `confirm()` reported a bare
+  `ok` while the page took the dismissal as Cancel and did not do what it
+  asked about. How dialogs are answered is unchanged. The step a dialog
+  came in now carries an `output.warning` that names the kind of dialog,
+  how many there were and what the answer means, after any warning the step
+  already had. A dialog the page opens while it loads is told on the first
+  step, and one that comes after the last step (while the page is captured
+  and its diagnostics collected) on that step. The dialog's own message is
+  page text and is not repeated.
+- **The README says what an entry for an `https` port on this machine
+  opens.** It said an entry such as `localhost:8443` does not open the
+  port to pages from elsewhere. That holds over plain http and `ws`, where
+  the guard reads the request; an `https` or `wss` port takes a connection
+  from any page once an entry names it, because the guard cannot read
+  inside TLS, as the 4.0.0 notes say. The code is unchanged.
+- **Run from source, the page checks give the right answer again.** Under
+  tsx (`npm run audit` and the other source entry points), three checks
+  that run inside the page failed: esbuild wraps a named helper function in
+  `__name(...)`, which does not exist in the page. Each caller took the
+  failure as a clean result, so a page showing a spinner or only a loading
+  message was taken as ready, and the storage snapshot in an audit's
+  diagnostics was empty. The helpers no longer get the wrapper. The
+  published package was not affected: its build adds no wrapper.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

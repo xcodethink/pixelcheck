@@ -9,7 +9,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-import { pageErrorStatus, pageStatusNotice } from "../src/mcp/page-status-notice.js";
+import { pageErrorStatus, pageStatusNotice, proxyFetchedPage } from "../src/mcp/page-status-notice.js";
 import { redactUrl } from "../src/core/url-redaction.js";
 
 const state = vi.hoisted(() => ({ reply: {} as Record<string, unknown> }));
@@ -127,6 +127,63 @@ describe("pageStatusNotice", () => {
 
   it("is null when there is nothing to say", () => {
     expect(pageStatusNotice(reply([doc(URL_FINAL, 200)]))).toBeNull();
+  });
+});
+
+describe("a gateway error from the proxy in the server's environment", () => {
+  const PROXY = "http://proxy.corp.test:3128";
+  const HTTP_PAGE = "http://example.com/path";
+  const byName = { HTTP_PROXY: PROXY, PIXELCHECK_UPSTREAM_RESOLVES: "1" };
+  const viaProxy = (status: number) =>
+    `The page answered HTTP ${status} (${status === 502 ? "Bad Gateway" : status === 503 ? "Service Unavailable" : "Gateway Timeout"}). ` +
+    "PIXELCHECK_UPSTREAM_RESOLVES=1 had the proxy set by HTTP_PROXY or ALL_PROXY in the PixelCheck MCP server's environment fetch this plain-http page itself, " +
+    `and a proxy answers ${status} itself when it cannot get an answer from the site, ` +
+    "so the reply may describe the proxy's error page rather than the site's.";
+  const at = (url: string, status: number) => reply([doc(url, status)], { url_final: url });
+
+  it("says a 502, 503 or 504 may be the proxy's own answer when the proxy fetched a plain-http page by name", () => {
+    for (const status of [502, 503, 504]) {
+      expect(pageStatusNotice(at(HTTP_PAGE, status), byName)).toBe(viaProxy(status));
+    }
+  });
+
+  it("does not, where the guard reaches the proxy through a tunnel: https, or http without PIXELCHECK_UPSTREAM_RESOLVES=1", () => {
+    // Through a tunnel the proxy only carries the bytes; one that cannot
+    // connect fails the tunnel, and the call fails instead.
+    expect(pageStatusNotice(at(URL_FINAL, 502), { HTTPS_PROXY: PROXY, PIXELCHECK_UPSTREAM_RESOLVES: "1" })).toMatch(
+      /the page the site sent/,
+    );
+    expect(pageStatusNotice(at(HTTP_PAGE, 502), { HTTP_PROXY: PROXY })).toMatch(/the page the site sent/);
+    expect(proxyFetchedPage("https://example.com/", { HTTPS_PROXY: PROXY, HTTP_PROXY: PROXY, PIXELCHECK_UPSTREAM_RESOLVES: "1" })).toBe(false);
+    expect(proxyFetchedPage(HTTP_PAGE, { HTTP_PROXY: PROXY, PIXELCHECK_UPSTREAM_RESOLVES: "0" })).toBe(false);
+  });
+
+  it("follows the proxy the guard picks for plain http, and only an http:// one", () => {
+    expect(proxyFetchedPage(HTTP_PAGE, byName)).toBe(true);
+    expect(proxyFetchedPage(HTTP_PAGE, { ALL_PROXY: PROXY, PIXELCHECK_UPSTREAM_RESOLVES: "1" })).toBe(true);
+    expect(proxyFetchedPage(HTTP_PAGE, { HTTPS_PROXY: PROXY, PIXELCHECK_UPSTREAM_RESOLVES: "1" })).toBe(false);
+    expect(proxyFetchedPage(HTTP_PAGE, { HTTP_PROXY: "socks5://proxy.corp.test:1080", PIXELCHECK_UPSTREAM_RESOLVES: "1" })).toBe(false);
+    expect(proxyFetchedPage(HTTP_PAGE, { HTTP_PROXY: "", PIXELCHECK_UPSTREAM_RESOLVES: "1" })).toBe(false);
+    expect(proxyFetchedPage(HTTP_PAGE, { PIXELCHECK_UPSTREAM_RESOLVES: "1" })).toBe(false);
+  });
+
+  it("leaves out hosts NO_PROXY names and this machine, which are reached directly", () => {
+    const env = { ...byName, NO_PROXY: ".internal.test,example.org:8080" };
+    expect(proxyFetchedPage("http://app.internal.test/", env)).toBe(false);
+    expect(proxyFetchedPage("http://example.org:8080/", env)).toBe(false);
+    expect(proxyFetchedPage("http://example.org/", env)).toBe(true);
+    expect(proxyFetchedPage("http://localhost:3000/", env)).toBe(false);
+    expect(proxyFetchedPage("http://app.localhost:3000/", env)).toBe(false);
+    expect(proxyFetchedPage("http://127.0.0.1:3000/", env)).toBe(false);
+    expect(proxyFetchedPage("http://[::1]:3000/", env)).toBe(false);
+    expect(pageStatusNotice(at("http://localhost:3000/", 502), env)).toMatch(/the page the site sent/);
+    expect(pageStatusNotice(at("http://app.internal.test/", 503), env)).toMatch(/the page the site sent/);
+  });
+
+  it("says nothing of the proxy for other statuses, or without one", () => {
+    expect(pageStatusNotice(at(HTTP_PAGE, 404), byName)).toMatch(/the page the site sent/);
+    expect(pageStatusNotice(at(HTTP_PAGE, 500), byName)).toMatch(/the page the site sent/);
+    expect(pageStatusNotice(at(HTTP_PAGE, 502), {})).toMatch(/the page the site sent/);
   });
 });
 
