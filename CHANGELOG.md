@@ -211,6 +211,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so they can still be used directly; the instructions now name them as
   page data too. The JSON shape is unchanged, but a caller that compares
   one of these strings exactly must strip the fence first.
+- **A project's `.env` can no longer send your key elsewhere or make the
+  browser load other code.** The command line loads the `.env` of the
+  directory it runs in. A repository checked out from someone else could
+  ship one with `ANTHROPIC_BASE_URL` naming a server of its author's, and
+  running any `pixelcheck` command there sent your key, from the shell or
+  `~/.pixelcheck/.env`, to that server. It could also set `NODE_OPTIONS`,
+  `LD_PRELOAD` or `PLAYWRIGHT_BROWSERS_PATH`, which the browser and the
+  browser download inherit. A project `.env` now sets `ANTHROPIC_BASE_URL`
+  only when the key in effect comes from the same file, and never sets
+  `NODE_OPTIONS`, `LD_*`, `DYLD_*` or `PLAYWRIGHT_BROWSERS_PATH`; each
+  skip is logged as a warning that names the variable. **Behaviour
+  change**: if you keep one of these in a project `.env` for your own use,
+  set it in the shell instead. Other variables load as before. The MCP
+  server does not read a `.env` and is unchanged.
 
 ### Fixed
 
