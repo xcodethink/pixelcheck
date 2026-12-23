@@ -30,7 +30,7 @@ For **troubleshooting**, jump to the [Common errors](#common-install-errors--fix
 
 | Resource | Minimum | Recommended | Why |
 |---|---|---|---|
-| **Node.js** | 22.0.0 | **22.x or 24.x** | declared in `package.json > engines.node`. Node 20 reached end-of-life on 2026-04-30 and was dropped in v2.0.0: it no longer receives security patches, and `better-sqlite3` stopped shipping a prebuilt binary for it after 12.9.0, so installing on Node 20 meant compiling from source |
+| **Node.js** | 22.12.0 | **22.x or 24.x** | declared in `package.json > engines.node`. 22.12 is the oldest 22.x that the browser-automation engine (Stagehand) supports. Node 20 reached end-of-life on 2026-04-30 and was dropped in v2.0.0: it no longer receives security patches, and `better-sqlite3` stopped shipping a prebuilt binary for it after 12.9.0, so installing on Node 20 meant compiling from source |
 | **npm** | 9.0.0 | latest bundled with Node 22+ | `package.json > engines.npm` |
 | **OS** | macOS 13 / Ubuntu 20.04 / Windows 10 / Alpine 3.18 | latest stable | Chromium prebuilt binaries available |
 | **CPU** | x64 or arm64 | — | `package.json > cpu: ["x64", "arm64"]` |
@@ -88,7 +88,7 @@ After install, run `npx pixelcheck doctor` to verify your environment.
 
 Out of the box on macOS 13+:
 
-- **Node.js 22+** (20 still works but is past end-of-life): install via the [Node.js LTS installer](https://nodejs.org/) or [Homebrew](https://brew.sh/) (`brew install node`)
+- **Node.js 22.12 or later**: install via the [Node.js LTS installer](https://nodejs.org/) or [Homebrew](https://brew.sh/) (`brew install node`)
 - **Xcode Command Line Tools**: required by `node-gyp` for native deps
   ```bash
   xcode-select --install

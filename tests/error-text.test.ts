@@ -177,6 +177,20 @@ describe("describeError: opening a page", () => {
   });
 });
 
+describe("describeError: a page screenshot that timed out", () => {
+  // As Chromium reports it while the page navigates to an address that does
+  // not answer (the font check ran), and while a script keeps it busy.
+  it.each([
+    ["still navigating", pw("page.screenshot: Timeout 1500ms exceeded.", "  - taking page screenshot", "  - waiting for fonts to load...", "  - fonts loaded")],
+    ["busy", pw("page.screenshot: Timeout 1500ms exceeded.", "  - taking page screenshot")],
+  ])("says the page did not answer, not that an element is missing (%s)", (_case, raw) => {
+    const first = expectWellFormed(describeError(raw));
+    expect(first).toBe(
+      "Taking the screenshot timed out after 1500 ms: the page is busy running a script, still navigating, or still loading a web font. Retry once the page has finished loading.",
+    );
+  });
+});
+
 describe("describeError: a missing browser", () => {
   it("headless shell: call doctor with fix", () => {
     const raw = new Error(

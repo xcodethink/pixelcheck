@@ -26,6 +26,7 @@
 import type { Page, Request } from "playwright";
 import { LOADING_PLACEHOLDER_TEXTS } from "./i18n.js";
 import { waitForPageStable } from "./page-stability.js";
+import { withinReadLimit } from "./page-read-limit.js";
 
 /** The page's own data requests, counted while they are open. */
 export interface RequestTracker {
@@ -72,6 +73,9 @@ const LOADING_SOURCE =
   LOADING_PLACEHOLDER_TEXTS.map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") +
   ")\\s*(\\.{1,3}|…)?$";
 
+/** How long the loading-message check may take: one pass over the page's text. */
+const PLACEHOLDER_LIMIT_MS = 1000;
+
 /**
  * Whether the page shows that its content has not arrived: a rendered app
  * mount point with nothing in it, or a rendered element whose only text is
@@ -80,7 +84,9 @@ const LOADING_SOURCE =
  */
 async function placeholderShowing(page: Page): Promise<boolean> {
   try {
-    return await page.evaluate((loadingSource) => {
+    // A page that does not answer within the limit shows nothing to wait
+    // for here; the stability check has already found it not settled.
+    return await withinReadLimit(page.evaluate((loadingSource) => {
       const rendered = (el: Element): boolean => {
         const check = (el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
         return typeof check !== "function" || check.call(el, { checkOpacity: true, checkVisibilityCSS: true });
@@ -109,7 +115,7 @@ async function placeholderShowing(page: Page): Promise<boolean> {
         if (text.length <= 24 && LOADING.test(text) && rendered(el)) return true;
       }
       return false;
-    }, LOADING_SOURCE);
+    }, LOADING_SOURCE), "looking for a loading message", PLACEHOLDER_LIMIT_MS);
   } catch {
     return false;
   }

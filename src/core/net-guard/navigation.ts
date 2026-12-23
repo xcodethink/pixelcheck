@@ -142,16 +142,25 @@ function clip(text: string, max: number): string {
 /**
  * Where the refused request went: the origin of a URL, or `host:port` for a
  * tunnel. The path is left out: the page chose it, and it is not needed to
- * say what was refused.
+ * say what was refused. A long host is cut, never the scheme or the port,
+ * so the message still says which port was refused.
  */
 function placeOf(target: string): string {
-  if (!target.includes("://")) return clip(target, MAX_PLACE_CHARS);
+  if (!target.includes("://")) {
+    const m = /^(.*):(\d+)$/.exec(target);
+    return m ? clipHost("", m[1]!, `:${m[2]}`) : clip(target, MAX_PLACE_CHARS);
+  }
   try {
     const u = new URL(target);
-    return clip(`${u.protocol}//${u.host}`, MAX_PLACE_CHARS);
+    return clipHost(`${u.protocol}//`, u.hostname, u.port ? `:${u.port}` : "");
   } catch {
     return clip(target, MAX_PLACE_CHARS);
   }
+}
+
+/** `prefix`, `host` and `suffix` in at most MAX_PLACE_CHARS, cutting only the host. */
+function clipHost(prefix: string, host: string, suffix: string): string {
+  return `${prefix}${clip(host, MAX_PLACE_CHARS - prefix.length - suffix.length)}${suffix}`;
 }
 
 /** How the guard records a plain request: origin and path, no query. */
