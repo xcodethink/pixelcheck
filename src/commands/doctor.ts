@@ -640,10 +640,11 @@ const PROFILE_SEARCH_DEPTH = 4;
 const PROFILE_SEARCH_LIMIT = 5_000;
 
 /**
- * Browser profiles left under `reports/`. A scenario with
- * `persistent_storage: true` keeps its Chromium profile in the unit's report
- * folder, and a profile holds the cookies and saved sign-ins of the sites it
- * visited in a form any program that can read the folder can use. Returns
+ * Browser profiles left under `reports/`. Earlier versions kept the Chromium
+ * profile of a scenario with `persistent_storage: true` in the unit's report
+ * folder (it now lives in a private temporary folder and is deleted when the
+ * unit ends), and a profile holds the cookies and saved sign-ins of the sites
+ * it visited in a form any program that can read the folder can use. Returns
  * null when there are none, so a project without them sees no extra line.
  * Symbolic links are not followed.
  */
@@ -676,9 +677,10 @@ export function checkBrowserProfilesInReports(projectDir: string): DoctorCheck |
     status: "warn",
     message: `${found.length} found: ${shown.join(", ")}${more}`,
     remedy:
-      "Kept by scenarios with `persistent_storage: true`. A profile holds the cookies and saved " +
-      "sign-ins of the sites it visited, readable by anything that can read the folder. " +
-      "Delete the ones you no longer need, and keep reports/ out of version control.",
+      "Left by earlier versions for scenarios with `persistent_storage: true`; profiles are now " +
+      "deleted when the unit ends. A profile holds the cookies and saved sign-ins of the sites it " +
+      "visited, readable by anything that can read the folder. Delete the ones you no longer need, " +
+      "and keep reports/ out of version control.",
   };
 }
 

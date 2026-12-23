@@ -3,9 +3,8 @@
  *
  * The CLI and the MCP tools write audit, exploration, calibration and
  * benchmark reports under `./reports` in the folder they run from, which is
- * usually the user's project. A report holds screenshots, the network log,
- * page text and, for scenarios with `persistent_storage`, a browser profile;
- * a `git add .` used to commit all of it.
+ * usually the user's project. A report holds screenshots, the network log
+ * and page text; a `git add .` used to commit all of it.
  *
  * {@link ensureReportsGitignore} writes a `.gitignore` containing `*` into
  * a report folder, the way test runners mark their cache folders. It never
