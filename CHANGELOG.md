@@ -211,6 +211,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so they can still be used directly; the instructions now name them as
   page data too. The JSON shape is unchanged, but a caller that compares
   one of these strings exactly must strip the fence first.
+- **Redaction catches more credential names and reset links.** A
+  parameter was redacted when its name was on a fixed list or contained
+  `token`, `secret`, `password` and similar words, ignoring case only.
+  `api-key`, `access-key`, `private_key`, `auth_code`, `pass`, `pin`,
+  `passcode`, `hash`, `magic`, `invite`, `verification_code`, `assertion`,
+  `SAMLResponse` and `oauth_verifier` kept their values in logs, replies
+  and reports. Names are now compared without case, `-`, `_` and `.`,
+  and these are on the list. A path segment of 16 or more letters, digits,
+  `-` and `_` with at least one digit, after a segment that names a
+  password, reset, confirmation, verification, activation, invitation,
+  magic link, token or unsubscribe link, is now redacted too, as in
+  `/password-reset/<token>`. Other path segments, such as commit hashes
+  and order numbers, are unchanged.
 
 ### Fixed
 

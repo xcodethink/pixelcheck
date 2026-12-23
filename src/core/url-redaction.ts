@@ -11,10 +11,16 @@
  *
  * What is removed:
  *   - `user:pass@` in the authority, always.
- *   - The value of a query or fragment parameter whose name is sensitive
- *     (case-insensitive): an exact name from {@link SENSITIVE_PARAM_NAMES},
- *     or a name containing one of {@link SENSITIVE_PARAM_PARTS}. The name
- *     stays so a reader can still tell what the link does.
+ *   - The value of a query or fragment parameter whose name is sensitive,
+ *     compared lower-cased with `-`, `_` and `.` removed: an exact name from
+ *     {@link SENSITIVE_PARAM_NAMES} or a few more (`pass`, `pin`, `hash`,
+ *     `magic`, `invite`, `SAMLResponse`…), or a name containing one of
+ *     {@link SENSITIVE_PARAM_PARTS} or a few more (`api-key`, `access-key`,
+ *     `private_key`, `auth_code`…). The name stays so a reader can still
+ *     tell what the link does.
+ *   - A token-shaped path segment (16 or more letters, digits, `-` or `_`,
+ *     with a digit) right after a segment naming a reset, confirmation,
+ *     verification, invitation, magic-link or unsubscribe link.
  *   - `code`, only on an OAuth-looking URL (a path with `callback`, `oauth`
  *     or `authorize`, or a `state` parameter beside it), so a country or
  *     discount code elsewhere is left alone.
@@ -94,11 +100,50 @@ const SECRET_VALUE_SHAPES: readonly RegExp[] = [
   /\bsk-ant-[A-Za-z0-9_-]{10,}/,
 ];
 
+/**
+ * More names whose value is a credential, compared like the names above but
+ * kept apart so the exported lists stay as they were: login and sign-up
+ * codes, one-time and magic-link tokens, SAML and OAuth 1 exchanges.
+ */
+const MORE_SENSITIVE_NAMES: readonly string[] = [
+  "pass",
+  "passcode",
+  "pin",
+  "hash",
+  "magic",
+  "invite",
+  "assertion",
+  "samlrequest",
+  "samlresponse",
+  "oauth_verifier",
+];
+
+/**
+ * More parts that make a name a credential wherever they stand, compared
+ * with separators removed: `api-key`, `access.key`, `private_key`,
+ * `auth_code`, `verification_code`.
+ */
+const MORE_SENSITIVE_PARTS: readonly string[] = [
+  "apikey",
+  "accesskey",
+  "privatekey",
+  "authcode",
+  "verificationcode",
+];
+
+/** A name lower-cased with `-`, `_` and `.` removed, so `api-key`, `api_key` and `API.Key` compare alike. */
+function squash(name: string): string {
+  return name.toLowerCase().replace(/[-_.]/g, "");
+}
+
+const SQUASHED_NAMES: ReadonlySet<string> = new Set([...SENSITIVE_PARAM_NAMES, ...MORE_SENSITIVE_NAMES].map(squash));
+const SQUASHED_PARTS: readonly string[] = [...SENSITIVE_PARAM_PARTS, ...MORE_SENSITIVE_PARTS].map(squash);
+
 /** True when a parameter name marks its value as a credential. */
 export function isSensitiveParamName(name: string): boolean {
-  const lower = name.toLowerCase();
-  if (SENSITIVE_PARAM_NAMES.has(lower)) return true;
-  return SENSITIVE_PARAM_PARTS.some((part) => lower.includes(part));
+  const squashed = squash(name);
+  if (SQUASHED_NAMES.has(squashed)) return true;
+  return SQUASHED_PARTS.some((part) => squashed.includes(part));
 }
 
 /** Words a persona credential's name can end in when it names the account. */
@@ -251,11 +296,36 @@ function isOauthPath(path: string): boolean {
   return /callback|oauth|authorize/i.test(path);
 }
 
-/** Replace each `/`-separated segment that has the shape of a credential. */
+/**
+ * A path segment that says the next one is a one-time token:
+ * `/reset/<token>`, `/password-reset/<token>`, `/verify-email/<token>`,
+ * `/invite/<token>`, `/magic-link/<token>`, `/unsubscribe/<token>`.
+ */
+const TOKEN_BEFORE = /reset|confirm|verif|activat|invit|magic|token|unsubscribe|passw/i;
+
+/**
+ * A segment long and random enough to be a token: 16 or more letters,
+ * digits, `-` or `_`, with at least one digit. A slug of words (`my-first-post`)
+ * has no digit; a short id (`42`) is too short.
+ */
+const TOKEN_SHAPE = /^(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{16,}$/;
+
+/**
+ * Replace each `/`-separated segment that has the shape of a credential,
+ * and a token-shaped segment that follows a segment naming a reset,
+ * confirmation, invitation or similar one-time link. Elsewhere such a
+ * segment is left alone: a commit hash or an order id is not a secret.
+ */
 function redactPathSegments(path: string): string {
-  return path
-    .split("/")
-    .map((segment) => (segment && looksLikeSecretValue(decodeComponent(segment)) ? REDACTED : segment))
+  const segments = path.split("/");
+  return segments
+    .map((segment, i) => {
+      if (!segment) return segment;
+      const decoded = decodeComponent(segment);
+      if (looksLikeSecretValue(decoded)) return REDACTED;
+      const before = i > 0 ? decodeComponent(segments[i - 1]!) : "";
+      return before && TOKEN_BEFORE.test(before) && TOKEN_SHAPE.test(decoded) ? REDACTED : segment;
+    })
     .join("/");
 }
 
