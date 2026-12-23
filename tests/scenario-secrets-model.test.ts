@@ -349,6 +349,18 @@ describe("isSecretCredentialName", () => {
     "token",
     // A name nobody foresaw.
     "company",
+    // An acronym is a word of its own.
+    "userAPIKey",
+    "emailAPIKey",
+    "userPINCode",
+    // An account word does not make a secret one an account name.
+    "user_pw",
+    "email_pw",
+    "login_pw",
+    "session_id",
+    "user_session",
+    "login_session",
+    "google_account_password",
   ])("%s is secret", (name) => {
     expect(isSecretCredentialName(name)).toBe(true);
   });

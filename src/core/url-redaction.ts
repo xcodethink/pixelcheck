@@ -101,9 +101,10 @@ export function isSensitiveParamName(name: string): boolean {
   return SENSITIVE_PARAM_PARTS.some((part) => lower.includes(part));
 }
 
-/** Words in a persona credential's name that say it names the account. */
+/** Words a persona credential's name can end in when it names the account. */
 const ACCOUNT_NAME_WORDS: ReadonlySet<string> = new Set([
   "account",
+  "address",
   "email",
   "handle",
   "id",
@@ -116,42 +117,60 @@ const ACCOUNT_NAME_WORDS: ReadonlySet<string> = new Set([
   "username",
 ]);
 
-/** Words in a persona credential's name that make it secret, whatever else it says. */
+/** Words in a persona credential's name that make it secret, wherever they stand. */
 const SECRET_CREDENTIAL_WORDS: ReadonlySet<string> = new Set([
   "2fa",
   "answer",
+  "auth",
   "backup",
+  "card",
   "code",
+  "cookie",
   "cvc",
   "cvv",
   "hotp",
+  "jwt",
   "key",
   "mfa",
   "mnemonic",
   "otp",
   "pin",
+  "pw",
   "pwd",
   "recovery",
   "seed",
+  "session",
+  "sid",
   "totp",
 ]);
 
 /**
- * True when a persona test credential's value is a secret. Every value in
- * `test_credentials` is one unless its name says it names the account
- * (`google_account`, `username`, `email`) and says nothing that makes it
- * secret (`password`, `pin`, `otp_code`, `api_key`). A name nobody foresaw
- * is taken as secret, which costs only that a model sees its placeholder.
+ * The words of a name: split at `_`, `-`, `.` and the like, and at case
+ * changes, an acronym being one word (`userAPIKey` is user, api, key).
  */
-export function isSecretCredentialName(name: string): boolean {
-  if (isSensitiveParamName(name)) return true;
-  const words = name
+function nameWords(name: string): string[] {
+  return name
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((w) => w.length > 0);
+}
+
+/**
+ * True when a persona test credential's value is a secret. Every value in
+ * `test_credentials` is one unless its name ends in a word for the account
+ * (`google_account`, `username`, `email`, `account_id`) and no word in it
+ * makes it secret (`user_pw`, `session_id`, `userAPIKey`, `otp_code`). A
+ * name nobody foresaw is taken as secret, which costs only that a model
+ * sees its placeholder.
+ */
+export function isSecretCredentialName(name: string): boolean {
+  if (isSensitiveParamName(name)) return true;
+  const words = nameWords(name);
   if (words.some((w) => SECRET_CREDENTIAL_WORDS.has(w) || w.startsWith("pass"))) return true;
-  return !words.some((w) => ACCOUNT_NAME_WORDS.has(w));
+  const last = words[words.length - 1];
+  return last === undefined || !ACCOUNT_NAME_WORDS.has(last);
 }
 
 /** True when a value looks like a credential by its shape alone. */

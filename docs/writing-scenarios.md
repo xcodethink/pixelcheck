@@ -80,11 +80,12 @@ An unresolved placeholder is left in the string as written.
 Text that goes to a model (an `act`, `extract`, `observe` or `assert_visual`
 instruction, a `computer_use` task) does not carry the value of
 `${env.VAR_NAME}`, or of a `${persona.test_credentials.<name>}` other than
-an account name. A credential whose name says it names the account
-(`google_account`, `username`, `email`, `login`, `phone`) and has no word
-such as `password`, `pin`, `code` or `key` in it is filled in; every other
-one, such as `google_password`, `pin`, `otp_code` or a name PixelCheck does
-not know, is held back, and its value is also removed from the run's HAR.
+an account name. A credential whose name ends in a word for the account
+(`google_account`, `username`, `email`, `login`, `phone`, `account_id`) and
+has no word such as `password`, `pw`, `pin`, `code`, `key` or `session` in
+it is filled in; every other one, such as `google_password`, `user_pw`,
+`otp_code`, `session_id` or a name PixelCheck does not know, is held back,
+and its value is also removed from the run's HAR.
 The model sees the placeholder `%VAR_NAME%` (or
 `%persona.test_credentials.<name>%`); an `act` or `computer_use` step fills
 in the value on this machine as it types it into the page. A `visit` URL and
