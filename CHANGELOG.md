@@ -203,6 +203,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fail with "PixelCheck's network guard refused ...". The guard now drops a site's
   copy of all four, and the headers are read on plain http only: over
   https the guard only opens a tunnel and never writes the page's headers.
+- **A page that goes where the network guard refuses after it settled
+  fails the call.** The guard's check ran once the page had settled, and
+  after an `act` goto step. A page that sent the browser to a refused
+  address later (a timer, a link an `act` click followed, a redirect while
+  `extract`'s model read the page) was read as it stood: the reply said
+  `ok` and carried the guard's own refusal, or an empty page, as the
+  page's content. `see`, `act` and `extract` now check again before they
+  read the page and once they have read it, and `act` after every step,
+  including a step that failed on its own; the call (or the step) fails
+  with what was refused, and nothing read from the guard's answer is
+  returned (a step's note, screenshot or output is dropped). After a step
+  is refused, `act` runs no later step, even with `stop_on_error` off, and
+  reads nothing more of the page. However the refusal is found, the reply
+  carries no page fields: no title, DOM summary, console errors,
+  screenshot, layout or diagnostics. `extract` checks before the model
+  call too, so nothing is spent on the guard's answer.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them

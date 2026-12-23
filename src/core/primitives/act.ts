@@ -39,7 +39,7 @@ import { type BrowserContext, type JSHandle, type Page } from "playwright";
 import { getLogger } from "../logger.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
-import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
+import { gotoChecked, isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
@@ -329,6 +329,12 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   /** ADR-034 Phase 0 — populated from WhiteboxCollector when default open
    *  paths are used. Test seams that omit `whitebox` get no diagnostics. */
   let diagnostics: ActResult["diagnostics"] = undefined;
+  // Set once the guard refused where the page went: while it opened, during
+  // a step, or while the final page was read. What was read of the page may
+  // then be the guard's answer in its place. No later step runs, nothing
+  // more is read, and the reply carries no page fields: they are cleared in
+  // one place, before the return, whichever way the refusal was found.
+  let refused = false;
 
   // Listens from the moment the page exists, so a dialog it opens while it
   // loads is counted too; a test seam that does not call `onPage` gets the
@@ -382,54 +388,83 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           criticModel: opts.criticModel ?? DEFAULT_CRITIC_MODEL,
           callVisionImpl: opts._callVision ?? callVision,
           engine,
+          onGuardStop: () => {
+            refused = true;
+          },
         });
+        // The page may have gone somewhere the guard refuses during the step
+        // (a link it clicked, a redirect it waited through), whether or not
+        // the step itself succeeded. The step then fails with what was
+        // refused, and what it read of the page (a note, a screenshot,
+        // Stagehand's output) is dropped: it may be the guard's answer.
+        try {
+          await throwIfGuardRefused(page);
+        } catch (err) {
+          if (!isGuardStop(err)) throw err;
+          refused = true;
+          result = {
+            index: result.index,
+            type: result.type,
+            status: "error",
+            duration_ms: result.duration_ms,
+            error: describeError(err, { action: step.type }),
+            cost_usd: result.cost_usd,
+          };
+        }
         if (i === 0 && whileLoading) result = withWarning(result, whileLoading);
         const dialogs = dialogWarning(dialogsSince());
         if (dialogs) result = withWarning(result, dialogs);
         stepResults.push(result);
         costUsd += result.cost_usd;
-        if (result.status === "error" && stopOnError) {
+        if ((result.status === "error" && stopOnError) || refused) {
           aborted = true;
         }
       }
 
-      urlFinal = safePageUrl(page, opts.url);
-      title = await readTitle(page);
+      if (!refused) {
+        // The page may have gone somewhere the guard refuses since the last step.
+        await throwIfGuardRefused(page);
+        urlFinal = safePageUrl(page, opts.url);
+        title = await readTitle(page);
 
-      try {
-        const buf = await page.screenshot({ fullPage, type: "png" });
-        finalScreenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
-      } catch (err) {
-        log.warn(
-          { err: err instanceof Error ? err.message : String(err) },
-          "act: final screenshot failed",
-        );
-      }
-
-      if (includeDom) {
         try {
-          const summary = await withinReadLimit(extractDomSummary(page), "summarizing its content");
-          dom = {
-            interactive_count: summary.totalInteractive,
-            headings: summary.headings ?? [],
-            summary: summary.outline,
-            text_excerpt: summary.textContent || undefined,
-          };
+          const buf = await page.screenshot({ fullPage, type: "png" });
+          finalScreenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
         } catch (err) {
           log.warn(
             { err: err instanceof Error ? err.message : String(err) },
-            "act: DOM summary extraction failed",
+            "act: final screenshot failed",
           );
         }
-      }
 
-      // Measured after the DOM summary so the summary's page calls keep
-      // their order; a measuring failure leaves `layout` absent.
-      layout = await captureLayout({ page, runDir, fullPage, mainCapture: finalScreenshot });
+        if (includeDom) {
+          try {
+            const summary = await withinReadLimit(extractDomSummary(page), "summarizing its content");
+            dom = {
+              interactive_count: summary.totalInteractive,
+              headings: summary.headings ?? [],
+              summary: summary.outline,
+              text_excerpt: summary.textContent || undefined,
+            };
+          } catch (err) {
+            log.warn(
+              { err: err instanceof Error ? err.message : String(err) },
+              "act: DOM summary extraction failed",
+            );
+          }
+        }
 
-      if (includeConsole) {
-        const errs = opened.consoleErrors.slice();
-        consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
+        // Measured after the DOM summary so the summary's page calls keep
+        // their order; a measuring failure leaves `layout` absent.
+        layout = await captureLayout({ page, runDir, fullPage, mainCapture: finalScreenshot });
+
+        if (includeConsole) {
+          const errs = opened.consoleErrors.slice();
+          consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
+        }
+
+        // Or while it was read: then what was read may be the guard's answer.
+        await throwIfGuardRefused(page);
       }
 
       if (stepResults.some((s) => s.status === "error")) {
@@ -449,7 +484,9 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         hasGoal: hasNoteStep,
       });
       const visualEnabled = visualMode !== "off";
-      if (opened.whitebox || opened.performance || visualEnabled) {
+      // After a refusal the popups, network log and storage may hold the
+      // guard's answer, and the reply would drop them: none is collected.
+      if (!refused && (opened.whitebox || opened.performance || visualEnabled)) {
         diagnostics = { collected_at: "always" };
         if (opened.whitebox) {
           try {
@@ -511,13 +548,31 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         while (last >= 0 && stepResults[last]!.status === "skipped") last--;
         if (last >= 0) stepResults[last] = withWarning(stepResults[last]!, late);
       }
+
+      // The last check comes after the last read of the page: diagnostics
+      // read it too, and a page that went where the guard refuses while they
+      // were collected may have put the guard's answer in them.
+      if (!refused) await throwIfGuardRefused(page);
     } finally {
       await opened.close().catch(() => {});
     }
   } catch (err) {
     status = "error";
     errorMsg = describeError(err, { url: opts.url });
+    if (isGuardStop(err)) refused = true;
     log.warn({ err: errorMsg, url: opts.url, runDir }, "act: navigation failed");
+  }
+
+  if (refused) {
+    // What was read may be the guard's answer in place of the page.
+    urlFinal = opts.url;
+    title = "";
+    dom = null;
+    consoleSection = null;
+    finalScreenshot = null;
+    layout = undefined;
+    mayStillBeLoading = false;
+    diagnostics = undefined;
   }
 
   const finishedAt = new Date().toISOString();
@@ -559,6 +614,9 @@ interface RunStepCtx {
   criticModel: string;
   callVisionImpl: typeof callVision;
   engine: ActEngine;
+  /** Told when the step failed because the guard refused its page (a
+   *  goto step finds that itself), which also left the page. */
+  onGuardStop: () => void;
 }
 
 /** How much of a field's value a `fill` step shows when it differs. */
@@ -1037,6 +1095,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       }
     }
   } catch (err) {
+    if (isGuardStop(err)) ctx.onGuardStop();
     return {
       ...base,
       status: "error",

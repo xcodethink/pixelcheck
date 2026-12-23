@@ -93,6 +93,20 @@ export class NoAnswerError extends Error {
   }
 }
 
+/**
+ * Whether `err` says the page went where the guard refused, or where the
+ * upstream proxy, DNS or the site itself gave no answer: what was read of
+ * the page after that may be the guard's own answer, not the page.
+ */
+export function isGuardStop(err: unknown): boolean {
+  return (
+    err instanceof GuardRefusedPageError ||
+    err instanceof UpstreamProxyError ||
+    err instanceof UnresolvedHostError ||
+    err instanceof NoAnswerError
+  );
+}
+
 /** The page methods the watch uses; a Playwright `Page` has them all. */
 type WatchedPage = Pick<Page, "goto" | "on" | "mainFrame">;
 
