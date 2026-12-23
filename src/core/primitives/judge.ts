@@ -321,6 +321,8 @@ function judgeCacheKeyInputs(opts: JudgeOptions): unknown {
     locale: persona.locale,
     timezone: persona.timezone,
     user_agent: persona.user_agent,
+    // The page loads at this speed, so a result at another speed is not this one.
+    network_profile: persona.network_profile,
     persona_id: persona.id,
     model: opts.model ?? DEFAULT_JUDGE_MODEL,
   };

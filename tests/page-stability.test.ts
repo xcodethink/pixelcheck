@@ -286,3 +286,27 @@ describe("waitForPageStable — phase timeout division", () => {
     expect(evalMock.mock.calls[0][1]).toBe(3000);
   });
 });
+
+describe("waitForPageStable — a page that does not answer", () => {
+  // A page busy with a script of its own, or navigating to an address that
+  // has not answered, never runs a script sent to it.
+  it("ends each phase at its limit and reports the page as not settled", async () => {
+    let calls = 0;
+    const page = makePage({
+      evaluate: () => {
+        calls++;
+        return new Promise(() => {});
+      },
+    });
+    const started = Date.now();
+    const r = await waitForPageStable(page, { timeout: 300, contentReadyTimeout: 100 });
+    // The DOM phase waits its 100 ms plus a second for the page to answer.
+    expect(Date.now() - started).toBeLessThan(2500);
+    expect(r.domStable).toBe(false);
+    expect(r.hydrated).toBe(false);
+    expect(r.contentReady).toBe(false);
+    // The phases after the first unanswered script are not run.
+    expect(calls).toBe(1);
+  });
+});
+
