@@ -22,7 +22,7 @@ import { executeStep, type StepContext } from "../handlers/index.js";
 import { readInterpolatedEnvKeys } from "./scenario.js";
 import { resolvePersonaSecrets } from "./persona.js";
 import { ensureReportsGitignore } from "./report-dir.js";
-import { isSensitiveParamName } from "./url-redaction.js";
+import { isSecretCredentialName } from "./url-redaction.js";
 import { createTempInbox } from "./email.js";
 import { OriginThrottle, originOf } from "./throttle.js";
 import {
@@ -344,14 +344,15 @@ function withInterpolatedEnvValues(patterns: readonly string[]): string[] {
 }
 
 /**
- * The persona's resolved test credentials whose name marks them as secret
- * (`google_password`, ...). A value still holding its `${VAR}` placeholder
+ * The persona's resolved test credentials that are secret (every one but an
+ * account name, such as `google_password` or `pin`; see
+ * `isSecretCredentialName`). A value still holding its `${VAR}` placeholder
  * was never resolved and is skipped.
  */
 function personaSecretValues(persona: Persona): string[] {
   const out: string[] = [];
   for (const [key, value] of Object.entries(persona.test_credentials ?? {})) {
-    if (isSensitiveParamName(key) && value.length >= 4 && !/\$\{[A-Z0-9_]+\}/.test(value)) {
+    if (isSecretCredentialName(key) && value.length >= 4 && !/\$\{[A-Z0-9_]+\}/.test(value)) {
       out.push(value);
     }
   }

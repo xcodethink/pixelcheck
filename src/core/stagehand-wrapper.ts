@@ -120,7 +120,11 @@ export interface StagehandWrapper {
 export interface StagehandLike {
   page: Page;
   context: BrowserContext;
-  act(arg: string | { action: string }): Promise<unknown>;
+  /**
+   * `variables` fills `%name%` placeholders in `action`: Stagehand sends the
+   * model only their names and puts the values into what it types.
+   */
+  act(arg: string | { action: string; variables?: Record<string, string> }): Promise<unknown>;
   extract<T = unknown>(
     arg: string | { instruction: string; schema?: unknown },
   ): Promise<T>;
@@ -128,6 +132,19 @@ export interface StagehandLike {
     arg: string | { instruction: string },
   ): Promise<Array<{ description?: string; selector?: string }>>;
   close(): Promise<void>;
+}
+
+/**
+ * Stagehand v3's `act` arguments for an adapter call: the instruction, then
+ * its `variables` as options when there are any. Stagehand sends the model
+ * only the variables' names.
+ */
+export function stagehandActArgs(
+  arg: Parameters<StagehandLike["act"]>[0],
+): [string] | [string, { variables: Record<string, string> }] {
+  if (typeof arg === "string") return [arg];
+  const { action, variables } = arg;
+  return variables && Object.keys(variables).length > 0 ? [action, { variables }] : [action];
 }
 
 /**
@@ -711,8 +728,8 @@ export async function createStagehandWrapper(
     page,
     context,
     act: (arg) => {
-      const instruction = typeof arg === "string" ? arg : arg.action;
-      return metered(() => stagehand.act(instruction));
+      const [instruction, options] = stagehandActArgs(arg);
+      return metered(() => (options ? stagehand.act(instruction, options) : stagehand.act(instruction)));
     },
     extract: <T>(arg: unknown) => {
       if (typeof arg === "string") {

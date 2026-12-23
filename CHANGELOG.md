@@ -116,6 +116,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a refused audit action does not try its fallback routes. `extract` checks the limit before its model call too. One `act`
   call takes at most 100 steps and `explore_url` at most 100 actions; a
   longer request is refused with a message that says how to split it.
+- **A scenario's secrets are no longer sent to the model.** A scenario
+  step's `${env.NAME}` was filled in before the step's text went to a
+  model, so a password in an `act` instruction reached the model provider,
+  through Stagehand and through the fallbacks that rewrite or retry the
+  instruction; `extract`, `observe`, `computer_use` and `assert_visual`
+  sent theirs the same way. The model now gets the placeholder `%NAME%`;
+  an `act` or `computer_use` step fills in the value on this machine as it
+  types, and the other steps do not send it at all. A persona's test
+  credentials are kept back the same way, all but an account name such as
+  `google_account` or `username`: `google_password`, `user_pw`, `pin`,
+  `otp_code`, `session_id` and any name PixelCheck does not know. Those values are now also removed from
+  the run's HAR, where only names such as `password` or `token` were before.
+  A failed `act` step's rewrite that lost a placeholder is not tried.
+  `visit` URLs, `check_email` matching and the other templates are filled
+  as before. A field that shows what was typed still shows the value in
+  screenshots.
+- **`~/.pixelcheck/.env` loads only PixelCheck's own settings.** The CLI
+  loaded every variable in that file, so anything kept there could be read
+  by a scenario's `${env.NAME}`. It now loads `ANTHROPIC_API_KEY`, the
+  `PIXELCHECK_` and `AUDIT_` settings, `LOG_LEVEL`, `LOG_PRETTY`,
+  `LOG_FILE`, and the other variables PixelCheck itself reads:
+  `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for
+  notifications, `OLLAMA_BASE_URL`, `OLLAMA_MODEL` and `OLLAMA_CHAT_MODEL`,
+  `MAIL_TM_BASE`, `ADMIN_COOKIE`, and the `STRIPE_TEST_CARD_NUMBER`,
+  `STRIPE_TEST_CARD_EXP`, `STRIPE_TEST_CARD_CVC` and
+  `STRIPE_TEST_PUBLISHABLE_KEY` values behind `${stripe.*}`. Everything
+  else, such as `BASE_URL`, `TEST_GOOGLE_*` or `PROXY_*`, is ignored; keep
+  the variables your scenarios and personas read in the project's `.env`
+  or the shell, which load as before.
 
 ### Fixed
 
