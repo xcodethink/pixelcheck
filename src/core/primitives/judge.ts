@@ -30,6 +30,7 @@ import * as os from "node:os";
 import { getLogger } from "../logger.js";
 import { callVision, extractJson, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti } from "../image.js";
+import { readScreenshotFile } from "../screenshot-file.js";
 import { RESULT_SCHEMA_VERSION } from "../result-schema.js";
 import type {
   JudgeCriterionSpec,
@@ -330,7 +331,7 @@ function judgeCacheKeyInputs(opts: JudgeOptions): unknown {
 
 function hashScreenshotPath(p: string): string {
   try {
-    const buf = fs.readFileSync(p);
+    const buf = readScreenshotFile(p);
     return crypto.createHash("sha256").update(buf).digest("hex");
   } catch {
     // If the file isn't readable here, the compute path will surface the
@@ -385,8 +386,9 @@ async function computeJudge(opts: JudgeOptions): Promise<JudgeResult> {
   try {
     if (opts.capture) {
       // Re-read the existing screenshot. judge does not reproduce the
-      // capture; it only validates the file exists and is readable.
-      screenshotBuf = fs.readFileSync(opts.capture.screenshot_path);
+      // capture; it reads the file only when it is a PNG, JPEG or WebP
+      // image, since the path comes from the caller.
+      screenshotBuf = readScreenshotFile(opts.capture.screenshot_path);
       const shaHex = crypto.createHash("sha256").update(screenshotBuf).digest("hex");
       screenshotMeta = {
         path: opts.capture.screenshot_path,

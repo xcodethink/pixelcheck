@@ -47,7 +47,11 @@ const sideSchema = {
         url_input: { type: "string" },
         url_final: { type: "string" },
         title: { type: "string" },
-        screenshot_path: { type: "string" },
+        screenshot_path: {
+          type: "string",
+          description:
+            "Path of the screenshot file on disk: a PNG, JPEG or WebP image of at most 64 MiB. Any other file is refused.",
+        },
         loaded_at: { type: "string" },
       },
       required: ["url_final", "title", "screenshot_path"],

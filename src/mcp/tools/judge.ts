@@ -51,7 +51,8 @@ const inputSchema = {
         title: { type: "string" },
         screenshot_path: {
           type: "string",
-          description: "Absolute path to the existing screenshot.png on disk.",
+          description:
+            "Path of the screenshot file on disk: a PNG, JPEG or WebP image of at most 64 MiB. Any other file is refused.",
         },
         loaded_at: { type: "string" },
       },

@@ -57,6 +57,15 @@ function detectMediaType(buf: Buffer): "image/png" | "image/jpeg" {
   return "image/png";
 }
 
+/** Whether the buffer is a WebP image: "RIFF", a size, then "WEBP". */
+function isWebp(buf: Buffer): boolean {
+  return (
+    buf.length >= 12 &&
+    buf.toString("latin1", 0, 4) === "RIFF" &&
+    buf.toString("latin1", 8, 12) === "WEBP"
+  );
+}
+
 /**
  * Read a PNG's pixel dimensions straight from the IHDR chunk without
  * decoding the image (so the byte-size bypass can stay sharp-free for tiny
@@ -100,7 +109,10 @@ export async function compressForVision(input: Buffer): Promise<CompressedImage>
   const overHardEdge =
     pngSize !== null &&
     (pngSize.width > MAX_EDGE_HARD || pngSize.height > MAX_EDGE_HARD);
-  if (input.length < MAX_BYTES / 2 && !overHardEdge) {
+  // A WebP image cannot go as-is: it would be labeled image/png, and the
+  // API refuses an image whose bytes are not of the type it is labeled.
+  // It takes the sharp path below and goes as a JPEG.
+  if (input.length < MAX_BYTES / 2 && !overHardEdge && !isWebp(input)) {
     return {
       base64: input.toString("base64"),
       mediaType: detectMediaType(input),

@@ -1,7 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, YAMLError } from "yaml";
+import { z } from "zod";
 import { PersonaSchema, type Persona } from "./types.js";
 
 /**
@@ -88,18 +89,65 @@ export function defaultPersona(personas: Map<string, Persona>): Persona {
   return pick;
 }
 
+/**
+ * Errors name the file and the kind of problem, never the file's text: a
+ * persona folder can be any folder the caller names, and the error goes
+ * back to the caller. The YAML parser's message quotes the failing line,
+ * so only its position is kept.
+ */
 export function loadPersonaFile(filePath: string): Persona {
-  const raw = fs.readFileSync(filePath, "utf-8");
-  const parsed = parseYaml(raw) as unknown;
+  const name = path.basename(filePath);
+  let raw: string;
+  try {
+    raw = fs.readFileSync(filePath, "utf-8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    throw new Error(`Could not read persona ${name}${code ? ` (${code})` : ""}.`, { cause: err });
+  }
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(raw) as unknown;
+  } catch (err) {
+    const pos = err instanceof YAMLError ? err.linePos?.[0] : undefined;
+    const where = pos ? ` at line ${pos.line}, column ${pos.col}` : "";
+    const code = err instanceof YAMLError ? ` (${err.code})` : "";
+    // The parser's error is not attached as the cause: its message quotes
+    // the file's text.
+    // eslint-disable-next-line preserve-caught-error
+    throw new Error(`Invalid persona ${name}: not valid YAML${where}${code}.`);
+  }
   const result = PersonaSchema.safeParse(parsed);
   if (!result.success) {
     throw new Error(
-      `Invalid persona ${path.basename(filePath)}:\n${result.error.issues
-        .map((e) => `  - ${e.path.join(".")}: ${e.message}`)
+      `Invalid persona ${name}:\n${result.error.issues
+        .map((e) => `  - ${schemaPath(e.path)}: ${e.message}`)
         .join("\n")}`,
     );
   }
   return result.data;
+}
+
+/**
+ * The field names in an issue's path, as far as the schema names them. A
+ * key the file chose, such as an entry of `test_credentials`, is the
+ * file's own text and is left out.
+ */
+function schemaPath(issuePath: ReadonlyArray<PropertyKey>): string {
+  const out: string[] = [];
+  let node: unknown = PersonaSchema;
+  for (const seg of issuePath) {
+    while (node instanceof z.ZodOptional || node instanceof z.ZodDefault) node = node.unwrap();
+    if (node instanceof z.ZodObject && typeof seg === "string" && Object.hasOwn(node.shape, seg)) {
+      out.push(seg);
+      node = (node.shape as Record<string, unknown>)[seg];
+    } else if (node instanceof z.ZodArray && typeof seg === "number") {
+      out.push(String(seg));
+      node = node.element;
+    } else {
+      break;
+    }
+  }
+  return out.join(".");
 }
 
 /**

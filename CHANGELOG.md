@@ -25,6 +25,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`judge` and `compare` read a screenshot path only when it is an
+  image.** `capture.screenshot_path` took any path: the file was read
+  whole and, when small, sent to the vision model labeled as a PNG, so a
+  call could send any readable file on the machine to the model, and a
+  named pipe or a device such as `/dev/zero` left the call, and the MCP
+  server with it, waiting forever. The path, with links followed, must now
+  be a regular file of at most 64 MiB that starts like a PNG, JPEG or WebP
+  image. Anything else is refused before it is sent, with an error that
+  says which of these it is not and does not repeat the file's contents.
+  The screenshots in a `calibrate_critic` samples folder are checked the
+  same way. A WebP screenshot is now sent as a JPEG; labeled as a PNG, the
+  API refused it.
+- **A persona file that cannot be parsed is no longer quoted in the
+  error.** `list_personas` and `audit_url` read every YAML file in
+  `personas_dir`, and a file that was not valid YAML failed with the
+  parser's message, which repeats the failing line. The error now names
+  the file and gives the line and column. A field error still names the
+  field, but not a `test_credentials` key written in the file.
 - **EKS Pod Identity's IPv6 address is refused as a metadata endpoint.**
   `fd00:ec2::23`, the IPv6 address of the agent that hands pods their AWS
   credentials, was treated as a private address, so
