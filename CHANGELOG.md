@@ -77,6 +77,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a refused audit action does not try its fallback routes. `extract` checks the limit before its model call too. One `act`
   call takes at most 100 steps and `explore_url` at most 100 actions; a
   longer request is refused with a message that says how to split it.
+- **The rest of the page text in MCP replies is fenced.** The server's
+  instructions said page text in a reply is fenced, but cookie names,
+  storage keys, console message locations, the page element or script error
+  an error message quotes, and what a model wrote about the page (`see`'s
+  answer and key elements, `note` steps, natural-language step reports,
+  verdicts, findings and summaries of `judge`, `compare`, `diagnose` and
+  visual scoring) came as plain strings, so text a page planted there read
+  like PixelCheck's own words. They are now fenced like the title; in an
+  error only the quoted part is, and `compare`'s own verdicts name both
+  sites. `url_final`, request URLs, popup addresses and `extract`'s `data` stay as they are
+  so they can still be used directly; the instructions now name them as
+  page data too. The JSON shape is unchanged, but a caller that compares
+  one of these strings exactly must strip the fence first.
 
 ### Fixed
 

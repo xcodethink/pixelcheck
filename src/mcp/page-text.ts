@@ -16,6 +16,11 @@
  * and any `<<<UNTRUSTED` or `<<<END` the page text itself contains is
  * defused first, so it cannot close the fence early even by guessing.
  *
+ * What a model wrote after reading the page (a `see` or `note` answer, a
+ * verdict, a finding, a summary) is fenced the same way: a page can steer
+ * that model, and its words then carry the page's. Text a compare model
+ * wrote about two pages names both origins (`from https://a and https://b`).
+ *
  * This is a mitigation, not a boundary: it helps the model keep page text
  * as data, it does not stop a model that follows it anyway. Only the MCP
  * replies are marked; library and CLI callers get the plain strings. The
@@ -28,8 +33,11 @@ import { randomBytes } from "node:crypto";
 /** One reply's fence: a fresh random token. */
 export interface PageTextMarker {
   readonly token: string;
-  /** `text` fenced and defused, or `text` itself when it is empty. */
-  wrap(text: string, sourceUrl: string): string;
+  /**
+   * `text` fenced and defused, or `text` itself when it is empty. Given
+   * several addresses, the header names each distinct origin, in order.
+   */
+  wrap(text: string, sourceUrl: string | readonly string[]): string;
 }
 
 export function newPageTextMarker(): PageTextMarker {
@@ -38,7 +46,9 @@ export function newPageTextMarker(): PageTextMarker {
     token,
     wrap(text, sourceUrl) {
       if (text === "") return text;
-      return `<<<UNTRUSTED:${token} from ${originOf(sourceUrl)}>>>${defuse(text)}<<<END:${token}>>>`;
+      const origins = [...new Set((typeof sourceUrl === "string" ? [sourceUrl] : sourceUrl).map(originOf))];
+      const from = origins.length > 0 ? origins.join(" and ") : "unknown";
+      return `<<<UNTRUSTED:${token} from ${from}>>>${defuse(text)}<<<END:${token}>>>`;
     },
   };
 }
@@ -71,11 +81,25 @@ function originOf(url: string): string {
 /**
  * A copy of a tool result in which every page-sourced string is marked.
  * Every object with a string `url_final` is a page capture (the result of
- * see, act, extract or judge, or one side of compare); in it, `title`,
- * `dom.headings`, `dom.summary`, `dom.text_excerpt`, the console messages,
- * the value a `fill` step read back from its field, and the title and text
- * of every popup are marked with that page's origin (a popup's with its
- * own). Everything else is left as it is.
+ * see, act, extract, judge or diagnose, or one side of compare); in it,
+ * these are marked with that page's origin (a popup's with its own):
+ *   - what the page wrote: `title`, `dom.headings`, `dom.summary`,
+ *     `dom.text_excerpt`, each console message's text and location, the
+ *     value a `fill` step read back from its field, the title and text of
+ *     every popup, each cookie's name, and the keys of `local_storage` and
+ *     `session_storage`;
+ *   - what a model wrote about the page: `see`'s `note` and the label and
+ *     type of its `key_elements`, a `note` step's answer, the message and
+ *     descriptions of a natural-language (`act`) step's output, the
+ *     rationale and evidence of each verdict, the prose of each finding,
+ *     and the summary (`judge`'s, `diagnostics.visual`'s, and `diagnose`'s
+ *     `executive_summary` when the diagnosis ran);
+ *   - in `error` and each step's `error`, only the parts that quote the page
+ *     or a model's reply (see {@link markQuotes}).
+ * In a compare result, the per-criterion rationale and the summary are
+ * marked with both pages' origins. Everything else is left as it is:
+ * addresses (`url_final`, request and popup URLs), `extract`'s `data`,
+ * ids and selectors, scores, and PixelCheck's own words.
  */
 export function markPageText<T>(result: T, marker: PageTextMarker = newPageTextMarker()): T {
   return markValue(result, marker) as T;
@@ -87,12 +111,17 @@ function markValue(value: unknown, marker: PageTextMarker): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(value)) out[key] = markValue(v, marker);
   if (typeof value.url_final === "string") markCapture(out, value.url_final, marker);
+  const sides = compareSides(value);
+  if (sides) markComparison(out, sides, marker);
   return out;
 }
 
+/** What wraps one piece of text, with a given source; non-strings pass through. */
+type Wrap = (text: unknown, from?: string | readonly string[]) => unknown;
+
 function markCapture(capture: Record<string, unknown>, source: string, marker: PageTextMarker): void {
-  const wrap = (text: unknown, from = source): unknown =>
-    typeof text === "string" ? marker.wrap(text, from) : text;
+  const wrap: Wrap = (text, from = source) => (typeof text === "string" ? marker.wrap(text, from) : text);
+  const quotes = (text: unknown): unknown => (typeof text === "string" ? markQuotes(text, (s) => marker.wrap(s, source)) : text);
 
   capture.title = wrap(capture.title);
 
@@ -106,21 +135,64 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   const consoleBlock = capture.console;
   if (isObject(consoleBlock) && Array.isArray(consoleBlock.errors)) {
     for (const entry of consoleBlock.errors) {
-      if (isObject(entry)) entry.text = wrap(entry.text);
+      if (!isObject(entry)) continue;
+      entry.text = wrap(entry.text);
+      // A script's address, or an uncaught error's stack, message included.
+      if (typeof entry.location === "string") entry.location = wrap(entry.location);
     }
   }
 
-  // What a `fill` step read back from the field is the page's to write.
+  if (typeof capture.error === "string") capture.error = quotes(capture.error);
+
+  // `see`'s answer to its goal, and the elements it picked out.
+  if (typeof capture.note === "string") capture.note = wrap(capture.note);
+  if (Array.isArray(capture.key_elements)) {
+    for (const element of capture.key_elements) {
+      if (!isObject(element)) continue;
+      element.label = wrap(element.label);
+      element.type = wrap(element.type);
+    }
+  }
+
   if (Array.isArray(capture.steps)) {
     for (const step of capture.steps) {
-      if (isObject(step) && step.type === "fill" && isObject(step.output) && typeof step.output.value === "string") {
+      if (!isObject(step)) continue;
+      // What a `fill` step read back from the field is the page's to write.
+      if (step.type === "fill" && isObject(step.output) && typeof step.output.value === "string") {
         step.output.value = wrap(step.output.value);
       }
+      // A `note` step's answer.
+      if (typeof step.note === "string") step.note = wrap(step.note);
+      // Stagehand's report of a natural-language step; selectors, methods
+      // and arguments are left as they are.
+      if (step.type === "act" && isObject(step.output)) {
+        const out = step.output;
+        if (typeof out.message === "string") out.message = wrap(out.message);
+        if (typeof out.actionDescription === "string") out.actionDescription = wrap(out.actionDescription);
+        if (Array.isArray(out.actions)) {
+          for (const action of out.actions) {
+            if (isObject(action) && typeof action.description === "string") action.description = wrap(action.description);
+          }
+        }
+      }
+      if (typeof step.error === "string") step.error = quotes(step.error);
     }
+  }
+
+  // judge
+  markVerdicts(capture, wrap);
+  if (typeof capture.summary === "string") capture.summary = wrap(capture.summary);
+  // diagnose: the summary is the model's when the diagnosis ran, and
+  // PixelCheck's "Diagnose failed: …" when it did not.
+  if (typeof capture.executive_summary === "string") {
+    capture.executive_summary =
+      capture.status === "error" ? quotes(capture.executive_summary) : wrap(capture.executive_summary);
   }
 
   const diagnostics = capture.diagnostics;
-  const popups = isObject(diagnostics) ? diagnostics.popups : undefined;
+  if (!isObject(diagnostics)) return;
+
+  const popups = diagnostics.popups;
   if (Array.isArray(popups)) {
     for (const popup of popups) {
       if (!isObject(popup)) continue;
@@ -132,6 +204,149 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
       }
     }
   }
+
+  if (Array.isArray(diagnostics.cookies)) {
+    for (const cookie of diagnostics.cookies) {
+      if (isObject(cookie) && typeof cookie.name === "string") cookie.name = wrap(cookie.name);
+    }
+  }
+
+  const storage = diagnostics.storage;
+  if (isObject(storage)) {
+    for (const area of ["local_storage", "session_storage"] as const) {
+      const map = storage[area];
+      if (isObject(map)) {
+        storage[area] = Object.fromEntries(Object.entries(map).map(([key, v]) => [wrap(key) as string, v]));
+      }
+    }
+  }
+
+  const visual = diagnostics.visual;
+  if (isObject(visual)) {
+    markVerdicts(visual, wrap);
+    if (typeof visual.summary === "string") visual.summary = wrap(visual.summary);
+  }
+}
+
+/**
+ * The prose a model wrote in `verdicts` and `findings` (judge's, the visual
+ * scoring's, diagnose's). Criterion ids, finding ids, scores, selectors,
+ * addresses, evidence paths and standards citations are left as they are.
+ */
+function markVerdicts(holder: Record<string, unknown>, wrap: Wrap): void {
+  if (Array.isArray(holder.verdicts)) {
+    for (const verdict of holder.verdicts) {
+      if (!isObject(verdict)) continue;
+      if (typeof verdict.rationale === "string") verdict.rationale = wrap(verdict.rationale);
+      if (Array.isArray(verdict.evidence)) verdict.evidence = verdict.evidence.map((e) => wrap(e));
+    }
+  }
+  if (Array.isArray(holder.findings)) {
+    for (const finding of holder.findings) {
+      if (!isObject(finding)) continue;
+      for (const key of ["title", "description", "location", "root_cause", "recommendation", "affected_location"]) {
+        if (typeof finding[key] === "string") finding[key] = wrap(finding[key]);
+      }
+      if (Array.isArray(finding.evidence_refs)) {
+        for (const ref of finding.evidence_refs) {
+          if (!isObject(ref)) continue;
+          if (typeof ref.value === "string") ref.value = wrap(ref.value);
+          if (typeof ref.note === "string") ref.note = wrap(ref.note);
+        }
+      }
+    }
+  }
+}
+
+/** The two pages of a compare result, or undefined for anything else. */
+function compareSides(value: Record<string, unknown>): [string, string] | undefined {
+  const a = value.side_a;
+  const b = value.side_b;
+  if (!isObject(a) || !isObject(b) || typeof a.url_final !== "string" || typeof b.url_final !== "string") return undefined;
+  return [a.url_final, b.url_final];
+}
+
+/** What compare's model wrote about the two pages, fenced with both origins. */
+function markComparison(result: Record<string, unknown>, sides: [string, string], marker: PageTextMarker): void {
+  const wrap = (text: unknown): unknown => (typeof text === "string" ? marker.wrap(text, sides) : text);
+  if (Array.isArray(result.per_criterion)) {
+    for (const verdict of result.per_criterion) {
+      if (isObject(verdict) && typeof verdict.rationale === "string") verdict.rationale = wrap(verdict.rationale);
+    }
+  }
+  if (typeof result.summary === "string") result.summary = wrap(result.summary);
+  if (typeof result.error === "string") result.error = markQuotes(result.error, (s) => marker.wrap(s, sides));
+}
+
+/** describeError's sentence for an action an element blocked (src/core/error-text.ts). */
+const COVERED_LEAD = " did not happen: ";
+const COVERED_TAIL = " is covering it.";
+/** Playwright's prefix for an error a script in the page threw: `page.evaluate: `. */
+const PAGE_SCRIPT_ERROR = /\b\w+\.(?:evaluate\w*|\$\$?eval|waitForFunction): /;
+/** stagehandActFailure's lead (src/core/stagehand-act-result.ts). */
+const STAGEHAND_LEAD = "Stagehand could not perform the action: ";
+/** extractJson's error for a reply without JSON (src/core/llm.ts); the quote ends in "...". */
+const NO_JSON_LEAD = "No valid JSON found in response: ";
+
+/**
+ * `text`, an error or a line built on one, with each part that quotes the
+ * page or a model's reply about it passed through `fence`. PixelCheck's
+ * own words around those parts stay as they are, so a caller can still act
+ * on them. The parts:
+ *   - the element describeError names as covering a blocked action's
+ *     target: "Click on #go did not happen: <div class="overlay">…</div> is
+ *     covering it." Its sentence puts the element within the first 200
+ *     characters, so a first line cut to that length still holds it whole;
+ *   - what a script in the page threw: Playwright's `page.evaluate: ` (or
+ *     another evaluate call), then the page's message and stack, to the end;
+ *   - Stagehand's reason for an action it could not perform, to the end;
+ *   - the start of a vision model's reply that held no JSON, which judge
+ *     and diagnose quote in their errors.
+ * Parts that overlap are fenced as one; text without such a part is
+ * returned as it is. The wordings these rely on are written elsewhere;
+ * tests/page-text-fields.test.ts builds PixelCheck's with the code that
+ * writes them, so a changed wording fails there, and Playwright's from a
+ * message a real browser gave.
+ */
+export function markQuotes(text: string, fence: (quoted: string) => string): string {
+  const spans: Array<[number, number]> = [];
+
+  const firstLineEnd = text.includes("\n") ? text.indexOf("\n") : text.length;
+  const lead = text.indexOf(COVERED_LEAD);
+  if (lead !== -1 && lead < firstLineEnd) {
+    const start = lead + COVERED_LEAD.length;
+    const tail = text.lastIndexOf(COVERED_TAIL, firstLineEnd - COVERED_TAIL.length);
+    if (tail > start) spans.push([start, tail]);
+  }
+
+  const script = PAGE_SCRIPT_ERROR.exec(text);
+  if (script) spans.push([script.index + script[0].length, text.length]);
+
+  const stagehand = text.indexOf(STAGEHAND_LEAD);
+  if (stagehand !== -1) spans.push([stagehand + STAGEHAND_LEAD.length, text.length]);
+
+  const noJson = text.indexOf(NO_JSON_LEAD);
+  if (noJson !== -1) {
+    const start = noJson + NO_JSON_LEAD.length;
+    const end = text.lastIndexOf("...");
+    spans.push([start, end >= start ? end : text.length]);
+  }
+
+  if (spans.length === 0) return text;
+  spans.sort((x, y) => x[0] - y[0]);
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of spans) {
+    const last = merged[merged.length - 1];
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  let out = "";
+  let at = 0;
+  for (const [start, end] of merged) {
+    out += text.slice(at, start) + fence(text.slice(start, end));
+    at = end;
+  }
+  return out + text.slice(at);
 }
 
 function firstString(...values: unknown[]): string | undefined {

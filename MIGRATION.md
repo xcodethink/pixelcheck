@@ -60,7 +60,9 @@ a page on this machine opens without a setting.
 - **Page text in MCP replies is fenced.** In the replies of `see`, `act`,
   `extract`, `judge`, `compare` and `diagnose`, the title, headings,
   summary, text excerpt, console messages and popup text are wrapped as
-  `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>`. Code that compares
+  `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>`; from 4.0.1 so are
+  console locations, cookie names, storage keys, the page's words quoted in
+  an error, and what a model wrote about the page. Code that compares
   one of these strings exactly must strip the fence first; see
   [`docs/contracts/RESULT_SCHEMA.md`](docs/contracts/RESULT_SCHEMA.md#page-text-in-mcp-replies-is-fenced).
 
