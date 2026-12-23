@@ -277,9 +277,10 @@ function failedSince(landing: Landing, target: string | undefined): FailedReques
 /**
  * A refusal the guard answered for with its header, when a flood of other
  * refusals since the landing began may have pushed its record out of the
- * ones a navigation can find. The header is the guard's own (the proxy
- * drops a site's copy on plain http) and holds the class. With no record
- * let go of, the header alone is not taken as a refusal.
+ * ones a navigation can find. On an answer that came through the proxy the
+ * header is the guard's own (the proxy drops a site's copy on plain http)
+ * and holds the class. With no record let go of, the header alone is not
+ * taken as a refusal.
  */
 function refusedByHeader(landing: Landing, target: string | undefined, cls: string): BlockedRequest | undefined {
   if (target === undefined || !guardRecordsDroppedSince(landing.scope.blocked, landing.from)) return undefined;
@@ -314,7 +315,11 @@ function reaching(r: Route, entry: FailedRequest): string {
  * it, and only when the guard has a record of that; or its 502 when the name
  * did not resolve or the site did not answer.
  */
-function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redirected: boolean): Stop | undefined {
+function answered(
+  landing: Landing,
+  res: Pick<Response, "url" | "headers"> & Partial<Pick<Response, "fromServiceWorker">>,
+  redirected: boolean,
+): Stop | undefined {
   // The guard writes its own answer only for plain http, and drops a site's
   // own copy of its headers there. Over https the guard only opens a tunnel,
   // and the site writes every header the browser sees, these included: a
@@ -329,13 +334,17 @@ function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redi
   const headers = typeof res.headers === "function" ? res.headers() : {};
   const key = targetOf(res.url());
   const r = route(landing, res.url(), redirected);
+  // A service worker answers inside the browser: the proxy never sees that
+  // answer, so it cannot drop a page's copy of its headers there. The header
+  // stands in for a record only on an answer that came through the proxy.
+  const throughProxy = !(typeof res.fromServiceWorker === "function" && res.fromServiceWorker());
   const blockedHeader = headers["x-pixelcheck-blocked"];
   if (blockedHeader !== undefined) {
-    const entry = refusedSince(landing, key) ?? refusedByHeader(landing, key, blockedHeader);
+    const entry = refusedSince(landing, key) ?? (throughProxy ? refusedByHeader(landing, key, blockedHeader) : undefined);
     if (entry) return { kind: "refused", entry, detail: `${ROUTE[r]}the guard answered 403 in its place.` };
   }
   if (headers["x-pixelcheck-failed"] !== undefined) {
-    const entry = failedSince(landing, key) ?? failedByHeader(landing, key);
+    const entry = failedSince(landing, key) ?? (throughProxy ? failedByHeader(landing, key) : undefined);
     if (entry) return { kind: "failed", entry, detail: reaching(r, entry) };
   }
   const noAnswer = headers[NO_ANSWER_HEADER];

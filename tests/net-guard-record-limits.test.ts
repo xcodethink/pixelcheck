@@ -130,7 +130,9 @@ const TOP = { frame: "top" };
  * the browser does, and reports it as Playwright's page events do: answered
  * with the guard's own headers, or failed with the browser's tunnel error.
  */
-function guardedPage(send: () => Promise<{ url: string; headers?: Record<string, string>; failure?: string }>) {
+function guardedPage(
+  send: () => Promise<{ url: string; headers?: Record<string, string>; failure?: string; fromServiceWorker?: boolean }>,
+) {
   const listeners: Record<string, Array<(x: unknown) => void>> = {};
   const emit = (event: string, x: unknown): void => {
     for (const fn of listeners[event] ?? []) fn(x);
@@ -150,7 +152,12 @@ function guardedPage(send: () => Promise<{ url: string; headers?: Record<string,
       emit("requestfailed", req);
       throw new Error(`page.goto: ${hop.failure} at ${url}`);
     }
-    const res = { url: () => hop.url, headers: () => hop.headers ?? {}, request: () => req };
+    const res = {
+      url: () => hop.url,
+      headers: () => hop.headers ?? {},
+      fromServiceWorker: () => hop.fromServiceWorker ?? false,
+      request: () => req,
+    };
     emit("response", res);
     return res;
   };
@@ -355,6 +362,37 @@ describe("a navigation whose record a flood pushed out", () => {
         headers: { "x-pixelcheck-blocked": "private" },
       }));
       return gotoChecked(page, "http://10.0.0.1/top").then(
+        () => "opened",
+        (e: unknown) => e,
+      );
+    });
+    expect(result).toBe("opened");
+  }, 60_000);
+
+  it("does not take the header on a service worker's answer for a refusal", async () => {
+    const { result } = await inScope(policy(), async (g) => {
+      await flood(g, KEPT, (i) => `http://10.0.0.6/${i}`);
+      const page = guardedPage(async () => {
+        // A service worker made this answer; the proxy never saw it.
+        await flood(g, PAST_FINDABLE, (i) => `http://10.0.0.5/${i}`);
+        return { url: "http://10.0.0.1/top", headers: { "x-pixelcheck-blocked": "private" }, fromServiceWorker: true };
+      });
+      return gotoChecked(page, "http://10.0.0.1/top").then(
+        () => "opened",
+        (e: unknown) => e,
+      );
+    });
+    expect(result).toBe("opened");
+  }, 60_000);
+
+  it("does not take the header on a service worker's answer for a failure", async () => {
+    const { result } = await inScope(policy({ upstream: { http: SOCKS, noProxy: [] } }), async (g) => {
+      await flood(g, KEPT, (i) => `http://203.0.113.11/${i}`);
+      const page = guardedPage(async () => {
+        await flood(g, PAST_FINDABLE, (i) => `http://203.0.113.10/${i}`);
+        return { url: "http://203.0.113.20/top", headers: { "x-pixelcheck-failed": "upstream" }, fromServiceWorker: true };
+      });
+      return gotoChecked(page, "http://203.0.113.20/top").then(
         () => "opened",
         (e: unknown) => e,
       );
