@@ -80,6 +80,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Page calls sent together no longer open a browser each at once.**
+  The MCP server started every call to `see`, `act`, `extract`, `judge`,
+  `compare`, `diagnose`, `audit_url`, `explore_url` and `doctor` the
+  moment it arrived, and each opened its own browser (`compare` two), so
+  ten calls sent together opened ten browsers or more. At most four of
+  these calls now run at once; the rest wait and start in the order they
+  arrived, one each time a running call ends, also when it fails. Time
+  spent waiting does not count against a call's `timeout_ms`, and a call
+  cancelled while it waits is dropped without opening a browser.
+  `list_personas`, `list_scenarios`, `list_capabilities`,
+  `calibrate_critic` and `get_last_report` never wait.
 - **Closing a browser that has stopped answering no longer hangs the
   call.** When `see`, `act` or `extract` closed their page, a browser that
   had stopped answering held the close for 30 seconds or more, and only a
