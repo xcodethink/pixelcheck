@@ -28,6 +28,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   describes the page as it was `cache.age_ms` ago, but its `cache` field
   came last in a long reply. Over MCP it now comes first. The fields are
   the same; only their order changed.
+- **Full-page screenshots show content that loads as it scrolls into
+  view.** A full-page screenshot does not scroll the page, so images,
+  lists and sections a page draws only once they are scrolled to were
+  missing from the screenshots of `see`, `act`, `extract`, `judge`,
+  `compare` and `diagnose`, with nothing in the result to say so. These
+  tools now scroll down through the page and back first, as an audit
+  already did, stopping at the bottom or after 100 steps of 400 px. A call
+  takes 1.5 to 4 seconds longer on most pages, and up to about 11 seconds
+  longer on a page that keeps adding content. In `act` the page ends where it was,
+  for the steps after it, and a scroll the page is still making, such as
+  to the target of a link just clicked, is let finish first. Each step
+  jumps, also on a page that asks for smooth scrolling. Viewport-only
+  screenshots (`full_page: false`) do
+  not scroll, and neither does a call given an explicit `wait_for`, whose
+  page is captured as it stands then.
 
 ### Security
 
