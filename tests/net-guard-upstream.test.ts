@@ -131,7 +131,7 @@ describe("an upstream the guard cannot chain", () => {
     const plain = await viaProxy(g, "http://public.test/page?q=1");
     expect(plain.status).toBe(502);
     expect(plain.headers["x-pixelcheck-failed"]).toBe("upstream");
-    expect(plain.body).toBe(`PixelCheck could not reach public.test: the proxy socks5://127.0.0.1:1080 ${UNSUPPORTED_UPSTREAM}.`);
+    expect(plain.body).toBe(`PixelCheck could not reach public.test: the proxy ${UNSUPPORTED_UPSTREAM}.`);
     const tunnel = await connectVia(g, "public.test:443");
     tunnel.socket.destroy();
     expect(tunnel.status).toBe(502);
@@ -158,6 +158,18 @@ describe("an upstream that fails", () => {
   afterEach(async () => {
     await g?.close();
     g = undefined;
+  });
+
+  it("does not give the proxy's address in the page it answers with", async () => {
+    const port = await deadPort();
+    const dead = new URL(`http://127.0.0.1:${port}`);
+    g = await startGuardProxy({ policy: policy({ upstream: { https: dead, http: dead, noProxy: [] } }) });
+    const plain = await viaProxy(g, "http://public.test/x");
+    expect(plain.status).toBe(502);
+    expect(plain.body).toBe("PixelCheck could not reach public.test: the proxy refused the connection: nothing is listening there.");
+    expect(plain.body).not.toContain(String(port));
+    // The reply names it, from the record.
+    expect(g.failed[0]?.via).toBe(`http://127.0.0.1:${port}`);
   });
 
   it("records a proxy with nothing listening, for tunnels and plain requests, without its login", async () => {

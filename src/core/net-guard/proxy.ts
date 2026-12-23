@@ -278,6 +278,18 @@ function shownUpstream(up: URL): string {
   return `${up.protocol}//${up.host}`;
 }
 
+/**
+ * The body of the guard's 502 when the upstream proxy could not carry a
+ * request. The page under test can read this body, so it does not give the
+ * proxy's address; the record `fail` keeps for the reply does. A variable
+ * that held no address is named, since its name says nothing about where
+ * the proxy is.
+ */
+function upstreamFailedPage(host: string, up: URL, reason: string): string {
+  const which = up.protocol === UNREADABLE_PROXY_SCHEME ? `the proxy in ${up.pathname}` : "the proxy";
+  return `PixelCheck could not reach ${host}: ${which} ${reason}.`;
+}
+
 /** Why the upstream could not carry a request, completing "the proxy <via> …". */
 function upstreamReason(err: unknown): string {
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
@@ -538,7 +550,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         fail(asked, up, unchainableReason(up));
         res
           .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
-          .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${unchainableReason(up)}.`);
+          .end(upstreamFailedPage(url.host, up, unchainableReason(up)));
         return;
       }
       // Through an upstream, by name only when PIXELCHECK_UPSTREAM_RESOLVES=1;
@@ -551,7 +563,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
           fail(asked, up, reason);
           res
             .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
-            .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up)} ${reason}.`);
+            .end(upstreamFailedPage(url.host, up, reason));
         };
         if (!verdict.address) {
           upstreamFailed(UNRESOLVED_HERE);
@@ -615,7 +627,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             fail(asked, up!, reason);
             res
               .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
-              .end(`PixelCheck could not reach ${url.host}: the proxy ${shownUpstream(up!)} ${reason}.`);
+              .end(upstreamFailedPage(url.host, up!, reason));
             return;
           }
           const back: http.OutgoingHttpHeaders = {};
