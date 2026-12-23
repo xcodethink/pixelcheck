@@ -71,7 +71,7 @@ const inputSchema = {
       type: "string",
       enum: ["double_blind", "fast"],
       description:
-        "Strategy. `double_blind` (default) judges each side independently then synthesises a comparison — 3 vision calls, free of anchoring bias. `fast` collapses to 1 vision call seeing both screenshots — cheaper but anchored.",
+        "Strategy. `double_blind` (default) judges each side independently then synthesises a comparison — 3 vision calls, free of anchoring bias. `fast` collapses to 1 vision call seeing both screenshots — cheaper but anchored. In `fast` mode, and in the synthesis call of `double_blind`, each side is one image of the whole page scaled down to fit, so small text on a tall page may not be legible there; `double_blind` first judges each side at full resolution, in slices.",
     },
     rubrics: {
       type: "array",
@@ -228,7 +228,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const compareTool: ToolDefinition = {
   name: "compare",
   description:
-    "A/B page comparison primitive. Each side is `{url}` or a pre-captured `{capture}`. Default mode `double_blind` judges each side independently with the same rubric (parallel) then runs ONE synthesis vision call seeing both screenshots — 3 vision calls total, free of anchoring bias (commercial UX-review practice). `fast` mode collapses to 1 side-by-side vision call (cheaper, anchored). Built-in rubrics: 'aesthetic' (8 criteria) and 'dark_pattern' (12 criteria); custom criteria also supported. Returns per-criterion winner (a/b/tie) + rationale + per-side scores + overall winner + summary, with the embedded JudgeResult for each side in double_blind mode. Needs ANTHROPIC_API_KEY.",
+    "A/B page comparison primitive. Each side is `{url}` or a pre-captured `{capture}`. Default mode `double_blind` judges each side independently with the same rubric (parallel) then runs ONE synthesis vision call seeing both screenshots — 3 vision calls total, free of anchoring bias (commercial UX-review practice). `fast` mode collapses to 1 side-by-side vision call (cheaper, anchored). In `fast` mode and in the synthesis call, each side is one scaled-down image of the whole page, so fine detail on a tall page can be lost there; for tall pages keep the default `double_blind`, whose per-side judges see each page at full resolution, in slices. Built-in rubrics: 'aesthetic' (8 criteria) and 'dark_pattern' (12 criteria); custom criteria also supported. Returns per-criterion winner (a/b/tie) + rationale + per-side scores + overall winner + summary, with the embedded JudgeResult for each side in double_blind mode. Needs ANTHROPIC_API_KEY.",
   kind: "primitive",
   resultSchema: "CompareResult",
   cacheable: false,

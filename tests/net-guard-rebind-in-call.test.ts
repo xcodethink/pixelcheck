@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { _setResolverForTests } from "../src/core/net-guard/judge.js";
 import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
 import { _setDialForTests, type GuardProxy } from "../src/core/net-guard/proxy.js";
+import { addGuardRecord } from "../src/core/net-guard/records.js";
 import { blockedNotice, closeScope, runWithNetGuard, startScopedGuardProxy, type NetGuardScope } from "../src/core/net-guard/scope.js";
 
 /** The site's own public address, and the private address an entry names. Both are served by the local test server. */
@@ -298,5 +299,17 @@ describe("the notice for a name refused this way", () => {
     expect(text).toContain("A link-local address opens only by the address itself, so open it directly.");
     expect(text).not.toContain("add the name itself");
     expect(text).not.toContain(FOLLOWS_DNS);
+  });
+
+  it("gives that advice for a name refused after the list of refused requests was full", () => {
+    // The list keeps its first 50 records and only counts the rest (records.ts).
+    const { scope } = runWithNetGuard(policy(), () => undefined);
+    for (let i = 0; i < 50; i++) addGuardRecord(scope.blocked, { target: `http://metadata.test/${i}`, cls: "metadata" });
+    addGuardRecord(scope.blocked, { target: "http://rebind.test:8080/secret", cls: "private", address: PRIVATE, rebound: true });
+    expect(scope.blocked.some((b) => b.rebound)).toBe(false);
+    const text = blockedNotice(scope.blocked)!;
+    expect(text).toContain("add the name itself to PIXELCHECK_ALLOW_HOSTS");
+    // The refusal is for a name an entry's address answered: the advice for private hosts would not lift it.
+    expect(text).not.toContain("To allow private hosts");
   });
 });
