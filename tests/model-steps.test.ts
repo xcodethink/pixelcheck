@@ -148,7 +148,7 @@ describe("text in a model-written step", () => {
   it("a scenario's own step still fills its templates", async () => {
     const { ctx, act } = makeCtx();
     await executeStep(step("act", { instruction: "type ${env.PIXELCHECK_TEST_SECRET}" }), ctx);
-    expect(act.mock.calls[0]![0].action).toBe(`type ${SECRET}`);
+    expect(act.mock.calls[0]![0]).toEqual({ action: "type %PIXELCHECK_TEST_SECRET%", variables: { PIXELCHECK_TEST_SECRET: SECRET } });
   });
 });
 
