@@ -1461,3 +1461,28 @@ describe("claimRunDir", () => {
     expect(fs.statSync(runDir).isDirectory()).toBe(true);
   });
 });
+
+describe("runAudit — every persona credential but an account name is a secret for the HAR", () => {
+  it("keeps a pin, an OTP code and a passphrase out, and leaves the account name", async () => {
+    vi.mocked(createStagehandWrapper).mockClear();
+    const persona = mkPersona({
+      test_credentials: {
+        username: "someone-account-name",
+        pin: "pin-value-5d1e",
+        otp_code: "otp-value-5d1e",
+        passphrase: "phrase-value-5d1e",
+      },
+    });
+    const scenario = mkScenario();
+    await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [scenario],
+      matrix: [{ scenario, personaId: persona.id }],
+      outputRoot: tmp,
+    });
+    const secrets = vi.mocked(createStagehandWrapper).mock.calls[0]?.[0]?.harSecrets?.() ?? [];
+    expect(secrets).toEqual(expect.arrayContaining(["pin-value-5d1e", "otp-value-5d1e", "phrase-value-5d1e"]));
+    expect(secrets).not.toContain("someone-account-name");
+  });
+});

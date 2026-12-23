@@ -416,10 +416,16 @@ async function handleAct(
     }
 
     // ── Layer 3b: Instruction Mutation (LLM rewrite + local mutations) ──
+    // A rewrite that lost a secret's `%name%` placeholder would have
+    // Stagehand type something else in its place, and pass; it is not tried.
+    const placeholders = Object.keys(variables)
+      .map((name) => `%${name}%`)
+      .filter((token) => instruction.includes(token));
     try {
       const mutations = await generateMutations(instruction, ctx.page, ctx.cost);
       for (const mutation of mutations) {
         for (const mutatedInstruction of mutation.instructions) {
+          if (placeholders.some((token) => !mutatedInstruction.includes(token))) continue;
           try {
             // Re-gate stability before each mutation attempt
             await waitForPageStable(ctx.page, { timeout: 3000, skipNetwork: true });

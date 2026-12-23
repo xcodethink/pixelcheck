@@ -50,6 +50,7 @@ import {
   _resetInterpolatedEnvKeysForTests,
 } from "../src/core/scenario.js";
 import { stagehandActArgs } from "../src/core/stagehand-wrapper.js";
+import { isSecretCredentialName } from "../src/core/url-redaction.js";
 
 const NAME = "PIXELCHECK_SCENARIO_SECRET";
 const SECRET = "scenario-secret-value-4f1e";
@@ -282,4 +283,80 @@ describe("the Stagehand adapter's act", () => {
     expect(stagehandActArgs({ action: "click" })).toEqual(["click"]);
     expect(stagehandActArgs("click")).toEqual(["click"]);
   });
+});
+
+describe("a rewrite of a failed act step", () => {
+  it("is not tried when it lost a secret's placeholder", async () => {
+    const { ctx, act, observe } = makeCtx();
+    act.mockRejectedValue(new Error("no element matched"));
+    // The rewrite model drops the placeholder: Stagehand would type something
+    // else in its place.
+    llmCreate.mockResolvedValue({
+      content: [{ type: "text", text: "Type the password into the input with id password" }],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    });
+    const result = await executeStep(step("act", { instruction: `Fill the password field with \${env.${NAME}}` }), ctx);
+    expect(llmCreate).toHaveBeenCalledTimes(1);
+    expect(act.mock.calls.map(([arg]) => arg.action)).not.toContain("Type the password into the input with id password");
+    for (const [arg] of act.mock.calls) expect(arg.action).toContain(`%${NAME}%`);
+    // The later layers still run.
+    expect(observe).toHaveBeenCalledTimes(1);
+    expect(runComputerUseTask).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe("pass");
+  });
+
+  it("is tried when it kept every placeholder", async () => {
+    const { ctx, act } = makeCtx();
+    act.mockRejectedValueOnce(new Error("no element matched"));
+    const result = await executeStep(step("act", { instruction: `Fill the password field with \${env.${NAME}}` }), ctx);
+    expect(act.mock.calls[1]![0]).toEqual({
+      action: `Type %${NAME}% into the input with id password`,
+      variables: { [NAME]: SECRET },
+    });
+    expect(result.output).toMatchObject({ method: "instruction_mutation" });
+  });
+});
+
+describe("a persona credential that is not an account name", () => {
+  it("is a placeholder for the model, whatever it is called", () => {
+    const out = substituteTemplateForModel(
+      "${persona.test_credentials.email} ${persona.test_credentials.pin} ${persona.test_credentials.otp_code}",
+      { persona: { test_credentials: { email: "someone@example.test", pin: "4821", otp_code: "552910" } } },
+    );
+    expect(out.text).toBe("someone@example.test %persona.test_credentials.pin% %persona.test_credentials.otp_code%");
+    expect(out.variables).toEqual({
+      "persona.test_credentials.pin": "4821",
+      "persona.test_credentials.otp_code": "552910",
+    });
+  });
+});
+
+describe("isSecretCredentialName", () => {
+  it.each([
+    "password",
+    "google_password",
+    "pin",
+    "userPin",
+    "passcode",
+    "passphrase",
+    "otp_code",
+    "totp",
+    "mfa_secret",
+    "api_key",
+    "apiKey",
+    "security_answer",
+    "recovery_code",
+    "token",
+    // A name nobody foresaw.
+    "company",
+  ])("%s is secret", (name) => {
+    expect(isSecretCredentialName(name)).toBe(true);
+  });
+
+  it.each(["google_account", "username", "userName", "email", "emailAddress", "login", "phone", "first_name", "account_id"])(
+    "%s names the account",
+    (name) => {
+      expect(isSecretCredentialName(name)).toBe(false);
+    },
+  );
 });

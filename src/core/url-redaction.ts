@@ -101,6 +101,59 @@ export function isSensitiveParamName(name: string): boolean {
   return SENSITIVE_PARAM_PARTS.some((part) => lower.includes(part));
 }
 
+/** Words in a persona credential's name that say it names the account. */
+const ACCOUNT_NAME_WORDS: ReadonlySet<string> = new Set([
+  "account",
+  "email",
+  "handle",
+  "id",
+  "login",
+  "mail",
+  "mobile",
+  "name",
+  "phone",
+  "user",
+  "username",
+]);
+
+/** Words in a persona credential's name that make it secret, whatever else it says. */
+const SECRET_CREDENTIAL_WORDS: ReadonlySet<string> = new Set([
+  "2fa",
+  "answer",
+  "backup",
+  "code",
+  "cvc",
+  "cvv",
+  "hotp",
+  "key",
+  "mfa",
+  "mnemonic",
+  "otp",
+  "pin",
+  "pwd",
+  "recovery",
+  "seed",
+  "totp",
+]);
+
+/**
+ * True when a persona test credential's value is a secret. Every value in
+ * `test_credentials` is one unless its name says it names the account
+ * (`google_account`, `username`, `email`) and says nothing that makes it
+ * secret (`password`, `pin`, `otp_code`, `api_key`). A name nobody foresaw
+ * is taken as secret, which costs only that a model sees its placeholder.
+ */
+export function isSecretCredentialName(name: string): boolean {
+  if (isSensitiveParamName(name)) return true;
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 0);
+  if (words.some((w) => SECRET_CREDENTIAL_WORDS.has(w) || w.startsWith("pass"))) return true;
+  return !words.some((w) => ACCOUNT_NAME_WORDS.has(w));
+}
+
 /** True when a value looks like a credential by its shape alone. */
 export function looksLikeSecretValue(value: string): boolean {
   return SECRET_VALUE_SHAPES.some((shape) => shape.test(value));

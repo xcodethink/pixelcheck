@@ -84,10 +84,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instruction; `extract`, `observe`, `computer_use` and `assert_visual`
   sent theirs the same way. The model now gets the placeholder `%NAME%`;
   an `act` or `computer_use` step fills in the value on this machine as it
-  types, and the other steps do not send it at all. A persona's secret
-  test credential, such as `${persona.test_credentials.google_password}`,
-  is kept back the same way. `visit` URLs, `check_email` matching and the
-  other templates are filled as before.
+  types, and the other steps do not send it at all. A persona's test
+  credentials are kept back the same way, all but an account name such as
+  `google_account` or `username`: `google_password`, `pin`, `otp_code` and
+  any name PixelCheck does not know. Those values are now also removed from
+  the run's HAR, where only names such as `password` or `token` were before.
+  A failed `act` step's rewrite that lost a placeholder is not tried.
+  `visit` URLs, `check_email` matching and the other templates are filled
+  as before. A field that shows what was typed still shows the value in
+  screenshots.
 - **`~/.pixelcheck/.env` loads only PixelCheck's own settings.** The CLI
   loaded every variable in that file, so anything kept there could be read
   by a scenario's `${env.NAME}`. It now loads `ANTHROPIC_API_KEY`, the
