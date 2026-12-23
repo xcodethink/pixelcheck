@@ -119,6 +119,7 @@ vi.mock("../src/core/email.js", async () => {
 // ─────────────────────────────────────────────────────────────
 
 import { runAudit, claimRunDir } from "../src/core/runner.js";
+import { pendingAtExit } from "../src/core/delete-at-exit.js";
 import { saveAuditToHistory, loadHistory } from "../src/core/history.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
 import { CallCancelledError, callSignal, runInCallScope } from "../src/core/call-scope.js";
@@ -1530,5 +1531,33 @@ describe("claimRunDir", () => {
     const root = path.join(tmp, "nested", "reports");
     const { runDir } = claimRunDir(root, "2026-12-21_095547", "cli");
     expect(fs.statSync(runDir).isDirectory()).toBe(true);
+  });
+});
+
+describe("runAudit — profile deleted at exit while the unit runs", () => {
+  it("is pending deletion at exit while the unit runs, and not once the unit deleted it", async () => {
+    const mocked = vi.mocked(createStagehandWrapper);
+    const original = mocked.getMockImplementation();
+    if (!original) throw new Error("wrapper mock has no implementation");
+    let dir: string | undefined;
+    let pendingWhileRunning = false;
+    mocked.mockImplementationOnce(async (opts) => {
+      dir = opts.userDataDir;
+      pendingWhileRunning = dir !== undefined && pendingAtExit().has(dir);
+      return original(opts);
+    });
+    const persona = mkPersona();
+    const scenario = mkScenario({ persistent_storage: true });
+    await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [scenario],
+      matrix: [{ scenario, personaId: persona.id }],
+      outputRoot: tmp,
+    });
+    expect(dir).toBeDefined();
+    expect(pendingWhileRunning).toBe(true);
+    expect(fs.existsSync(dir!)).toBe(false);
+    expect(pendingAtExit().has(dir!)).toBe(false);
   });
 });

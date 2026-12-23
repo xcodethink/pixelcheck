@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import pLimit from "p-limit";
 import { getLogger } from "./logger.js";
+import { deleteAtExit, keepAtExit } from "./delete-at-exit.js";
 
 const log = getLogger("runner");
 import type {
@@ -512,6 +513,8 @@ async function runOne(
     // user can open, and is deleted when the unit ends.
     if (opts.scenario.persistent_storage) {
       profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "pixelcheck-profile-"));
+      // Deleted at exit too, should a stop signal end the process before the unit does.
+      deleteAtExit(profileDir);
     }
     const userDataDir = profileDir;
 
@@ -733,6 +736,7 @@ async function runOne(
   if (profileDir) {
     try {
       fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      keepAtExit(profileDir);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       log.warn({ profileDir, reason }, "could not delete the unit's browser profile");

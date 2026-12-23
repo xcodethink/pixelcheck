@@ -32,7 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   archived and shared, and a copied profile signs its reader in. The
   profile is never reused by a later run, so it now lives in a temporary
   folder only your user can open and is deleted when the unit ends, also
-  when the unit fails or times out. Profiles left by earlier versions are
+  when the unit fails or times out, or when Ctrl-C or a stop signal ends
+  the run first. Profiles left by earlier versions are
   still listed by `pixelcheck doctor`.
 - **EKS Pod Identity's IPv6 address is refused as a metadata endpoint.**
   `fd00:ec2::23`, the IPv6 address of the agent that hands pods their AWS
