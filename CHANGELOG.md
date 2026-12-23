@@ -25,6 +25,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A name that turns to a private address partway through a call is
+  refused.** With `PIXELCHECK_ALLOW_HOSTS` naming a private address, such
+  as `10.0.0.5:8080`, the network guard let in any name that resolved to
+  it, and looked a name up again for every request. A site could answer
+  with its own public address first, so its page loaded, then point its
+  name at `10.0.0.5` (DNS rebinding), and its page read the private server
+  over plain http as its own. Within one tool call, a name that has led to
+  a public address is now refused at a private address that only an entry
+  for the address opens, and the reply says why and that naming the host in
+  `PIXELCHECK_ALLOW_HOSTS` opens it. A name whose first answer is the named
+  address, an entry naming the host, `PIXELCHECK_ALLOW_PRIVATE=1` and the
+  address itself open as before.
 - **EKS Pod Identity's IPv6 address is refused as a metadata endpoint.**
   `fd00:ec2::23`, the IPv6 address of the agent that hands pods their AWS
   credentials, was treated as a private address, so

@@ -44,6 +44,8 @@ export interface BlockedRequest {
   cls: HostClass;
   /** The address the name resolved to, when that is what was refused. */
   address?: string;
+  /** The name led to a public address earlier in the call; only an entry naming `address` itself would open it. */
+  rebound?: true;
 }
 
 /** A request the upstream proxy could not carry. */
@@ -85,6 +87,12 @@ export interface GuardProxyOptions {
   policy: NetGuardPolicy;
   /** Forward through this proxy instead of the environment's (a persona's proxy). */
   upstream?: URL;
+  /**
+   * Names that led to a public address earlier in the call, shared by every
+   * guard the call starts (see `judgeHost`); a guard started without one
+   * keeps its own.
+   */
+  publicNames?: Set<string>;
   onBlock?: (blocked: BlockedRequest) => void;
   onFail?: (failed: FailedRequest) => void;
 }
@@ -373,6 +381,7 @@ function connectDirect(address: string, port: number): Promise<net.Socket> {
 /** Start a guard proxy for one browser context. */
 export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardProxy> {
   const { policy } = opts;
+  const publicNames = opts.publicNames ?? new Set<string>();
 
   const username = `pc-${randomBytes(6).toString("hex")}`;
   const password = randomBytes(18).toString("base64url");
@@ -516,16 +525,25 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       const port = Number(url.port || 80);
-      let verdict = await judgeHost(policy, url.hostname, port);
+      let verdict = await judgeHost(policy, url.hostname, port, publicNames);
       if (chainRules(url.hostname, port, verdict, false) && loopbackRequestAllowed(req.headers, "http", url.hostname, port)) {
         verdict = { allow: true, address: chainAddress(url.hostname, verdict) };
       }
       if (!verdict.allow) {
         const target = `${url.origin}${url.pathname}`;
-        block({ target, cls: verdict.cls, ...(verdict.address ? { address: verdict.address } : {}) });
+        block({
+          target,
+          cls: verdict.cls,
+          ...(verdict.address ? { address: verdict.address } : {}),
+          ...(verdict.rebound ? { rebound: true } : {}),
+        });
         res
           .writeHead(403, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-blocked": verdict.cls })
-          .end(`PixelCheck blocked this request: ${url.host} is ${CLASS_TEXT[verdict.cls]}.`);
+          .end(
+            verdict.rebound
+              ? `PixelCheck blocked this request: ${url.host} led to a public address earlier in this call and now leads to ${CLASS_TEXT[verdict.cls]}.`
+              : `PixelCheck blocked this request: ${url.host} is ${CLASS_TEXT[verdict.cls]}.`,
+          );
         return;
       }
       const headers: http.OutgoingHttpHeaders = {};
@@ -720,7 +738,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       }
       const port = Number(url.port || 443);
       const target = `${url.hostname}:${port}`;
-      const verdict = await judgeHost(policy, url.hostname, port);
+      const verdict = await judgeHost(policy, url.hostname, port, publicNames);
       if (chainRules(url.hostname, port, verdict, true)) {
         // Answer first: the client says what the tunnel is for only once it is open.
         socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -751,7 +769,12 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       if (!verdict.allow) {
-        block({ target, cls: verdict.cls, ...(verdict.address ? { address: verdict.address } : {}) });
+        block({
+          target,
+          cls: verdict.cls,
+          ...(verdict.address ? { address: verdict.address } : {}),
+          ...(verdict.rebound ? { rebound: true } : {}),
+        });
         socket.end(`HTTP/1.1 403 Forbidden\r\nX-PixelCheck-Blocked: ${verdict.cls}\r\n\r\n`);
         return;
       }
