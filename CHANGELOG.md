@@ -43,6 +43,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   screenshots (`full_page: false`) do
   not scroll, and neither does a call given an explicit `wait_for`, whose
   page is captured as it stands then.
+- **Audits no longer disguise the browser by default.** `audit_url`,
+  `explore_url` and `pixelcheck run` made the browser hide that it was
+  automated: `navigator.webdriver` read false, plugins and a WebGL vendor
+  were made up, one pixel of every canvas export was changed and audio
+  output was offset. So a page that draws to a canvas was measured with
+  a changed pixel, and a site with a login saw a new device on every run.
+  None of this happens now unless `PIXELCHECK_STEALTH=1` is set in the
+  environment, which restores the old behavior. The persona's user agent,
+  viewport, pixel ratio, touch, locale and time zone apply as before.
 
 ### Security
 

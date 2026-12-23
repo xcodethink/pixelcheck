@@ -138,6 +138,14 @@ function envTable(): Array<{
       required: false,
     },
     {
+      name: "PIXELCHECK_STEALTH",
+      description:
+        "1: audits hide that the browser is automated (webdriver, plugins, WebGL, canvas and audio noise). Default off.",
+      scope: "browser",
+      default: "",
+      required: false,
+    },
+    {
       name: "PIXELCHECK_HOME",
       description:
         "Folder for PixelCheck's own files: caches, the cost ledger, per-call screenshots and notices.",
@@ -149,7 +157,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_RESULT_CACHE_PATH",
       description:
-        "SQLite file backing the result cache. Override to isolate cache between environments.",
+        "SQLite file backing the result cache.",
       scope: "cache",
       default: "~/.pixelcheck/result-cache.db",
       required: false,
@@ -174,7 +182,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_COST_LEDGER_PATH",
       description:
-        "Persistent JSON ledger backing the per-day USD cap. Override to isolate spend between environments.",
+        "JSON ledger backing the per-day USD cap.",
       scope: "cost_guard",
       default: "~/.pixelcheck/cost-ledger.json",
       required: false,
@@ -203,14 +211,14 @@ function envTable(): Array<{
     // ── artifacts (per-primitive) ────────────────────────────────
     {
       name: "AUDIT_SEES_DIR",
-      description: "Override the artifacts root for `see` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "Artifacts root for `see` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/sees",
       required: false,
     },
     {
       name: "AUDIT_ACTS_DIR",
-      description: "Override the artifacts root for `act` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "Artifacts root for `act` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/acts",
       required: false,
@@ -218,28 +226,28 @@ function envTable(): Array<{
     {
       name: "AUDIT_EXTRACTS_DIR",
       description:
-        "Override the artifacts root for `extract` (one subdir per call, with data.json sidecar). Use a folder of its own; prune deletes old call folders.",
+        "Artifacts root for `extract` (one subdir per call, with data.json sidecar). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/extracts",
       required: false,
     },
     {
       name: "AUDIT_JUDGES_DIR",
-      description: "Override the artifacts root for `judge` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "Artifacts root for `judge` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/judges",
       required: false,
     },
     {
       name: "AUDIT_COMPARES_DIR",
-      description: "Override the artifacts root for `compare` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "Artifacts root for `compare` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/compares",
       required: false,
     },
     {
       name: "AUDIT_DIAGNOSE_DIR",
-      description: "Override the artifacts root for `diagnose` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "Artifacts root for `diagnose` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
       scope: "artifacts",
       default: "~/.pixelcheck/diagnoses",
       required: false,
@@ -255,7 +263,7 @@ function envTable(): Array<{
     // ── memory / plan cache ──────────────────────────────────────
     {
       name: "AUDIT_MEMORY_PATH",
-      description: "SQLite file backing the agent memory store. Override to isolate per env.",
+      description: "SQLite file backing the agent memory store.",
       scope: "memory",
       default: "~/.pixelcheck/memory.db",
       required: false,
