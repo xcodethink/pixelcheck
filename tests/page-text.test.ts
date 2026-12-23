@@ -146,7 +146,7 @@ describe("markPageText", () => {
             : v;
     expect(strip(marked)).toEqual(before);
     expect(marked.url_final).toBe(before.url_final);
-    expect(marked.console.errors[0].location).toBe("http://localhost:3000/app.js");
+    expect(fenced(marked.console.errors[0].location, "http://localhost:3000").inner).toBe("http://localhost:3000/app.js");
     expect(SeeResultSchema.safeParse({ schema_version: "2.1.0", ...marked }).success).toBe(true);
   });
 

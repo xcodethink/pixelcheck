@@ -129,8 +129,20 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
 
 - **Fenced fields:** in every page capture (an object with a string
   `url_final`), `title`, each entry of `dom.headings`, `dom.summary`,
-  `dom.text_excerpt`, the console messages, and the title and text of each
-  popup. The origin is the page the text came from; a popup's is its own.
+  `dom.text_excerpt`, the console messages and their locations, the title
+  and text of each popup, and cookie names and storage keys. The origin is
+  the page the text came from; a popup's is its own.
+- **What a model wrote about the page** is fenced the same way: `see`'s
+  `note` and `key_elements`, `note` steps and the reports of natural-language
+  steps in `act`, and the verdicts, findings and summaries of `judge`,
+  `compare`, `diagnose` and visual scoring. `compare`'s verdicts on the pair
+  name both sites.
+- **In an error message** only the part the page or a model wrote is fenced
+  (a covering element, a script error, a model reply PixelCheck could not
+  read); PixelCheck's own words stay outside the fence. An `act` result's
+  own `error`, one line kept to 200 characters, does not quote a covering
+  element: it says an element covers the target, and the failed step's
+  `error` names it, fenced.
 - **The token** is random and new in every reply. A `<<<UNTRUSTED` or
   `<<<END` inside the page's own text is changed to `<<<UNTRUSTED-REDACTED`
   or `<<<END-REDACTED`, so it cannot close the fence.
@@ -139,10 +151,11 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
   consumer that compares one of these strings exactly must strip the fence
   first, for example with
   `s.replace(/^<<<UNTRUSTED:([0-9a-f]+) from [^>]*>>>([\s\S]*)<<<END:\1>>>$/, "$2")`.
-- **Not fenced:** library and CLI results; `extract`'s `data`; the notes
-  and verdicts a model wrote; the replies of `audit_url` and
-  `explore_url`; and page-chosen addresses such as `url_final` and the
-  request URLs under `diagnostics.network`.
+- **Not fenced:** library and CLI results; the replies of `audit_url` and
+  `explore_url`; ids, scores and other values PixelCheck checked; and, so
+  they can be used as they are, `extract`'s `data` and page-chosen
+  addresses: `url_final`, the request URLs under `diagnostics.network` and
+  popup addresses. The server's instructions name these as page data.
 
 The fence helps a model keep what a page says as data. It does not stop a
 model that follows the text anyway (ADR-039).

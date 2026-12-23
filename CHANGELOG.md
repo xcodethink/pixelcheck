@@ -178,6 +178,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   else, such as `BASE_URL`, `TEST_GOOGLE_*` or `PROXY_*`, is ignored; keep
   the variables your scenarios and personas read in the project's `.env`
   or the shell, which load as before.
+- **The rest of the page text in MCP replies is fenced.** The server's
+  instructions said page text in a reply is fenced, but cookie names,
+  storage keys, console message locations, the page element or script error
+  an error message quotes, and what a model wrote about the page (`see`'s
+  answer and key elements, `note` steps, natural-language step reports,
+  verdicts, findings and summaries of `judge`, `compare`, `diagnose` and
+  visual scoring) came as plain strings, so text a page planted there read
+  like PixelCheck's own words. They are now fenced like the title; in an
+  error only the quoted part is, and `compare`'s own verdicts name both
+  sites. An `act` result's one-line `error` no longer quotes the element
+  covering a click; it says an element covers it, and the step's `error`
+  names it, fenced. `url_final`, request URLs, popup addresses and `extract`'s `data` stay as they are
+  so they can still be used directly; the instructions now name them as
+  page data too. The JSON shape is unchanged, but a caller that compares
+  one of these strings exactly must strip the fence first.
 
 ### Fixed
 

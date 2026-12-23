@@ -80,6 +80,11 @@ fresh random token, and markers inside the content are defused.
   network guard's notice. They are addresses, not prose, but a page picks
   them. The notice leaves out paths and queries and cuts a host at 60
   characters.
+- **Update (4.0.1).** The model-written notes and verdicts, cookie names,
+  storage keys, console message locations and the page's words quoted in
+  an error message are now fenced. `extract`'s `data`, `url_final`, request
+  URLs and popup addresses stay unfenced so they can be used as they are,
+  and the server's instructions name them as page data.
 
 ## Files changed
 
