@@ -33,6 +33,7 @@ import * as os from "node:os";
 import { getLogger } from "../logger.js";
 import { callVision, extractJson } from "../llm.js";
 import { compressForVision } from "../image.js";
+import { readScreenshotFile } from "../screenshot-file.js";
 import { RESULT_SCHEMA_VERSION } from "../result-schema.js";
 import type {
   CompareCriterionVerdict,
@@ -433,7 +434,7 @@ function captureToScreenshot(
 ): JudgeResultShape["screenshot"] {
   if (!cap) return null;
   try {
-    const buf = fs.readFileSync(cap.screenshot_path);
+    const buf = readScreenshotFile(cap.screenshot_path);
     const sha = crypto.createHash("sha256").update(buf).digest("hex");
     return {
       path: cap.screenshot_path,
@@ -542,8 +543,10 @@ export async function runCompareSynthesis(args: {
   // side into N images would destroy that pairing (the model could not tell
   // which slices belong to which side). compressForVision still enforces the
   // 8000px hard limit, so tall pages downscale safely instead of 400-ing.
-  const bufA = fs.readFileSync(args.sideACapture.screenshot_path);
-  const bufB = fs.readFileSync(args.sideBCapture.screenshot_path);
+  // A side's capture can come from the caller, so its path is read only
+  // when it is a PNG, JPEG or WebP image.
+  const bufA = readScreenshotFile(args.sideACapture.screenshot_path);
+  const bufB = readScreenshotFile(args.sideBCapture.screenshot_path);
   const compA = await compressForVision(bufA);
   const compB = await compressForVision(bufB);
 

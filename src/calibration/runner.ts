@@ -29,6 +29,7 @@ import type { Persona, Scenario } from "../core/types.js";
 import { CriticReplyError, runCritic } from "../core/critic.js";
 import { RESULT_SCHEMA_VERSION } from "../core/result-schema.js";
 import { ensureReportsGitignore } from "../core/report-dir.js";
+import { readScreenshotFile } from "../core/screenshot-file.js";
 
 export interface CalibrationRunOpts {
   fixturesDir: string;
@@ -298,7 +299,7 @@ export async function runCalibration(opts: CalibrationRunOpts): Promise<Calibrat
     const scenario = makeStubScenario(sample);
     const start = Date.now();
     try {
-      const buf = fs.readFileSync(path.join(opts.fixturesDir, sample.screenshot));
+      const buf = readScreenshotFile(path.join(opts.fixturesDir, sample.screenshot));
       const result = await runCritic({
         model: opts.model,
         persona,
