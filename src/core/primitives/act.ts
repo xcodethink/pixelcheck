@@ -524,6 +524,11 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           }
         }
       }
+
+      // The last check comes after the last read of the page: diagnostics
+      // read it too, and a page that went where the guard refuses while they
+      // were collected may have put the guard's answer in them.
+      if (!refused) await throwIfGuardRefused(page);
     } finally {
       await opened.close().catch(() => {});
     }

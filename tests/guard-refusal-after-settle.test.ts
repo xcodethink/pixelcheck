@@ -375,6 +375,32 @@ describe("a page that goes where the guard refuses after it settled", () => {
     expect(JSON.stringify(r)).not.toContain("PixelCheck blocked this request");
   });
 
+  it("act: a refusal while diagnostics are collected fails the call and returns no diagnostics", async () => {
+    const { result } = runWithNetGuard(policy, async () => {
+      const { page, goRefused } = await openedPage();
+      const opened = openedFor(page);
+      // The page moves on while the collector reads it, after every other
+      // check found nothing; a popup it reads shows the guard's answer.
+      opened.whitebox = {
+        collect: async () => {
+          goRefused();
+          return { popups: [{ title: GUARD_TEXT }], network: {}, cookies: [], storage: {} };
+        },
+      } as never;
+      return act({
+        url: START,
+        steps: [{ type: "wait", ms: 1 }],
+        artifactsRoot: workspace,
+        _open: async () => opened,
+      });
+    });
+    const r = await result;
+    expect(r.status).toBe("error");
+    expect(r.error).toContain("refused http://169.254.169.254 (a cloud metadata endpoint)");
+    expect(r.diagnostics).toBeUndefined();
+    expect(JSON.stringify(r)).not.toContain("PixelCheck blocked this request");
+  });
+
   it("extract spends nothing when the page had already moved there", async () => {
     let called = false;
     const { result } = runWithNetGuard(policy, async () => {
