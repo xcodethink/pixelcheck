@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`compare` says what `fast` mode sees.** In `fast` mode, and in the
+  synthesis call of the default `double_blind` mode, each side is one
+  image of the whole page scaled down to fit, so small text on a tall page
+  can be unreadable there. The tool description and the README now say so,
+  and that the default mode's per-side judges see each page at full
+  resolution, in slices. Behaviour is unchanged.
 - **Local pages are no longer cached by default.** `see` (with a goal),
   `judge`, `extract` and `diagnose` cached results by address for 24
   hours. A page on a development server changes between calls, and the
