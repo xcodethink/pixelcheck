@@ -1,4 +1,4 @@
-# Critic calibration — weekly regression check.
+# Critic calibration — regression check, started by hand.
 #
 # Why this exists:
 # The critic LLM is the heart of every audit's `scores` array, but its
@@ -19,16 +19,19 @@
 # A drift below the gate fires this workflow as a failure and someone
 # investigates the critic prompt / fixture labels / model upgrade.
 #
-# Cost: ~$0.08 per run. Weekly schedule + manual dispatch only — never
-# on PRs (would be wasteful and would push critic responsibility onto
-# every contributor's PR cycle).
+# Cost: ~$0.08 per run. Manual dispatch only — never on PRs (would be
+# wasteful and would push critic responsibility onto every contributor's
+# PR cycle).
+#
+# It is not scheduled. PixelCheck's MCP tools are meant to be driven by the
+# developer's own AI, so the repository keeps no model key, and a weekly run
+# would fail every week without calibrating anything. A maintainer who wants
+# a calibration adds a key to the model-eval environment and starts this
+# workflow.
 
-name: Critic calibration (weekly)
+name: Critic calibration
 
 on:
-  # Weekly cron — Mondays 04:23 UTC, off-peak.
-  schedule:
-    - cron: "23 4 * * 1"
   # Manual trigger so maintainers can re-baseline after critic changes.
   workflow_dispatch:
     inputs:
@@ -77,7 +80,7 @@ jobs:
             exit 1
           fi
           npx tsx src/cli.ts calibrate \
-            --tag "${{ github.event.inputs.tag || 'weekly' }}" \
+            --tag "${{ github.event.inputs.tag || 'manual' }}" \
             --out reports/calibration
 
       # Always upload — even on failure — so a maintainer can inspect

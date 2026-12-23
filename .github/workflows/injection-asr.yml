@@ -3,8 +3,13 @@
 # Not part of pull-request CI, deliberately. The result depends on a model, so
 # it is a measurement rather than an assertion: pinning it to every PR would
 # fail the gate for reasons unrelated to the change under review, and would
-# spend money on every push. It runs weekly and on demand, and the number is
-# meant to be compared across runs.
+# spend money on every push. It runs only when started by hand, and the
+# number is meant to be compared across runs.
+#
+# It is not scheduled. PixelCheck's MCP tools are meant to be driven by the
+# developer's own AI, so the repository keeps no model key, and a weekly run
+# would fail every week without measuring anything. A maintainer who wants the
+# number adds a key to the model-eval environment and starts this workflow.
 #
 # What the number means, and what it does not. With the fence removed the
 # corpus scored 18.2% (6 of 33 trials), concentrated in two techniques —
@@ -19,10 +24,6 @@
 name: Injection ASR
 
 on:
-  schedule:
-    # Mondays, after the Dependabot window so a dependency bump that changes
-    # model behaviour shows up in the same week it landed.
-    - cron: "0 6 * * 1"
   workflow_dispatch:
     inputs:
       model:
