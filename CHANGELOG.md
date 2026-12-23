@@ -211,6 +211,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so they can still be used directly; the instructions now name them as
   page data too. The JSON shape is unchanged, but a caller that compares
   one of these strings exactly must strip the fence first.
+- **Page diagnostics are bounded, and the rest of what a page writes there
+  is fenced.** A page that wrote thousands of long `localStorage` keys
+  made a `see` or `diagnose` reply with diagnostics tens of megabytes. At
+  most 200 keys per storage area are now kept, each cut to 200
+  characters, and `local_storage_keys` / `session_storage_keys` still say
+  how many there were; at most 200 cookies are kept. Outside raw mode the
+  page now reports only each value's length and the `[REDACTED:n]`
+  placeholder is written by PixelCheck, so a page that replaces
+  `localStorage` with an object of its own cannot put text where a value
+  is said to be redacted. A cookie's path is fenced in MCP replies like its
+  name. `diagnose` sent the page's address, title and diagnostics to the
+  model as plain text; they are now fenced, and the model is told that
+  fenced text is page data, as in the other tools.
 
 ### Fixed
 
