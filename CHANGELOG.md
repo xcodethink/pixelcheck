@@ -214,6 +214,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A proxy failure that may be the site's says so.** With
+  `PIXELCHECK_UPSTREAM_RESOLVES=1` the upstream proxy fetches a plain http
+  page itself, so a 407 can be the site's own answer passed on, and a site
+  that stops answering looks the same as a proxy that does. Both were
+  reported as the proxy's failure, with advice to check that the proxy was
+  running. A stall or a closed connection while the proxy fetched the page
+  is now recorded as "… while fetching the page", and the advice says the
+  site may be the cause and how to tell. A name this machine could not
+  look up, with a proxy set, got only the advice to let the proxy look
+  names up; it now says first that the name may not exist (check the
+  spelling, or retry if DNS was down), and offers the setting for a name
+  that only the proxy can find.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the

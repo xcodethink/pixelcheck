@@ -273,6 +273,38 @@ export const UNRESOLVED_HERE =
 export const UPSTREAM_RESOLVES_HINT =
   "To have the proxy look names up itself, set PIXELCHECK_UPSTREAM_RESOLVES=1 in the PixelCheck MCP server's environment and restart it; the proxy must then refuse private and local addresses itself, since the guard no longer sees where a name leads.";
 
+/**
+ * What to do when this machine could not look a name up and the guard did
+ * not ask the proxy. The name may simply not exist, so sending names to the
+ * proxy is offered only for a name that exists where the proxy is.
+ */
+export const UNRESOLVED_HERE_FIX =
+  "The name may not exist: check the spelling, or retry if DNS was down. If it exists and only the proxy can look it up, such as a host on the proxy's own network, let the proxy look names up. " +
+  UPSTREAM_RESOLVES_HINT;
+
+/** The reason recorded when the upstream, fetching a plain page by name, answers 407. */
+export const BY_NAME_407 = "answered 407 instead of fetching the page";
+
+/**
+ * Added to the reason when the upstream, fetching a plain page by name
+ * (PIXELCHECK_UPSTREAM_RESOLVES=1), stopped answering or closed the
+ * connection after it was asked. The proxy fetches the page itself, so the
+ * site may be what stopped answering.
+ */
+export const WHILE_FETCHING = " while fetching the page";
+
+/** Reasons that, while the upstream fetches a page by name, can be the site's doing as well as the proxy's. */
+const MAYBE_THE_SITE: ReadonlySet<string> = new Set(["did not answer", "closed the connection"]);
+
+/** Whether a failure came while the upstream fetched a plain page by name, where the site may be the cause. */
+export function fetchedByName(reason: string): boolean {
+  return reason === BY_NAME_407 || reason.endsWith(WHILE_FETCHING);
+}
+
+/** What to do when a failure while the upstream fetched a page by name may be the site's. */
+export const FETCHED_BY_NAME_FIX =
+  "With PIXELCHECK_UPSTREAM_RESOLVES=1 the proxy fetches the page itself, so this may come from the site rather than the proxy: a 407 can be the site's own answer passed on, and a site that stops answering looks the same as a proxy that does. Open the page without the proxy to tell which; if it is the proxy, check that it is running, reachable from this machine, and given a login if it asks for one.";
+
 /** Whether a failure is the upstream turning down a tunnel to an address (it may take names only, or only port 443). */
 export function refusedTunnel(reason: string): boolean {
   return /^answered (?!407)\d{3} instead of connecting$/.test(reason);
@@ -656,7 +688,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             // The proxy wants a login: its own answer, not the page's. Through
             // a tunnel, the proxy has already answered; a 407 now is the site's.
             upRes.resume();
-            const reason = "answered 407 instead of fetching the page";
+            const reason = BY_NAME_407;
             fail(asked, up!, reason);
             res
               .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
@@ -719,7 +751,10 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
               return;
             }
             if (byName) {
-              fail(asked, up!, upstreamReason(err));
+              // The proxy was asked to fetch the page: a stall or a closed
+              // connection now may be the site's, not the proxy's.
+              const reason = upstreamReason(err);
+              fail(asked, up!, MAYBE_THE_SITE.has(reason) ? `${reason}${WHILE_FETCHING}` : reason);
               res.writeHead(502, { "content-type": "text/plain", "x-pixelcheck-failed": "upstream" });
               res.end();
               return;
