@@ -392,8 +392,10 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       title = await readTitle(page);
 
       // A full-page screenshot does not scroll, so content drawn only when
-      // it scrolls into view would be missing from it.
-      if (fullPage) await scrollForLazyContent(page, { returnTo: "start" });
+      // it scrolls into view would be missing from it. An explicit wait_for
+      // is used as is: the page is captured as it stands then, without the
+      // seconds the scroll takes.
+      if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
       const buf = await page.screenshot({ fullPage, type: "png" });
       const screenshotPath = path.join(runDir, "screenshot.png");
       screenshot = saveCapture(buf, screenshotPath);

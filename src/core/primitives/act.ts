@@ -430,8 +430,10 @@ export async function act(opts: ActOptions): Promise<ActResult> {
 
         try {
           // A full-page screenshot does not scroll, so content drawn only
-          // when it scrolls into view would be missing from it.
-          if (fullPage) await scrollForLazyContent(page, { returnTo: "start" });
+          // when it scrolls into view would be missing from it. An explicit
+          // wait_for is used as is: the page is captured as it stands then.
+          // A screenshot or note step scrolls either way.
+          if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
           const buf = await page.screenshot({ fullPage, type: "png" });
           finalScreenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
         } catch (err) {

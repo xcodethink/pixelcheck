@@ -32,7 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes 1.5 to 4 seconds longer on most pages, and up to about 11 seconds
   longer on a page that keeps adding content. In `act` the page ends where it was,
   for the steps after it. Viewport-only screenshots (`full_page: false`) do
-  not scroll.
+  not scroll, and neither does a call given an explicit `wait_for`, whose
+  page is captured as it stands then.
 
 ### Security
 

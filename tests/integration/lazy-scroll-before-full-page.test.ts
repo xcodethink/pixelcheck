@@ -133,6 +133,13 @@ describe("see", () => {
     expect(r.dom?.text_excerpt ?? "").toContain("waiting");
     expect(r.dom?.text_excerpt ?? "").not.toContain("loaded");
   }, 60_000);
+
+  it("does not scroll when wait_for is given: the page is captured as it stands then", async () => {
+    const r = await see({ url: `${origin}/`, artifactsRoot: workspace, timeoutMs: 15_000, waitFor: "load" });
+    expect(r.error).toBeUndefined();
+    expect(r.dom?.text_excerpt ?? "").toContain("waiting");
+    expect(isRed(await blockColour(r.screenshot!.path))).toBe(false);
+  }, 60_000);
 });
 
 describe("act", () => {

@@ -63,7 +63,9 @@ when it scrolls into view is in the capture. The scroll stops at the bottom
 or after 100 steps of 400 px, whichever comes first, so a page that keeps
 adding content as it is scrolled shows what the first 40,000 px loaded. In
 `act` the page ends where it was before the scroll. A viewport-only capture
-does not scroll.
+does not scroll, and neither does the capture of a call given an explicit
+`wait_for` (the final capture, for `act`): that value is used as is, and the
+page is captured as it stands then.
 
 `layout` on `SeeResult`, `ActResult` and `ExtractResult` is measured after
 load (for `act`, after the last step): `viewport_width` is the window's
