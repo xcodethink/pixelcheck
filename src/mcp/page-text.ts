@@ -101,7 +101,8 @@ function originOf(url: string): string {
  *     `error` does not quote a covering element, which its step's names.
  * In a compare result, the per-criterion rationale and the summary are
  * marked with both pages' origins. Everything else is left as it is:
- * addresses (`url_final`, request and popup URLs), `extract`'s `data`,
+ * addresses (`url_final`, request and popup URLs), `extract`'s `data` and
+ * `schema_used` (nothing in them is taken for a page capture),
  * ids and selectors, scores, and PixelCheck's own words.
  */
 export function markPageText<T>(result: T, marker: PageTextMarker = newPageTextMarker()): T {
@@ -112,8 +113,14 @@ function markValue(value: unknown, marker: PageTextMarker): unknown {
   if (Array.isArray(value)) return value.map((v) => markValue(v, marker));
   if (!isObject(value)) return value;
   const out: Record<string, unknown> = {};
-  for (const [key, v] of Object.entries(value)) out[key] = markValue(v, marker);
-  if (typeof value.url_final === "string") markCapture(out, value.url_final, marker);
+  const isCapture = typeof value.url_final === "string";
+  for (const [key, v] of Object.entries(value)) {
+    // extract's data is returned as the model gave it, and its schema as the
+    // caller gave it, whatever they hold: an object in them with a
+    // `url_final` is not a page capture.
+    out[key] = isCapture && (key === "data" || key === "schema_used") ? v : markValue(v, marker);
+  }
+  if (isCapture) markCapture(out, value.url_final as string, marker);
   const sides = compareSides(value);
   if (sides) markComparison(out, sides, marker);
   return out;

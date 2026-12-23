@@ -205,6 +205,26 @@ describe("page text the reply still carried unfenced", () => {
     expect(fenced(marked.diagnostics.cookies[0].name, PAGE).inner).toBe(PAYLOAD);
     expect(ExtractResultSchema.safeParse(marked).success).toBe(true);
   });
+
+  it("does not take an object in extract's data or schema for a page capture", () => {
+    const row = {
+      url_final: `${PAGE}/p/1`,
+      title: PAYLOAD,
+      note: PAYLOAD,
+      summary: PAYLOAD,
+      error: `page.evaluate: ${PAYLOAD}`,
+      dom: { summary: PAYLOAD, headings: [PAYLOAD] },
+    };
+    const data = { pages: [row] };
+    const schema = { type: "object", examples: [{ url_final: `${PAGE}/p/2`, title: PAYLOAD }] };
+    const marked = markPageText(
+      capture({ engine: "stagehand", data, schema_used: schema, instruction_used: "List the pages" }),
+    ) as Record<string, any>;
+    expect(marked.data).toEqual(data);
+    expect(marked.schema_used).toEqual(schema);
+    expect(fenced(marked.title, PAGE).inner).toBe("Cart");
+    expect(ExtractResultSchema.safeParse(marked).success).toBe(true);
+  });
 });
 
 describe("the page quoted in an error", () => {
