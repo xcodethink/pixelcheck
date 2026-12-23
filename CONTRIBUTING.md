@@ -59,10 +59,12 @@ AUDIT_PLAN_CACHE_PATH=/tmp/local-plan-cache.db
 AUDIT_DEBUG=1
 ```
 
-Don't commit your real API key. The CI uses GitHub Secrets (see
-`.github/workflows/ci.yml` — `ANTHROPIC_API_KEY` is referenced via
-`${{ secrets.ANTHROPIC_API_KEY }}` only in workflows that genuinely need
-real LLM calls; never in PR-trigger workflows that run on forks).
+Don't commit your real API key. In CI, `ANTHROPIC_API_KEY` is a secret of
+the `model-eval` environment, which only protected branches can use. Only
+the scheduled workflows that make real model calls
+(`.github/workflows/calibration.yml` and `injection-asr.yml`) reference it,
+never a workflow that pull requests trigger. Without the key those two
+workflows fail rather than report a pass.
 
 ---
 
