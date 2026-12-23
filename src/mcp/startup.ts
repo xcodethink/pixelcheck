@@ -47,6 +47,7 @@ Environment:
   PIXELCHECK_BLOCK_LOOPBACK=1  refuses localhost and the rest of this machine's addresses
   PIXELCHECK_UPSTREAM_RESOLVES=1
                                lets an http:// upstream proxy look names up itself
+  PIXELCHECK_STEALTH=1         makes audits hide that the browser is automated
 `;
 }
 

@@ -19,7 +19,7 @@
 │  └─ L4: Auto Computer Use    (Sonnet lightweight / Opus critical)│
 ├──────────────────────────────────────────────────────────────────┤
 │  Core services                                                    │
-│  ├─ Stagehand wrapper  (Stagehand 3.x + post-init stealth)       │
+│  ├─ Stagehand wrapper  (Stagehand 3.x + opt-in stealth)          │
 │  ├─ Computer Use loop  (Playwright-backed action handlers)       │
 │  ├─ Vision critic      (Claude vision + 5-dim scoring)           │
 │  ├─ axe-core engine    (WCAG accessibility analysis)             │
@@ -47,8 +47,8 @@
 2. **Resolve fingerprint** — pick a device profile matching `persona.ua_class` or `device_class`
 3. **Build launch opts** — `stealth-core.buildStealthLaunchOptions()` produces a Stagehand-compatible config (proxy, viewport, locale, timezone, recordHar, recordVideo, args including `--user-agent=...`)
 4. **Construct Stagehand** — `new Stagehand({ env: "LOCAL", localBrowserLaunchOptions, modelName: "claude-sonnet-4-6", ... })`
-5. **Init Stagehand** — Stagehand launches its own Chromium with our stealth args
-6. **Inject 15 stealth patches** — `stagehand.context.addInitScript(buildStealthScript(fp))`
+5. **Init Stagehand** — Stagehand launches its own Chromium with our launch args (the stealth ones only when `PIXELCHECK_STEALTH=1`)
+6. **Inject 15 stealth patches, only when `PIXELCHECK_STEALTH=1`** — `stagehand.context.addInitScript(buildStealthScript(fp))`
 7. **Inject cookies** — admin cookies if scenario targets `/admin`
 8. **Inject temp inbox** — if scenario has any `check_email` step, create a mail.tm inbox upfront
 9. **Attach Recorder** — listen to `console`/`pageerror`/`requestfailed` on the page
@@ -82,7 +82,7 @@ Claude returns { action: "left_click", coordinate: [x, y] }
   → return image to Claude
 ```
 
-This means Computer Use shares the **same stealth-fingerprint browser** as Stagehand — same cookies, same localStorage, same login state. No Docker, no Xvfb, no second browser. Code is in [src/core/computer-use.ts](../src/core/computer-use.ts).
+This means Computer Use shares the **same browser** as Stagehand — same cookies, same localStorage, same login state. No Docker, no Xvfb, no second browser. Code is in [src/core/computer-use.ts](../src/core/computer-use.ts).
 
 The handler covers all 16 action types from `computer_20251124`: screenshot, left/right/middle/double/triple click, drag, mouse_move, type, key, hold_key, scroll, wait, mouse down/up, zoom.
 
@@ -290,7 +290,7 @@ Adding a new primitive is a four-commit recipe: schema entry in `result-schema.t
 
 `list_capabilities` is a `meta` tool that returns what `tools/list` does not carry: every shipped tool's kind, dependency declarations, result-schema title and cost band, plus the public env-var table and live cache state. The reply is compact JSON under 10,000 characters (a test holds it there); it leaves out each tool's description and input schema, which `tools/list` already sends, and the cacheability, side-effect set and cost notes, which stay on the registry.
 
-**Static vs live.** Per-tool fields (`cost_estimate_usd`, `requires`) are static metadata declared on each `ToolDefinition` literal. The env table is a hand-curated list in `src/mcp/tools/list-capabilities.ts` covering every `AUDIT_*` / `LOG_*` / `ANTHROPIC_API_KEY` env var the codebase reads, plus `PIXELCHECK_ALLOW_PRIVATE`, `PIXELCHECK_ALLOW_HOSTS`, `PIXELCHECK_BLOCK_LOOPBACK`, `PIXELCHECK_SKIP_BROWSER_DOWNLOAD` and `PIXELCHECK_HOME` — a completeness test in `tests/list-capabilities.test.ts` forces the set to stay in sync. The `cache.{enabled, ttl_ms_default, path}` block is read live from `process.env` so the report reflects the calling process's actual configuration.
+**Static vs live.** Per-tool fields (`cost_estimate_usd`, `requires`) are static metadata declared on each `ToolDefinition` literal. The env table is a hand-curated list in `src/mcp/tools/list-capabilities.ts` covering every `AUDIT_*` / `LOG_*` / `ANTHROPIC_API_KEY` env var the codebase reads, plus `PIXELCHECK_ALLOW_PRIVATE`, `PIXELCHECK_ALLOW_HOSTS`, `PIXELCHECK_BLOCK_LOOPBACK`, `PIXELCHECK_SKIP_BROWSER_DOWNLOAD`, `PIXELCHECK_STEALTH` and `PIXELCHECK_HOME` — a completeness test in `tests/list-capabilities.test.ts` forces the set to stay in sync. The `cache.{enabled, ttl_ms_default, path}` block is read live from `process.env` so the report reflects the calling process's actual configuration.
 
 **Privacy.** `requires.api_keys` declares a *static dependency* on env-var names; it does NOT probe whether each is currently set (would leak secret-presence to every caller). The env table follows the same rule: secret names appear, values never do. The result-cache file path *is* exposed because paths are not secrets — agents writing diagnostic / cleanup scripts genuinely need them. A planted-secret test in `tests/list-capabilities.test.ts` asserts that a fake `ANTHROPIC_API_KEY=sk-ant-FAKE-LEAK-SENTINEL-…` value never appears in output, while the *name* `ANTHROPIC_API_KEY` does.
 
