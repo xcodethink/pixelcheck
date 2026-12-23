@@ -18,7 +18,7 @@ import { CriticReplyError, runCritic, type CriticResult } from "../core/critic.j
 import { parseAxeTags, expandAxeStandard } from "../core/wcag.js";
 import { runComputerUseTask } from "../core/computer-use.js";
 import { ComputerUseLimitError } from "../core/computer-use-limit.js";
-import { substituteTemplate } from "../core/scenario.js";
+import { substituteTemplate, substituteTemplateForModel } from "../core/scenario.js";
 import { withRetry } from "../core/retry.js";
 import { waitForMessage } from "../core/email.js";
 import { diffAgainstBaseline, type DiffResult } from "../core/visual-diff.js";
@@ -192,6 +192,25 @@ function stepText(text: string, ctx: StepContext, origin: StepOrigin): string {
   return origin === "model" ? text : substituteTemplate(text, tplCtx(ctx));
 }
 
+/**
+ * A step's text for a model: its templates filled, except that each secret
+ * (`${env.X}`, a secret `${persona.test_credentials.x}`) is a `%name%`
+ * placeholder whose value is in `variables`, for the browser agent to type.
+ * A model-written step's text is used as written.
+ */
+function modelText(
+  text: string,
+  ctx: StepContext,
+  origin: StepOrigin,
+): { text: string; variables: Record<string, string> } {
+  return origin === "model" ? { text, variables: {} } : substituteTemplateForModel(text, tplCtx(ctx));
+}
+
+/** `{ variables }` when there are any, to spread into a call's options. */
+function withVariables(variables: Record<string, string>): { variables?: Record<string, string> } {
+  return Object.keys(variables).length > 0 ? { variables } : {};
+}
+
 async function handleVisit(
   step: Extract<Step, { type: "visit" }>,
   ctx: StepContext,
@@ -354,14 +373,16 @@ async function handleAct(
   ctx: StepContext,
   origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
-  const instruction = stepText(step.instruction, ctx, origin);
+  // Every layer that can type gets the secrets' values in `variables`; the
+  // instruction every layer sends a model holds only their placeholders.
+  const { text: instruction, variables } = modelText(step.instruction, ctx, origin);
 
   // ── Layer 1: Page Stability Gate ─────────────────────────────────
   await waitForPageStable(ctx.page, { timeout: 6000 });
 
   // ── Layer 2: Stagehand Semantic Action (primary) ─────────────────
   try {
-    const result = await ctx.stagehand.act({ action: instruction });
+    const result = await ctx.stagehand.act({ action: instruction, ...withVariables(variables) });
     const notPerformed = stagehandActFailure(result);
     if (notPerformed) return actNotPerformed(step, notPerformed);
     return { status: "pass", output: result, execution_method: "stagehand" };
@@ -395,14 +416,23 @@ async function handleAct(
     }
 
     // ── Layer 3b: Instruction Mutation (LLM rewrite + local mutations) ──
+    // A rewrite that lost a secret's `%name%` placeholder would have
+    // Stagehand type something else in its place, and pass; it is not tried.
+    const placeholders = Object.keys(variables)
+      .map((name) => `%${name}%`)
+      .filter((token) => instruction.includes(token));
     try {
       const mutations = await generateMutations(instruction, ctx.page, ctx.cost);
       for (const mutation of mutations) {
         for (const mutatedInstruction of mutation.instructions) {
+          if (placeholders.some((token) => !mutatedInstruction.includes(token))) continue;
           try {
             // Re-gate stability before each mutation attempt
             await waitForPageStable(ctx.page, { timeout: 3000, skipNetwork: true });
-            const result = await ctx.stagehand.act({ action: mutatedInstruction });
+            const result = await ctx.stagehand.act({
+              action: mutatedInstruction,
+              ...withVariables(variables),
+            });
             const notPerformed = stagehandActFailure(result);
             if (notPerformed) return actNotPerformed(step, notPerformed);
             return {
@@ -465,6 +495,7 @@ async function handleAct(
         task: instruction,
         model: isCritical ? ctx.models.computerUse : ctx.models.default,
         maxIterations: isCritical ? 8 : 3,
+        ...withVariables(variables),
       });
       ctx.cost.value += cu.costUsd;
       // A task that used all its turns did not finish: the step is not a
@@ -522,7 +553,8 @@ async function handleExtract(
   // Layer 1: Stability gate
   await waitForPageStable(ctx.page, { timeout: 5000 });
 
-  const instruction = stepText(step.instruction, ctx, origin);
+  // Extract cannot type, so the model is sent only the placeholders.
+  const instruction = modelText(step.instruction, ctx, origin).text;
   const data = await ctx.stagehand.extract({
     instruction,
     schema: step.schema,
@@ -541,7 +573,8 @@ async function handleObserve(
   // Layer 1: Stability gate
   await waitForPageStable(ctx.page, { timeout: 5000 });
 
-  const instruction = stepText(step.instruction, ctx, origin);
+  // Observe only suggests actions, so the model is sent only the placeholders.
+  const instruction = modelText(step.instruction, ctx, origin).text;
   const observations = await ctx.stagehand.observe({ instruction });
   if (step.store_as) {
     ctx.store[step.store_as] = observations;
@@ -583,7 +616,9 @@ async function handleAssertVisual(
   // before drilling into the high-res segments (exact text).
   const captured = await ctx.recorder.screenshotSegments(step.id);
   const diff = await maybeDiff(captured.full.filepath, step.id, ctx);
-  const instruction = stepText(step.instruction, ctx, origin);
+  // A review types nothing, so the critic and the re-review are sent only
+  // the placeholders.
+  const instruction = modelText(step.instruction, ctx, origin).text;
 
   // Send: thumbnail (macro) + N segments (micro)
   const imageBuffers = [captured.thumbnail, ...captured.segments];
@@ -992,12 +1027,13 @@ async function handleComputerUse(
   ctx: StepContext,
   origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
-  const task = stepText(step.task, ctx, origin);
+  const { text: task, variables } = modelText(step.task, ctx, origin);
   const result = await runComputerUseTask({
     page: ctx.page,
     task,
     model: ctx.models.computerUse,
     maxIterations: step.max_iterations,
+    ...withVariables(variables),
   });
   ctx.cost.value += result.costUsd;
   const { reachedLimit, ...output } = result;

@@ -888,6 +888,8 @@ Run an A/B comparison of two pages against a shared rubric. Default mode is **`d
 
 `fast` mode collapses to a single side-by-side vision call — cheaper (~3× cheaper) but anchored. Opt in for batch comparisons (e.g. evaluating 100 competitors overnight) where the cost ratio matters more than per-call accuracy.
 
+In `fast` mode, and in the synthesis call of `double_blind`, each side is a single image of the whole page, scaled down to fit. On a tall page, small text can be unreadable in that image. The per-side judges of `double_blind` see each page at full resolution, in slices, so keep the default for tall pages.
+
 ```jsonc
 // MCP tools/call arguments
 {
@@ -985,6 +987,7 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 | `PIXELCHECK_BLOCK_LOOPBACK` | unset | `1` refuses `localhost`, `127.0.0.1`, `[::1]` and every other address of this machine, whatever else is set. Restart the MCP server after changing it. |
 | `PIXELCHECK_UPSTREAM_RESOLVES` | unset | `1` hands an `http://` proxy in `HTTPS_PROXY` / `HTTP_PROXY` the host name, for a proxy that must look names up itself (internal names this machine cannot resolve, or a proxy that tunnels only to names). Without it, the network guard sends that proxy only the address it checked. With it, the proxy must refuse private and local addresses itself. Restart the MCP server after changing it. |
 | `PIXELCHECK_SKIP_BROWSER_DOWNLOAD` | unset | `1` skips the browser download at install time (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` works too); `pixelcheck install` fetches it later. |
+| `PIXELCHECK_STEALTH` | unset | `1` makes audits (`audit_url`, `explore_url`, `pixelcheck run`) hide that the browser is automated: Chromium's automation flag is turned off, and a script sets `navigator.webdriver` to false, adds plugins, reports a different WebGL vendor, changes one pixel of each canvas export and offsets audio output. Off by default, since the script changes what the page draws. The persona's user agent, viewport, touch, locale and time zone apply either way. Restart the MCP server after changing it. |
 | `PIXELCHECK_LLM_TIMEOUT_MS` | `120000` | Time limit for one model request. |
 | `PIXELCHECK_STAGEHAND_INIT_TIMEOUT_MS` | `60000` | Time limit for starting the browser agent that `act` steps, `extract` and audits use. |
 | `PIXELCHECK_UNIT_DEADLINE_MS` | `600000` | Time limit for one persona × scenario unit of an audit. |
@@ -1150,14 +1153,14 @@ You have four real options if you want an AI agent to operate the visual web tod
 | **Primary interface** | Library / SDK | CLI | Desktop app + cloud session | **MCP server** (+ CLI for humans) |
 | **Intelligence** | LLM-driven actions | Static rules | Hosted LLM (you pay per session) | LLM vision + rules + Computer Use, your LLM key |
 | **User simulation** | Single anonymous session | None | Single signed-in session | 19 personas × 17 countries and regions × 6 script systems |
-| **Anti-detection** | None | N/A | Built-in (browser identity) | 9 fingerprints + 15 stealth patches |
+| **Anti-detection** | None | N/A | Built-in (browser identity) | Off by default; `PIXELCHECK_STEALTH=1` turns on 15 stealth patches. Persona device emulation (UA, viewport, touch) always applies |
 | **Output contract** | Action results | Pass/fail checklist | Conversational replies | **31 published JSON Schemas + 89 named API** |
 | **History** | None | None | Per-session, vendor-locked | SQLite trends + run-to-run diff, yours |
 | **Cost model** | Free OSS, your LLM bill | Free OSS | Subscription + per-session | Free OSS, your LLM bill, no PixelCheck markup |
 | **Where your data lives** | Your machine | Your machine | Vendor cloud | **Your machine. Period.** |
 | **Lock-in** | Sometimes (cloud add-ons) | None | Maximum | None — MIT, no paid tier, no commercial fork |
 
-No existing open-source project combines MCP-first browser primitives, multi-persona simulation, AI vision scoring, WCAG analysis, stealth fingerprints, and historical trend tracking. **PixelCheck is the missing infrastructure layer between AI agents and the visual web** — and it's the only one in the table above where the answer to "what happens to my data" is "it never leaves your machine."
+No existing open-source project combines MCP-first browser primitives, multi-persona simulation, AI vision scoring, WCAG analysis, and historical trend tracking. **PixelCheck is the missing infrastructure layer between AI agents and the visual web** — and it's the only one in the table above where the answer to "what happens to my data" is "it never leaves your machine."
 
 ## Test Coverage
 

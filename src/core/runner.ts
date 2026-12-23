@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import pLimit from "p-limit";
 import { getLogger } from "./logger.js";
+import { deleteAtExit, keepAtExit } from "./delete-at-exit.js";
 
 const log = getLogger("runner");
 import type {
@@ -20,7 +22,7 @@ import { executeStep, type StepContext } from "../handlers/index.js";
 import { readInterpolatedEnvKeys } from "./scenario.js";
 import { resolvePersonaSecrets } from "./persona.js";
 import { ensureReportsGitignore } from "./report-dir.js";
-import { isSensitiveParamName } from "./url-redaction.js";
+import { isSecretCredentialName } from "./url-redaction.js";
 import { createTempInbox } from "./email.js";
 import { OriginThrottle, originOf } from "./throttle.js";
 import {
@@ -342,14 +344,15 @@ function withInterpolatedEnvValues(patterns: readonly string[]): string[] {
 }
 
 /**
- * The persona's resolved test credentials whose name marks them as secret
- * (`google_password`, ...). A value still holding its `${VAR}` placeholder
+ * The persona's resolved test credentials that are secret (every one but an
+ * account name, such as `google_password` or `pin`; see
+ * `isSecretCredentialName`). A value still holding its `${VAR}` placeholder
  * was never resolved and is skipped.
  */
 function personaSecretValues(persona: Persona): string[] {
   const out: string[] = [];
   for (const [key, value] of Object.entries(persona.test_credentials ?? {})) {
-    if (isSensitiveParamName(key) && value.length >= 4 && !/\$\{[A-Z0-9_]+\}/.test(value)) {
+    if (isSecretCredentialName(key) && value.length >= 4 && !/\$\{[A-Z0-9_]+\}/.test(value)) {
       out.push(value);
     }
   }
@@ -413,6 +416,7 @@ async function runOne(
   });
 
   let wrapper: Awaited<ReturnType<typeof createStagehandWrapper>> | undefined;
+  let profileDir: string | undefined;
   let videoPath: string | undefined;
   let screencastHandle: ScreencastHandle | undefined;
   const cost = { value: 0 };
@@ -503,10 +507,17 @@ async function runOne(
       }
     }
 
-    // Persistent storage for extension scenarios
-    const userDataDir = opts.scenario.persistent_storage
-      ? path.join(unitDir, "user-data")
-      : undefined;
+    // Persistent storage for extension scenarios. The profile holds the
+    // cookies and saved sign-ins of the sites the unit visits, and no later
+    // unit reuses it, so it is not kept in the report folder (which is
+    // synced, archived and shared): it lives in a temporary folder only this
+    // user can open, and is deleted when the unit ends.
+    if (opts.scenario.persistent_storage) {
+      profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "pixelcheck-profile-"));
+      // Deleted at exit too, should a stop signal end the process before the unit does.
+      deleteAtExit(profileDir);
+    }
+    const userDataDir = profileDir;
 
     wrapper = await createStagehandWrapper({
       persona: opts.persona,
@@ -719,6 +730,22 @@ async function runOne(
     // Set after the work unwinds: the forced close makes the in-flight
     // operation throw, and that crash is a symptom of the deadline.
     executionError = errorBeforeDeadline ?? deadlineMessage;
+  }
+
+  // The browser is closed on both paths above; delete its profile. Chromium
+  // can hold files for a moment after it exits, hence the retries.
+  if (profileDir) {
+    try {
+      fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      keepAtExit(profileDir);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      log.warn({ profileDir, reason }, "could not delete the unit's browser profile");
+      opts.warnings?.add(
+        `The browser profile of ${opts.persona.id}__${opts.scenario.id} could not be deleted (${reason}). ` +
+          `It holds the cookies of the sites visited; delete ${profileDir} by hand.`,
+      );
+    }
   }
 
   // Aggregate scores from critic results

@@ -26,21 +26,38 @@ import {
   type FailedRequest,
   type GuardProxy,
 } from "./proxy.js";
+import { addGuardRecord, guardRecordKinds, guardRecordsLeftOut, newGuardRecords } from "./records.js";
 
 export interface NetGuardScope {
   policy: NetGuardPolicy;
-  /** Every request a guard proxy refused during the call, oldest first. */
+  /**
+   * The requests a guard proxy refused during the call, oldest first: the
+   * first 50, and the rest only counted (records.ts).
+   */
   blocked: BlockedRequest[];
-  /** Every request the upstream proxy could not carry during the call, oldest first. */
+  /** The requests the upstream proxy could not carry during the call, oldest first, within the same limits. */
   failed: FailedRequest[];
   /** Every guard proxy started during the call; `closeScope` closes them all. */
   proxies: GuardProxy[];
+  /**
+   * Names that led to a public address during the call. Every guard proxy
+   * the call starts shares it, so a name that turns to a private address
+   * partway through the call is refused in each of its browser contexts.
+   */
+  publicNames: Set<string>;
 }
 
 const storage = new AsyncLocalStorage<NetGuardScope>();
 
 export function runWithNetGuard<T>(policy: NetGuardPolicy, fn: () => T): { scope: NetGuardScope; result: T } {
-  const scope: NetGuardScope = { policy, blocked: [], failed: [], proxies: [] };
+  // Findable: a navigation looks up its own record in them (navigation.ts).
+  const scope: NetGuardScope = {
+    policy,
+    blocked: newGuardRecords<BlockedRequest>(true, blockedKind),
+    failed: newGuardRecords<FailedRequest>(true),
+    proxies: [],
+    publicNames: new Set(),
+  };
   return { scope, result: storage.run(scope, fn) };
 }
 
@@ -59,8 +76,9 @@ export async function startScopedGuardProxy(upstream?: URL): Promise<GuardProxy 
   const proxy = await startGuardProxy({
     policy: scope.policy,
     ...(upstream ? { upstream } : {}),
-    onBlock: (b) => scope.blocked.push(b),
-    onFail: (f) => scope.failed.push(f),
+    publicNames: scope.publicNames,
+    onBlock: (b) => addGuardRecord(scope.blocked, b),
+    onFail: (f) => addGuardRecord(scope.failed, f),
   });
   scope.proxies.push(proxy);
   return proxy;
@@ -122,6 +140,30 @@ function clipHost(host: string): string {
   return host.length > MAX_HOST_CHARS ? `${host.slice(0, MAX_HOST_CHARS - 1)}…` : host;
 }
 
+function plural(n: number, word: string): string {
+  return n === 1 ? word : `${word}s`;
+}
+
+/** What the notice's advice turns on in a refused request: its class, and whether its name led to a public address earlier in the call. */
+interface RefusedKind {
+  cls: BlockedRequest["cls"];
+  rebound: boolean;
+}
+
+/**
+ * A refused request's kind as the list of refused requests remembers it for
+ * every request it counts, kept or not (records.ts), so advice that depends
+ * on it covers the requests past the first ones too.
+ */
+function blockedKind(b: BlockedRequest): string {
+  return b.rebound ? `${b.cls} rebound` : b.cls;
+}
+
+function kindParts(kind: string): RefusedKind {
+  const [cls, rebound] = kind.split(" ");
+  return { cls: cls as BlockedRequest["cls"], rebound: rebound === "rebound" };
+}
+
 /**
  * The reply's notice for requests the guard refused, or undefined when there
  * were none. `ignoredHosts` are PIXELCHECK_ALLOW_HOSTS entries that could
@@ -132,6 +174,9 @@ function clipHost(host: string): string {
  */
 export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: readonly string[] = []): string | undefined {
   if (blocked.length === 0) return undefined;
+  // Past its first records the list only counts them (records.ts): the
+  // notice names where the kept ones went and says how many more there were.
+  const leftOut = guardRecordsLeftOut(blocked);
   const seen = new Set<string>();
   const lines: string[] = [];
   for (const b of blocked) {
@@ -142,23 +187,31 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
     seen.add(key);
     // Named unless the line already shows it: a long host may hold it past the cut.
     const via = b.address && !shown.includes(b.address) ? `, resolved to ${b.address}` : "";
-    lines.push(`- ${shown} (${CLASS_TEXT[b.cls]}${via})`);
+    const rebound = b.rebound ? "; the name led to a public address earlier in this call" : "";
+    lines.push(`- ${shown} (${CLASS_TEXT[b.cls]}${via}${rebound})`);
   }
   const shown = lines.slice(0, MAX_LINES);
   if (lines.length > MAX_LINES) shown.push(`- and ${lines.length - MAX_LINES} more.`);
+  if (leftOut > 0) shown.push(`- and ${leftOut} more ${plural(leftOut, "request")} after the first ${blocked.length}, counted but not listed.`);
+  const places = seen.size === 1 ? (leftOut > 0 ? "at least one address" : "an address") : `${leftOut > 0 ? "at least " : ""}${seen.size} addresses`;
   // Under PIXELCHECK_BLOCK_LOOPBACK no allow setting lifts this machine's
   // addresses. Otherwise this machine is not a private network to open: its
   // servers open to the page the tool opened, and a sign-in callback needs
   // its port named. Link-local addresses open only by an entry naming them.
   const thisMachineBlocked = loopbackBlocked();
-  const anyThisMachine = blocked.some((b) => reachesThisMachine(b.cls));
+  // Every kind of request the call refused, also among those counted but not kept.
+  const refused = [...guardRecordKinds(blocked, blockedKind)].map(kindParts);
+  const anyThisMachine = refused.some((k) => reachesThisMachine(k.cls));
   const anyLocal = !thisMachineBlocked && anyThisMachine;
-  const anyLinkLocal = blocked.some((b) => b.cls === "link-local");
-  const anyPrivate = blocked.some((b) => b.cls === "private" || b.cls === "shared");
+  // A name refused at an address an entry names has its own advice below:
+  // the entry is there, and the advice for other refusals would not lift it.
+  const anyRebound = refused.some((k) => k.rebound);
+  const anyLinkLocal = refused.some((k) => k.cls === "link-local" && !k.rebound);
+  const anyPrivate = refused.some((k) => (k.cls === "private" || k.cls === "shared") && !k.rebound);
   const ignored = ignoredHostsNote(ignoredHosts);
   return (
-    `Network guard: the page tried to reach ${seen.size === 1 ? "an address" : `${seen.size} addresses`} ` +
-    `PixelCheck does not open, and ${blocked.length === 1 ? "that request was" : "those requests were"} refused, ` +
+    `Network guard: the page tried to reach ${places} ` +
+    `PixelCheck does not open, and ${blocked.length + leftOut === 1 ? "that request was" : "those requests were"} refused, ` +
     `so anything the page loads from there is missing above:\n${shown.join("\n")}` +
     (thisMachineBlocked && anyThisMachine
       ? "\nThis machine's addresses are refused because PIXELCHECK_BLOCK_LOOPBACK=1 is set in the server's environment."
@@ -174,8 +227,31 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
     (anyLinkLocal
       ? "\nA link-local address opens only when PIXELCHECK_ALLOW_HOSTS names the address itself; PIXELCHECK_ALLOW_PRIVATE does not open it, since clouds run internal services there."
       : "") +
-    ((anyLocal || anyPrivate || anyLinkLocal) && ignored ? `\n${ignored}` : "")
+    (anyRebound ? `\n${reboundNote(refused, anyPrivate)}` : "") +
+    ((anyLocal || anyPrivate || anyLinkLocal || anyRebound) && ignored ? `\n${ignored}` : "")
   );
+}
+
+/**
+ * Why a name was refused at a private address PIXELCHECK_ALLOW_HOSTS names,
+ * and how to reach it. `followsDnsSaid`: the advice for private hosts above
+ * already says what an entry for a name allows.
+ */
+function reboundNote(refused: readonly RefusedKind[], followsDnsSaid: boolean): string {
+  const parts = [
+    "A name that led to a public address earlier in this call, and then to a private address that PIXELCHECK_ALLOW_HOSTS names, is refused: " +
+      "a site can point its own name at a machine on your network partway through a call (DNS rebinding), and its page could then read that machine as its own.",
+  ];
+  if (refused.some((k) => k.rebound && k.cls !== "link-local")) {
+    parts.push(
+      "To reach that address by this name, add the name itself to PIXELCHECK_ALLOW_HOSTS (host or host:port) in the PixelCheck MCP server's environment and restart it, or open the address directly.",
+    );
+    if (!followsDnsSaid) parts.push(NAME_FOLLOWS_DNS);
+  }
+  if (refused.some((k) => k.rebound && k.cls === "link-local")) {
+    parts.push("A link-local address opens only by the address itself, so open it directly.");
+  }
+  return parts.join(" ");
 }
 
 /**
@@ -224,6 +300,14 @@ export function failedNotice(failed: readonly FailedRequest[]): string | undefin
       `Network guard: requests to other machines go through the proxy ${entry.via} (${setBy}), ` +
         `and it ${entry.reason}, so ${places.length === 1 ? "this address was" : "these addresses were"} not reached:\n` +
         `${shown.join("\n")}\n${fix} Pages on this machine do not go through it.`,
+    );
+  }
+  // As in the guard's own notice: the records past the first ones are only counted.
+  const leftOut = guardRecordsLeftOut(failed);
+  if (leftOut > 0) {
+    paragraphs.push(
+      `Network guard: ${leftOut} more ${plural(leftOut, "request")} after the first ${failed.length} ` +
+        `did not get through the proxy; ${leftOut === 1 ? "it is" : "they are"} counted but not listed.`,
     );
   }
   return paragraphs.join("\n");

@@ -335,7 +335,10 @@ a PR.
 ## Release process
 
 Releases are tagged on `main` after CI is green. The `sbom.yml` workflow
-auto-generates and attaches a CycloneDX SBOM to each GitHub Release.
+auto-generates and attaches a CycloneDX SBOM to each GitHub Release, and
+fills the release notes with the tagged version's section of
+[CHANGELOG.md](CHANGELOG.md); a tag whose version has no section there fails
+that workflow instead of publishing empty notes.
 
 Release tag format: `v1.2.3` (SemVer). See [package.json](package.json) for
 the current version.

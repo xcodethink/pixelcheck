@@ -55,8 +55,9 @@ const log = getLogger("stagehand-wrapper");
  * audit artifact persistence (`runner.ts` writes `result.har`, the CLI
  * `--trace` flag, video evidence for failed audits).
  *
- * So we launch our OWN Playwright browser + context (with stealth +
- * recordHar + recordVideo + tracesDir), expose a `--remote-debugging-port`
+ * So we launch our OWN Playwright browser + context (with the persona's
+ * device settings, stealth when PIXELCHECK_STEALTH=1, recordHar +
+ * recordVideo + tracesDir), expose a `--remote-debugging-port`
  * for CDP, and tell Stagehand v3 to connect to that endpoint via its
  * `cdpUrl` option. Stagehand's V3Context attaches to our existing browser
  * and operates on the active page.
@@ -120,7 +121,11 @@ export interface StagehandWrapper {
 export interface StagehandLike {
   page: Page;
   context: BrowserContext;
-  act(arg: string | { action: string }): Promise<unknown>;
+  /**
+   * `variables` fills `%name%` placeholders in `action`: Stagehand sends the
+   * model only their names and puts the values into what it types.
+   */
+  act(arg: string | { action: string; variables?: Record<string, string> }): Promise<unknown>;
   extract<T = unknown>(
     arg: string | { instruction: string; schema?: unknown },
   ): Promise<T>;
@@ -128,6 +133,19 @@ export interface StagehandLike {
     arg: string | { instruction: string },
   ): Promise<Array<{ description?: string; selector?: string }>>;
   close(): Promise<void>;
+}
+
+/**
+ * Stagehand v3's `act` arguments for an adapter call: the instruction, then
+ * its `variables` as options when there are any. Stagehand sends the model
+ * only the variables' names.
+ */
+export function stagehandActArgs(
+  arg: Parameters<StagehandLike["act"]>[0],
+): [string] | [string, { variables: Record<string, string> }] {
+  if (typeof arg === "string") return [arg];
+  const { action, variables } = arg;
+  return variables && Object.keys(variables).length > 0 ? [action, { variables }] : [action];
 }
 
 /**
@@ -155,6 +173,24 @@ function stagehandInitTimeoutMs(): number {
   const raw = Number(process.env.PIXELCHECK_STAGEHAND_INIT_TIMEOUT_MS);
   return Number.isFinite(raw) && raw > 0 ? raw : 60_000;
 }
+
+/**
+ * PIXELCHECK_STEALTH=1 makes the session hide that the browser is automated:
+ * the launch flags below, and the init script that rewrites navigator
+ * properties, WebGL vendor strings, canvas exports and audio output. Off
+ * otherwise, since that script changes what the page draws and reports. The
+ * persona's device settings (user agent, viewport, pixel ratio, touch, locale,
+ * time zone) apply either way.
+ */
+function stealthEnabled(): boolean {
+  return process.env.PIXELCHECK_STEALTH === "1";
+}
+
+/** Launch flags whose only purpose is to hide automation from the page. */
+const STEALTH_ONLY_ARGS: ReadonlySet<string> = new Set([
+  "--disable-blink-features=AutomationControlled",
+  "--disable-features=AutomationControlled",
+]);
 
 /**
  * Race a promise against a wall-clock deadline. On timeout the returned
@@ -437,6 +473,7 @@ export async function createStagehandWrapper(
   fs.mkdirSync(opts.artifactsDir, { recursive: true });
 
   const fingerprint = resolveFingerprintForPersona(opts.persona);
+  const stealth = stealthEnabled();
   const harPath = path.join(opts.artifactsDir, "network.har");
   // Playwright writes the HAR itself when the context closes, with cookies,
   // auth headers and request bodies in it. It lands under this name first;
@@ -510,10 +547,12 @@ export async function createStagehandWrapper(
   }
 
   // Pick a free port for Chromium's remote-debugging endpoint and append
-  // the flag onto the stealth args. Stagehand v3 will connect to this URL.
+  // the flag onto the launch args. Stagehand v3 will connect to this URL.
   const cdpPort = await getFreePort();
   const launchArgs = [
-    ...stealthOpts.args,
+    ...(stealth
+      ? stealthOpts.args
+      : stealthOpts.args.filter((arg) => !STEALTH_ONLY_ARGS.has(arg))),
     `--remote-debugging-port=${cdpPort}`,
   ];
   // Released exactly once, on every path. A second release after Chromium
@@ -604,14 +643,17 @@ export async function createStagehandWrapper(
   const page =
     context.pages()[0] ?? (await context.newPage().catch(abortLaunch));
 
-  // Stealth runtime patches — pre-navigation, applies to every new page
-  try {
-    await context.addInitScript(buildStealthScript(fingerprint));
-  } catch (err) {
-    log.warn(
-      { err: err instanceof Error ? err.message : String(err) },
-      "failed to inject stealth init script",
-    );
+  // Stealth runtime patches, only with PIXELCHECK_STEALTH=1 — pre-navigation,
+  // applies to every new page
+  if (stealth) {
+    try {
+      await context.addInitScript(buildStealthScript(fingerprint));
+    } catch (err) {
+      log.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        "failed to inject stealth init script",
+      );
+    }
   }
 
   // Cookies (e.g. admin auth)
@@ -711,8 +753,8 @@ export async function createStagehandWrapper(
     page,
     context,
     act: (arg) => {
-      const instruction = typeof arg === "string" ? arg : arg.action;
-      return metered(() => stagehand.act(instruction));
+      const [instruction, options] = stagehandActArgs(arg);
+      return metered(() => (options ? stagehand.act(instruction, options) : stagehand.act(instruction)));
     },
     extract: <T>(arg: unknown) => {
       if (typeof arg === "string") {

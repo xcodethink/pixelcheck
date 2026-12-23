@@ -164,8 +164,10 @@ describe("argProblems on the real tools", () => {
   });
 
   it("checks wait_for only where the tool reads it", () => {
-    // act reads a step's wait_for only on goto steps.
-    expect(problems("act", { url: "u", steps: [{ type: "click", selector: "#a", wait_for: "ready" }] })).toEqual([]);
+    // act reads a step's wait_for only on goto steps; on a click step it is named as unused.
+    expect(problems("act", { url: "u", steps: [{ type: "click", selector: "#a", wait_for: "ready" }] })).toEqual([
+      "`steps[0].wait_for` is not used by a `click` step and was ignored.",
+    ]);
     expect(problems("act", { url: "u", steps: [{ type: "goto", url: "u", wait_for: "ready" }] })).toEqual([
       '`steps[0].wait_for` "ready" is not one of load, domcontentloaded, networkidle, so it was used as a CSS selector for <ready> elements, which ordinary pages do not have.',
     ]);
