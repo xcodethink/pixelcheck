@@ -501,6 +501,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the guard reads the request; an `https` or `wss` port takes a connection
   from any page once an entry names it, because the guard cannot read
   inside TLS, as the 4.0.0 notes say. The code is unchanged.
+- **Run from source, the page checks give the right answer again.** Under
+  tsx (`npm run audit` and the other source entry points), three checks
+  that run inside the page failed: esbuild wraps a named helper function in
+  `__name(...)`, which does not exist in the page. Each caller took the
+  failure as a clean result, so a page showing a spinner or only a loading
+  message was taken as ready, and the storage snapshot in an audit's
+  diagnostics was empty. The helpers no longer get the wrapper. The
+  published package was not affected: its build adds no wrapper.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

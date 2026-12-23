@@ -86,11 +86,20 @@ async function placeholderShowing(page: Page): Promise<boolean> {
   try {
     // A page that does not answer within the limit shows nothing to wait
     // for here; the stability check has already found it not settled.
+    //
+    // This callback runs in the page and defines no named function: under
+    // tsx, esbuild wraps an arrow function assigned straight to a name in
+    // `__name(...)`, which does not exist in the page, and the check would
+    // throw. A helper is an arrow function in an array literal, destructured
+    // into a name, which esbuild leaves alone.
+    // tests/integration/page-checks-under-tsx.test.ts checks it.
     return await withinReadLimit(page.evaluate((loadingSource) => {
-      const rendered = (el: Element): boolean => {
-        const check = (el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
-        return typeof check !== "function" || check.call(el, { checkOpacity: true, checkVisibilityCSS: true });
-      };
+      const [rendered] = [
+        (el: Element): boolean => {
+          const check = (el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+          return typeof check !== "function" || check.call(el, { checkOpacity: true, checkVisibilityCSS: true });
+        },
+      ];
       for (const id of ["app", "root", "__next", "__nuxt", "svelte"]) {
         const mount = document.getElementById(id);
         if (mount && mount.childElementCount === 0 && !(mount.textContent ?? "").trim() && rendered(mount)) {
