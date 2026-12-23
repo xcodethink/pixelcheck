@@ -130,7 +130,9 @@ const TOP = { frame: "top" };
  * the browser does, and reports it as Playwright's page events do: answered
  * with the guard's own headers, or failed with the browser's tunnel error.
  */
-function guardedPage(send: () => Promise<{ url: string; headers?: Record<string, string>; failure?: string }>) {
+function guardedPage(
+  send: () => Promise<{ url: string; headers?: Record<string, string>; failure?: string; fromServiceWorker?: boolean }>,
+) {
   const listeners: Record<string, Array<(x: unknown) => void>> = {};
   const emit = (event: string, x: unknown): void => {
     for (const fn of listeners[event] ?? []) fn(x);
@@ -150,7 +152,12 @@ function guardedPage(send: () => Promise<{ url: string; headers?: Record<string,
       emit("requestfailed", req);
       throw new Error(`page.goto: ${hop.failure} at ${url}`);
     }
-    const res = { url: () => hop.url, headers: () => hop.headers ?? {}, request: () => req };
+    const res = {
+      url: () => hop.url,
+      headers: () => hop.headers ?? {},
+      fromServiceWorker: () => hop.fromServiceWorker ?? false,
+      request: () => req,
+    };
     emit("response", res);
     return res;
   };
@@ -360,6 +367,22 @@ describe("a navigation whose record a flood pushed out", () => {
       );
     });
     expect(result).toBe("opened");
+  }, 60_000);
+
+  it("still fails when a service worker passed the guard's answer on", async () => {
+    // A service worker that calls fetch() for the navigation hands the page
+    // the guard's own answer; once the record is pushed out, the header is
+    // what is left of the refusal.
+    const { result: err } = await inScope(policy(), async (g) => {
+      await flood(g, KEPT, (i) => `http://10.0.0.6/${i}`);
+      const page = guardedPage(async () => {
+        const res = await viaProxy(g, "http://10.0.0.1/top");
+        await flood(g, PAST_FINDABLE, (i) => `http://10.0.0.5/${i}`);
+        return { url: "http://10.0.0.1/top", headers: res.headers, fromServiceWorker: true };
+      });
+      return gotoChecked(page, "http://10.0.0.1/top").catch((e: unknown) => e);
+    });
+    expect(err).toBeInstanceOf(GuardRefusedPageError);
   }, 60_000);
 });
 
