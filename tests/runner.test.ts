@@ -251,6 +251,77 @@ describe("runAudit — report hygiene", () => {
   });
 });
 
+describe("runAudit — persistent browser profile", () => {
+  interface Seen {
+    dir?: string;
+    real?: string;
+    mode?: number;
+  }
+
+  /** Runs one unit and records the profile folder the browser was handed. */
+  async function runAndSeeProfile(scenarioOverrides: Partial<Scenario>, failStep = false): Promise<Seen> {
+    const mocked = vi.mocked(createStagehandWrapper);
+    const original = mocked.getMockImplementation();
+    if (!original) throw new Error("wrapper mock has no implementation");
+    const seen: Seen = {};
+    mocked.mockImplementationOnce(async (opts) => {
+      seen.dir = opts.userDataDir;
+      if (opts.userDataDir) {
+        // Chromium creates the folder when it does not exist yet.
+        fs.mkdirSync(opts.userDataDir, { recursive: true });
+        seen.real = fs.realpathSync(opts.userDataDir);
+        seen.mode = fs.statSync(opts.userDataDir).mode & 0o777;
+        // What Chromium would write there: the sites' cookies.
+        fs.writeFileSync(path.join(opts.userDataDir, "Cookies"), "session=abc");
+      }
+      return original(opts);
+    });
+    if (failStep) mockStepHandler.mockRejectedValueOnce(new Error("step blew up"));
+    const persona = mkPersona();
+    const scenario = mkScenario(scenarioOverrides);
+    await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [scenario],
+      matrix: [{ scenario, personaId: persona.id }],
+      outputRoot: tmp,
+    });
+    return seen;
+  }
+
+  const inside = (parent: string, child: string): boolean => {
+    const rel = path.relative(fs.realpathSync(parent), child);
+    return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  };
+
+  it("keeps the profile out of the report folder, in a temporary folder only this user can open", async () => {
+    const seen = await runAndSeeProfile({ persistent_storage: true });
+    expect(seen.real).toBeDefined();
+    expect(inside(tmp, seen.real!)).toBe(false);
+    expect(inside(os.tmpdir(), seen.real!)).toBe(true);
+    if (process.platform !== "win32") expect(seen.mode).toBe(0o700);
+    const left = fs.readdirSync(tmp, { recursive: true }).map(String);
+    expect(left.filter((p) => path.basename(p) === "user-data" || path.basename(p) === "Cookies")).toEqual([]);
+  });
+
+  it("deletes the profile when the unit ends", async () => {
+    const seen = await runAndSeeProfile({ persistent_storage: true });
+    expect(seen.dir).toBeDefined();
+    expect(fs.existsSync(seen.dir!)).toBe(false);
+  });
+
+  it("deletes the profile when the unit fails", async () => {
+    const seen = await runAndSeeProfile({ persistent_storage: true }, true);
+    expect(seen.dir).toBeDefined();
+    expect(fs.existsSync(seen.dir!)).toBe(false);
+  });
+
+  it("hands the browser no profile folder without persistent storage", async () => {
+    const seen = await runAndSeeProfile({ persistent_storage: false });
+    expect(seen.dir).toBeUndefined();
+  });
+});
+
 describe("runAudit — run warnings", () => {
   it("returns no warnings when no browser session reported one", async () => {
     const persona = mkPersona();
