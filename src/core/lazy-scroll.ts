@@ -15,6 +15,8 @@ const LAZY_SCROLL_STATE_KEY = "__pixelcheckLazyScroll";
 const LAZY_SCROLL_STOP_MS = 2_000;
 /** Time after the scroll for the requests it started to finish. */
 const LAZY_SCROLL_SETTLE_MS = 600;
+/** How long to wait for a scroll the page is still making to stop, before taking where it is as where to return to. */
+const SCROLL_STILL_MAX_MS = 2_000;
 
 /**
  * How a scroll through the page ended: it reached the bottom, it stopped at
@@ -44,13 +46,29 @@ export async function scrollForLazyContent(
   let waitTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     const scroll = page.evaluate(
-      async ({ distance, maxSteps, key, toTop }) => {
+      async ({ distance, maxSteps, key, toTop, stillMaxMs }) => {
         return await new Promise<boolean>((resolve) => {
-          const startX = toTop ? 0 : window.scrollX;
-          const startY = toTop ? 0 : window.scrollY;
+          let startX = toTop ? 0 : window.scrollX;
+          let startY = toTop ? 0 : window.scrollY;
+          // A scroll the page is still making (a link to an anchor, a
+          // smooth scroll of its own) would be cut short by the first step,
+          // and the page sent back to a place partway: first wait until the
+          // page has not moved for one tick, or stillMaxMs.
+          let settling = !toTop;
+          let waited = 0;
           let totalHeight = 0;
           let steps = 0;
           const timer = setInterval(() => {
+            if (settling) {
+              waited += 100;
+              const moved = window.scrollX !== startX || window.scrollY !== startY;
+              startX = window.scrollX;
+              startY = window.scrollY;
+              state.x = startX;
+              state.y = startY;
+              if (moved && waited < stillMaxMs) return;
+              settling = false;
+            }
             const scrollHeight = Math.max(
               document.body.scrollHeight,
               document.documentElement.scrollHeight,
@@ -69,10 +87,17 @@ export async function scrollForLazyContent(
               setTimeout(() => resolve(reachedEnd), 400);
             }
           }, 100);
-          (window as unknown as Record<string, unknown>)[key] = { timer, x: startX, y: startY };
+          const state = { timer, x: startX, y: startY };
+          (window as unknown as Record<string, unknown>)[key] = state;
         });
       },
-      { distance: LAZY_SCROLL_STEP_PX, maxSteps: LAZY_SCROLL_MAX_STEPS, key: LAZY_SCROLL_STATE_KEY, toTop },
+      {
+        distance: LAZY_SCROLL_STEP_PX,
+        maxSteps: LAZY_SCROLL_MAX_STEPS,
+        key: LAZY_SCROLL_STATE_KEY,
+        toTop,
+        stillMaxMs: SCROLL_STILL_MAX_MS,
+      },
     );
     const timedOut = new Promise<"timeout">((resolve) => {
       waitTimer = setTimeout(() => resolve("timeout"), LAZY_SCROLL_WAIT_MS);

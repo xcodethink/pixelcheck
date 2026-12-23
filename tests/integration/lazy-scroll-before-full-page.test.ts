@@ -54,6 +54,13 @@ window.addEventListener("scroll", () => {
 });
 </script></body></html>`;
 
+// The same page, asking for smooth scrolling, with a link to a place 1500 px down.
+const SMOOTH = ENDS.replace("</head>", "<style>html{scroll-behavior:smooth}</style></head>").replace(
+  '<div id="pos"',
+  '<a id="down" href="#mid" style="position:fixed;top:0;right:0">down</a>' +
+    '<div id="mid" style="position:absolute;top:1500px;height:1px"></div><div id="pos"',
+);
+
 // Adds five 300 px rows whenever the visitor gets near the bottom.
 const FEED = `<!doctype html><html><body style="margin:0"><div id="feed"></div><script>
 const feed = document.getElementById("feed");
@@ -80,7 +87,7 @@ beforeAll(async () => {
   browser = await chromium.launch();
   server = http.createServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end(ENDS);
+    res.end(_req.url === "/smooth" ? SMOOTH : ENDS);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -174,6 +181,22 @@ describe("act", () => {
     expect(isRed(await blockColour(shot!.path))).toBe(true);
     expect(r.dom?.text_excerpt ?? "").toContain("at 1000");
   }, 60_000);
+
+  it("lets the page finish scrolling to a link's target before a screenshot step, and leaves it there", async () => {
+    const r = await act({
+      url: `${origin}/smooth`,
+      steps: [
+        { type: "click", selector: "#down" },
+        { type: "screenshot", label: "after-link" },
+      ],
+      artifactsRoot: workspace,
+      timeoutMs: 15_000,
+      fullPage: false,
+    });
+    expect(r.error).toBeUndefined();
+    expect(isRed(await blockColour(r.steps[1]!.screenshot!.path))).toBe(true);
+    expect(r.dom?.text_excerpt ?? "").toContain("at 1500");
+  }, 60_000);
 });
 
 describe("scrollForLazyContent", () => {
@@ -193,7 +216,7 @@ describe("scrollForLazyContent", () => {
   }, 30_000);
 
   it("scrolls at once on a page that asks for smooth scrolling", async () => {
-    const page = await pageWith(ENDS.replace("</head>", "<style>html{scroll-behavior:smooth}</style></head>"));
+    const page = await pageWith(SMOOTH);
     try {
       await page.evaluate(() => window.scrollTo({ top: 1000, behavior: "instant" }));
       const scrolled: number[] = [];
@@ -210,6 +233,20 @@ describe("scrollForLazyContent", () => {
       // at the bottom: the page is never caught partway through an animation.
       const bottom = Math.max(...scrolled);
       expect(scrolled.filter((y) => (y - 1000) % 400 !== 0 && y !== bottom)).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it("lets a smooth scroll the page is making finish, and returns to where it ends", async () => {
+    const page = await pageWith(SMOOTH);
+    try {
+      // The page's own scroll, still on its way to 1000 when the call starts.
+      await page.evaluate(() => {
+        setTimeout(() => window.scrollBy(0, 1000), 0);
+      });
+      expect(await scrollForLazyContent(page, { returnTo: "start" })).toBe("reached-end");
+      expect(await page.evaluate(() => window.scrollY)).toBe(1000);
     } finally {
       await page.close();
     }
