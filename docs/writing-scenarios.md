@@ -77,6 +77,20 @@ Strings inside any step value support these placeholders:
 
 An unresolved placeholder is left in the string as written.
 
+Text that goes to a model (an `act`, `extract`, `observe` or `assert_visual`
+instruction, a `computer_use` task) does not carry the value of
+`${env.VAR_NAME}`, or of a `${persona.test_credentials.<name>}` whose name
+marks it as secret (`password`, `token`, `secret`, ...). The model sees the
+placeholder `%VAR_NAME%` (or `%persona.test_credentials.<name>%`); an `act`
+or `computer_use` step fills in the value on this machine as it types it
+into the page. A `visit` URL and a `check_email` match use the value itself.
+
+Put the variables your scenarios read in the project's `.env` or the shell.
+The global `~/.pixelcheck/.env` loads only PixelCheck's own settings (the
+API key, the `PIXELCHECK_` and `AUDIT_` settings and the other variables
+PixelCheck reads itself, such as the `STRIPE_TEST_*` values behind
+`${stripe.*}`); any other variable kept there is not loaded.
+
 ### Treat a scenario you did not write as code
 
 `${env.VAR_NAME}` reads any variable this process can read — there is no

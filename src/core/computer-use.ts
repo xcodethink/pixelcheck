@@ -29,6 +29,12 @@ export interface ComputerUseOptions {
   model: string;
   maxIterations?: number;
   systemPrompt?: string;
+  /**
+   * Values for `%name%` placeholders in `task`. The model is sent only the
+   * placeholders; one in the text it types is replaced with its value as
+   * the text is typed.
+   */
+  variables?: Record<string, string>;
 }
 
 export interface ComputerUseResult {
@@ -97,6 +103,9 @@ export async function runComputerUseTask(
     },
   ];
 
+  const variables = opts.variables ?? {};
+  const names = Object.keys(variables);
+
   // Build initial messages: a screenshot kickoff + the task description.
   const messages: Array<{
     role: "user" | "assistant";
@@ -104,7 +113,12 @@ export async function runComputerUseTask(
   }> = [
     {
       role: "user",
-      content: opts.task,
+      content:
+        names.length === 0
+          ? opts.task
+          : `${opts.task}\n\nThese placeholders stand for values you are not shown: ${names
+              .map((n) => `%${n}%`)
+              .join(", ")}. To enter one, type the placeholder exactly as written, percent signs included; it is replaced with its value as it is typed.`,
     },
   ];
 
@@ -188,6 +202,7 @@ export async function runComputerUseTask(
           realHeight,
           scaledWidth,
           scaledHeight,
+          variables,
         );
         toolResults.push({
           type: "tool_result",
@@ -241,6 +256,7 @@ async function executeAction(
   realHeight: number,
   scaledWidth: number,
   scaledHeight: number,
+  variables: Record<string, string>,
 ): Promise<
   Array<
     | { type: "text"; text: string }
@@ -318,7 +334,7 @@ async function executeAction(
     }
     case "type": {
       if (!text) throw new Error("type requires text");
-      await page.keyboard.type(text, { delay: 20 });
+      await page.keyboard.type(fillPlaceholders(text, variables), { delay: 20 });
       return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
     }
     case "key": {
@@ -422,6 +438,13 @@ async function takeScaledScreenshot(
       data: native.toString("base64"),
     },
   };
+}
+
+/** `text` with each `%name%` placeholder replaced by its value. */
+function fillPlaceholders(text: string, variables: Record<string, string>): string {
+  let out = text;
+  for (const [name, value] of Object.entries(variables)) out = out.split(`%${name}%`).join(value);
+  return out;
 }
 
 function parseModifier(text?: string): "Shift" | "Control" | "Alt" | "Meta" | undefined {
