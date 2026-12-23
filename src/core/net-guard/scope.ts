@@ -39,6 +39,12 @@ export interface NetGuardScope {
   failed: FailedRequest[];
   /** Every guard proxy started during the call; `closeScope` closes them all. */
   proxies: GuardProxy[];
+  /**
+   * Names that led to a public address during the call. Every guard proxy
+   * the call starts shares it, so a name that turns to a private address
+   * partway through the call is refused in each of its browser contexts.
+   */
+  publicNames: Set<string>;
 }
 
 const storage = new AsyncLocalStorage<NetGuardScope>();
@@ -47,9 +53,10 @@ export function runWithNetGuard<T>(policy: NetGuardPolicy, fn: () => T): { scope
   // Findable: a navigation looks up its own record in them (navigation.ts).
   const scope: NetGuardScope = {
     policy,
-    blocked: newGuardRecords<BlockedRequest>(true, (b) => b.cls),
+    blocked: newGuardRecords<BlockedRequest>(true, blockedKind),
     failed: newGuardRecords<FailedRequest>(true),
     proxies: [],
+    publicNames: new Set(),
   };
   return { scope, result: storage.run(scope, fn) };
 }
@@ -69,6 +76,7 @@ export async function startScopedGuardProxy(upstream?: URL): Promise<GuardProxy 
   const proxy = await startGuardProxy({
     policy: scope.policy,
     ...(upstream ? { upstream } : {}),
+    publicNames: scope.publicNames,
     onBlock: (b) => addGuardRecord(scope.blocked, b),
     onFail: (f) => addGuardRecord(scope.failed, f),
   });
@@ -136,6 +144,26 @@ function plural(n: number, word: string): string {
   return n === 1 ? word : `${word}s`;
 }
 
+/** What the notice's advice turns on in a refused request: its class, and whether its name led to a public address earlier in the call. */
+interface RefusedKind {
+  cls: BlockedRequest["cls"];
+  rebound: boolean;
+}
+
+/**
+ * A refused request's kind as the list of refused requests remembers it for
+ * every request it counts, kept or not (records.ts), so advice that depends
+ * on it covers the requests past the first ones too.
+ */
+function blockedKind(b: BlockedRequest): string {
+  return b.rebound ? `${b.cls} rebound` : b.cls;
+}
+
+function kindParts(kind: string): RefusedKind {
+  const [cls, rebound] = kind.split(" ");
+  return { cls: cls as BlockedRequest["cls"], rebound: rebound === "rebound" };
+}
+
 /**
  * The reply's notice for requests the guard refused, or undefined when there
  * were none. `ignoredHosts` are PIXELCHECK_ALLOW_HOSTS entries that could
@@ -159,7 +187,8 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
     seen.add(key);
     // Named unless the line already shows it: a long host may hold it past the cut.
     const via = b.address && !shown.includes(b.address) ? `, resolved to ${b.address}` : "";
-    lines.push(`- ${shown} (${CLASS_TEXT[b.cls]}${via})`);
+    const rebound = b.rebound ? "; the name led to a public address earlier in this call" : "";
+    lines.push(`- ${shown} (${CLASS_TEXT[b.cls]}${via}${rebound})`);
   }
   const shown = lines.slice(0, MAX_LINES);
   if (lines.length > MAX_LINES) shown.push(`- and ${lines.length - MAX_LINES} more.`);
@@ -170,12 +199,15 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
   // servers open to the page the tool opened, and a sign-in callback needs
   // its port named. Link-local addresses open only by an entry naming them.
   const thisMachineBlocked = loopbackBlocked();
-  // Every class the call refused, also among the requests counted but not kept.
-  const classes = guardRecordKinds(blocked, (b) => b.cls);
-  const anyThisMachine = [...classes].some((c) => reachesThisMachine(c as BlockedRequest["cls"]));
+  // Every kind of request the call refused, also among those counted but not kept.
+  const refused = [...guardRecordKinds(blocked, blockedKind)].map(kindParts);
+  const anyThisMachine = refused.some((k) => reachesThisMachine(k.cls));
   const anyLocal = !thisMachineBlocked && anyThisMachine;
-  const anyLinkLocal = classes.has("link-local");
-  const anyPrivate = classes.has("private") || classes.has("shared");
+  // A name refused at an address an entry names has its own advice below:
+  // the entry is there, and the advice for other refusals would not lift it.
+  const anyRebound = refused.some((k) => k.rebound);
+  const anyLinkLocal = refused.some((k) => k.cls === "link-local" && !k.rebound);
+  const anyPrivate = refused.some((k) => (k.cls === "private" || k.cls === "shared") && !k.rebound);
   const ignored = ignoredHostsNote(ignoredHosts);
   return (
     `Network guard: the page tried to reach ${places} ` +
@@ -195,8 +227,31 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
     (anyLinkLocal
       ? "\nA link-local address opens only when PIXELCHECK_ALLOW_HOSTS names the address itself; PIXELCHECK_ALLOW_PRIVATE does not open it, since clouds run internal services there."
       : "") +
-    ((anyLocal || anyPrivate || anyLinkLocal) && ignored ? `\n${ignored}` : "")
+    (anyRebound ? `\n${reboundNote(refused, anyPrivate)}` : "") +
+    ((anyLocal || anyPrivate || anyLinkLocal || anyRebound) && ignored ? `\n${ignored}` : "")
   );
+}
+
+/**
+ * Why a name was refused at a private address PIXELCHECK_ALLOW_HOSTS names,
+ * and how to reach it. `followsDnsSaid`: the advice for private hosts above
+ * already says what an entry for a name allows.
+ */
+function reboundNote(refused: readonly RefusedKind[], followsDnsSaid: boolean): string {
+  const parts = [
+    "A name that led to a public address earlier in this call, and then to a private address that PIXELCHECK_ALLOW_HOSTS names, is refused: " +
+      "a site can point its own name at a machine on your network partway through a call (DNS rebinding), and its page could then read that machine as its own.",
+  ];
+  if (refused.some((k) => k.rebound && k.cls !== "link-local")) {
+    parts.push(
+      "To reach that address by this name, add the name itself to PIXELCHECK_ALLOW_HOSTS (host or host:port) in the PixelCheck MCP server's environment and restart it, or open the address directly.",
+    );
+    if (!followsDnsSaid) parts.push(NAME_FOLLOWS_DNS);
+  }
+  if (refused.some((k) => k.rebound && k.cls === "link-local")) {
+    parts.push("A link-local address opens only by the address itself, so open it directly.");
+  }
+  return parts.join(" ");
 }
 
 /**
