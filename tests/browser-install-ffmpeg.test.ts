@@ -283,3 +283,54 @@ describe("renderRunWarnings", () => {
     expect(html).toContain("&lt;img");
   });
 });
+
+describe("ensureFfmpeg — where the archive is written", () => {
+  const noArchive = ffmpegNames().archive === null;
+  let tmpRoot: string;
+  const saved: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    // A temporary folder of this test's own, so a download running in another
+    // test file cannot be mistaken for this one.
+    tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dl-tmp-")));
+    for (const k of ["TMPDIR", "TMP", "TEMP"]) {
+      saved[k] = process.env[k];
+      process.env[k] = tmpRoot;
+    }
+  });
+
+  afterEach(() => {
+    for (const k of ["TMPDIR", "TMP", "TEMP"]) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it.skipIf(noArchive)("does not write into a file another account planted at a predictable name", async () => {
+    const info = resolveFfmpeg()!;
+    const planted = path.join(tmpRoot, `pixelcheck-ffmpeg-${info.revision}-${process.pid}.zip`);
+    fs.writeFileSync(planted, "planted");
+    const body = Buffer.from("downloaded");
+    httpsGet.mockImplementation(reply(200, { "content-length": String(body.length) }, body));
+    await ensureFfmpeg();
+    expect(fs.readFileSync(planted, "utf8")).toBe("planted");
+  });
+
+  it.skipIf(noArchive)("downloads into a new folder only this user can open, and removes it", async () => {
+    const seen: Array<{ name: string; mode: number }> = [];
+    const body = Buffer.from("downloaded");
+    const fake = reply(200, { "content-length": String(body.length) }, body);
+    httpsGet.mockImplementation((...args: Parameters<typeof fake>) => {
+      for (const name of fs.readdirSync(tmpRoot)) {
+        seen.push({ name, mode: fs.statSync(path.join(tmpRoot, name)).mode & 0o777 });
+      }
+      return fake(...args);
+    });
+    await ensureFfmpeg();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.name).toMatch(/^pixelcheck-download-/);
+    if (process.platform !== "win32") expect(seen[0]!.mode).toBe(0o700);
+    expect(fs.readdirSync(tmpRoot)).toEqual([]);
+  });
+});
