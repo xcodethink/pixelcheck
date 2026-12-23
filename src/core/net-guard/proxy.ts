@@ -37,9 +37,13 @@ import type { Duplex } from "node:stream";
 import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostOf, judgeHost } from "./judge.js";
 import { bypassesUpstream, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
+import { addGuardRecord, clipTarget, newGuardRecords } from "./records.js";
 
 export interface BlockedRequest {
-  /** `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss, ws). */
+  /**
+   * `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss,
+   * ws); cut to 512 characters, marked with "…".
+   */
   target: string;
   cls: HostClass;
   /** The address the name resolved to, when that is what was refused. */
@@ -48,7 +52,10 @@ export interface BlockedRequest {
 
 /** A request the upstream proxy could not carry. */
 export interface FailedRequest {
-  /** `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss, ws). */
+  /**
+   * `http://host/path` for plain HTTP, `host:port` for a tunnel (https, wss,
+   * ws); cut to 512 characters, marked with "…".
+   */
   target: string;
   /** The upstream proxy as `scheme://host:port`, never with its login. */
   via: string;
@@ -73,9 +80,9 @@ export interface GuardProxy {
    * origin, and to no other.
    */
   beginChain(url: string): void;
-  /** Requests refused so far, oldest first. */
+  /** Requests refused so far, oldest first: the first 50, and the rest only counted (records.ts). */
   readonly blocked: readonly BlockedRequest[];
-  /** Requests the upstream proxy could not carry so far, oldest first. */
+  /** Requests the upstream proxy could not carry so far, oldest first: the first 50, and the rest only counted. */
   readonly failed: readonly FailedRequest[];
   /** Stop listening and drop every open connection. Never throws. */
   close(): Promise<void>;
@@ -382,8 +389,8 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     return got.length === expected.length && timingSafeEqual(got, expected);
   };
 
-  const blocked: BlockedRequest[] = [];
-  const failed: FailedRequest[] = [];
+  const blocked = newGuardRecords<BlockedRequest>();
+  const failed = newGuardRecords<FailedRequest>();
 
   // Loopback origins ("scheme:port") the caller gave in the current chain.
   // localhost, 127.0.0.0/8 and [::1] count as the same host.
@@ -459,18 +466,22 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   /** Where to connect for a request the chain rules let through. */
   const chainAddress = (host: string, verdict: { address?: string }): string =>
     isExplicitLoopback(host) ? loopbackAddress(host) : (verdict.address ?? "localhost");
+  // A record's target holds a path the page chose: a long one is cut before
+  // it is kept, and only the first records are kept (records.ts).
   const block = (entry: BlockedRequest): void => {
-    blocked.push(entry);
-    opts.onBlock?.(entry);
+    const target = clipTarget(entry.target);
+    const record = target === entry.target ? entry : { ...entry, target };
+    addGuardRecord(blocked, record);
+    opts.onBlock?.(record);
   };
   const fail = (target: string, up: URL, reason: string): void => {
     const entry: FailedRequest = {
-      target,
+      target: clipTarget(target),
       via: shownUpstream(up),
       from: opts.upstream && up === opts.upstream ? "persona" : "environment",
       reason,
     };
-    failed.push(entry);
+    addGuardRecord(failed, entry);
     opts.onFail?.(entry);
   };
   const chainable = (up: URL): boolean => up.protocol === "http:";

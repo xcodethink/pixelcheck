@@ -26,12 +26,16 @@ import {
   type FailedRequest,
   type GuardProxy,
 } from "./proxy.js";
+import { addGuardRecord, guardRecordKinds, guardRecordsLeftOut, newGuardRecords } from "./records.js";
 
 export interface NetGuardScope {
   policy: NetGuardPolicy;
-  /** Every request a guard proxy refused during the call, oldest first. */
+  /**
+   * The requests a guard proxy refused during the call, oldest first: the
+   * first 50, and the rest only counted (records.ts).
+   */
   blocked: BlockedRequest[];
-  /** Every request the upstream proxy could not carry during the call, oldest first. */
+  /** The requests the upstream proxy could not carry during the call, oldest first, within the same limits. */
   failed: FailedRequest[];
   /** Every guard proxy started during the call; `closeScope` closes them all. */
   proxies: GuardProxy[];
@@ -40,7 +44,13 @@ export interface NetGuardScope {
 const storage = new AsyncLocalStorage<NetGuardScope>();
 
 export function runWithNetGuard<T>(policy: NetGuardPolicy, fn: () => T): { scope: NetGuardScope; result: T } {
-  const scope: NetGuardScope = { policy, blocked: [], failed: [], proxies: [] };
+  // Findable: a navigation looks up its own record in them (navigation.ts).
+  const scope: NetGuardScope = {
+    policy,
+    blocked: newGuardRecords<BlockedRequest>(true, (b) => b.cls),
+    failed: newGuardRecords<FailedRequest>(true),
+    proxies: [],
+  };
   return { scope, result: storage.run(scope, fn) };
 }
 
@@ -59,8 +69,8 @@ export async function startScopedGuardProxy(upstream?: URL): Promise<GuardProxy 
   const proxy = await startGuardProxy({
     policy: scope.policy,
     ...(upstream ? { upstream } : {}),
-    onBlock: (b) => scope.blocked.push(b),
-    onFail: (f) => scope.failed.push(f),
+    onBlock: (b) => addGuardRecord(scope.blocked, b),
+    onFail: (f) => addGuardRecord(scope.failed, f),
   });
   scope.proxies.push(proxy);
   return proxy;
@@ -122,6 +132,10 @@ function clipHost(host: string): string {
   return host.length > MAX_HOST_CHARS ? `${host.slice(0, MAX_HOST_CHARS - 1)}…` : host;
 }
 
+function plural(n: number, word: string): string {
+  return n === 1 ? word : `${word}s`;
+}
+
 /**
  * The reply's notice for requests the guard refused, or undefined when there
  * were none. `ignoredHosts` are PIXELCHECK_ALLOW_HOSTS entries that could
@@ -132,6 +146,9 @@ function clipHost(host: string): string {
  */
 export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: readonly string[] = []): string | undefined {
   if (blocked.length === 0) return undefined;
+  // Past its first records the list only counts them (records.ts): the
+  // notice names where the kept ones went and says how many more there were.
+  const leftOut = guardRecordsLeftOut(blocked);
   const seen = new Set<string>();
   const lines: string[] = [];
   for (const b of blocked) {
@@ -146,19 +163,23 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
   }
   const shown = lines.slice(0, MAX_LINES);
   if (lines.length > MAX_LINES) shown.push(`- and ${lines.length - MAX_LINES} more.`);
+  if (leftOut > 0) shown.push(`- and ${leftOut} more ${plural(leftOut, "request")} after the first ${blocked.length}, counted but not listed.`);
+  const places = seen.size === 1 ? (leftOut > 0 ? "at least one address" : "an address") : `${leftOut > 0 ? "at least " : ""}${seen.size} addresses`;
   // Under PIXELCHECK_BLOCK_LOOPBACK no allow setting lifts this machine's
   // addresses. Otherwise this machine is not a private network to open: its
   // servers open to the page the tool opened, and a sign-in callback needs
   // its port named. Link-local addresses open only by an entry naming them.
   const thisMachineBlocked = loopbackBlocked();
-  const anyThisMachine = blocked.some((b) => reachesThisMachine(b.cls));
+  // Every class the call refused, also among the requests counted but not kept.
+  const classes = guardRecordKinds(blocked, (b) => b.cls);
+  const anyThisMachine = [...classes].some((c) => reachesThisMachine(c as BlockedRequest["cls"]));
   const anyLocal = !thisMachineBlocked && anyThisMachine;
-  const anyLinkLocal = blocked.some((b) => b.cls === "link-local");
-  const anyPrivate = blocked.some((b) => b.cls === "private" || b.cls === "shared");
+  const anyLinkLocal = classes.has("link-local");
+  const anyPrivate = classes.has("private") || classes.has("shared");
   const ignored = ignoredHostsNote(ignoredHosts);
   return (
-    `Network guard: the page tried to reach ${seen.size === 1 ? "an address" : `${seen.size} addresses`} ` +
-    `PixelCheck does not open, and ${blocked.length === 1 ? "that request was" : "those requests were"} refused, ` +
+    `Network guard: the page tried to reach ${places} ` +
+    `PixelCheck does not open, and ${blocked.length + leftOut === 1 ? "that request was" : "those requests were"} refused, ` +
     `so anything the page loads from there is missing above:\n${shown.join("\n")}` +
     (thisMachineBlocked && anyThisMachine
       ? "\nThis machine's addresses are refused because PIXELCHECK_BLOCK_LOOPBACK=1 is set in the server's environment."
@@ -224,6 +245,14 @@ export function failedNotice(failed: readonly FailedRequest[]): string | undefin
       `Network guard: requests to other machines go through the proxy ${entry.via} (${setBy}), ` +
         `and it ${entry.reason}, so ${places.length === 1 ? "this address was" : "these addresses were"} not reached:\n` +
         `${shown.join("\n")}\n${fix} Pages on this machine do not go through it.`,
+    );
+  }
+  // As in the guard's own notice: the records past the first ones are only counted.
+  const leftOut = guardRecordsLeftOut(failed);
+  if (leftOut > 0) {
+    paragraphs.push(
+      `Network guard: ${leftOut} more ${plural(leftOut, "request")} after the first ${failed.length} ` +
+        `did not get through the proxy; ${leftOut === 1 ? "it is" : "they are"} counted but not listed.`,
     );
   }
   return paragraphs.join("\n");

@@ -255,6 +255,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carries no page fields: no title, DOM summary, console errors,
   screenshot, layout or diagnostics. `extract` checks before the model
   call too, so nothing is spent on the guard's answer.
+- **A page that sends request after request to a refused address no
+  longer fills the server's memory.** The network guard kept a record of
+  every request it refused, or that the upstream proxy could not carry,
+  for the length of the call, with the path the page asked for: up to
+  about 16 KB each over plain http. A page that kept sending such
+  requests grew the server's memory by about 16 KB a request, past a
+  gigabyte after some 64,000, with no limit. The guard now keeps the
+  first 50 records of a call, cuts each address to 512 characters
+  (marked with "…"), and only counts the rest. The reply's notice names
+  where the kept ones went and ends with "and N more requests after the
+  first 50, counted but not listed". A navigation the guard refuses after
+  that still fails the call, as before. If the page had over a thousand
+  other requests refused in the meantime, the guard may no longer hold the
+  record that says why; the call then fails all the same, and an https
+  navigation's error says the guard refused it or its proxy could not
+  carry it.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
