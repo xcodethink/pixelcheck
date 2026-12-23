@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`compare` says what `fast` mode sees.** In `fast` mode, and in the
+  synthesis call of the default `double_blind` mode, each side is one
+  image of the whole page scaled down to fit, so small text on a tall page
+  can be unreadable there. The tool description and the README now say so,
+  and that the default mode's per-side judges see each page at full
+  resolution, in slices. Behaviour is unchanged.
 - **Local pages are no longer cached by default.** `see` (with a goal),
   `judge`, `extract` and `diagnose` cached results by address for 24
   hours. A page on a development server changes between calls, and the
@@ -36,6 +42,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SECURITY.md also says why the download is not checked against a
   checksum, and what the browser's debugging port exposes while an audit,
   `extract`, or an `act` call with an `act` step is running.
+- **A scenario's browser profile no longer stays in the report folder.**
+  With `persistent_storage: true`, the browser profile, which holds the
+  cookies and saved sign-ins of the sites visited, was written to the
+  unit's report folder and kept after the run. Report folders are synced,
+  archived and shared, and a copied profile signs its reader in. The
+  profile is never reused by a later run, so it now lives in a temporary
+  folder only your user can open and is deleted when the unit ends, also
+  when the unit fails or times out, or when Ctrl-C or a stop signal ends
+  the run first. Profiles left by earlier versions are
+  still listed by `pixelcheck doctor`.
+- **A name that turns to a private address partway through a call is
+  refused.** With `PIXELCHECK_ALLOW_HOSTS` naming a private address, such
+  as `10.0.0.5:8080`, the network guard let in any name that resolved to
+  it, and looked a name up again for every request. A site could answer
+  with its own public address first, so its page loaded, then point its
+  name at `10.0.0.5` (DNS rebinding), and its page read the private server
+  over plain http as its own. Within one tool call, a name that has led to
+  a public address is now refused at a private address that only an entry
+  for the address opens, and the reply says why and that naming the host in
+  `PIXELCHECK_ALLOW_HOSTS` opens it. A name whose first answer is the named
+  address, an entry naming the host, `PIXELCHECK_ALLOW_PRIVATE=1` and the
+  address itself open as before.
 - **The page the network guard answers with no longer gives the proxy's
   address.** When the proxy PixelCheck was set to use could not carry a
   plain `http://` request, the guard's 502 page said which proxy it was,
@@ -97,9 +125,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a refused audit action does not try its fallback routes. `extract` checks the limit before its model call too. One `act`
   call takes at most 100 steps and `explore_url` at most 100 actions; a
   longer request is refused with a message that says how to split it.
+- **A scenario's secrets are no longer sent to the model.** A scenario
+  step's `${env.NAME}` was filled in before the step's text went to a
+  model, so a password in an `act` instruction reached the model provider,
+  through Stagehand and through the fallbacks that rewrite or retry the
+  instruction; `extract`, `observe`, `computer_use` and `assert_visual`
+  sent theirs the same way. The model now gets the placeholder `%NAME%`;
+  an `act` or `computer_use` step fills in the value on this machine as it
+  types, and the other steps do not send it at all. A persona's test
+  credentials are kept back the same way, all but an account name such as
+  `google_account` or `username`: `google_password`, `user_pw`, `pin`,
+  `otp_code`, `session_id` and any name PixelCheck does not know. Those values are now also removed from
+  the run's HAR, where only names such as `password` or `token` were before.
+  A failed `act` step's rewrite that lost a placeholder is not tried.
+  `visit` URLs, `check_email` matching and the other templates are filled
+  as before. A field that shows what was typed still shows the value in
+  screenshots.
+- **`~/.pixelcheck/.env` loads only PixelCheck's own settings.** The CLI
+  loaded every variable in that file, so anything kept there could be read
+  by a scenario's `${env.NAME}`. It now loads `ANTHROPIC_API_KEY`, the
+  `PIXELCHECK_` and `AUDIT_` settings, `LOG_LEVEL`, `LOG_PRETTY`,
+  `LOG_FILE`, and the other variables PixelCheck itself reads:
+  `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for
+  notifications, `OLLAMA_BASE_URL`, `OLLAMA_MODEL` and `OLLAMA_CHAT_MODEL`,
+  `MAIL_TM_BASE`, `ADMIN_COOKIE`, and the `STRIPE_TEST_CARD_NUMBER`,
+  `STRIPE_TEST_CARD_EXP`, `STRIPE_TEST_CARD_CVC` and
+  `STRIPE_TEST_PUBLISHABLE_KEY` values behind `${stripe.*}`. Everything
+  else, such as `BASE_URL`, `TEST_GOOGLE_*` or `PROXY_*`, is ignored; keep
+  the variables your scenarios and personas read in the project's `.env`
+  or the shell, which load as before.
 
 ### Fixed
 
+- **An `act` step field its step type does not use is reported.** All
+  steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
+  on a `click` step passed the argument check and was then dropped: the
+  call succeeded and said nothing. The reply's argument notice now names
+  such a field, for example "`steps[0].timeout_ms` is not used by a
+  `press` step and was ignored." The step runs as before. Which step types
+  use a field is the list its description already gives
+  (`[goto/click/fill/wait_for] Per-action timeout`), and a test pins that
+  list to what each step keeps.
+- **Page calls sent together no longer open a browser each at once.**
+  The MCP server started every call to `see`, `act`, `extract`, `judge`,
+  `compare`, `diagnose`, `audit_url`, `explore_url` and `doctor` the
+  moment it arrived, and each opened its own browser (`compare` two), so
+  ten calls sent together opened ten browsers or more. At most four of
+  these calls now run at once; the rest wait and start in the order they
+  arrived, one each time a running call ends, also when it fails. Time
+  spent waiting does not count against a call's `timeout_ms`, and a call
+  cancelled while it waits is dropped without opening a browser.
+  `list_personas`, `list_scenarios`, `list_capabilities`,
+  `calibrate_critic` and `get_last_report` never wait.
 - **Closing a browser that has stopped answering no longer hangs the
   call.** When `see`, `act` or `extract` closed their page, a browser that
   had stopped answering held the close for 30 seconds or more, and only a
@@ -239,6 +316,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carries no page fields: no title, DOM summary, console errors,
   screenshot, layout or diagnostics. `extract` checks before the model
   call too, so nothing is spent on the guard's answer.
+- **A page that sends request after request to a refused address no
+  longer fills the server's memory.** The network guard kept a record of
+  every request it refused, or that the upstream proxy could not carry,
+  for the length of the call, with the path the page asked for: up to
+  about 16 KB each over plain http. A page that kept sending such
+  requests grew the server's memory by about 16 KB a request, past a
+  gigabyte after some 64,000, with no limit. The guard now keeps the
+  first 50 records of a call, cuts each address to 512 characters
+  (marked with "…"), and only counts the rest. The reply's notice names
+  where the kept ones went and ends with "and N more requests after the
+  first 50, counted but not listed". A navigation the guard refuses after
+  that still fails the call, as before. If the page had over a thousand
+  other requests refused in the meantime, the guard may no longer hold the
+  record that says why; the call then fails all the same, and an https
+  navigation's error says the guard refused it or its proxy could not
+  carry it.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them

@@ -283,8 +283,9 @@ function shown(value: unknown): string {
 
 /**
  * Walks the arguments alongside the schema and applies, at every object
- * level, the two rules a JSON schema cannot express: a viewport needs both
- * sides, and a `wait_for` that is no load state is used as a CSS selector.
+ * level, the rules a JSON schema cannot express: a viewport needs both
+ * sides, a `wait_for` that is no load state is used as a CSS selector, and
+ * a step field is read only by the step types its description names.
  */
 function walk(
   schema: unknown,
@@ -306,8 +307,48 @@ function walk(
   if ("wait_for" in props && (!("type" in props) || value.type === undefined || value.type === "goto")) {
     checkWaitFor(value.wait_for, joinPath(path, "wait_for"), out);
   }
+  checkStepFields(props, value, path, out);
   for (const [key, sub] of Object.entries(props)) {
     if (key in value && !OPEN_FIELDS.has(key)) walk(sub, value[key], joinPath(path, key), out);
+  }
+}
+
+/**
+ * The step types a field's description names as reading it: `[goto]`,
+ * `[click/fill/wait_for/scroll]`, every such tag in the text. Null when the
+ * description names none.
+ */
+function stepTypesOf(schema: unknown): Set<string> | null {
+  if (!isPlainObject(schema) || typeof schema.description !== "string") return null;
+  const types = new Set<string>();
+  for (const m of schema.description.matchAll(/\[([a-z_]+(?:\/[a-z_]+)*)\]/g)) {
+    for (const t of m[1]!.split("/")) types.add(t);
+  }
+  return types.size > 0 ? types : null;
+}
+
+/**
+ * In an object whose `type` picks one of several kinds (an `act` step), a
+ * field whose description names the kinds that read it is dropped by any
+ * other kind: `timeout_ms` on a `press` step, `wait_for` on a `click`. The
+ * tool runs without it; this says so.
+ */
+function checkStepFields(
+  props: Record<string, unknown>,
+  value: Record<string, unknown>,
+  path: string,
+  out: Problems,
+): void {
+  const kinds = isPlainObject(props.type) ? props.type.enum : undefined;
+  const kind = value.type;
+  if (!Array.isArray(kinds) || typeof kind !== "string" || !kinds.includes(kind)) return;
+  for (const key of Object.keys(value)) {
+    if (key === "type" || !(key in props)) continue;
+    const readers = stepTypesOf(props[key]);
+    if (readers && !readers.has(kind)) {
+      const name = joinPath(path, key);
+      out.add(`${name}#step`, `\`${name}\` is not used by a \`${kind}\` step and was ignored.`);
+    }
   }
 }
 
