@@ -62,6 +62,7 @@ export default defineConfig({
       "tests/integration/stagehand-primitive-open.test.ts",
       "tests/integration/open-failure-closes-browser.test.ts",
       "tests/integration/dom-summary-visibility.test.ts",
+      "tests/integration/lazy-load-scroll-bound.test.ts",
       "tests/integration/dom-summary-content.test.ts",
       "tests/integration/dom-summary-controls.test.ts",
       "tests/integration/dom-summary-unread.test.ts",
