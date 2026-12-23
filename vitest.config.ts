@@ -82,6 +82,7 @@ export default defineConfig({
       "tests/integration/mcp-stdio-see.test.ts",
       "tests/integration/net-guard.test.ts",
       "tests/integration/net-guard-loopback.test.ts",
+      "tests/integration/net-guard-flood.test.ts",
       "tests/integration/mcp-page-text.test.ts",
       "tests/integration/cancel-browser.test.ts",
       "tests/integration/unit-deadline-launch.test.ts",
