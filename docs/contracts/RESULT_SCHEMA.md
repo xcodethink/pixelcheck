@@ -128,7 +128,10 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
   name both sites.
 - **In an error message** only the part the page or a model wrote is fenced
   (a covering element, a script error, a model reply PixelCheck could not
-  read); PixelCheck's own words stay outside the fence.
+  read); PixelCheck's own words stay outside the fence. An `act` result's
+  own `error`, one line kept to 200 characters, does not quote a covering
+  element: it says an element covers the target, and the failed step's
+  `error` names it, fenced.
 - **The token** is random and new in every reply. A `<<<UNTRUSTED` or
   `<<<END` inside the page's own text is changed to `<<<UNTRUSTED-REDACTED`
   or `<<<END-REDACTED`, so it cannot close the fence.

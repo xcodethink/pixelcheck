@@ -86,7 +86,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   visual scoring) came as plain strings, so text a page planted there read
   like PixelCheck's own words. They are now fenced like the title; in an
   error only the quoted part is, and `compare`'s own verdicts name both
-  sites. `url_final`, request URLs, popup addresses and `extract`'s `data` stay as they are
+  sites. An `act` result's one-line `error` no longer quotes the element
+  covering a click; it says an element covers it, and the step's `error`
+  names it, fenced. `url_final`, request URLs, popup addresses and `extract`'s `data` stay as they are
   so they can still be used directly; the instructions now name them as
   page data too. The JSON shape is unchanged, but a caller that compares
   one of these strings exactly must strip the fence first.

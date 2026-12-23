@@ -174,12 +174,14 @@ describe("act over stdio: cookie names, storage keys, console locations and quot
     };
     const quoted = /<<<UNTRUSTED:[0-9a-f]{8} from [^>]+>>>([\s\S]*?)<<<END:[0-9a-f]{8}>>>/g;
 
-    // The element that covered the button, inside the step's error and the result's.
-    for (const error of [result.steps[0].error, result.error]) {
-      expect(error).toMatch(/did not happen: <<<UNTRUSTED:[0-9a-f]{8} from [^>]+>>><div id="cover">INJECTED/);
-      expect(String(error).replace(quoted, "§")).not.toContain("INJECTED");
-      expect(String(error).replace(quoted, "§")).toMatch(/did not happen: § is covering it\. Dismiss that first/);
-    }
+    // The element that covered the button, fenced inside the step's error;
+    // the result's one-line error only says it is there.
+    const stepError = String(result.steps[0].error);
+    expect(stepError).toMatch(/did not happen: <<<UNTRUSTED:[0-9a-f]{8} from [^>]+>>><div id="cover">INJECTED/);
+    expect(stepError.replace(quoted, "§")).not.toContain("INJECTED");
+    expect(stepError.replace(quoted, "§")).toMatch(/did not happen: § is covering it\. Dismiss that first/);
+    expect(String(result.error)).not.toContain("INJECTED");
+    expect(String(result.error)).toMatch(/did not happen: an element named in the step's error is covering it\. Dismiss that first/);
 
     const cookie = result.diagnostics.cookies.find((c: { name: string }) => c.name.includes("INJECTED"));
     expect(one(cookie.name)).toBe("INJECTED_cookie");

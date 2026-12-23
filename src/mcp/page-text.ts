@@ -30,6 +30,8 @@
 
 import { randomBytes } from "node:crypto";
 
+import { clipFirstLine } from "../core/error-text.js";
+
 /** One reply's fence: a fresh random token. */
 export interface PageTextMarker {
   readonly token: string;
@@ -95,7 +97,8 @@ function originOf(url: string): string {
  *     and the summary (`judge`'s, `diagnostics.visual`'s, and `diagnose`'s
  *     `executive_summary` when the diagnosis ran);
  *   - in `error` and each step's `error`, only the parts that quote the page
- *     or a model's reply (see {@link markQuotes}).
+ *     or a model's reply (see {@link markQuotes}); an act result's own
+ *     `error` does not quote a covering element, which its step's names.
  * In a compare result, the per-criterion rationale and the summary are
  * marked with both pages' origins. Everything else is left as it is:
  * addresses (`url_final`, request and popup URLs), `extract`'s `data`,
@@ -142,7 +145,15 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
     }
   }
 
-  if (typeof capture.error === "string") capture.error = quotes(capture.error);
+  // An act result's error is its failed step's first line, kept to 200
+  // characters; a fence would push it past them. The element that covered
+  // the step's target is named, fenced, in the step's own error, so here it
+  // is only said to be there.
+  if (typeof capture.error === "string") {
+    capture.error = Array.isArray(capture.steps)
+      ? markQuotes(capture.error, (s) => marker.wrap(s, source), { coveredInStep: true })
+      : quotes(capture.error);
+  }
 
   // `see`'s answer to its goal, and the elements it picked out.
   if (typeof capture.note === "string") capture.note = wrap(capture.note);
@@ -281,6 +292,8 @@ function markComparison(result: Record<string, unknown>, sides: [string, string]
 /** describeError's sentence for an action an element blocked (src/core/error-text.ts). */
 const COVERED_LEAD = " did not happen: ";
 const COVERED_TAIL = " is covering it.";
+/** What an act result's own error says in place of that element (see markCapture). */
+const COVERED_IN_STEP = " did not happen: an element named in the step's error is covering it.";
 /** Playwright's prefix for an error a script in the page threw: `page.evaluate: `. */
 const PAGE_SCRIPT_ERROR = /\b\w+\.(?:evaluate\w*|\$\$?eval|waitForFunction): /;
 /** stagehandActFailure's lead (src/core/stagehand-act-result.ts). */
@@ -302,20 +315,35 @@ const NO_JSON_LEAD = "No valid JSON found in response: ";
  *   - Stagehand's reason for an action it could not perform, to the end;
  *   - the start of a vision model's reply that held no JSON, which judge
  *     and diagnose quote in their errors.
- * Parts that overlap are fenced as one; text without such a part is
- * returned as it is. The wordings these rely on are written elsewhere;
+ * With `coveredInStep`, the covering element is not kept at all: the
+ * sentence says an element the step's error names covers the target, and
+ * the first line is cut to 200 characters again. Parts that overlap are
+ * fenced as one; text without such a part is returned as it is. The wordings these rely on are written elsewhere;
  * tests/page-text-fields.test.ts builds PixelCheck's with the code that
  * writes them, so a changed wording fails there, and Playwright's from a
  * message a real browser gave.
  */
-export function markQuotes(text: string, fence: (quoted: string) => string): string {
+export function markQuotes(
+  text: string,
+  fence: (quoted: string) => string,
+  opts: { coveredInStep?: boolean } = {},
+): string {
+  return fenceQuotes(text, fence, opts.coveredInStep ? "say" : "fence");
+}
+
+/** markQuotes, with what to do about a covering element: fence it, say it is named in the step, or nothing (it was said). */
+function fenceQuotes(text: string, fence: (quoted: string) => string, covered: "fence" | "say" | "done"): string {
   const spans: Array<[number, number]> = [];
 
   const firstLineEnd = text.includes("\n") ? text.indexOf("\n") : text.length;
-  const lead = text.indexOf(COVERED_LEAD);
+  const lead = covered === "done" ? -1 : text.indexOf(COVERED_LEAD);
   if (lead !== -1 && lead < firstLineEnd) {
     const start = lead + COVERED_LEAD.length;
     const tail = text.lastIndexOf(COVERED_TAIL, firstLineEnd - COVERED_TAIL.length);
+    if (tail > start && covered === "say") {
+      const said = text.slice(0, lead) + COVERED_IN_STEP + text.slice(tail + COVERED_TAIL.length);
+      return fenceQuotes(clipFirstLine(said), fence, "done");
+    }
     if (tail > start) spans.push([start, tail]);
   }
 
