@@ -17,8 +17,12 @@
  *     {@link GUARD_TARGETS_FINDABLE} most recent targets, with its number,
  *     so a navigation the guard refused after the first records filled the
  *     list still finds its record ({@link guardRecordSince}). The browser
- *     reports a navigation within moments of the refusal; it would miss
- *     its record only if that many other targets were refused in between.
+ *     reports a navigation within moments of the refusal; it misses its
+ *     record only if that many other targets were refused in between, and
+ *     {@link guardRecordsDroppedSince} says when that may have happened;
+ *   - a list given `kindOf` remembers every kind of record it counted, kept
+ *     or not ({@link guardRecordKinds}), so advice that depends on the
+ *     kind covers the records left out.
  *
  * The lists stay plain arrays, so the types that hold them do not change;
  * what a list counts beyond its entries is looked up by the array, as
@@ -51,6 +55,11 @@ interface Log<T> {
   leftOut: number;
   /** The last record for each recent target, least recent first; null for a list that is not findable. */
   recent: Map<string, { seq: number; entry: T }> | null;
+  /** The highest number among the records `recent` let go of; -1 while it has let go of none. */
+  droppedSeq: number;
+  /** What `kindOf` said of each record added; null for a list made without it. */
+  kinds: Set<string> | null;
+  kindOf: ((entry: T) => string) | null;
 }
 
 const logs = new WeakMap<readonly object[], Log<object>>();
@@ -58,11 +67,20 @@ const logs = new WeakMap<readonly object[], Log<object>>();
 /**
  * An empty list that {@link addGuardRecord} fills within the limits above.
  * `findable` lists also answer {@link guardRecordSince} for records past
- * the kept ones.
+ * the kept ones. With `kindOf`, the list remembers what it says of every
+ * record it counts ({@link guardRecordKinds}).
  */
-export function newGuardRecords<T extends { target: string }>(findable = false): T[] {
+export function newGuardRecords<T extends { target: string }>(findable = false, kindOf?: (entry: T) => string): T[] {
   const list: T[] = [];
-  logs.set(list, { added: 0, leftOut: 0, recent: findable ? new Map() : null });
+  const log: Log<T> = {
+    added: 0,
+    leftOut: 0,
+    recent: findable ? new Map() : null,
+    droppedSeq: -1,
+    kinds: kindOf ? new Set() : null,
+    kindOf: kindOf ?? null,
+  };
+  logs.set(list, log as unknown as Log<object>);
   return list;
 }
 
@@ -76,11 +94,42 @@ export function addGuardRecord<T extends { target: string }>(list: T[], entry: T
   const seq = log.added++;
   if (list.length < GUARD_RECORDS_KEPT) list.push(entry);
   else log.leftOut++;
+  if (log.kindOf) log.kinds!.add(log.kindOf(entry));
   const recent = log.recent;
   if (!recent) return;
   recent.delete(entry.target);
   recent.set(entry.target, { seq, entry });
-  if (recent.size > GUARD_TARGETS_FINDABLE) recent.delete(recent.keys().next().value!);
+  if (recent.size > GUARD_TARGETS_FINDABLE) {
+    const [oldest, { seq: oldestSeq }] = recent.entries().next().value!;
+    recent.delete(oldest);
+    if (oldestSeq > log.droppedSeq) log.droppedSeq = oldestSeq;
+  }
+}
+
+/**
+ * Whether a findable `list` let go of a record that came after `mark`, so
+ * a record {@link guardRecordSince} did not find may still have been made.
+ */
+export function guardRecordsDroppedSince(list: readonly object[], mark: GuardRecordMark): boolean {
+  const log = logs.get(list);
+  return log !== undefined && log.droppedSeq >= mark.seq;
+}
+
+/** The last record `list` received, kept or not. */
+export function guardRecordLatest<T extends { target: string }>(list: readonly T[]): T | undefined {
+  const recent = (logs.get(list) as Log<T> | undefined)?.recent;
+  if (recent && recent.size > 0) return Array.from(recent.values()).pop()!.entry;
+  return list[list.length - 1];
+}
+
+/**
+ * Every kind `list` counted, kept or not, for a list made with `kindOf`;
+ * otherwise what `kindOf` says of the records it kept.
+ */
+export function guardRecordKinds<T extends { target: string }>(list: readonly T[], kindOf: (entry: T) => string): Set<string> {
+  const kinds = new Set(list.map(kindOf));
+  for (const k of (logs.get(list) as Log<T> | undefined)?.kinds ?? []) kinds.add(k);
+  return kinds;
 }
 
 /** How many records `list` counted but did not keep: 0 for a list no log fills. */

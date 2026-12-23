@@ -312,3 +312,65 @@ describe("while the lists have room", () => {
     expect(failedNotice(failed.scope.failed)).not.toContain("counted but not listed");
   });
 });
+
+describe("a navigation whose record a flood pushed out", () => {
+  /** More than the 1,000 recent targets a navigation can find its record among. */
+  const PAST_FINDABLE = 1001;
+
+  it("still fails when the guard refused it and then 1,001 other targets", async () => {
+    const { result: err } = await inScope(policy(), async (g) => {
+      // The list is full, so the navigation's record is not among the kept ones.
+      await flood(g, KEPT, (i) => `http://10.0.0.6/${i}`);
+      const page = guardedPage(async () => {
+        const res = await viaProxy(g, "http://10.0.0.1/top");
+        // Refused before the browser reports the navigation's answer.
+        await flood(g, PAST_FINDABLE, (i) => `http://10.0.0.5/${i}`);
+        return { url: "http://10.0.0.1/top", headers: res.headers };
+      });
+      return gotoChecked(page, "http://10.0.0.1/top").catch((e: unknown) => e);
+    });
+    expect(err).toBeInstanceOf(GuardRefusedPageError);
+    expect((err as Error).message).toContain("refused http://10.0.0.1 (a private network address)");
+  }, 60_000);
+
+  it("still fails when the upstream proxy could not carry it, and then 1,001 others", async () => {
+    const { result: err } = await inScope(policy({ upstream: { http: SOCKS, noProxy: [] } }), async (g) => {
+      await flood(g, KEPT, (i) => `http://203.0.113.11/${i}`);
+      const page = guardedPage(async () => {
+        const res = await viaProxy(g, "http://203.0.113.20/top");
+        await flood(g, PAST_FINDABLE, (i) => `http://203.0.113.10/${i}`);
+        return { url: "http://203.0.113.20/top", headers: res.headers };
+      });
+      return gotoChecked(page, "http://203.0.113.20/top").catch((e: unknown) => e);
+    });
+    expect(err).toBeInstanceOf(UpstreamProxyError);
+    expect((err as Error).message).toContain("the proxy socks5://127.0.0.1:1080 did not carry it.");
+  }, 60_000);
+
+  it("does not take the header alone for a refusal while no record was let go of", async () => {
+    const { result } = await inScope(policy(), async (g) => {
+      await flood(g, KEPT + 10, (i) => `http://10.0.0.5/${i}`);
+      const page = guardedPage(async () => ({
+        url: "http://10.0.0.1/top",
+        headers: { "x-pixelcheck-blocked": "private" },
+      }));
+      return gotoChecked(page, "http://10.0.0.1/top").then(
+        () => "opened",
+        (e: unknown) => e,
+      );
+    });
+    expect(result).toBe("opened");
+  }, 60_000);
+});
+
+describe("the notice's advice for requests counted but not kept", () => {
+  it("covers a link-local address refused after the list was full", async () => {
+    const { scope } = await inScope(policy(), async (g) => {
+      await flood(g, KEPT, (i) => `http://10.0.0.5/${i}`);
+      expect((await viaProxy(g, "http://169.254.1.1/")).status).toBe(403);
+      return g;
+    });
+    expect(scope.blocked.every((b) => b.cls === "private")).toBe(true);
+    expect(blockedNotice(scope.blocked)).toContain("A link-local address opens only when PIXELCHECK_ALLOW_HOSTS names the address itself");
+  });
+});

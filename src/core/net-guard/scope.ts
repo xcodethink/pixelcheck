@@ -26,7 +26,7 @@ import {
   type FailedRequest,
   type GuardProxy,
 } from "./proxy.js";
-import { addGuardRecord, guardRecordsLeftOut, newGuardRecords } from "./records.js";
+import { addGuardRecord, guardRecordKinds, guardRecordsLeftOut, newGuardRecords } from "./records.js";
 
 export interface NetGuardScope {
   policy: NetGuardPolicy;
@@ -47,7 +47,7 @@ export function runWithNetGuard<T>(policy: NetGuardPolicy, fn: () => T): { scope
   // Findable: a navigation looks up its own record in them (navigation.ts).
   const scope: NetGuardScope = {
     policy,
-    blocked: newGuardRecords<BlockedRequest>(true),
+    blocked: newGuardRecords<BlockedRequest>(true, (b) => b.cls),
     failed: newGuardRecords<FailedRequest>(true),
     proxies: [],
   };
@@ -170,10 +170,12 @@ export function blockedNotice(blocked: readonly BlockedRequest[], ignoredHosts: 
   // servers open to the page the tool opened, and a sign-in callback needs
   // its port named. Link-local addresses open only by an entry naming them.
   const thisMachineBlocked = loopbackBlocked();
-  const anyThisMachine = blocked.some((b) => reachesThisMachine(b.cls));
+  // Every class the call refused, also among the requests counted but not kept.
+  const classes = guardRecordKinds(blocked, (b) => b.cls);
+  const anyThisMachine = [...classes].some((c) => reachesThisMachine(c as BlockedRequest["cls"]));
   const anyLocal = !thisMachineBlocked && anyThisMachine;
-  const anyLinkLocal = blocked.some((b) => b.cls === "link-local");
-  const anyPrivate = blocked.some((b) => b.cls === "private" || b.cls === "shared");
+  const anyLinkLocal = classes.has("link-local");
+  const anyPrivate = classes.has("private") || classes.has("shared");
   const ignored = ignoredHostsNote(ignoredHosts);
   return (
     `Network guard: the page tried to reach ${places} ` +

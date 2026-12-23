@@ -49,7 +49,14 @@ import {
   type BlockedRequest,
   type FailedRequest,
 } from "./proxy.js";
-import { guardRecordMark, guardRecordSince, type GuardRecordMark } from "./records.js";
+import {
+  clipTarget,
+  guardRecordLatest,
+  guardRecordMark,
+  guardRecordsDroppedSince,
+  guardRecordSince,
+  type GuardRecordMark,
+} from "./records.js";
 import { currentNetGuard, type NetGuardScope } from "./scope.js";
 
 /** How a refused or failed tunnel shows up in the browser: the guard answered 403 or 502, or closed it. */
@@ -267,6 +274,30 @@ function failedSince(landing: Landing, target: string | undefined): FailedReques
   return target === undefined ? undefined : guardRecordSince(landing.scope.failed, landing.fromFailed, target);
 }
 
+/**
+ * A refusal the guard answered for with its header, when a flood of other
+ * refusals since the landing began may have pushed its record out of the
+ * ones a navigation can find. The header is the guard's own (the proxy
+ * drops a site's copy on plain http) and holds the class. With no record
+ * let go of, the header alone is not taken as a refusal.
+ */
+function refusedByHeader(landing: Landing, target: string | undefined, cls: string): BlockedRequest | undefined {
+  if (target === undefined || !guardRecordsDroppedSince(landing.scope.blocked, landing.from)) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(CLASS_TEXT, cls)) return undefined;
+  return { target: clipTarget(target), cls: cls as BlockedRequest["cls"] };
+}
+
+/**
+ * The same for a request the upstream proxy could not carry. The header
+ * does not say why, so the proxy is the one the last failure went through,
+ * and the reason is not guessed.
+ */
+function failedByHeader(landing: Landing, target: string | undefined): FailedRequest | undefined {
+  if (target === undefined || !guardRecordsDroppedSince(landing.scope.failed, landing.fromFailed)) return undefined;
+  const latest = guardRecordLatest(landing.scope.failed);
+  return latest ? { target: clipTarget(target), via: latest.via, from: latest.from, reason: "did not carry it" } : undefined;
+}
+
 function route(landing: Landing, to: string, redirected: boolean): Route {
   if (targetOf(to) === targetOf(landing.url)) return "self";
   return redirected ? "redirect" : "sent";
@@ -298,12 +329,13 @@ function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redi
   const headers = typeof res.headers === "function" ? res.headers() : {};
   const key = targetOf(res.url());
   const r = route(landing, res.url(), redirected);
-  if (headers["x-pixelcheck-blocked"] !== undefined) {
-    const entry = refusedSince(landing, key);
+  const blockedHeader = headers["x-pixelcheck-blocked"];
+  if (blockedHeader !== undefined) {
+    const entry = refusedSince(landing, key) ?? refusedByHeader(landing, key, blockedHeader);
     if (entry) return { kind: "refused", entry, detail: `${ROUTE[r]}the guard answered 403 in its place.` };
   }
   if (headers["x-pixelcheck-failed"] !== undefined) {
-    const entry = failedSince(landing, key);
+    const entry = failedSince(landing, key) ?? failedByHeader(landing, key);
     if (entry) return { kind: "failed", entry, detail: reaching(r, entry) };
   }
   const noAnswer = headers[NO_ANSWER_HEADER];
