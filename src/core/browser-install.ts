@@ -445,6 +445,16 @@ export async function ensureHeadlessShell(opts: {
   }
 }
 
+/**
+ * A new folder for one download, with a random name and open to this user
+ * only. A fixed name in the shared temporary folder could be created first
+ * by another account on the machine, which could then swap the archive
+ * between the download and the extraction.
+ */
+function privateDownloadDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "pixelcheck-download-"));
+}
+
 /** Download and unpack the headless shell. Runs with the install lock held. */
 async function installHeadlessShell(
   info: HeadlessShellInfo,
@@ -462,12 +472,10 @@ async function installHeadlessShell(
   const url =
     `https://cdn.playwright.dev/builds/cft/${info.browserVersion}/` +
     `${platform}/chrome-headless-shell-${platform}.zip`;
-  const tmpZip = path.join(
-    os.tmpdir(),
-    `pixelcheck-headless-shell-${info.revision}-${process.pid}.zip`,
-  );
-
+  let tmpDir: string | undefined;
   try {
+    tmpDir = privateDownloadDir();
+    const tmpZip = path.join(tmpDir, `chrome-headless-shell-${info.revision}.zip`);
     progress(
       `Downloading Chrome Headless Shell ${info.browserVersion} (v${info.revision}) ...`,
     );
@@ -505,9 +513,9 @@ async function installHeadlessShell(
     };
   } finally {
     try {
-      fs.rmSync(tmpZip, { force: true });
+      if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     } catch {
-      // ignore temp-file cleanup failures
+      // ignore temp-folder cleanup failures
     }
   }
 }
@@ -638,10 +646,12 @@ async function installFfmpeg(
       executablePath: info.executablePath,
     };
   }
-  const tmpZip = path.join(os.tmpdir(), `pixelcheck-ffmpeg-${info.revision}-${process.pid}.zip`);
   const staging = `${info.installDir}.partial-${process.pid}`;
   const errors: string[] = [];
+  let tmpDir: string | undefined;
   try {
+    tmpDir = privateDownloadDir();
+    const tmpZip = path.join(tmpDir, `ffmpeg-${info.revision}.zip`);
     progress(`Downloading ffmpeg for video recording (v${info.revision}) ...`);
     let downloaded = false;
     for (const mirror of PLAYWRIGHT_BUILD_MIRRORS) {
@@ -685,7 +695,7 @@ async function installFfmpeg(
         "Fallback: `npx playwright install ffmpeg`.",
     };
   } finally {
-    fs.rmSync(tmpZip, { force: true });
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     fs.rmSync(staging, { recursive: true, force: true });
   }
 }

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`compare` says what `fast` mode sees.** In `fast` mode, and in the
+  synthesis call of the default `double_blind` mode, each side is one
+  image of the whole page scaled down to fit, so small text on a tall page
+  can be unreadable there. The tool description and the README now say so,
+  and that the default mode's per-side judges see each page at full
+  resolution, in slices. Behaviour is unchanged.
 - **Local pages are no longer cached by default.** `see` (with a goal),
   `judge`, `extract` and `diagnose` cached results by address for 24
   hours. A page on a development server changes between calls, and the
@@ -25,6 +31,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The browser and ffmpeg downloads are written to a folder only you can
+  open.** `pixelcheck install`, `doctor --fix` and the automatic download
+  when the browser is missing wrote the archive to a fixed name in the
+  shared temporary folder, made from the browser revision and the process
+  id. On a machine shared with other users, another account could create
+  that file first and replace the archive between the download and the
+  unpacking. Each download now gets a new folder with a random name that
+  only your user can open, deleted once the archive is unpacked.
+  SECURITY.md also says why the download is not checked against a
+  checksum, and what the browser's debugging port exposes while an audit,
+  `extract`, or an `act` call with an `act` step is running.
+- **A scenario's browser profile no longer stays in the report folder.**
+  With `persistent_storage: true`, the browser profile, which holds the
+  cookies and saved sign-ins of the sites visited, was written to the
+  unit's report folder and kept after the run. Report folders are synced,
+  archived and shared, and a copied profile signs its reader in. The
+  profile is never reused by a later run, so it now lives in a temporary
+  folder only your user can open and is deleted when the unit ends, also
+  when the unit fails or times out, or when Ctrl-C or a stop signal ends
+  the run first. Profiles left by earlier versions are
+  still listed by `pixelcheck doctor`.
+- **A name that turns to a private address partway through a call is
+  refused.** With `PIXELCHECK_ALLOW_HOSTS` naming a private address, such
+  as `10.0.0.5:8080`, the network guard let in any name that resolved to
+  it, and looked a name up again for every request. A site could answer
+  with its own public address first, so its page loaded, then point its
+  name at `10.0.0.5` (DNS rebinding), and its page read the private server
+  over plain http as its own. Within one tool call, a name that has led to
+  a public address is now refused at a private address that only an entry
+  for the address opens, and the reply says why and that naming the host in
+  `PIXELCHECK_ALLOW_HOSTS` opens it. A name whose first answer is the named
+  address, an entry naming the host, `PIXELCHECK_ALLOW_PRIVATE=1` and the
+  address itself open as before.
 - **EKS Pod Identity's IPv6 address is refused as a metadata endpoint.**
   `fd00:ec2::23`, the IPv6 address of the agent that hands pods their AWS
   credentials, was treated as a private address, so
@@ -95,6 +134,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An `act` step field its step type does not use is reported.** All
+  steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
+  on a `click` step passed the argument check and was then dropped: the
+  call succeeded and said nothing. The reply's argument notice now names
+  such a field, for example "`steps[0].timeout_ms` is not used by a
+  `press` step and was ignored." The step runs as before. Which step types
+  use a field is the list its description already gives
+  (`[goto/click/fill/wait_for] Per-action timeout`), and a test pins that
+  list to what each step keeps.
+- **Page calls sent together no longer open a browser each at once.**
+  The MCP server started every call to `see`, `act`, `extract`, `judge`,
+  `compare`, `diagnose`, `audit_url`, `explore_url` and `doctor` the
+  moment it arrived, and each opened its own browser (`compare` two), so
+  ten calls sent together opened ten browsers or more. At most four of
+  these calls now run at once; the rest wait and start in the order they
+  arrived, one each time a running call ends, also when it fails. Time
+  spent waiting does not count against a call's `timeout_ms`, and a call
+  cancelled while it waits is dropped without opening a browser.
+  `list_personas`, `list_scenarios`, `list_capabilities`,
+  `calibrate_critic` and `get_last_report` never wait.
 - **Closing a browser that has stopped answering no longer hangs the
   call.** When `see`, `act` or `extract` closed their page, a browser that
   had stopped answering held the close for 30 seconds or more, and only a
@@ -234,6 +293,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carries no page fields: no title, DOM summary, console errors,
   screenshot, layout or diagnostics. `extract` checks before the model
   call too, so nothing is spent on the guard's answer.
+- **A page that sends request after request to a refused address no
+  longer fills the server's memory.** The network guard kept a record of
+  every request it refused, or that the upstream proxy could not carry,
+  for the length of the call, with the path the page asked for: up to
+  about 16 KB each over plain http. A page that kept sending such
+  requests grew the server's memory by about 16 KB a request, past a
+  gigabyte after some 64,000, with no limit. The guard now keeps the
+  first 50 records of a call, cuts each address to 512 characters
+  (marked with "…"), and only counts the rest. The reply's notice names
+  where the kept ones went and ends with "and N more requests after the
+  first 50, counted but not listed". A navigation the guard refuses after
+  that still fails the call, as before. If the page had over a thousand
+  other requests refused in the meantime, the guard may no longer hold the
+  record that says why; the call then fails all the same, and an https
+  navigation's error says the guard refused it or its proxy could not
+  carry it.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them
