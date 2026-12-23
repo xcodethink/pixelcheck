@@ -251,6 +251,8 @@ export interface OpenConfig {
   waitFor: WaitFor;
   /** Wait for the page to settle after `load` (the default wait). */
   settle?: boolean;
+  /** Called with the new page before it navigates, to listen for what happens while it loads. */
+  onPage?: (page: Page) => void;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -328,8 +330,15 @@ export async function act(opts: ActOptions): Promise<ActResult> {
    *  paths are used. Test seams that omit `whitebox` get no diagnostics. */
   let diagnostics: ActResult["diagnostics"] = undefined;
 
+  // Listens from the moment the page exists, so a dialog it opens while it
+  // loads is counted too; a test seam that does not call `onPage` gets the
+  // listener once the page is open.
+  let takeDialogs: (() => Map<string, number>) | undefined;
   try {
     const opened = await openSession(engine, {
+      onPage: (p) => {
+        takeDialogs = watchDialogs(p);
+      },
       url: opts.url,
       viewport,
       locale,
@@ -348,6 +357,8 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     try {
       const page = opened.page;
       let aborted = false;
+      const dialogsSince = takeDialogs ?? watchDialogs(page);
+      const whileLoading = dialogWarning(dialogsSince(), { whileLoading: true });
 
       for (let i = 0; i < opts.steps.length; i++) {
         const step = opts.steps[i]!;
@@ -361,7 +372,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           });
           continue;
         }
-        const result = await runStep({
+        let result = await runStep({
           step,
           index: i,
           page,
@@ -372,6 +383,9 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           callVisionImpl: opts._callVision ?? callVision,
           engine,
         });
+        if (i === 0 && whileLoading) result = withWarning(result, whileLoading);
+        const dialogs = dialogWarning(dialogsSince());
+        if (dialogs) result = withWarning(result, dialogs);
         stepResults.push(result);
         costUsd += result.cost_usd;
         if (result.status === "error" && stopOnError) {
@@ -486,6 +500,16 @@ export async function act(opts: ActOptions): Promise<ActResult> {
             }
           }
         }
+      }
+
+      // A dialog opened after the last step that ran, while the page was
+      // being read, captured and its diagnostics collected, is told on that
+      // step.
+      const late = dialogWarning(dialogsSince());
+      if (late) {
+        let last = stepResults.length - 1;
+        while (last >= 0 && stepResults[last]!.status === "skipped") last--;
+        if (last >= 0) stepResults[last] = withWarning(stepResults[last]!, late);
       }
     } finally {
       await opened.close().catch(() => {});
@@ -649,6 +673,90 @@ async function documentRoot(page: Page, selector: string): Promise<DocumentRoot 
 
 function severalMatched(matched: number, done: "clicked" | "filled"): string {
   return `The selector matched ${matched} elements; only the first one was ${done}.`;
+}
+
+/**
+ * Answer each dialog the page opens as Playwright does when nothing listens
+ * for it, and count them by kind: a `beforeunload` dialog is accepted, so a
+ * navigation the page asks about goes ahead, and every other dialog is
+ * dismissed. Nothing in the result used to say so: a `confirm()` answered
+ * with Cancel read as a click that went through. The answers stay what they
+ * were; the step a dialog came in now says so. The dialog's own message is
+ * page text and is not repeated. Returns a function that hands over the
+ * counts since it was last called.
+ */
+function watchDialogs(page: Page): () => Map<string, number> {
+  const seen = new Map<string, number>();
+  if (typeof page.on === "function") {
+    page.on("dialog", (dialog) => {
+      const kind = dialog.type();
+      seen.set(kind, (seen.get(kind) ?? 0) + 1);
+      const answered = kind === "beforeunload" ? dialog.accept() : dialog.dismiss();
+      answered.catch(() => undefined);
+    });
+  }
+  return () => {
+    const taken = new Map(seen);
+    seen.clear();
+    return taken;
+  };
+}
+
+/**
+ * What a step says about the dialogs the page opened, by kind (Playwright's
+ * `Dialog.type()`: alert, confirm, prompt or beforeunload); undefined when
+ * there were none. `whileLoading` words it for dialogs that opened before
+ * the first step. Exported for tests.
+ */
+export function dialogWarning(
+  counts: Map<string, number>,
+  opts: { whileLoading?: boolean } = {},
+): string | undefined {
+  const sentences: string[] = [];
+  for (const [kind, n] of counts) {
+    if (n <= 0) continue;
+    const it = n === 1 ? "it" : "them";
+    if (kind === "beforeunload") {
+      const what = n === 1 ? "a beforeunload dialog" : `${n} beforeunload dialogs`;
+      sentences.push(`The page asked before leaving (${what}); PixelCheck accepted ${it}, so the browser left the page.`);
+      continue;
+    }
+    const name = `${kind}()`;
+    const what = n === 1 ? `${/^[aeiou]/.test(kind) ? "an" : "a"} ${name} dialog` : `${n} ${name} dialogs`;
+    if (kind === "alert") {
+      sentences.push(`The page opened ${what}; PixelCheck closed ${it}.`);
+    } else if (kind === "confirm") {
+      sentences.push(`The page opened ${what}; PixelCheck dismissed ${it}, which the page takes as Cancel.`);
+    } else if (kind === "prompt") {
+      sentences.push(
+        `The page opened ${what}; PixelCheck dismissed ${it}, which the page takes as Cancel with nothing entered.`,
+      );
+    } else {
+      sentences.push(`The page opened ${what}; PixelCheck dismissed ${it}.`);
+    }
+  }
+  if (sentences.length === 0) return undefined;
+  const said = opts.whileLoading ? sentences.map((t) => t.replace(/^The page /, "While the page loaded, it ")) : sentences;
+  return said.join(" ");
+}
+
+/**
+ * Add a warning to a step's `output`, after any warning it already has.
+ * An output that is not an object (none of the step types gives one) is
+ * left as it is.
+ */
+function withWarning(result: ActStepResult, warning: string): ActStepResult {
+  const out = result.output;
+  if (out === undefined || out === null) return { ...result, output: { warning } };
+  if (typeof out !== "object" || Array.isArray(out)) {
+    log.warn({ step: result.index }, "act: a step's dialog warning was not added to its output");
+    return result;
+  }
+  const prev = (out as { warning?: unknown }).warning;
+  return {
+    ...result,
+    output: { ...out, warning: typeof prev === "string" && prev !== "" ? `${prev} ${warning}` : warning },
+  };
 }
 
 /**

@@ -34,6 +34,7 @@ vi.mock("../src/core/email.js", async () => ({
 vi.mock("../src/core/page-stability.js", () => ({ waitForPageStable: vi.fn(async () => undefined) }));
 
 import { executeStep, type StepContext } from "../src/handlers/index.js";
+import { pageAbandoned } from "../src/core/abandoned-pages.js";
 
 const SECRET = "value-from-the-server-env";
 
@@ -227,6 +228,98 @@ describe("a model-written visit", () => {
     expect(result.status).not.toBe("pass");
     expect(result.error).toContain("169.254.169.254");
     expect(goto.mock.calls.at(-1)![0]).toBe("about:blank");
+  });
+
+  it("closes a refused page it cannot leave, so nothing reads it afterwards", async () => {
+    const { ctx } = makeCtx("https://shop.example/");
+    let current = "https://shop.example/";
+    const page = ctx.page as unknown as {
+      goto: (u: string, o?: { timeout?: number }) => Promise<unknown>;
+      close: () => Promise<void>;
+    };
+    const goto = vi.fn(async (u: string, _o?: { timeout?: number }) => {
+      if (u === "about:blank") throw new Error("page.goto: Timeout 5000ms exceeded.");
+      current = "http://169.254.169.254/latest/meta-data/";
+      return undefined;
+    });
+    const close = vi.fn(async () => undefined);
+    page.goto = goto;
+    page.close = close;
+    (ctx.page as unknown as { url: () => string }).url = () => current;
+
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("169.254.169.254");
+    expect(result.error).toContain("could not leave that page, so it closed it");
+    expect(goto.mock.calls.at(-1)![0]).toBe("about:blank");
+    expect(goto.mock.calls.at(-1)![1]).toEqual({ timeout: 5_000 });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  /** A context whose visit lands on a refused page that about:blank cannot replace. */
+  function stuckOnRefusedPage(close: () => Promise<void>): StepContext {
+    const { ctx } = makeCtx("https://shop.example/");
+    let current = "https://shop.example/";
+    const page = ctx.page as unknown as {
+      goto: (u: string) => Promise<unknown>;
+      close: () => Promise<void>;
+      url: () => string;
+    };
+    page.goto = async (u: string) => {
+      if (u === "about:blank") throw new Error("page.goto: Timeout 5000ms exceeded.");
+      current = "http://169.254.169.254/latest/meta-data/";
+      return undefined;
+    };
+    page.close = close;
+    page.url = () => current;
+    return ctx;
+  }
+
+  it("takes no failure screenshot of a refused page it closed, and marks the page given up on", async () => {
+    const ctx = stuckOnRefusedPage(async () => undefined);
+    expect(pageAbandoned(ctx.page)).toBe(false);
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.error).toContain("could not leave that page, so it closed it");
+    expect(result.screenshot).toBeUndefined();
+    const shots = (ctx.recorder.screenshot as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+    expect(shots.filter((name) => name.endsWith("-FAIL"))).toEqual([]);
+    expect(pageAbandoned(ctx.page)).toBe(true);
+  });
+
+  it("stops waiting for a close that does not finish", async () => {
+    vi.useFakeTimers();
+    try {
+      const ctx = stuckOnRefusedPage(() => new Promise<void>(() => undefined));
+      let settled = false;
+      const running = executeStep(visit("https://93.184.215.14/go"), ctx, "model").then((r) => {
+        settled = true;
+        return r;
+      });
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      const result = await running;
+      expect(result.error).toContain("could not leave that page, so it closed it");
+      expect(pageAbandoned(ctx.page)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not mark a refused page it left as given up on", async () => {
+    const { ctx } = makeCtx("https://shop.example/", "http://169.254.169.254/latest/meta-data/");
+    await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(pageAbandoned(ctx.page)).toBe(false);
+  });
+
+  it("does not close a refused page it left", async () => {
+    const { ctx } = makeCtx("https://shop.example/", "http://169.254.169.254/latest/meta-data/");
+    const close = vi.fn(async () => undefined);
+    (ctx.page as unknown as { close: () => Promise<void> }).close = close;
+    const result = await executeStep(visit("https://93.184.215.14/go"), ctx, "model");
+    expect(result.status).not.toBe("pass");
+    expect(result.error).not.toContain("could not leave");
+    expect(close).not.toHaveBeenCalled();
   });
 
   it("keeps the navigation's own error when it timed out before the page changed", async () => {

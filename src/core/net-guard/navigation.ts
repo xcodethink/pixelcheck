@@ -257,12 +257,23 @@ function reaching(r: Route, entry: FailedRequest): string {
 }
 
 /**
- * The guard's own answer in place of a top-level document: its 403 when it
- * refused it, or its 502 when the upstream proxy could not carry it, and
- * only when the guard has a record of that; or, for plain http, its 502
- * when the name did not resolve or the site did not answer.
+ * The guard's own answer in place of a plain http top-level document: its
+ * 403 when it refused it, or its 502 when the upstream proxy could not carry
+ * it, and only when the guard has a record of that; or its 502 when the name
+ * did not resolve or the site did not answer.
  */
 function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redirected: boolean): Stop | undefined {
+  // The guard writes its own answer only for plain http, and drops a site's
+  // own copy of its headers there. Over https the guard only opens a tunnel,
+  // and the site writes every header the browser sees, these included: a
+  // page that sent them would otherwise be reported as refused or failed.
+  let u: URL;
+  try {
+    u = new URL(res.url());
+  } catch {
+    return undefined;
+  }
+  if (u.protocol !== "http:") return undefined;
   const headers = typeof res.headers === "function" ? res.headers() : {};
   const key = targetOf(res.url());
   const r = route(landing, res.url(), redirected);
@@ -274,20 +285,11 @@ function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redi
     const entry = failedSince(landing).find((f) => f.target === key);
     if (entry) return { kind: "failed", entry, detail: reaching(r, entry) };
   }
-  // Only on plain http, where the guard writes the answer and drops a site's
-  // own copy of these headers; over https the site writes everything.
   const noAnswer = headers[NO_ANSWER_HEADER];
   if (headers[UNRESOLVED_HEADER] !== undefined || noAnswer !== undefined) {
-    try {
-      const u = new URL(res.url());
-      if (u.protocol === "http:") {
-        const detail = r === "self" ? "" : `${ROUTE_TO[r]}${u.host}.`;
-        if (headers[UNRESOLVED_HEADER] !== undefined) return { kind: "unresolved", host: u.hostname, detail };
-        return { kind: "unanswered", host: u.host, reason: noAnswer!, detail };
-      }
-    } catch {
-      // Not a URL: nothing to say.
-    }
+    const detail = r === "self" ? "" : `${ROUTE_TO[r]}${u.host}.`;
+    if (headers[UNRESOLVED_HEADER] !== undefined) return { kind: "unresolved", host: u.hostname, detail };
+    return { kind: "unanswered", host: u.host, reason: noAnswer!, detail };
   }
   return undefined;
 }

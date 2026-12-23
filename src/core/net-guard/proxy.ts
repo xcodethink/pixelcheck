@@ -231,6 +231,14 @@ export const UNRESOLVED_HEADER = "x-pixelcheck-unresolved";
  */
 export const NO_ANSWER_HEADER = "x-pixelcheck-no-answer";
 
+/** The headers on the guard's own answers, which the navigation reads; a site's own copy is dropped. */
+const GUARD_HEADERS: ReadonlySet<string> = new Set([
+  "x-pixelcheck-blocked",
+  "x-pixelcheck-failed",
+  UNRESOLVED_HEADER,
+  NO_ANSWER_HEADER,
+]);
+
 /** A reason as a header value: printable ASCII only, and short. */
 function headerSafe(reason: string): string {
   const printable = reason.replace(/[^\x20-\x7e]/g, "?");
@@ -612,8 +620,9 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
           }
           const back: http.OutgoingHttpHeaders = {};
           for (const [k, v] of Object.entries(upRes.headers)) {
-            // A site does not get to say its own name did not resolve, or that it did not answer.
-            if (!RESPONSE_HOP_HEADERS.has(k) && k !== UNRESOLVED_HEADER && k !== NO_ANSWER_HEADER && v !== undefined) back[k] = v;
+            // A site does not get to say the guard refused or could not carry
+            // it, that its own name did not resolve, or that it did not answer.
+            if (!RESPONSE_HOP_HEADERS.has(k) && !GUARD_HEADERS.has(k) && v !== undefined) back[k] = v;
           }
           // The site writes this status line. Node reads a code of 000 or a
           // reason with a control character in it, but will not write either:
