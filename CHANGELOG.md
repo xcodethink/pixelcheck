@@ -25,6 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The browser and ffmpeg downloads are written to a folder only you can
+  open.** `pixelcheck install`, `doctor --fix` and the automatic download
+  when the browser is missing wrote the archive to a fixed name in the
+  shared temporary folder, made from the browser revision and the process
+  id. On a machine shared with other users, another account could create
+  that file first and replace the archive between the download and the
+  unpacking. Each download now gets a new folder with a random name that
+  only your user can open, deleted once the archive is unpacked.
+  SECURITY.md also says why the download is not checked against a
+  checksum, and what the browser's debugging port exposes while an audit,
+  `extract`, or an `act` call with an `act` step is running.
 - **The page the network guard answers with no longer gives the proxy's
   address.** When the proxy PixelCheck was set to use could not carry a
   plain `http://` request, the guard's 502 page said which proxy it was,
