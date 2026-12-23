@@ -45,6 +45,9 @@ jobs:
   measure:
     name: Measure attack-success-rate
     runs-on: ubuntu-latest
+    # The API key is a secret of the model-eval environment, which only
+    # protected branches can use, so a run from any other branch gets no key.
+    environment: model-eval
     # Without a key the measurement cannot run at all. Skipping loudly beats a
     # job that reports success having measured nothing.
     if: github.repository == 'xcodethink/pixelcheck'
