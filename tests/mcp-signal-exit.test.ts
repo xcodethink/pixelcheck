@@ -14,6 +14,13 @@
 import { EventEmitter } from "node:events";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 
+// A stand-in for the listener src/core/delete-at-exit.ts adds while a
+// unit's browser profile is pending; the real one would act on the signal.
+const deleteAtExitListener = vi.hoisted(() => () => {});
+vi.mock("../src/core/delete-at-exit.js", () => ({
+  isDeleteAtExitListener: (listener: unknown) => listener === deleteAtExitListener,
+}));
+
 import { exitOnStopSignals, type SignalTarget } from "../src/mcp/signal-exit.js";
 
 const sleep = (ms: number) => vi.advanceTimersByTime(ms);
@@ -110,5 +117,14 @@ describe("exitOnStopSignals", () => {
     expect(target.listenerCount("SIGHUP")).toBe(0);
     target.emit("SIGTERM", "SIGTERM");
     expect(exits).toEqual([]);
+  });
+});
+
+describe("exitOnStopSignals and a pending browser profile", () => {
+  it("does not take the listener that deletes the profile for a browser closing", () => {
+    const { target, exits } = setup();
+    target.on("SIGTERM", deleteAtExitListener);
+    target.emit("SIGTERM", "SIGTERM");
+    expect(exits).toEqual([143]);
   });
 });

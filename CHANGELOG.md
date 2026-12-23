@@ -42,6 +42,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SECURITY.md also says why the download is not checked against a
   checksum, and what the browser's debugging port exposes while an audit,
   `extract`, or an `act` call with an `act` step is running.
+- **A scenario's browser profile no longer stays in the report folder.**
+  With `persistent_storage: true`, the browser profile, which holds the
+  cookies and saved sign-ins of the sites visited, was written to the
+  unit's report folder and kept after the run. Report folders are synced,
+  archived and shared, and a copied profile signs its reader in. The
+  profile is never reused by a later run, so it now lives in a temporary
+  folder only your user can open and is deleted when the unit ends, also
+  when the unit fails or times out, or when Ctrl-C or a stop signal ends
+  the run first. Profiles left by earlier versions are
+  still listed by `pixelcheck doctor`.
 - **EKS Pod Identity's IPv6 address is refused as a metadata endpoint.**
   `fd00:ec2::23`, the IPv6 address of the agent that hands pods their AWS
   credentials, was treated as a private address, so
