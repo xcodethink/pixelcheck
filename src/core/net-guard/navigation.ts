@@ -49,6 +49,7 @@ import {
   type BlockedRequest,
   type FailedRequest,
 } from "./proxy.js";
+import { guardRecordMark, guardRecordSince, type GuardRecordMark } from "./records.js";
 import { currentNetGuard, type NetGuardScope } from "./scope.js";
 
 /** How a refused or failed tunnel shows up in the browser: the guard answered 403 or 502, or closed it. */
@@ -122,9 +123,13 @@ interface Landing {
   scope: NetGuardScope;
   /** The URL the caller asked to open. */
   url: string;
-  /** How many refusals and failures the scope held when it began: older ones are not this navigation's. */
-  from: number;
-  fromFailed: number;
+  /**
+   * Where the scope's refusals and failures stood when it began: older ones
+   * are not this navigation's. A mark, not only a length, since the lists
+   * stop growing once full and later records are found by number.
+   */
+  from: GuardRecordMark;
+  fromFailed: GuardRecordMark;
   /** Top-level requests since it began: the URL, each redirect, and any navigation the page made. */
   hops: string[];
   stop?: Stop;
@@ -252,12 +257,14 @@ async function leave(page: Pick<Page, "goto">): Promise<void> {
   await page.goto("about:blank").catch(() => {});
 }
 
-function since(landing: Landing): BlockedRequest[] {
-  return landing.scope.blocked.slice(landing.from);
+/** The guard's record of refusing `target` since the landing began. */
+function refusedSince(landing: Landing, target: string | undefined): BlockedRequest | undefined {
+  return target === undefined ? undefined : guardRecordSince(landing.scope.blocked, landing.from, target);
 }
 
-function failedSince(landing: Landing): FailedRequest[] {
-  return landing.scope.failed.slice(landing.fromFailed);
+/** The guard's record of the upstream proxy failing `target` since the landing began. */
+function failedSince(landing: Landing, target: string | undefined): FailedRequest | undefined {
+  return target === undefined ? undefined : guardRecordSince(landing.scope.failed, landing.fromFailed, target);
 }
 
 function route(landing: Landing, to: string, redirected: boolean): Route {
@@ -292,11 +299,11 @@ function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redi
   const key = targetOf(res.url());
   const r = route(landing, res.url(), redirected);
   if (headers["x-pixelcheck-blocked"] !== undefined) {
-    const entry = since(landing).find((b) => b.target === key);
+    const entry = refusedSince(landing, key);
     if (entry) return { kind: "refused", entry, detail: `${ROUTE[r]}the guard answered 403 in its place.` };
   }
   if (headers["x-pixelcheck-failed"] !== undefined) {
-    const entry = failedSince(landing).find((f) => f.target === key);
+    const entry = failedSince(landing, key);
     if (entry) return { kind: "failed", entry, detail: reaching(r, entry) };
   }
   const noAnswer = headers[NO_ANSWER_HEADER];
@@ -312,9 +319,9 @@ function answered(landing: Landing, res: Pick<Response, "url" | "headers">, redi
 function tunnelStop(landing: Landing, url: string, r: Route, text: string): Stop | undefined {
   const key = tunnelOf(url);
   if (key === undefined) return undefined;
-  const refused = since(landing).find((b) => b.target === key);
+  const refused = refusedSince(landing, key);
   if (refused) return { kind: "refused", entry: refused, detail: `${ROUTE[r]}the browser reported ${text}.` };
-  const failed = failedSince(landing).find((f) => f.target === key);
+  const failed = failedSince(landing, key);
   if (failed) return { kind: "failed", entry: failed, detail: `${reaching(r, failed)} The browser reported ${text}.`.trim() };
   return undefined;
 }
@@ -368,7 +375,7 @@ export async function gotoChecked(
   const scope = currentNetGuard();
   if (!scope) return page.goto(url, options);
   watch(page);
-  const landing: Landing = { scope, url, from: scope.blocked.length, fromFailed: scope.failed.length, hops: [] };
+  const landing: Landing = { scope, url, from: guardRecordMark(scope.blocked), fromFailed: guardRecordMark(scope.failed), hops: [] };
   landings.set(page, landing);
   let response: Response | null;
   try {
