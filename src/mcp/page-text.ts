@@ -30,7 +30,7 @@
 
 import { randomBytes } from "node:crypto";
 
-import { clipFirstLine } from "../core/error-text.js";
+import { clipFirstLine, clipText, ERROR_LINE_MAX } from "../core/error-text.js";
 
 /** One reply's fence: a fresh random token. */
 export interface PageTextMarker {
@@ -317,7 +317,9 @@ const NO_JSON_LEAD = "No valid JSON found in response: ";
  *     and diagnose quote in their errors.
  * With `coveredInStep`, the covering element is not kept at all: the
  * sentence says an element the step's error names covers the target, and
- * the first line is cut to 200 characters again. Parts that overlap are
+ * the first line, fence markers included, is kept to 200 characters. The
+ * covering sentence counts only before any other part's lead, and a lead
+ * inside the element is the element's text. Parts that overlap are
  * fenced as one; text without such a part is returned as it is. The wordings these rely on are written elsewhere;
  * tests/page-text-fields.test.ts builds PixelCheck's with the code that
  * writes them, so a changed wording fails there, and Playwright's from a
@@ -336,29 +338,26 @@ function fenceQuotes(text: string, fence: (quoted: string) => string, covered: "
   const spans: Array<[number, number]> = [];
 
   const firstLineEnd = text.includes("\n") ? text.indexOf("\n") : text.length;
+  // describeError's sentence starts the text. After a quote's lead it is
+  // the quote's own words (a script can throw any message), not a covered
+  // action.
+  const firstQuoteLead = Math.min(...otherQuotes(text, 0).map((q) => q.lead));
   const lead = covered === "done" ? -1 : text.indexOf(COVERED_LEAD);
-  if (lead !== -1 && lead < firstLineEnd) {
+  let searchFrom = 0;
+  if (lead !== -1 && lead < firstLineEnd && lead < firstQuoteLead) {
     const start = lead + COVERED_LEAD.length;
     const tail = text.lastIndexOf(COVERED_TAIL, firstLineEnd - COVERED_TAIL.length);
     if (tail > start && covered === "say") {
       const said = text.slice(0, lead) + COVERED_IN_STEP + text.slice(tail + COVERED_TAIL.length);
       return fenceQuotes(clipFirstLine(said), fence, "done");
     }
-    if (tail > start) spans.push([start, tail]);
+    if (tail > start) {
+      spans.push([start, tail]);
+      // A lead inside the element is the page's text, and stays in its fence.
+      searchFrom = tail;
+    }
   }
-
-  const script = PAGE_SCRIPT_ERROR.exec(text);
-  if (script) spans.push([script.index + script[0].length, text.length]);
-
-  const stagehand = text.indexOf(STAGEHAND_LEAD);
-  if (stagehand !== -1) spans.push([stagehand + STAGEHAND_LEAD.length, text.length]);
-
-  const noJson = text.indexOf(NO_JSON_LEAD);
-  if (noJson !== -1) {
-    const start = noJson + NO_JSON_LEAD.length;
-    const end = text.lastIndexOf("...");
-    spans.push([start, end >= start ? end : text.length]);
-  }
+  for (const q of otherQuotes(text, searchFrom)) spans.push(q.span);
 
   if (spans.length === 0) return text;
   spans.sort((x, y) => x[0] - y[0]);
@@ -368,13 +367,82 @@ function fenceQuotes(text: string, fence: (quoted: string) => string, covered: "
     if (last && start <= last[1]) last[1] = Math.max(last[1], end);
     else merged.push([start, end]);
   }
+  if (covered === "fence") return fenceSpans(text, merged, fence);
+  return fitFirstLine(text, merged, fence);
+}
+
+/** The quotes other than a covering element that start at or after `from`: where each lead is, and the part it quotes. */
+function otherQuotes(text: string, from: number): Array<{ lead: number; span: [number, number] }> {
+  const found: Array<{ lead: number; span: [number, number] }> = [];
+  const scriptPattern = new RegExp(PAGE_SCRIPT_ERROR.source, "g");
+  scriptPattern.lastIndex = from;
+  const script = scriptPattern.exec(text);
+  if (script) found.push({ lead: script.index, span: [script.index + script[0].length, text.length] });
+
+  const stagehand = text.indexOf(STAGEHAND_LEAD, from);
+  if (stagehand !== -1) found.push({ lead: stagehand, span: [stagehand + STAGEHAND_LEAD.length, text.length] });
+
+  const noJson = text.indexOf(NO_JSON_LEAD, from);
+  if (noJson !== -1) {
+    const start = noJson + NO_JSON_LEAD.length;
+    const end = text.lastIndexOf("...");
+    found.push({ lead: noJson, span: [start, end >= start ? end : text.length] });
+  }
+  return found;
+}
+
+/** `text` with each of `spans` (sorted, apart) passed through `fence`. */
+function fenceSpans(text: string, spans: ReadonlyArray<readonly [number, number]>, fence: (quoted: string) => string): string {
   let out = "";
   let at = 0;
-  for (const [start, end] of merged) {
+  for (const [start, end] of spans) {
     out += text.slice(at, start) + fence(text.slice(start, end));
     at = end;
   }
   return out + text.slice(at);
+}
+
+function firstLineLength(text: string): number {
+  const nl = text.indexOf("\n");
+  return nl === -1 ? text.length : nl;
+}
+
+/**
+ * An act result's error with its quotes fenced, its first line still at
+ * most ERROR_LINE_MAX characters: the fence's markers count, so the page's
+ * part of that line is cut further, as clipFirstLine cut it before. The
+ * failed step's error holds the whole quote. When even an empty quote
+ * would not fit, the quote starts on the next line.
+ */
+function fitFirstLine(text: string, spans: Array<[number, number]>, fence: (quoted: string) => string): string {
+  for (let pass = 0; pass < 3; pass++) {
+    const out = fenceSpans(text, spans, fence);
+    const over = firstLineLength(out) - ERROR_LINE_MAX;
+    if (over <= 0) return out;
+    const lineEnd = firstLineLength(text);
+    const span = spans.filter(([start]) => start < lineEnd).pop();
+    if (!span) return out;
+    const partEnd = Math.min(span[1], lineEnd);
+    const part = text.slice(span[0], partEnd);
+    const keep = part.length - over;
+    if (keep < 1) break;
+    const cut = clipText(part, keep);
+    const shift = cut.length - part.length;
+    text = text.slice(0, span[0]) + cut + text.slice(partEnd);
+    for (const s of spans) {
+      if (s[0] >= partEnd) s[0] += shift;
+      if (s[1] >= partEnd) s[1] += shift;
+    }
+  }
+  const lineEnd = firstLineLength(text);
+  const span = spans.filter(([start]) => start < lineEnd).pop();
+  if (!span) return fenceSpans(text, spans, fence);
+  const at = span[0];
+  for (const s of spans) {
+    if (s[0] >= at) s[0] += 1;
+    if (s[1] >= at) s[1] += 1;
+  }
+  return fenceSpans(`${text.slice(0, at)}\n${text.slice(at)}`, spans, fence);
 }
 
 function firstString(...values: unknown[]): string | undefined {
