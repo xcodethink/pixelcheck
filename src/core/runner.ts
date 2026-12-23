@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import pLimit from "p-limit";
 import { getLogger } from "./logger.js";
+import { deleteAtExit, keepAtExit } from "./delete-at-exit.js";
 
 const log = getLogger("runner");
 import type {
@@ -413,6 +415,7 @@ async function runOne(
   });
 
   let wrapper: Awaited<ReturnType<typeof createStagehandWrapper>> | undefined;
+  let profileDir: string | undefined;
   let videoPath: string | undefined;
   let screencastHandle: ScreencastHandle | undefined;
   const cost = { value: 0 };
@@ -503,10 +506,17 @@ async function runOne(
       }
     }
 
-    // Persistent storage for extension scenarios
-    const userDataDir = opts.scenario.persistent_storage
-      ? path.join(unitDir, "user-data")
-      : undefined;
+    // Persistent storage for extension scenarios. The profile holds the
+    // cookies and saved sign-ins of the sites the unit visits, and no later
+    // unit reuses it, so it is not kept in the report folder (which is
+    // synced, archived and shared): it lives in a temporary folder only this
+    // user can open, and is deleted when the unit ends.
+    if (opts.scenario.persistent_storage) {
+      profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "pixelcheck-profile-"));
+      // Deleted at exit too, should a stop signal end the process before the unit does.
+      deleteAtExit(profileDir);
+    }
+    const userDataDir = profileDir;
 
     wrapper = await createStagehandWrapper({
       persona: opts.persona,
@@ -719,6 +729,22 @@ async function runOne(
     // Set after the work unwinds: the forced close makes the in-flight
     // operation throw, and that crash is a symptom of the deadline.
     executionError = errorBeforeDeadline ?? deadlineMessage;
+  }
+
+  // The browser is closed on both paths above; delete its profile. Chromium
+  // can hold files for a moment after it exits, hence the retries.
+  if (profileDir) {
+    try {
+      fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      keepAtExit(profileDir);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      log.warn({ profileDir, reason }, "could not delete the unit's browser profile");
+      opts.warnings?.add(
+        `The browser profile of ${opts.persona.id}__${opts.scenario.id} could not be deleted (${reason}). ` +
+          `It holds the cookies of the sites visited; delete ${profileDir} by hand.`,
+      );
+    }
   }
 
   // Aggregate scores from critic results

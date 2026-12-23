@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`compare` says what `fast` mode sees.** In `fast` mode, and in the
+  synthesis call of the default `double_blind` mode, each side is one
+  image of the whole page scaled down to fit, so small text on a tall page
+  can be unreadable there. The tool description and the README now say so,
+  and that the default mode's per-side judges see each page at full
+  resolution, in slices. Behaviour is unchanged.
 - **Local pages are no longer cached by default.** `see` (with a goal),
   `judge`, `extract` and `diagnose` cached results by address for 24
   hours. A page on a development server changes between calls, and the
@@ -25,6 +31,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **The browser and ffmpeg downloads are written to a folder only you can
+  open.** `pixelcheck install`, `doctor --fix` and the automatic download
+  when the browser is missing wrote the archive to a fixed name in the
+  shared temporary folder, made from the browser revision and the process
+  id. On a machine shared with other users, another account could create
+  that file first and replace the archive between the download and the
+  unpacking. Each download now gets a new folder with a random name that
+  only your user can open, deleted once the archive is unpacked.
+  SECURITY.md also says why the download is not checked against a
+  checksum, and what the browser's debugging port exposes while an audit,
+  `extract`, or an `act` call with an `act` step is running.
+- **A scenario's browser profile no longer stays in the report folder.**
+  With `persistent_storage: true`, the browser profile, which holds the
+  cookies and saved sign-ins of the sites visited, was written to the
+  unit's report folder and kept after the run. Report folders are synced,
+  archived and shared, and a copied profile signs its reader in. The
+  profile is never reused by a later run, so it now lives in a temporary
+  folder only your user can open and is deleted when the unit ends, also
+  when the unit fails or times out, or when Ctrl-C or a stop signal ends
+  the run first. Profiles left by earlier versions are
+  still listed by `pixelcheck doctor`.
 - **EKS Pod Identity's IPv6 address is refused as a metadata endpoint.**
   `fd00:ec2::23`, the IPv6 address of the agent that hands pods their AWS
   credentials, was treated as a private address, so
