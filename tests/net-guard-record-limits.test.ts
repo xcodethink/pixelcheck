@@ -369,6 +369,31 @@ describe("a navigation whose record a flood pushed out", () => {
     expect(result).toBe("opened");
   }, 60_000);
 
+  it("still fails when the guard refused its https tunnel and then 1,001 other targets", async () => {
+    const { result: err } = await inScope(policy(), async (g) => {
+      await flood(g, KEPT, (i) => `http://10.0.0.6/${i}`);
+      const page = guardedPage(async () => {
+        expect(await connectVia(g, "10.0.0.1:443")).toBe(403);
+        // Refused before the browser reports the tunnel error.
+        await flood(g, PAST_FINDABLE, (i) => `http://10.0.0.5/${i}`);
+        return { url: "https://10.0.0.1/", failure: "net::ERR_TUNNEL_CONNECTION_FAILED" };
+      });
+      return gotoChecked(page, "https://10.0.0.1/").catch((e: unknown) => e);
+    });
+    expect(err).toBeInstanceOf(GuardRefusedPageError);
+    expect((err as Error).message).toContain("refused 10.0.0.1:443, or its proxy could not carry it");
+  }, 60_000);
+
+  it("does not take the browser's tunnel error alone for a refusal while no record was let go of", async () => {
+    const { result: err } = await inScope(policy(), async (g) => {
+      await flood(g, KEPT + 10, (i) => `http://10.0.0.5/${i}`);
+      const page = guardedPage(async () => ({ url: "https://example.test/", failure: "net::ERR_TUNNEL_CONNECTION_FAILED" }));
+      return gotoChecked(page, "https://example.test/").catch((e: unknown) => e);
+    });
+    expect(err).not.toBeInstanceOf(GuardRefusedPageError);
+    expect((err as Error).message).toContain("net::ERR_TUNNEL_CONNECTION_FAILED");
+  }, 60_000);
+
   it("still fails when a service worker passed the guard's answer on", async () => {
     // A service worker that calls fetch() for the navigation hands the page
     // the guard's own answer; once the record is pushed out, the header is

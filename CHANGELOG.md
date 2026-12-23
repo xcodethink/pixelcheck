@@ -257,7 +257,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (marked with "…"), and only counts the rest. The reply's notice names
   where the kept ones went and ends with "and N more requests after the
   first 50, counted but not listed". A navigation the guard refuses after
-  that still fails the call, as before.
+  that still fails the call, as before. If the page had over a thousand
+  other requests refused in the meantime, the guard may no longer hold the
+  record that says why; the call then fails all the same, and an https
+  navigation's error says the guard refused it or its proxy could not
+  carry it.
 - **Audits that start in the same second each get their own report.** A
   run's folder and id were its start time to the second plus the tag, so
   parallel `audit_url` or `explore_url` calls (an AI client sends them

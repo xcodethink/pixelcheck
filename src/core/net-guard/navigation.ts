@@ -123,7 +123,8 @@ type Stop =
   | { kind: "refused"; entry: BlockedRequest; detail: string }
   | { kind: "failed"; entry: FailedRequest; detail: string }
   | { kind: "unresolved"; host: string; detail: string }
-  | { kind: "unanswered"; host: string; reason: string; detail: string };
+  | { kind: "unanswered"; host: string; reason: string; detail: string }
+  | { kind: "pushedOut"; target: string; detail: string };
 
 /** The page's navigation since the last `gotoChecked`. */
 interface Landing {
@@ -221,6 +222,15 @@ function refusal(url: string, entry: BlockedRequest, detail: string): GuardRefus
   return new GuardRefusedPageError(`${head}\nDetail: ${detail}`);
 }
 
+/** A tunnel the guard refused or could not carry, whose record more refusals pushed out. */
+function pushedOut(url: string, target: string, detail: string): GuardRefusedPageError {
+  const head =
+    `Could not open ${clip(url, MAX_URL_CHARS)}: PixelCheck's network guard refused ${placeOf(target)}, ` +
+    "or its proxy could not carry it, so there is no page to read. The page had so many other requests " +
+    "refused that the guard no longer holds the record of this one, which would say which.";
+  return new GuardRefusedPageError(`${head}\nDetail: ${detail}`);
+}
+
 function proxyFailure(url: string, entry: FailedRequest, detail: string): UpstreamProxyError {
   const head = `Could not open ${clip(url, MAX_URL_CHARS)}: the proxy ${entry.via} ${entry.reason}.`;
   const setBy = entry.from === "persona" ? "the persona's proxy" : "HTTPS_PROXY, HTTP_PROXY or ALL_PROXY";
@@ -257,6 +267,7 @@ function unanswered(url: string, host: string, reason: string, detail: string): 
 function errorFor(url: string, stop: Stop, detail = stop.detail): Error {
   if (stop.kind === "unresolved") return unresolved(url, stop.host, detail);
   if (stop.kind === "unanswered") return unanswered(url, stop.host, stop.reason, detail);
+  if (stop.kind === "pushedOut") return pushedOut(url, stop.target, detail);
   return stop.kind === "refused" ? refusal(url, stop.entry, detail) : proxyFailure(url, stop.entry, detail);
 }
 
@@ -358,6 +369,22 @@ function tunnelStop(landing: Landing, url: string, r: Route, text: string): Stop
   return undefined;
 }
 
+/**
+ * A tunnel the browser could not open, with no record of it, while a flood
+ * of other refusals since the landing began may have pushed that record
+ * out. The guard refused it or the proxy could not carry it, and which is
+ * not known. Like the header on plain http (refusedByHeader), this errs on
+ * the side of a refusal. With no record let go of, the browser's error
+ * alone is not taken as one: a site's own failure reads the same.
+ */
+function pushedOutStop(landing: Landing, url: string, r: Route, text: string): Stop | undefined {
+  const key = tunnelOf(url);
+  if (key === undefined) return undefined;
+  const dropped =
+    guardRecordsDroppedSince(landing.scope.blocked, landing.from) || guardRecordsDroppedSince(landing.scope.failed, landing.fromFailed);
+  return dropped ? { kind: "pushedOut", target: key, detail: `${ROUTE[r]}the browser reported ${text}.` } : undefined;
+}
+
 function isTopLevel(page: WatchedPage, req: Request): boolean {
   try {
     return req.isNavigationRequest() && req.frame() === page.mainFrame();
@@ -384,18 +411,21 @@ function watch(page: WatchedPage): void {
     if (!landing || landing.stop || !isTopLevel(page, req)) return;
     const text = req.failure()?.errorText ?? "";
     if (!REFUSED_TUNNEL.test(text)) return;
-    landing.stop = tunnelStop(landing, req.url(), route(landing, req.url(), req.redirectedFrom() !== null), text);
+    const r = route(landing, req.url(), req.redirectedFrom() !== null);
+    landing.stop = tunnelStop(landing, req.url(), r, text) ?? pushedOutStop(landing, req.url(), r, text);
   });
 }
 
 /**
  * For a failed https navigation whose failure event has not arrived: the
  * first of its own hops the guard refused, or else one the proxy could not
- * carry.
+ * carry; with no record of either, its last hop when a record may have been
+ * pushed out (pushedOutStop), since the hops before it led on to it.
  */
 function hopStop(landing: Landing, text: string): Stop | undefined {
   const stops = landing.hops.map((hop) => tunnelStop(landing, hop, "self", text)).filter((s) => s !== undefined);
-  return stops.find((s) => s.kind === "refused") ?? stops[0];
+  const last = landing.hops[landing.hops.length - 1];
+  return stops.find((s) => s.kind === "refused") ?? stops[0] ?? (last === undefined ? undefined : pushedOutStop(landing, last, "self", text));
 }
 
 /** `page.goto`, failing with {@link GuardRefusedPageError} when the guard refused the document. */
