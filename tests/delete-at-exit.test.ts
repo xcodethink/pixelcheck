@@ -54,7 +54,7 @@ describe("folders deleted at exit", () => {
  * way (it ends the process outright), so these run elsewhere.
  */
 describe.skipIf(process.platform === "win32")("folders deleted on a stop signal", () => {
-  function signalProbe(mode: "alone" | "other" | "kept"): Promise<{
+  function signalProbe(mode: "alone" | "other" | "kept" | "closing"): Promise<{
     dir: string;
     out: string;
     code: number | null;
@@ -94,11 +94,17 @@ describe.skipIf(process.platform === "win32")("folders deleted on a stop signal"
     expect(fs.existsSync(r.dir)).toBe(false);
   }, 60_000);
 
-  it("leaves the ending to another listener, after deleting the folder", async () => {
+  it("leaves the ending to another listener, and deletes the folder when the process exits", async () => {
     const r = await signalProbe("other");
     expect(r.out).toContain("other listener ran");
     expect(r.code).toBe(0);
     expect(r.signal).toBeNull();
+    expect(fs.existsSync(r.dir)).toBe(false);
+  }, 60_000);
+
+  it("deletes the folder only after another listener has ended the process, so a browser closing cannot leave it written", async () => {
+    const r = await signalProbe("closing");
+    expect(r.code).toBe(0);
     expect(fs.existsSync(r.dir)).toBe(false);
   }, 60_000);
 

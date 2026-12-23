@@ -8,11 +8,12 @@ import * as fs from "node:fs";
  * SIGINT handler closes the browsers and exits, and so does the MCP server
  * on SIGTERM and SIGHUP; the unit's own clean-up never runs then, but the
  * process's "exit" event does, synchronously, so the folders still pending
- * are deleted there. When nothing else listens for the signal (before the
- * browser starts, after it closed, or after the owner could not delete the
+ * are deleted there, once the browser is closed and can no longer write to
+ * them. When nothing else listens for the signal (before the browser
+ * starts, after it closed, or after the owner could not delete the
  * folder), Node would end the process without an "exit" event; so while a
  * folder is pending, this listens for SIGINT, SIGTERM and SIGHUP itself,
- * deletes the folders, and, if nothing else listens, stops listening and
+ * and if nothing else listens, deletes the folders, stops listening and
  * sends the signal again, so the process ends as the signal would have
  * ended it. With no folder pending it does not listen. A process killed
  * outright (SIGKILL) runs nothing.
@@ -42,10 +43,12 @@ function deletePending(): void {
 }
 
 function onSignal(signal: StopSignal): void {
-  deletePending();
-  // Another listener (Playwright, the MCP server) decides how the process
-  // ends, and the "exit" event then tries again whatever is still pending.
+  // Another listener (Playwright, the MCP server) closes the browser and
+  // decides how the process ends; the "exit" event then deletes the folders.
+  // Deleting them now, while the browser is still open, would let it write
+  // its profile again as it closes.
   if (process.listenerCount(signal) > 1) return;
+  deletePending();
   stopListeningForSignals();
   process.kill(process.pid, signal);
 }
