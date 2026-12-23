@@ -78,7 +78,10 @@ function fakeOpen(args: {
       url: () => args.finalUrl ?? "https://example.com/",
       title: async () => args.title ?? "fake",
       screenshot: async () => png,
-      evaluate: async () => {
+      evaluate: async (fn: unknown) => {
+        // The scroll before a full-page screenshot is not one of the calls
+        // counted here: it reports that it reached the end of the page.
+        if (String(fn).includes("scrollBy")) return true;
         const impl = evalImpls[Math.min(calls.evaluate, evalImpls.length - 1)]!;
         calls.evaluate++;
         return impl();
