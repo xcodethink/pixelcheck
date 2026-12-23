@@ -7,7 +7,7 @@ import { getCostGuard } from "./cost-guard.js";
  *
  * Anthropic's reference uses Xvfb + a Linux desktop. We replace that with
  * Playwright primitives so we get:
- *   - real Chromium with stealth fingerprints (vs. Xvfb desktop)
+ *   - real Chromium (vs. Xvfb desktop)
  *   - same browser context as the rest of the audit (cookies, localStorage)
  *   - no Docker requirement
  *   - lightning-fast screenshots vs X11 grabs

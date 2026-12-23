@@ -393,7 +393,9 @@ describe("act — per-step dispatch (deterministic kinds)", () => {
     expect(state.calls.click).toEqual([{ selector: "button.cta" }]);
     expect(state.calls.fill).toEqual([{ selector: "input[name=email]", value: "a@b.c" }]);
     expect(state.calls.press).toEqual([]); // top-level keyboard.press path is silent in fake
-    expect(state.calls.waitForTimeout).toEqual([250]);
+    // The wait step's 250 ms, then the settle after the scroll that comes
+    // before each full-page screenshot: the screenshot step's and the final one.
+    expect(state.calls.waitForTimeout).toEqual([250, 600, 600]);
     expect(state.calls.waitForSelector).toEqual([{ selector: "#done", state: "hidden" }]);
     expect(state.calls.scroll).toEqual([{ selector: ".footer" }]);
     expect(state.calls.screenshot).toBeGreaterThanOrEqual(2); // step 7 + final

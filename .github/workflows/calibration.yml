@@ -44,6 +44,9 @@ jobs:
   calibrate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The API key is a secret of the model-eval environment, which only
+    # protected branches can use, so a run from any other branch gets no key.
+    environment: model-eval
 
     steps:
       - uses: actions/checkout@v7
