@@ -64,6 +64,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PIXELCHECK_ALLOW_HOSTS` opens it. A name whose first answer is the named
   address, an entry naming the host, `PIXELCHECK_ALLOW_PRIVATE=1` and the
   address itself open as before.
+- **The page the network guard answers with no longer gives the proxy's
+  address.** When the proxy PixelCheck was set to use could not carry a
+  plain `http://` request, the guard's 502 page said which proxy it was,
+  with its scheme, host and port. The page under test can read that
+  answer. It now says only that the proxy failed and, for the failures
+  PixelCheck names (refused, not found, closed, timed out), why. Other
+  errors carry Node's own message, which can include the proxy's address,
+  so the page is told only that the proxy failed. The reply to your AI
+  still names the proxy, the full error and how to fix it.
 - **EKS Pod Identity's IPv6 address is refused as a metadata endpoint.**
   `fd00:ec2::23`, the IPv6 address of the agent that hands pods their AWS
   credentials, was treated as a private address, so
