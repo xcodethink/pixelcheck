@@ -45,6 +45,7 @@ import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
 import { extractDomSummary, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
+import { scrollForLazyContent } from "../lazy-scroll.js";
 import { readTitle, withinReadLimit } from "../page-read-limit.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
@@ -428,6 +429,9 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         title = await readTitle(page);
 
         try {
+          // A full-page screenshot does not scroll, so content drawn only
+          // when it scrolls into view would be missing from it.
+          if (fullPage) await scrollForLazyContent(page, { returnTo: "start" });
           const buf = await page.screenshot({ fullPage, type: "png" });
           finalScreenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
         } catch (err) {
@@ -1021,8 +1025,11 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         return { ...base, duration_ms: Date.now() - t0 };
       }
       case "screenshot": {
+        const stepFullPage = ctx.step.full_page ?? true;
+        // Ends where the page was, for the steps after this one.
+        if (stepFullPage) await scrollForLazyContent(ctx.page, { returnTo: "start" });
         const buf = await ctx.page.screenshot({
-          fullPage: ctx.step.full_page ?? true,
+          fullPage: stepFullPage,
           type: "png",
         });
         const safeLabel =
@@ -1070,6 +1077,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         };
       }
       case "note": {
+        await scrollForLazyContent(ctx.page, { returnTo: "start" });
         const buf = await ctx.page.screenshot({ fullPage: true, type: "png" });
         const compressed = await compressForVisionMulti(buf);
         const multiImage = compressed.length > 1;
