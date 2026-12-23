@@ -131,7 +131,7 @@ describe("an upstream the guard cannot chain", () => {
     const plain = await viaProxy(g, "http://public.test/page?q=1");
     expect(plain.status).toBe(502);
     expect(plain.headers["x-pixelcheck-failed"]).toBe("upstream");
-    expect(plain.body).toBe(`PixelCheck could not reach public.test: the proxy socks5://127.0.0.1:1080 ${UNSUPPORTED_UPSTREAM}.`);
+    expect(plain.body).toBe(`PixelCheck could not reach public.test: the proxy ${UNSUPPORTED_UPSTREAM}.`);
     const tunnel = await connectVia(g, "public.test:443");
     tunnel.socket.destroy();
     expect(tunnel.status).toBe(502);
@@ -158,6 +158,38 @@ describe("an upstream that fails", () => {
   afterEach(async () => {
     await g?.close();
     g = undefined;
+  });
+
+  it("does not give the proxy's address in the page it answers with", async () => {
+    const port = await deadPort();
+    const dead = new URL(`http://127.0.0.1:${port}`);
+    g = await startGuardProxy({ policy: policy({ upstream: { https: dead, http: dead, noProxy: [] } }) });
+    const plain = await viaProxy(g, "http://public.test/x");
+    expect(plain.status).toBe(502);
+    expect(plain.body).toBe("PixelCheck could not reach public.test: the proxy refused the connection: nothing is listening there.");
+    expect(plain.body).not.toContain(String(port));
+    // The reply names it, from the record.
+    expect(g.failed[0]?.via).toBe(`http://127.0.0.1:${port}`);
+  });
+
+  it("does not pass Node's message for an error it has no words for to the page", async () => {
+    // Node's message for such an error can give the proxy's address and port
+    // (`connect EHOSTUNREACH 10.0.0.5:3128`). A proxy that answers with bytes
+    // that are not HTTP gives one of those errors on every machine.
+    const upstream = net.createServer((socket) => socket.once("data", () => socket.end("not a proxy\r\n\r\n")));
+    const port = await listen(upstream);
+    try {
+      const up = new URL(`http://127.0.0.1:${port}`);
+      g = await startGuardProxy({ policy: policy({ upstream: { https: up, http: up, noProxy: [] } }) });
+      const plain = await viaProxy(g, "http://public.test/x");
+      expect(plain.status).toBe(502);
+      expect(plain.body).toBe("PixelCheck could not reach public.test: the proxy failed.");
+      // The reply still gets Node's message, from the record.
+      expect(g.failed[0]?.reason).toMatch(/^failed: \S/);
+      expect(g.failed[0]?.via).toBe(`http://127.0.0.1:${port}`);
+    } finally {
+      await close(upstream);
+    }
   });
 
   it("records a proxy with nothing listening, for tunnels and plain requests, without its login", async () => {

@@ -888,6 +888,8 @@ Run an A/B comparison of two pages against a shared rubric. Default mode is **`d
 
 `fast` mode collapses to a single side-by-side vision call — cheaper (~3× cheaper) but anchored. Opt in for batch comparisons (e.g. evaluating 100 competitors overnight) where the cost ratio matters more than per-call accuracy.
 
+In `fast` mode, and in the synthesis call of `double_blind`, each side is a single image of the whole page, scaled down to fit. On a tall page, small text can be unreadable in that image. The per-side judges of `double_blind` see each page at full resolution, in slices, so keep the default for tall pages.
+
 ```jsonc
 // MCP tools/call arguments
 {

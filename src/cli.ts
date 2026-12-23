@@ -65,6 +65,7 @@ import {
   resolveHeadlessShell,
 } from "./core/browser-install.js";
 import { pixelcheckHome, securePixelcheckHome } from "./core/home-dir.js";
+import { loadGlobalEnvFile } from "./core/global-env.js";
 import {
   findLatestReport,
   loadAuditReport,
@@ -91,18 +92,16 @@ import { getPackageVersion } from "./core/version.js";
 // path were ever shared with the MCP server entry).
 //
 // Load order: the project `.env` (cwd) first, then `~/.pixelcheck/.env` as a
-// fallback. dotenv keeps the FIRST value it sees for a key and never overrides
-// a var already present in the real environment, so precedence is:
+// fallback. Neither overrides a var already present in the environment, so
+// precedence is:
 //   shell env  >  ./.env  >  ~/.pixelcheck/.env
 // The home fallback is what lets a GLOBAL install (`npm i -g pixelcheck`) find
-// ANTHROPIC_API_KEY without a `.env` in every project directory.
-dotenv.config({
-  quiet: true,
-  path: [
-    path.join(process.cwd(), ".env"),
-    path.join(pixelcheckHome(), ".env"),
-  ],
-});
+// ANTHROPIC_API_KEY without a `.env` in every project directory. Only
+// PixelCheck's own settings load from it (see global-env.ts); the project
+// `.env` loads whole.
+const globalEnvFile = path.join(pixelcheckHome(), ".env");
+dotenv.config({ quiet: true, path: path.join(process.cwd(), ".env") });
+loadGlobalEnvFile(globalEnvFile);
 
 // Register all known env-derived secrets with the logger redaction layer
 // before any log emission.

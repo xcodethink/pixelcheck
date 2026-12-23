@@ -63,6 +63,7 @@ export default defineConfig({
         "tests/integration/mcp-stdio-see.test.ts",
         "tests/integration/net-guard.test.ts",
         "tests/integration/net-guard-loopback.test.ts",
+        "tests/integration/net-guard-flood.test.ts",
         "tests/integration/mcp-page-text.test.ts",
         "tests/integration/cancel-browser.test.ts",
         "tests/integration/unit-deadline-launch.test.ts",
@@ -75,6 +76,7 @@ export default defineConfig({
         "tests/integration/close-hung-stagehand.test.ts",
         "tests/integration/lazy-load-scroll-bound.test.ts",
         "tests/integration/page-checks-under-tsx.test.ts",
+        "tests/integration/lazy-scroll-before-full-page.test.ts",
     ],
     // Forks pool — fresh Node process per file.
     // vitest 4+ moved poolOptions to top-level `forks` / `threads` keys.

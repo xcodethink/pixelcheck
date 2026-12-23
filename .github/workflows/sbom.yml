@@ -56,6 +56,22 @@ jobs:
           path: sbom.json
           retention-days: 90
 
+      - name: Release notes from the CHANGELOG
+        if: startsWith(github.ref, 'refs/tags/v')
+        # The release page shows the CHANGELOG section of the tagged version.
+        # A tag without a section fails here rather than publish an empty page.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::error::CHANGELOG.md has no section for ${version}"
+            exit 1
+          fi
+
       - name: Attach SBOM to release
         if: startsWith(github.ref, 'refs/tags/v')
         # This step creates the GitHub Release when none exists. Without
@@ -66,5 +82,6 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: sbom.json
+          body_path: release-notes.md
           fail_on_unmatched_files: true
           make_latest: false
