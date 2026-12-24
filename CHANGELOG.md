@@ -55,6 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **README and SECURITY.md say where the network guard applies.** It
+  covers MCP tool calls only; the command line and the library run without
+  it, so a page they open can reach services on this machine and your
+  network. The README's Safety section now starts with this, and
+  SECURITY.md has a section on what the command line and the library check
+  and when to use the MCP server instead. Behaviour is unchanged.
 - **The browser and ffmpeg downloads are written to a folder only you can
   open.** `pixelcheck install`, `doctor --fix` and the automatic download
   when the browser is missing wrote the archive to a fixed name in the
