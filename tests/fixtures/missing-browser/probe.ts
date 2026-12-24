@@ -15,8 +15,11 @@ const registry = buildDefaultRegistry();
 // No browser opens, so nothing is ever sent to this address. A loopback
 // address keeps the URL check from looking a name up in DNS: a host name
 // was looked up before each call, and on a runner whose DNS answered
-// slowly the four calls outlasted the test's time limit.
+// slowly the four calls outlasted the test's time limit. A loopback block
+// set where the tests run would refuse it before the browser is looked
+// for, so it is cleared here.
 const url = "http://127.0.0.1:9/";
+delete process.env.PIXELCHECK_BLOCK_LOOPBACK;
 
 async function call(tool: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string }> {
   const r = await registry.get(tool)!.handler(args);
