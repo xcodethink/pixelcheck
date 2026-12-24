@@ -159,18 +159,20 @@ export async function runComputerUseTask(
       betas: [BETA_HEADER],
     });
 
-    guard.recordUsage(
-      opts.model,
-      response.usage.input_tokens,
-      response.usage.output_tokens,
-    );
     const callCost = estimateCost(
       opts.model,
       response.usage.input_tokens,
       response.usage.output_tokens,
     );
     totalCost += callCost;
+    // Counted before the ledger: recordUsage throws when this call crosses
+    // a cap, after charging it, and the caller must still see it.
     if (opts.spent) opts.spent.value += callCost;
+    guard.recordUsage(
+      opts.model,
+      response.usage.input_tokens,
+      response.usage.output_tokens,
+    );
 
     const content = response.content as AnyContentBlock[];
     messages.push({ role: "assistant", content });

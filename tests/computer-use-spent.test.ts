@@ -20,9 +20,11 @@ vi.mock("../src/core/llm.js", async () => {
   };
 });
 
+const mockRecord = vi.fn();
+
 vi.mock("../src/core/cost-guard.js", async () => ({
   ...(await vi.importActual<typeof import("../src/core/cost-guard.js")>("../src/core/cost-guard.js")),
-  getCostGuard: () => ({ checkBudget: () => undefined, recordUsage: () => undefined }),
+  getCostGuard: () => ({ checkBudget: () => undefined, recordUsage: (...args: unknown[]) => mockRecord(...args) }),
 }));
 
 import { runComputerUseTask } from "../src/core/computer-use.js";
@@ -41,6 +43,7 @@ const screenshotTurn = {
 
 beforeEach(() => {
   mockCreate.mockReset();
+  mockRecord.mockReset();
 });
 
 describe("runComputerUseTask's spent", () => {
@@ -53,6 +56,19 @@ describe("runComputerUseTask's spent", () => {
     await expect(
       runComputerUseTask({ page: page as never, task: "t", model: "m", maxIterations: 5, spent }),
     ).rejects.toThrow("timed out");
+    expect(spent.value).toBeCloseTo(0.002, 6);
+  });
+
+  it("holds the call that crossed a budget cap, which the ledger charged before throwing", async () => {
+    mockCreate.mockResolvedValue(screenshotTurn);
+    mockRecord.mockImplementationOnce(() => undefined).mockImplementationOnce(() => {
+      throw new Error("daily usd cap exceeded after this call");
+    });
+    const spent = { value: 0 };
+    await expect(
+      runComputerUseTask({ page: page as never, task: "t", model: "m", maxIterations: 5, spent }),
+    ).rejects.toThrow("cap exceeded");
+    expect(mockRecord).toHaveBeenCalledTimes(2);
     expect(spent.value).toBeCloseTo(0.002, 6);
   });
 
