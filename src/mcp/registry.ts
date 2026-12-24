@@ -105,8 +105,9 @@ export interface ToolCallContext {
   /**
    * When the call must be finished by, on the monotonic clock
    * (`performance.now()` milliseconds), so a sleep or a wall-clock change
-   * does not move it: the call's time limit (call-time-limit.ts), when the
-   * tool takes `timeout_ms`. `Infinity` otherwise: MCP clients do not tell
+   * does not move it: the call's time limit (call-time-limit.ts), for see,
+   * act, extract, judge, compare and diagnose. `Infinity` otherwise, and
+   * when that limit is off (`timeout_ms: 0`): MCP clients do not tell
    * the server how long they will wait. When the limit passes, `signal`
    * aborts.
    */

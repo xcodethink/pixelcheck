@@ -17,6 +17,12 @@ export function llmTimeoutMs(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : 120_000;
 }
 
+/**
+ * How many times the client retries a failed or timed-out request, so one
+ * request may take this many attempts plus one, each up to `llmTimeoutMs()`.
+ */
+export const LLM_MAX_RETRIES = 2;
+
 /** The message `getAnthropicClient` throws when no key is configured. */
 export const MISSING_API_KEY_MESSAGE = "ANTHROPIC_API_KEY not set";
 
@@ -36,7 +42,7 @@ export function getAnthropicClient(): Anthropic {
     client = new Anthropic({
       apiKey: key,
       timeout: llmTimeoutMs(),
-      maxRetries: 2,
+      maxRetries: LLM_MAX_RETRIES,
       // Inside a tool call, a cancel aborts the request in flight and
       // stops any later one from starting (see call-scope.ts).
       fetch: callScopedFetch,

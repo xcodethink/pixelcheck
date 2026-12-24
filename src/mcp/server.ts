@@ -260,9 +260,9 @@ export function toolCallContext(
  * ledger is still shared (and write-locked).
  *
  * Calls to tools that open pages run at most four at once; the rest wait
- * their turn in the order they arrived (page-call-queue.ts). A call to a
- * tool that takes `timeout_ms` is stopped when its time limit passes, and
- * a stopped or cancelled call is waited for only briefly
+ * their turn in the order they arrived (page-call-queue.ts). A call to
+ * see, act, extract, judge, compare or diagnose is stopped when its time
+ * limit passes, and a stopped or cancelled call is waited for only briefly
  * (call-time-limit.ts).
  *
  * The SDK's ServerResult union also covers task and progress shapes that

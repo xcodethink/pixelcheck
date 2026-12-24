@@ -1,8 +1,10 @@
 /**
- * A tool call's time limit: a call to a tool that takes `timeout_ms` is
- * stopped once the page waits its arguments allow, plus a fixed margin,
- * have passed. Its browser is closed and the reply says why. A call
- * stopped by its limit or cancelled by the client is waited for only
+ * A tool call's time limit: a call to see, act, extract, judge, compare
+ * or diagnose is stopped once the page waits its arguments allow, the
+ * time each of its model requests may take, and a fixed margin have
+ * passed. Its browser is closed and the reply says why. A slow model
+ * answer that arrives within the request's own limits is not cut off. A
+ * call stopped by its limit or cancelled by the client is waited for only
  * briefly, so work that does not see the cancel (a model request
  * Stagehand makes itself) neither holds the reply nor keeps a place in
  * the page-call queue.
@@ -14,66 +16,169 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { makeCallToolHandler, ALL_TOOLS } from "../src/mcp/server.js";
-import { actTool } from "../src/mcp/tools/act.js";
-import { seeTool } from "../src/mcp/tools/see.js";
 import {
   CALL_TIME_MARGIN_MS,
   CallTimeLimitError,
+  RETRY_WAIT_ALLOWANCE_MS,
   callTimeLimit,
+  modelRequestAllowanceMs,
   runWithinCallLimit,
 } from "../src/mcp/call-time-limit.js";
 import { CallCancelledError, callSignal, STOPPED_WORK_WAIT_MS } from "../src/core/call-scope.js";
+import { getAnthropicClient, LLM_MAX_RETRIES, llmTimeoutMs } from "../src/core/llm.js";
 import { launchWithBrowserAutoInstall } from "../src/core/browser-install.js";
 import type { ToolCallContext, ToolDefinition } from "../src/mcp/registry.js";
 import type { ToolContent } from "../src/mcp/result.js";
 
+/** The time the limit gives one model request by default: 3 attempts of 120 s and 2 waits. */
+const REQUEST_MS = 3 * 120_000 + 2 * RETRY_WAIT_ALLOWANCE_MS;
+
+const limitOf = (name: string, args: Record<string, unknown> = {}) => callTimeLimit({ name }, args);
+
 describe("callTimeLimit", () => {
-  it("gives a limit only to the tools that take timeout_ms", () => {
-    const limited = ALL_TOOLS.filter((t) => callTimeLimit(t, {}) !== undefined).map((t) => t.name);
-    expect(limited.sort()).toEqual(["act", "compare", "diagnose", "extract", "judge", "see"]);
-    expect(callTimeLimit({}, { timeout_ms: 1000 })).toBeUndefined();
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
-  it("is timeout_ms (default 30 s) plus the margin", () => {
-    expect(callTimeLimit(seeTool, {})).toEqual({
+  it("limits see, act, extract, judge, compare and diagnose, and no other tool", () => {
+    const limited = ALL_TOOLS.filter((t) => callTimeLimit(t, {}) !== undefined).map((t) => t.name);
+    expect(limited.sort()).toEqual(["act", "compare", "diagnose", "extract", "judge", "see"]);
+    expect(limitOf("audit_url", { timeout_ms: 1000 })).toBeUndefined();
+    expect(limitOf("toString")).toBeUndefined();
+  });
+
+  it("gives each model request the attempts the model client makes, each up to the model timeout", () => {
+    expect(modelRequestAllowanceMs()).toBe(REQUEST_MS);
+    expect(modelRequestAllowanceMs()).toBe(
+      llmTimeoutMs() * (LLM_MAX_RETRIES + 1) + LLM_MAX_RETRIES * RETRY_WAIT_ALLOWANCE_MS,
+    );
+    vi.stubEnv("PIXELCHECK_LLM_TIMEOUT_MS", "200000");
+    expect(modelRequestAllowanceMs()).toBe(3 * 200_000 + 2 * RETRY_WAIT_ALLOWANCE_MS);
+    expect(limitOf("judge", { url: "https://example.com" })!.modelRequestMs).toBe(
+      3 * 200_000 + 2 * RETRY_WAIT_ALLOWANCE_MS,
+    );
+  });
+
+  it("counts the retries the model client is made with", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key-not-real");
+    const client = getAnthropicClient();
+    expect(client.maxRetries).toBe(LLM_MAX_RETRIES);
+    expect(client.timeout).toBe(llmTimeoutMs());
+  });
+
+  it("see: one page, and two model requests only when there is a goal", () => {
+    expect(limitOf("see")).toEqual({
       pageWaitMs: 30_000,
+      modelRequests: 0,
+      modelRequestMs: REQUEST_MS,
       marginMs: CALL_TIME_MARGIN_MS,
       totalMs: 30_000 + CALL_TIME_MARGIN_MS,
     });
-    expect(callTimeLimit(seeTool, { timeout_ms: 5000 })!.totalMs).toBe(5000 + CALL_TIME_MARGIN_MS);
+    expect(limitOf("see", { goal: "Is there a cart?" })).toMatchObject({
+      pageWaitMs: 30_000,
+      modelRequests: 2,
+      totalMs: 30_000 + 2 * REQUEST_MS + CALL_TIME_MARGIN_MS,
+    });
+    expect(limitOf("see", { goal: "" })!.modelRequests).toBe(0);
+    expect(limitOf("see", { timeout_ms: 5000 })!.totalMs).toBe(5000 + CALL_TIME_MARGIN_MS);
     // A timeout_ms the tools cannot use counts as the default.
-    expect(callTimeLimit(seeTool, { timeout_ms: -1 })!.pageWaitMs).toBe(30_000);
-    expect(callTimeLimit(seeTool, { timeout_ms: "5000" })!.pageWaitMs).toBe(30_000);
+    expect(limitOf("see", { timeout_ms: -1 })!.pageWaitMs).toBe(30_000);
+    expect(limitOf("see", { timeout_ms: "5000" })!.pageWaitMs).toBe(30_000);
   });
 
-  it("adds what each act step may wait", () => {
-    const limit = callTimeLimit(actTool, {
+  it("counts the wait for a wait_for selector after the load", () => {
+    expect(limitOf("see", { wait_for: "#main" })!.pageWaitMs).toBe(60_000);
+    expect(limitOf("see", { wait_for: "networkidle" })!.pageWaitMs).toBe(30_000);
+    expect(limitOf("diagnose", { wait_for: ".ready", timeout_ms: 1000 })!.pageWaitMs).toBe(2000);
+  });
+
+  it("judge: one page and one model request; a capture opens no page", () => {
+    expect(limitOf("judge", { url: "https://example.com" })).toMatchObject({
+      pageWaitMs: 30_000,
+      modelRequests: 1,
+      totalMs: 30_000 + REQUEST_MS + CALL_TIME_MARGIN_MS,
+    });
+    expect(limitOf("judge", { capture: { screenshot_path: "/tmp/x.png" } })).toMatchObject({
+      pageWaitMs: 0,
+      modelRequests: 1,
+    });
+  });
+
+  it("diagnose and extract: one page and two model requests", () => {
+    for (const name of ["diagnose", "extract"]) {
+      expect(limitOf(name, { url: "https://example.com" })).toMatchObject({
+        pageWaitMs: 30_000,
+        modelRequests: 2,
+        totalMs: 30_000 + 2 * REQUEST_MS + CALL_TIME_MARGIN_MS,
+      });
+    }
+  });
+
+  it("compare: a page for each side and three model requests, one in fast mode", () => {
+    const sides = { a: { url: "https://a.example" }, b: { url: "https://b.example" } };
+    expect(limitOf("compare", sides)).toMatchObject({
+      pageWaitMs: 60_000,
+      modelRequests: 3,
+      totalMs: 60_000 + 3 * REQUEST_MS + CALL_TIME_MARGIN_MS,
+    });
+    expect(limitOf("compare", { ...sides, mode: "fast" })!.modelRequests).toBe(1);
+    expect(limitOf("compare", { ...sides, mode: "double_blind" })!.modelRequests).toBe(3);
+    expect(
+      limitOf("compare", { a: { capture: { screenshot_path: "/tmp/a.png" } }, b: sides.b })!.pageWaitMs,
+    ).toBe(30_000);
+    expect(limitOf("compare", { ...sides, wait_for: "#main", timeout_ms: 1000 })!.pageWaitMs).toBe(4000);
+  });
+
+  it("act: the page, what each step may wait, and the model requests of note and act steps", () => {
+    const limit = limitOf("act", {
       timeout_ms: 4000,
       steps: [
-        { type: "goto", url: "https://example.com", timeout_ms: 1000 },
+        { type: "goto", url: "https://example.com", timeout_ms: 1000, wait_for: "#loaded" },
         { type: "click", selector: "#a" },
         { type: "wait", ms: 2500 },
         { type: "note", goal: "what is shown?" },
+        { type: "act", instruction: "open the menu" },
+        { type: "scroll", selector: "#footer" },
+        { type: "scroll", to_bottom: true },
       ],
     })!;
-    expect(limit.pageWaitMs).toBe(4000 + 1000 + 4000 + 2500 + 4000);
-    expect(limit.totalMs).toBe(limit.pageWaitMs + CALL_TIME_MARGIN_MS);
+    expect(limit.pageWaitMs).toBe(4000 + 2 * 1000 + 4000 + 2500 + 4000 + 4000 + 30_000 + 4000);
+    expect(limit.modelRequests).toBe(1 + 4);
+    expect(limit.totalMs).toBe(limit.pageWaitMs + 5 * REQUEST_MS + CALL_TIME_MARGIN_MS);
   });
 
-  it("sets no limit when a timeout_ms is 0, which Playwright reads as no limit", () => {
-    expect(callTimeLimit(seeTool, { timeout_ms: 0 })!.totalMs).toBe(Number.POSITIVE_INFINITY);
+  it("sets no limit when a page wait is 0, which Playwright reads as no limit", () => {
+    expect(limitOf("see", { timeout_ms: 0 })!.totalMs).toBe(Number.POSITIVE_INFINITY);
     expect(
-      callTimeLimit(actTool, { steps: [{ type: "wait_for", selector: "#a", timeout_ms: 0 }] })!.totalMs,
+      limitOf("act", { steps: [{ type: "wait_for", selector: "#a", timeout_ms: 0 }] })!.totalMs,
     ).toBe(Number.POSITIVE_INFINITY);
+    // A judgment of a capture opens no page, so it keeps its limit.
+    expect(limitOf("judge", { capture: {}, timeout_ms: 0 })!.totalMs).toBe(REQUEST_MS + CALL_TIME_MARGIN_MS);
+  });
+
+  it("says what the limit is made of", () => {
+    const sides = { a: { url: "https://a.example" }, b: { url: "https://b.example" } };
+    expect(new CallTimeLimitError(limitOf("compare", sides)!).message).toBe(
+      "The call did not finish within 1308 s, so it was stopped and its browser closed.\n" +
+        "The limit is the page waits its timeout_ms allows (60 s), 376 s for each of its 3 model requests " +
+        "(3 attempts of up to PIXELCHECK_LLM_TIMEOUT_MS each), and 120 s to start and close the browser and read the page. " +
+        "A page that keeps running a script can hold a call this long. Retry, or pass a larger timeout_ms.",
+    );
+    expect(new CallTimeLimitError(limitOf("judge", { url: "https://example.com" })!).message).toContain(
+      "376 s for its model request (3 attempts",
+    );
   });
 });
 
-/** A page tool with `timeout_ms` in its schema, as see, act and the rest have. */
-function pageTool(handler: ToolDefinition<ToolContent>["handler"]): ToolDefinition<ToolContent> {
+/** A page tool with a time limit: one of see, act and the rest, with its real schema and a fake handler. */
+function pageTool(
+  handler: ToolDefinition<ToolContent>["handler"],
+  name = "see",
+): ToolDefinition<ToolContent> {
   return {
-    name: "look",
-    description: "look",
-    inputSchema: { type: "object", properties: { timeout_ms: { type: "number" } } },
+    name,
+    description: name,
+    inputSchema: ALL_TOOLS.find((t) => t.name === name)!.inputSchema,
     kind: "primitive",
     cacheable: false,
     costEstimateUsd: { typical: 0, min: 0, max: 0, unit: "per_call" },
@@ -83,9 +188,9 @@ function pageTool(handler: ToolDefinition<ToolContent>["handler"]): ToolDefiniti
   };
 }
 
-/** A tool without `timeout_ms` that also opens pages, as audit_url does. */
+/** A tool without a time limit that also opens pages, as audit_url does. */
 function auditLikeTool(handler: ToolDefinition<ToolContent>["handler"]): ToolDefinition<ToolContent> {
-  return { ...pageTool(handler), name: "audit", inputSchema: { type: "object", properties: {} } };
+  return { ...pageTool(handler, "audit_url"), inputSchema: { type: "object", properties: {} } };
 }
 
 type Reply = { isError?: boolean; content: Array<{ type: string; text: string }> };
@@ -120,6 +225,18 @@ function track<T>(promise: Promise<T>): { settled: () => boolean; value: () => T
 /** Never settles, whatever happens: a model request that does not see the cancel. */
 const forever = (): Promise<never> => new Promise<never>(() => {});
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A model request that takes three attempts: two that time out, and one that answers just in time. */
+const SLOW_REQUEST_MS = 120_000 + 500 + 120_000 + 1000 + 119_999;
+async function slowModelRequest(): Promise<void> {
+  await sleep(120_000);
+  await sleep(500);
+  await sleep(120_000);
+  await sleep(1000);
+  await sleep(119_999);
+}
+
 describe("a call through the server", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -145,7 +262,7 @@ describe("a call through the server", () => {
         return forever();
       }),
     ]);
-    const reply = track(call("look", { timeout_ms: 1000 }));
+    const reply = track(call("see", { url: "https://example.com", timeout_ms: 1000 }));
     await vi.advanceTimersByTimeAsync(0);
     expect(Number.isFinite(ctxSeen!.deadline)).toBe(true);
     expect(scopeSignal!.aborted).toBe(false);
@@ -165,8 +282,8 @@ describe("a call through the server", () => {
     expect(reply.settled()).toBe(true);
     expect(reply.value()!.isError).toBe(true);
     const text = reply.value()!.content[0]!.text;
-    expect(text).toMatch(/^look failed: The call did not finish within 121 s, so it was stopped and its browser closed\./);
-    expect(text).toContain("timeout_ms allows (1 s)");
+    expect(text).toMatch(/^see failed: The call did not finish within 121 s, so it was stopped and its browser closed\./);
+    expect(text).toContain("timeout_ms allows (1 s) plus 120 s to start and close the browser and read the page.");
     expect(text).toContain("Retry, or pass a larger timeout_ms.");
   });
 
@@ -179,7 +296,7 @@ describe("a call through the server", () => {
         return { content: [{ type: "text", text: "Target page, context or browser has been closed" }] };
       }),
     ]);
-    const reply = track(call("look", { timeout_ms: 2000 }));
+    const reply = track(call("see", { url: "https://example.com", timeout_ms: 2000 }));
     await vi.advanceTimersByTimeAsync(2000 + CALL_TIME_MARGIN_MS);
     expect(reply.settled()).toBe(true);
     expect(reply.value()!.isError).toBe(true);
@@ -193,12 +310,12 @@ describe("a call through the server", () => {
         return { content: [{ type: "text", text: "looked" }] };
       }),
     ]);
-    const reply = track(call("look", {}));
+    const reply = track(call("see", { url: "https://example.com" }));
     await vi.advanceTimersByTimeAsync(60_000);
     expect(reply.value()).toEqual({ content: [{ type: "text", text: "looked" }] });
   });
 
-  it("does not limit a tool that takes no timeout_ms", async () => {
+  it("does not limit a tool without a time limit, such as audit_url", async () => {
     let scopeSignal: AbortSignal | undefined;
     const call = server([
       auditLikeTool(async () => {
@@ -207,11 +324,49 @@ describe("a call through the server", () => {
         return { content: [{ type: "text", text: "audited" }] };
       }),
     ]);
-    const reply = track(call("audit", {}));
+    const reply = track(call("audit_url", {}));
     await vi.advanceTimersByTimeAsync(30 * 60_000 - 1);
     expect(scopeSignal!.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(reply.value()).toEqual({ content: [{ type: "text", text: "audited" }] });
+  });
+
+  it("does not stop a judge whose model request is slow but within its own limits", async () => {
+    let scopeSignal: AbortSignal | undefined;
+    const call = server([
+      pageTool(async () => {
+        scopeSignal = callSignal();
+        await sleep(30_000); // the page, up to timeout_ms
+        // The model request: two attempts run to the model timeout, the
+        // client waits before each retry, and the third answers just in time.
+        await slowModelRequest();
+        return { content: [{ type: "text", text: "judged" }] };
+      }, "judge"),
+    ]);
+    const reply = track(call("judge", { url: "https://example.com" }));
+    await vi.advanceTimersByTimeAsync(30_000 + SLOW_REQUEST_MS);
+    expect(scopeSignal!.aborted).toBe(false);
+    expect(reply.value()).toEqual({ content: [{ type: "text", text: "judged" }] });
+  });
+
+  it("does not stop a compare whose three model requests are all slow", async () => {
+    let scopeSignal: AbortSignal | undefined;
+    const call = server([
+      pageTool(async () => {
+        scopeSignal = callSignal();
+        // Each side: its page, then its judgment; the sides run together.
+        await Promise.all([1, 2].map(async () => {
+          await sleep(30_000);
+          await slowModelRequest();
+        }));
+        await slowModelRequest(); // the comparison
+        return { content: [{ type: "text", text: "compared" }] };
+      }, "compare"),
+    ]);
+    const reply = track(call("compare", { a: { url: "https://a.example" }, b: { url: "https://b.example" } }));
+    await vi.advanceTimersByTimeAsync(30_000 + 2 * SLOW_REQUEST_MS);
+    expect(scopeSignal!.aborted).toBe(false);
+    expect(reply.value()).toEqual({ content: [{ type: "text", text: "compared" }] });
   });
 
   it("waits only briefly for a cancelled call, and gives its place to the next one", async () => {
@@ -223,8 +378,8 @@ describe("a call through the server", () => {
       }),
     ]);
     const first = new AbortController();
-    const firstReply = track(call("look", { n: 1 }, first.signal));
-    for (const n of [2, 3, 4, 5]) void call("look", { n });
+    const firstReply = track(call("see", { n: 1 }, first.signal));
+    for (const n of [2, 3, 4, 5]) void call("see", { n });
     await vi.advanceTimersByTimeAsync(0);
     // Four calls hold the places; the fifth waits.
     expect(started).toEqual(["1", "2", "3", "4"]);

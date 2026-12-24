@@ -219,19 +219,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that does not answer stops after 10 s, but nothing limited their sum:
   on a page that kept a script running, `see`, `act`, `extract`,
   `judge`, `compare` and `diagnose` waited out one limit after another,
-  for minutes. Each of these calls now ends within the page waits its
-  arguments allow (`timeout_ms`, default 30 s, for the page and, in
-  `act`, for each step, or the step's own `timeout_ms` or `wait` time)
-  plus 120 s for starting and closing the browser, reading the page and
-  the model calls. Past that the call is stopped as a cancel stops it:
-  its browser is closed, model requests are aborted, nothing is cached,
-  and the reply says how long the call ran and that a larger
-  `timeout_ms` gives it longer. `timeout_ms: 0` still sets no limit. A
-  call stopped this way or cancelled by the client, and an audit unit
-  stopped by `PIXELCHECK_UNIT_DEADLINE_MS`, are now waited for at most
-  10 seconds more: a model request Stagehand makes itself does not see
-  the stop, and it held the reply (and, over MCP, the call's place among
-  the four page calls that run at once) until it ended. The requests a
+  for minutes. Each of these calls now has a limit made of three parts:
+  the page waits its arguments allow (`timeout_ms`, default 30 s, for
+  each page it opens, twice when `wait_for` is a CSS selector, and in
+  `act` for each step, or the step's own `timeout_ms` or `wait` time);
+  for each model request the call can make, the time that request may
+  take within its own limits (three attempts of `PIXELCHECK_LLM_TIMEOUT_MS`,
+  default 120 s, and the waits between them: 376 s); and 120 s for
+  starting and closing the browser, reading the page and the
+  screenshots. A slow model answer that arrived before still arrives. A
+  `see` with a `goal`, `diagnose` and `extract` count 2 requests, `judge`
+  1, `compare` 3 (1 in `fast` mode), and `act` 1 for each `note` step and
+  4 for each `act` step. Past the limit the call is stopped as a cancel
+  stops it: its browser is closed, model requests are aborted, nothing
+  is cached, and the reply says how long the call ran and what the limit
+  is made of. `timeout_ms: 0` still sets no limit. A call stopped this
+  way or cancelled by the client, and an audit unit stopped by
+  `PIXELCHECK_UNIT_DEADLINE_MS`, are now waited for at most 10 seconds
+  more: a model request Stagehand makes itself does not see the stop,
+  and it held the reply (and, over MCP, the call's place among the four
+  page calls that run at once) until it ended. The requests a
   `check_email` step sends to the temporary mailbox now stop after 15 s,
   and stop with the call or unit; one that got no answer waited 5
   minutes, and the polling went on after the unit was stopped.
