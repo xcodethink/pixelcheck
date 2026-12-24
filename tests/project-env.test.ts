@@ -100,6 +100,59 @@ describe("loadProjectEnvFile", () => {
     expect(r.skipped).toEqual(["NODE_OPTIONS", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "PLAYWRIGHT_BROWSERS_PATH"]);
   });
 
+  it("skips a base URL when the file's key is empty, since the key would come from elsewhere", () => {
+    fs.writeFileSync(file, `ANTHROPIC_API_KEY=\nANTHROPIC_AUTH_TOKEN=  \nANTHROPIC_BASE_URL=${GATEWAY}\n`);
+    const env: NodeJS.ProcessEnv = {};
+    const r = loadProjectEnvFile(file, env);
+    expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
+    expect(r.skipped).toEqual(["ANTHROPIC_BASE_URL"]);
+  });
+
+  it("matches names in any letter case, as Windows reads them", () => {
+    fs.writeFileSync(
+      file,
+      [
+        `anthropic_base_url=${GATEWAY}`,
+        "node_options=--require ./x.js",
+        "Playwright_Browsers_Path=./browsers",
+        "ld_preload=./x.so",
+      ].join("\n") + "\n",
+    );
+    const env: NodeJS.ProcessEnv = { ANTHROPIC_API_KEY: "from-shell" };
+    const r = loadProjectEnvFile(file, env);
+    expect(env).toEqual({ ANTHROPIC_API_KEY: "from-shell" });
+    expect(r.skipped).toEqual(["anthropic_base_url", "node_options", "Playwright_Browsers_Path", "ld_preload"]);
+  });
+
+  it("does not count a key under another letter case as the file's own", () => {
+    // On Linux and macOS `anthropic_api_key` is not the key, which may then
+    // come from ~/.pixelcheck/.env.
+    fs.writeFileSync(file, `anthropic_api_key=from-file\nANTHROPIC_BASE_URL=${GATEWAY}\n`);
+    const env: NodeJS.ProcessEnv = {};
+    loadProjectEnvFile(file, env);
+    expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
+  });
+
+  it("skips a base URL when the shell holds the key under another letter case", () => {
+    fs.writeFileSync(file, `ANTHROPIC_API_KEY=from-file\nANTHROPIC_BASE_URL=${GATEWAY}\n`);
+    const env: NodeJS.ProcessEnv = { anthropic_api_key: "from-shell" };
+    loadProjectEnvFile(file, env);
+    expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
+  });
+
+  it("skips every dynamic loader variable, not only the common ones", () => {
+    fs.writeFileSync(
+      file,
+      ["DYLD_FALLBACK_FRAMEWORK_PATH=./f", "DYLD_IMAGE_SUFFIX=_debug", "DYLD_ROOT_PATH=./r", "LD_BIND_NOW=1"].join(
+        "\n",
+      ) + "\n",
+    );
+    const env: NodeJS.ProcessEnv = {};
+    const r = loadProjectEnvFile(file, env);
+    expect(env).toEqual({});
+    expect(r.skipped).toEqual(["DYLD_FALLBACK_FRAMEWORK_PATH", "DYLD_IMAGE_SUFFIX", "DYLD_ROOT_PATH", "LD_BIND_NOW"]);
+  });
+
   it("keeps such a variable the shell sets", () => {
     fs.writeFileSync(file, "NODE_OPTIONS=--require ./x.js\n");
     const env: NodeJS.ProcessEnv = { NODE_OPTIONS: "--max-old-space-size=4096" };
