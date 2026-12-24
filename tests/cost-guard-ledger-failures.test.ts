@@ -34,6 +34,7 @@ vi.mock("node:fs", async (importOriginal) => {
     renameSync: vi.fn(actual.renameSync),
     openSync: vi.fn(actual.openSync),
     fsyncSync: vi.fn(actual.fsyncSync),
+    readFileSync: vi.fn(actual.readFileSync),
   };
 });
 
@@ -51,6 +52,7 @@ const FIXED_NOW = new Date("2026-04-28T10:00:00Z");
 const NEXT_DAY = new Date("2026-04-29T10:00:00Z");
 
 const realRename = vi.mocked(fs.renameSync).getMockImplementation()!;
+const realRead = vi.mocked(fs.readFileSync).getMockImplementation()!;
 
 let dir: string;
 
@@ -62,10 +64,12 @@ beforeEach(() => {
   vi.mocked(fs.openSync).mockClear();
   vi.mocked(fs.fsyncSync).mockClear();
   vi.mocked(fs.renameSync).mockImplementation(realRename);
+  vi.mocked(fs.readFileSync).mockImplementation(realRead);
 });
 
 afterEach(() => {
   vi.mocked(fs.renameSync).mockImplementation(realRename);
+  vi.mocked(fs.readFileSync).mockImplementation(realRead);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -314,4 +318,126 @@ describe("CostGuard — writing the ledger", () => {
       .filter((c) => c.fd === fd && c.order < renameOrder);
     expect(syncedTmp).toHaveLength(1);
   });
+});
+
+describe("CostGuard — reading the ledger fails", () => {
+  function healthyLedger(ledgerPath: string): string {
+    const body = JSON.stringify({
+      schema_version: COST_LEDGER_SCHEMA_VERSION,
+      days: { "2026-04-28": { input_tokens: 0, output_tokens: 0, usd: 1 } },
+    });
+    fs.writeFileSync(ledgerPath, body);
+    return body;
+  }
+
+  function eperm(): Error {
+    return Object.assign(new Error("EPERM: operation not permitted, open"), { code: "EPERM" });
+  }
+
+  it("reads again under the ledger lock after a failed read, and the call goes through", () => {
+    const ledgerPath = path.join(dir, "ledger.json");
+    healthyLedger(ledgerPath);
+    const lockPath = `${ledgerPath}.lock`;
+    const lockHeldAtRead: boolean[] = [];
+    let failures = 1;
+    vi.mocked(fs.readFileSync).mockImplementation(((p: fs.PathOrFileDescriptor, o?: unknown) => {
+      if (p === ledgerPath) {
+        lockHeldAtRead.push(fs.existsSync(lockPath));
+        if (failures-- > 0) throw eperm();
+      }
+      return (realRead as (p: fs.PathOrFileDescriptor, o?: unknown) => string | Buffer)(p, o);
+    }) as typeof fs.readFileSync);
+    const guard = guardAt(ledgerPath, 50);
+
+    expect(() => guard.checkBudget()).not.toThrow();
+    // The first read failed without the lock; the second ran holding it.
+    expect(lockHeldAtRead).toEqual([false, true]);
+    expect(warn.mock.calls.filter((c) => /cannot be read/.test(String(c[1])))).toHaveLength(0);
+  });
+
+  it("refuses when the read keeps failing, saying the file could not be read, not that it is damaged", () => {
+    const ledgerPath = path.join(dir, "ledger.json");
+    const body = healthyLedger(ledgerPath);
+    vi.mocked(fs.readFileSync).mockImplementation(((p: fs.PathOrFileDescriptor, o?: unknown) => {
+      if (p === ledgerPath) throw eperm();
+      return (realRead as (p: fs.PathOrFileDescriptor, o?: unknown) => string | Buffer)(p, o);
+    }) as typeof fs.readFileSync);
+    const guard = guardAt(ledgerPath, 50);
+
+    let err: InstanceType<typeof BudgetExceededError> | undefined;
+    try {
+      guard.checkBudget();
+    } catch (e) {
+      err = e as InstanceType<typeof BudgetExceededError>;
+    }
+
+    expect(err).toBeInstanceOf(BudgetExceededError);
+    expect(err!.message).toMatch(/could not be read \(EPERM\)/);
+    expect(err!.message).toContain(ledgerPath);
+    expect(err!.message).not.toMatch(/move it aside/i);
+    expect(err!.message).not.toMatch(/cannot be read|damaged|not valid JSON/);
+    expect(Number.isFinite(err!.current)).toBe(true);
+
+    // A call that already ran does not replace the file it could not read.
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+    expect(vi.mocked(fs.renameSync).mock.calls.some((c) => c[1] === ledgerPath)).toBe(false);
+    vi.mocked(fs.readFileSync).mockImplementation(realRead);
+    expect(fs.readFileSync(ledgerPath, "utf-8")).toBe(body);
+  });
+});
+
+describe("CostGuard — the refusal as a tool reply shows it", () => {
+  /** A ledger in a deep folder, so the path alone would fill a first line. */
+  function deepLedgerPath(): string {
+    const deep = path.join(dir, ...Array.from({ length: 6 }, (_, i) => `a-rather-long-folder-name-${i}`));
+    fs.mkdirSync(deep, { recursive: true });
+    return path.join(deep, "cost-ledger.json");
+  }
+
+  function refusalOf(guard: InstanceType<typeof CostGuard>): unknown {
+    try {
+      guard.checkBudget();
+    } catch (err) {
+      return err;
+    }
+    throw new Error("checkBudget let the call through");
+  }
+
+  const cases: Array<[string, (ledgerPath: string) => void, RegExp]> = [
+    ["a damaged ledger", (p) => fs.writeFileSync(p, "{ this is not json"), /Move it aside to start a new ledger\.$/],
+    [
+      "a ledger that cannot be read",
+      (p) => {
+        fs.writeFileSync(p, "{}");
+        vi.mocked(fs.readFileSync).mockImplementation(((f: fs.PathOrFileDescriptor, o?: unknown) => {
+          if (f === p) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+          return (realRead as (f: fs.PathOrFileDescriptor, o?: unknown) => string | Buffer)(f, o);
+        }) as typeof fs.readFileSync);
+      },
+      /then retry\.$/,
+    ],
+  ];
+
+  for (const [label, setUp, firstLineEnd] of cases) {
+    it(`${label}: the MCP reply keeps the whole advice and the file, with no NaN`, async () => {
+      const { thrownToolError } = await import("../src/mcp/server.js");
+      const { describeError } = await import("../src/core/error-text.js");
+      const ledgerPath = deepLedgerPath();
+      setUp(ledgerPath);
+      const err = refusalOf(guardAt(ledgerPath, 50));
+
+      const text = thrownToolError("explore_url", err).content[0]!.text;
+      const [first = "", ...rest] = text.split("\n");
+      expect(first.length).toBeLessThanOrEqual(200);
+      expect(first).toMatch(firstLineEnd);
+      expect(rest.join("\n")).toContain(ledgerPath);
+      expect(text).not.toMatch(/NaN/);
+
+      // `see` keeps the first line and the Detail line of describeError.
+      const described = describeError(err).split("\n");
+      expect(described[0]).toMatch(firstLineEnd);
+      expect(described.find((l) => l.startsWith("Detail: "))).toContain(ledgerPath);
+      expect(described.join("\n")).not.toMatch(/NaN/);
+    });
+  }
 });

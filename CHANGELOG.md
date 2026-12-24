@@ -222,7 +222,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   leaves such a file as it is and refuses calls with a
   `BudgetExceededError` whose message names the file and says that
   moving it aside starts a new ledger, which will not count the spend
-  recorded in the old file. A call that had already run is still counted
+  recorded in the old file. A file that fails to open is read again under
+  the ledger lock, and is refused only if that fails too, with the error
+  code instead of that advice. A call that had already run is still counted
   in this process. A missing ledger is still a first run. The ledger is
   also flushed to disk before it replaces the old one, so a power loss
   can no longer leave it empty.

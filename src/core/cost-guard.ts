@@ -215,9 +215,16 @@ function emptyRun(now: Date): RunSnapshot {
   };
 }
 
-type LedgerRead =
-  | { ok: true; ledger: LedgerSnapshot }
-  | { ok: false; reason: string };
+/**
+ * Why the ledger could not be used: its content is not a ledger
+ * (`damaged`), or reading the file failed, which says nothing about its
+ * content (`code` is the error code, such as EPERM).
+ */
+type LedgerFailure =
+  | { ok: false; damaged: true; reason: string }
+  | { ok: false; damaged: false; code: string };
+
+type LedgerRead = { ok: true; ledger: LedgerSnapshot } | LedgerFailure;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -239,18 +246,21 @@ function loadLedger(filePath: string): LedgerRead {
     if (code === "ENOENT" || code === "ENOTDIR") {
       return { ok: true, ledger: { schema_version: COST_LEDGER_SCHEMA_VERSION, days: {} } };
     }
-    const detail = code ?? (err instanceof Error ? err.message : String(err));
-    return { ok: false, reason: `reading it failed with ${detail}` };
+    return {
+      ok: false,
+      damaged: false,
+      code: code ?? (err instanceof Error ? err.name : "an unknown error"),
+    };
   }
-  if (raw.trim() === "") return { ok: false, reason: "it is empty" };
+  if (raw.trim() === "") return { ok: false, damaged: true, reason: "it is empty" };
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { ok: false, reason: "it is not valid JSON" };
+    return { ok: false, damaged: true, reason: "it is not valid JSON" };
   }
   if (!isRecord(parsed) || !isRecord(parsed.days)) {
-    return { ok: false, reason: "it holds no daily totals" };
+    return { ok: false, damaged: true, reason: "it holds no daily totals" };
   }
   return {
     ok: true,
@@ -264,12 +274,25 @@ function loadLedger(filePath: string): LedgerRead {
   };
 }
 
-function unreadableLedgerMessage(filePath: string, reason: string): string {
+/**
+ * The refusal's text, in the layout error replies use: a first line short
+ * enough not to be cut, saying what happened and what to do, then a
+ * `Detail:` line with the file.
+ */
+function unreadableLedgerMessage(filePath: string, failure: LedgerFailure): string {
+  const where = `Detail: ledger ${filePath}, left as it is.`;
+  if (failure.damaged) {
+    return (
+      `Cost guard stopped this call: the spend ledger cannot be read (${failure.reason}), ` +
+      `so today's spend is unknown. Move it aside to start a new ledger.\n` +
+      `${where} Once it is moved aside, the spend recorded in it will then not ` +
+      `count toward the daily cap.`
+    );
+  }
   return (
-    `Cost guard stopped this call: the spend ledger ${filePath} cannot be read ` +
-    `(${reason}), so today's spend is unknown. The file is left as it is. ` +
-    `Move it aside to start a new ledger; the spend recorded in it will then ` +
-    `not count toward the daily cap.`
+    `Cost guard stopped this call: the spend ledger could not be read (${failure.code}), ` +
+    `so today's spend is unknown. Check that this process can read the file, then retry.\n` +
+    where
   );
 }
 
@@ -427,12 +450,25 @@ export class CostGuard {
         this.limits.maxRunTokens,
       );
     }
-    const { day: today, unreadable } = this.readToday();
-    if (unreadable !== null) {
+    let { day: today, unreadable } = this.readToday();
+    if (unreadable && !unreadable.damaged) {
+      // A read can fail for a moment while another process replaces the
+      // file (seen on Windows). Writers replace it while holding the lock,
+      // so read again under the lock before refusing.
+      try {
+        ({ day: today, unreadable } = withFileLockSync(this.lockPath, () =>
+          this.readToday(),
+        ));
+      } catch {
+        // The lock could not be taken: the first read stands.
+      }
+    }
+    if (unreadable) {
       this.warnUnreadable(unreadable);
+      // `current` is the spend this process knows of; the ledger's is unknown.
       throw new BudgetExceededError(
         "daily-usd",
-        Number.NaN, // today's spend is unknown
+        today.usd,
         this.limits.maxDailyUsd,
         unreadableLedgerMessage(this.ledgerPath, unreadable),
       );
@@ -482,7 +518,7 @@ export class CostGuard {
     // at a time within the same process either).
     const dayKey = todayKey(this.now());
     let written: DayEntry | null = null;
-    let unreadable: string | null = null;
+    let unreadable: LedgerFailure | null = null;
     let writeError: unknown;
     try {
       // 30s lock-acquire budget (default 5s) — withFileLockSync's default is
@@ -492,10 +528,10 @@ export class CostGuard {
       // exponential backoff (max 100ms) ~300 retries to find a window.
       const outcome = withFileLockSync(
         this.lockPath,
-        (): { day: DayEntry } | { unreadable: string } => {
+        (): { day: DayEntry } | { unreadable: LedgerFailure } => {
           const read = loadLedger(this.ledgerPath);
           // Never write over a ledger that cannot be read.
-          if (!read.ok) return { unreadable: read.reason };
+          if (!read.ok) return { unreadable: read };
           const ledger = pruneLedger(read.ledger, this.now());
           const day = ledger.days[dayKey] ?? emptyDay();
           day.input_tokens += inputTokens;
@@ -599,23 +635,25 @@ export class CostGuard {
    * `unreadable` says why and `day` holds only this process's unwritten
    * spend.
    */
-  private readToday(): { day: DayEntry; unreadable: string | null } {
+  private readToday(): { day: DayEntry; unreadable: LedgerFailure | null } {
     const dayKey = todayKey(this.now());
     const read = loadLedger(this.ledgerPath);
     const fromLedger = read.ok ? (read.ledger.days[dayKey] ?? emptyDay()) : emptyDay();
     return {
       day: addDays(fromLedger, this.unwrittenOn(dayKey)),
-      unreadable: read.ok ? null : read.reason,
+      unreadable: read.ok ? null : read,
     };
   }
 
-  private warnUnreadable(reason: string): void {
+  private warnUnreadable(failure: LedgerFailure): void {
     if (this.warnedUnreadable) return;
     this.warnedUnreadable = true;
     log.warn(
-      { filePath: this.ledgerPath, reason },
-      "ledger cannot be read — it is left as it is, and calls are refused " +
-        "until it can be read or is moved aside",
+      {
+        filePath: this.ledgerPath,
+        reason: failure.damaged ? failure.reason : `reading it failed with ${failure.code}`,
+      },
+      "ledger cannot be read — it is left as it is, and calls are refused until it can be read",
     );
   }
 
