@@ -97,6 +97,7 @@ import { policyFromEnv } from "../core/net-guard/policy.js";
 import { blockedNotice, closeScope, failedNotice, runWithNetGuard } from "../core/net-guard/scope.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { exitOnStopSignals } from "./signal-exit.js";
+import { exitWhenStdoutCloses } from "./stdout-close.js";
 import { makeDataNotice, modelToolNames } from "./data-notice.js";
 import { PageCallQueue } from "./page-call-queue.js";
 import {
@@ -312,6 +313,7 @@ export function makeCallToolHandler(
 export async function runMcpServer(): Promise<void> {
   installProcessGuards();
   exitOnStopSignals();
+  exitWhenStdoutCloses();
   const version = getPackageVersion();
   // stderr, not the logger: this line is for a person, whatever LOG_LEVEL
   // says, and stdout belongs to the protocol.
