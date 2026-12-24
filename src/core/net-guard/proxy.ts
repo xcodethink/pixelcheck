@@ -355,6 +355,17 @@ function upstreamReason(err: unknown): string {
   return `failed: ${message}`;
 }
 
+/**
+ * Why a plain request the upstream fetches by name failed. Once the guard
+ * has reached the proxy, a stall or a closed connection may be the site's:
+ * the proxy was fetching the page. Before that (a connection to the proxy
+ * that timed out), it is the proxy's own failure.
+ */
+export function byNameFailure(err: unknown, reachedProxy: boolean): string {
+  const reason = upstreamReason(err);
+  return reachedProxy && MAYBE_THE_SITE.has(reason) ? `${reason}${WHILE_FETCHING}` : reason;
+}
+
 /** A reset on a pooled connection: what a site that closed it while idle gives the next request. */
 function staleSocket(err: unknown): boolean {
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
@@ -678,6 +689,9 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         req.headers["content-length"] === undefined &&
         req.headers["transfer-encoding"] === undefined;
       const send = (opts: http.RequestOptions, fresh: boolean): void => {
+        // Whether the connection this request went out on was made: to the
+        // proxy, when the upstream fetches by name.
+        let reached = false;
         const out = http.request({ ...opts, method: req.method, setHost: false }, (upRes) => {
           answer = upRes;
           upRes.on("error", stopped);
@@ -733,6 +747,10 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             .writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: "switched protocols on a plain request" })
             .end(`PixelCheck could not pass on the answer from ${url.host}: it switched protocols on a plain request.`);
         });
+        out.on("socket", (socket) => {
+          if (!socket.connecting) reached = true;
+          else socket.once("connect", () => (reached = true));
+        });
         out.setTimeout(requestTimeoutMs, () => {
           timedOut = true;
           out.destroy(new Error("timed out"));
@@ -751,10 +769,9 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
               return;
             }
             if (byName) {
-              // The proxy was asked to fetch the page: a stall or a closed
-              // connection now may be the site's, not the proxy's.
-              const reason = upstreamReason(err);
-              fail(asked, up!, MAYBE_THE_SITE.has(reason) ? `${reason}${WHILE_FETCHING}` : reason);
+              // The proxy was asked to fetch the page: once it was reached,
+              // a stall or a closed connection may be the site's.
+              fail(asked, up!, byNameFailure(err, reached));
               res.writeHead(502, { "content-type": "text/plain", "x-pixelcheck-failed": "upstream" });
               res.end();
               return;

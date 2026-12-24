@@ -22,6 +22,7 @@ import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
 import {
   _setRequestTimeoutForTests,
   BY_NAME_407,
+  byNameFailure,
   FETCHED_BY_NAME_FIX,
   startGuardProxy,
   UNRESOLVED_HERE,
@@ -120,6 +121,25 @@ describe("a plain page the upstream fetches by name", () => {
     g = await startGuardProxy({ policy: policy({ upstreamResolves: true, upstream: { http: up, noProxy: [] } }) });
     expect(await viaProxy(g, "http://public.test/x")).toBe(502);
     expect(g.failed.map((f) => f.reason)).toEqual(["refused the connection: nothing is listening there"]);
+  });
+});
+
+describe("whether a by-name failure may be the site's", () => {
+  const err = (code: string): NodeJS.ErrnoException => Object.assign(new Error(code), { code });
+
+  it("is the proxy's own when the connection to it timed out before it was reached", () => {
+    expect(byNameFailure(err("ETIMEDOUT"), false)).toBe("did not answer");
+    expect(byNameFailure(err("ECONNRESET"), false)).toBe("closed the connection");
+  });
+
+  it("may be the site's once the proxy was reached and was fetching the page", () => {
+    expect(byNameFailure(err("ETIMEDOUT"), true)).toBe(`did not answer${WHILE_FETCHING}`);
+    expect(byNameFailure(new Error("timed out"), true)).toBe(`did not answer${WHILE_FETCHING}`);
+    expect(byNameFailure(err("ECONNRESET"), true)).toBe(`closed the connection${WHILE_FETCHING}`);
+  });
+
+  it("is the proxy's own for a refusal, whenever it came", () => {
+    expect(byNameFailure(err("ECONNREFUSED"), true)).toBe("refused the connection: nothing is listening there");
   });
 });
 
