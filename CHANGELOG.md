@@ -223,7 +223,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `doctor` reported the browser found and said to run
   `pixelcheck install`, and that saw the file and did nothing. The
   archive is now unpacked next to the final folder and renamed into place
-  only when it is complete, as the ffmpeg install already did. And
+  only when it is complete, as the ffmpeg install already did; if it
+  cannot be put in place, the folder that was there is put back. And
   `pixelcheck install` and `doctor --fix` now start the executable once to
   check it; when the file itself cannot be run (not a program, cut short,
   or without permission to run), they install it again. An executable

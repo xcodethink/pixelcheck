@@ -23,6 +23,12 @@ import { execFileSync } from "node:child_process";
 
 const httpsGet = vi.hoisted(() => vi.fn());
 vi.mock("node:https", () => ({ get: httpsGet, default: { get: httpsGet } }));
+// Passes through; one test makes a rename fail.
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const renameSync = vi.fn(actual.renameSync);
+  return { ...actual, renameSync, default: { ...actual, renameSync } };
+});
 
 import {
   ensureHeadlessShell,
@@ -250,6 +256,33 @@ describe("repairing an executable that cannot be run", () => {
       const heal = await ensureHeadlessShell({ repair: true });
       expect(heal.status).toBe("installed");
       expect(fs.readFileSync(info.executablePath, "utf8")).toBe(NEW_EXE);
+    },
+  );
+
+  it.skipIf(!installable)(
+    "puts the old folder back when the new one cannot be renamed into place",
+    async () => {
+      const info = resolveHeadlessShell()!;
+      const exe = placeExecutable("old, cut short", 0o644);
+      httpsGet.mockImplementation(reply(headlessShellZip()));
+      const rename = vi.mocked(fs.renameSync);
+      const realRename = rename.getMockImplementation()!;
+      rename.mockImplementation((from, to) => {
+        if (String(from).includes(".partial-") && to === info.installDir) {
+          throw Object.assign(new Error("EXDEV: cross-device link not permitted, rename"), { code: "EXDEV" });
+        }
+        return realRename(from, to);
+      });
+      try {
+        const heal = await ensureHeadlessShell({ repair: true });
+        expect(heal.status).toBe("error");
+        expect(heal.message).toMatch(/EXDEV/);
+      } finally {
+        rename.mockImplementation(realRename);
+      }
+      // The folder that was there is back as it was, and nothing is left beside it.
+      expect(fs.readFileSync(exe, "utf8")).toBe("old, cut short");
+      expect(fs.readdirSync(browsersDir)).toEqual([path.basename(info.installDir)]);
     },
   );
 

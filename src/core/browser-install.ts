@@ -572,6 +572,8 @@ async function installHeadlessShell(
     `${platform}/chrome-headless-shell-${platform}.zip`;
   const staging = `${info.installDir}.partial-${process.pid}`;
   const replaced = `${info.installDir}.replaced-${process.pid}`;
+  // Set when the old folder could not be put back: it is then kept.
+  let keepReplaced = false;
   let tmpDir: string | undefined;
   try {
     tmpDir = privateDownloadDir();
@@ -600,13 +602,32 @@ async function installHeadlessShell(
 
     // The unpacked folder becomes the install folder in one rename, so the
     // executable appears complete or not at all. A folder already there has
-    // no executable that can run (none, or one that cannot be run), so
-    // nothing usable is lost: it is moved aside and removed below.
+    // no executable that can run (none, or one that cannot be run): it is
+    // moved aside and removed below once the new one is in place.
+    let movedAside = false;
     if (fs.existsSync(info.installDir)) {
       fs.rmSync(replaced, { recursive: true, force: true });
       await renameFolder(info.installDir, replaced);
+      movedAside = true;
     }
-    await renameFolder(staging, info.installDir);
+    try {
+      await renameFolder(staging, info.installDir);
+    } catch (err) {
+      // The new folder could not be put in place: put the old one back, so
+      // a failed install leaves the folder as it found it.
+      if (movedAside) {
+        try {
+          await renameFolder(replaced, info.installDir);
+        } catch {
+          keepReplaced = true;
+          throw new Error(
+            `${err instanceof Error ? err.message : String(err)}; the folder that was there is at ${replaced}`,
+            { cause: err },
+          );
+        }
+      }
+      throw err;
+    }
     progress(`Installed: ${info.executablePath}`);
     return {
       status: "installed",
@@ -620,7 +641,7 @@ async function installHeadlessShell(
         "Fallback: `npx playwright install chromium-headless-shell`.",
     };
   } finally {
-    for (const leftover of [tmpDir, staging, replaced]) {
+    for (const leftover of [tmpDir, staging, keepReplaced ? undefined : replaced]) {
       try {
         if (leftover) fs.rmSync(leftover, { recursive: true, force: true });
       } catch {
