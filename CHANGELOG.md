@@ -222,7 +222,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for minutes. Each of these calls now has a limit made of three parts:
   the page waits its arguments allow (`timeout_ms`, default 30 s, for
   each page it opens, twice when `wait_for` is a CSS selector, and in
-  `act` for each step, or the step's own `timeout_ms` or `wait` time);
+  `act` for each step, or the step's own `timeout_ms` on a `goto`,
+  `click`, `fill` or `wait_for` step, or a `wait` step's time);
   for each model request the call can make, the time that request may
   take within its own limits (three attempts of `PIXELCHECK_LLM_TIMEOUT_MS`,
   default 120 s, and the waits between them: 376 s); and 120 s for
@@ -233,7 +234,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   4 for each `act` step. Past the limit the call is stopped as a cancel
   stops it: its browser is closed, model requests are aborted, nothing
   is cached, and the reply says how long the call ran and what the limit
-  is made of. `timeout_ms: 0` still sets no limit. A call stopped this
+  is made of. `timeout_ms: 0` still sets no limit on a call that opens
+  a page, or on an `act` step that uses it. A call stopped this
   way or cancelled by the client, and an audit unit stopped by
   `PIXELCHECK_UNIT_DEADLINE_MS`, are now waited for at most 10 seconds
   more: a model request Stagehand makes itself does not see the stop,

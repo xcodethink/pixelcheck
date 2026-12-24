@@ -34,7 +34,11 @@ import {
   STOPPED_WORK_WAIT_MS,
 } from "../core/call-scope.js";
 import { LLM_MAX_RETRIES, llmTimeoutMs } from "../core/llm.js";
+import { stepTypesOf } from "./arg-check.js";
 import type { ToolCallContext } from "./registry.js";
+import { stepShape as actStepShape } from "./tools/act.js";
+import { sideOpensPage } from "./tools/compare.js";
+import { opensPage as judgeOpensPage } from "./tools/judge.js";
 
 /**
  * What a call gets besides its page waits and model requests: starting and
@@ -72,6 +76,12 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** The `wait_for` values that are a load state rather than a CSS selector. */
 const LOAD_STATES = new Set(["load", "domcontentloaded", "networkidle"]);
+
+/**
+ * The `act` step types that use their own `timeout_ms`, as the step schema
+ * names them; `act` drops it on any other step. Null would mean every type.
+ */
+const OWN_TIMEOUT_STEPS = stepTypesOf(actStepShape.properties.timeout_ms);
 
 /**
  * How long one model request may take within its own limits: every
@@ -131,7 +141,11 @@ function hasText(value: unknown): boolean {
 function actStepParts(step: unknown, callWait: number): CallParts {
   if (step === null || typeof step !== "object") return { pageWaitMs: callWait, modelRequests: 0 };
   const s = step as { type?: unknown; ms?: unknown; timeout_ms?: unknown; wait_for?: unknown; selector?: unknown };
-  const wait = pageWaitMs(s.timeout_ms, callWait);
+  // A step's own timeout_ms counts only where it is used. On any other step
+  // it is dropped, and what the step waits for has the call's timeout_ms (a
+  // press waits up to it for its element).
+  const ownTimeout = OWN_TIMEOUT_STEPS === null || (typeof s.type === "string" && OWN_TIMEOUT_STEPS.has(s.type));
+  const wait = ownTimeout ? pageWaitMs(s.timeout_ms, callWait) : callWait;
   switch (s.type) {
     case "wait":
       return {
@@ -155,10 +169,9 @@ function actStepParts(step: unknown, callWait: number): CallParts {
   }
 }
 
-/** A `compare` side opens a page when it gives a URL. */
+/** A `compare` side opens a page when it gives a URL and no usable capture. */
 function sidePageWaitMs(side: unknown, waitFor: unknown, wait: number): number {
-  if (side === null || typeof side !== "object") return 0;
-  return hasText((side as { url?: unknown }).url) ? openWaitMs(waitFor, wait) : 0;
+  return sideOpensPage(side) ? openWaitMs(waitFor, wait) : 0;
 }
 
 /**
@@ -171,9 +184,9 @@ const CALL_PARTS: Record<string, (args: Record<string, unknown>, wait: number) =
     pageWaitMs: openWaitMs(args.wait_for, wait),
     modelRequests: hasText(args.goal) ? 2 : 0,
   }),
-  // A capture instead of a URL opens no page.
+  // A usable capture wins over a URL and opens no page.
   judge: (args, wait) => ({
-    pageWaitMs: hasText(args.url) ? openWaitMs(args.wait_for, wait) : 0,
+    pageWaitMs: judgeOpensPage(args) ? openWaitMs(args.wait_for, wait) : 0,
     modelRequests: 1,
   }),
   // The visual scoring of the page, then the diagnosis.

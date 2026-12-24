@@ -478,6 +478,10 @@ async function runOne(
   // Set when the deadline fires. The cancel the unit then fails with is a
   // symptom of the deadline, which records the reason and the issue.
   let deadlineFired = false;
+  // Set when the runner stops waiting for a unit still running after its
+  // deadline and builds its result without it. The unit then starts no
+  // further step and writes no console log, so its files stay as reported.
+  let leftRunning = false;
   const outerSignal = callSignal();
   const unitSignal = outerSignal ? AbortSignal.any([outerSignal, unitAbort.signal]) : unitAbort.signal;
 
@@ -605,6 +609,8 @@ async function runOne(
     } else {
       // Scripted mode: execute steps sequentially (existing behavior)
       for (const step of steps) {
+        // A unit the runner stopped waiting for starts no further step.
+        if (leftRunning) break;
         opts.eventBus?.emitEvent("step:start", {
           step_id: step.id,
           step_type: step.type,
@@ -664,7 +670,7 @@ async function runOne(
       }
     }
 
-    recorder.flushConsoleLog();
+    if (!leftRunning) recorder.flushConsoleLog();
   } catch (err) {
     // The cancel the deadline sends is a symptom of it: the deadline records
     // the reason and the issue. The browser setup reports a failure as the
@@ -736,6 +742,7 @@ async function runOne(
     // Stagehand makes itself: work still waiting on one is left to end in
     // the background, and what it fails with then is a symptom.
     if (!(await settlesWithin(work, STOPPED_WORK_WAIT_MS))) {
+      leftRunning = true;
       log.warn(
         { scenarioId: opts.scenario.id, personaId: opts.persona.id, waitedMs: STOPPED_WORK_WAIT_MS },
         "unit still running after its deadline; not waiting for it",
@@ -826,10 +833,12 @@ async function runOne(
     duration_ms: Date.now() - startMs,
     status,
     fingerprint_id: fingerprintId,
-    steps: stepResults,
+    // Copies: a unit left running after its deadline may still add to its
+    // own lists, and the result must not change once it is built.
+    steps: [...stepResults],
     scores,
     overall_score: overall,
-    issues,
+    issues: [...issues],
     artifacts: {
       video: videoPath,
       // Absent when nothing was recorded or the log could not be scrubbed.

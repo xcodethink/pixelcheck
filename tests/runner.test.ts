@@ -41,6 +41,7 @@ const mockPageScreenshot = vi.fn<(o: { path: string }) => Promise<void>>(async (
 const mockStartScreencast = vi.fn(async () => ({
   stop: vi.fn(async () => undefined),
 }));
+const mockFlushConsoleLog = vi.fn();
 
 vi.mock("../src/handlers/index.js", () => ({
   executeStep: (step: unknown, ctx: unknown) => mockStepHandler(step, ctx),
@@ -68,7 +69,9 @@ vi.mock("../src/core/stagehand-wrapper.js", () => ({
 vi.mock("../src/core/recorder.js", () => ({
   Recorder: class {
     constructor(_page: unknown, _dir: string) {}
-    flushConsoleLog() {}
+    flushConsoleLog() {
+      mockFlushConsoleLog();
+    }
   },
 }));
 
@@ -200,6 +203,7 @@ beforeEach(() => {
   mockAutonomousLoop.mockReset();
   mockStagehandClose.mockClear();
   mockStartScreencast.mockClear();
+  mockFlushConsoleLog.mockClear();
   // Drop one-off screenshot stubs a previous test queued but did not use.
   mockPageScreenshot.mockReset();
   mockPageScreenshot.mockImplementation(async () => {
@@ -983,6 +987,44 @@ describe("runAudit — execution failures", () => {
         expect(Date.now() - started).toBeGreaterThanOrEqual(STOPPED_WORK_WAIT_MS);
         expect(executionFailures).toHaveLength(1);
         expect(executionFailures[0]!.error).toMatch(/wall-clock deadline/);
+      } finally {
+        if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+        else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+      }
+    },
+    STOPPED_WORK_WAIT_MS + 15_000,
+  );
+
+  it(
+    "a unit left running after its deadline does not change its result when it ends",
+    async () => {
+      const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+      try {
+        // A step waiting on a model request that neither the closed browser
+        // nor the unit's abort reaches; it answers after the runner has
+        // stopped waiting.
+        let endStep: (r: StepResult) => void = () => {};
+        mockStepHandler.mockImplementationOnce(
+          () => new Promise<StepResult>((resolve) => { endStep = resolve; }),
+        );
+        const scenario = mkScenario({
+          steps: [
+            { id: "s1", type: "visit", url: "https://example.com", critical: true },
+            { id: "s2", type: "visit", url: "https://example.com/next" },
+          ],
+        } as Partial<Scenario>);
+        const { audit } = await within(run(scenario), STOPPED_WORK_WAIT_MS + 5000);
+        const unit = audit.results[0]!;
+        const reported = JSON.stringify(unit);
+        expect(unit.steps).toEqual([]);
+
+        // A skipped critical step adds a step and an issue to the unit.
+        endStep(makeStepResult({ step_id: "s1", status: "skip" }));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(mockStepHandler).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(unit)).toBe(reported);
+        expect(mockFlushConsoleLog).not.toHaveBeenCalled();
       } finally {
         if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
         else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;

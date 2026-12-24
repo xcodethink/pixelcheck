@@ -16,6 +16,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { makeCallToolHandler, ALL_TOOLS } from "../src/mcp/server.js";
+import { argProblems } from "../src/mcp/arg-check.js";
 import {
   CALL_TIME_MARGIN_MS,
   CallTimeLimitError,
@@ -154,6 +155,58 @@ describe("callTimeLimit", () => {
     ).toBe(Number.POSITIVE_INFINITY);
     // A judgment of a capture opens no page, so it keeps its limit.
     expect(limitOf("judge", { capture: {}, timeout_ms: 0 })!.totalMs).toBe(REQUEST_MS + CALL_TIME_MARGIN_MS);
+  });
+
+  it("keeps the limit when a step that drops its own timeout_ms is given 0", () => {
+    for (const step of [
+      { type: "press", key: "Enter" },
+      { type: "press", key: "Enter", selector: "#q" },
+      { type: "scroll", selector: "#footer" },
+      { type: "scroll", to_bottom: true },
+      { type: "screenshot" },
+      { type: "act", instruction: "open the menu" },
+      { type: "note", goal: "what is shown?" },
+    ]) {
+      const limit = limitOf("act", { steps: [{ ...step, timeout_ms: 0 }] })!;
+      expect(limit.totalMs, step.type).toBe(limitOf("act", { steps: [step] })!.totalMs);
+      expect(Number.isFinite(limit.totalMs), step.type).toBe(true);
+    }
+  });
+
+  it("gives a press the call's timeout_ms, which it waits for its element, not its dropped own", () => {
+    const limit = limitOf("act", {
+      timeout_ms: 20_000,
+      steps: [{ type: "press", key: "Enter", selector: "#q", timeout_ms: 1000 }],
+    })!;
+    expect(limit.pageWaitMs).toBe(20_000 + 20_000);
+  });
+
+  it("counts a step's own timeout_ms exactly where the argument check does not call it ignored", () => {
+    const actTool = ALL_TOOLS.find((t) => t.name === "act")!;
+    const kinds = (actTool.inputSchema as { properties: { steps: { items: { properties: { type: { enum: string[] } } } } } })
+      .properties.steps.items.properties.type.enum;
+    for (const type of kinds) {
+      const args = { url: "https://example.com", steps: [{ type, timeout_ms: 0 }] };
+      const ignored = argProblems(actTool, args).some((p) => p.startsWith("`steps[0].timeout_ms` is not used"));
+      expect(limitOf("act", args)!.totalMs === Number.POSITIVE_INFINITY, type).toBe(!ignored);
+    }
+  });
+
+  it("counts no page for a judge or compare side whose usable capture wins over its URL", () => {
+    const capture = { url_final: "https://example.com/", title: "Example", screenshot_path: "/tmp/x.png" };
+    const both = { url: "https://example.com", capture };
+    expect(limitOf("judge", { ...both, timeout_ms: 0 })).toMatchObject({
+      pageWaitMs: 0,
+      totalMs: REQUEST_MS + CALL_TIME_MARGIN_MS,
+    });
+    expect(limitOf("compare", { a: both, b: both, timeout_ms: 0 })!.totalMs).toBe(
+      3 * REQUEST_MS + CALL_TIME_MARGIN_MS,
+    );
+    expect(limitOf("compare", { a: both, b: { url: "https://b.example" } })!.pageWaitMs).toBe(30_000);
+    // A capture the tool cannot use does not win: the URL is opened.
+    const unusable = { url: "https://example.com", capture: { url_final: "https://example.com/" } };
+    expect(limitOf("judge", unusable)!.pageWaitMs).toBe(30_000);
+    expect(limitOf("compare", { a: unusable, b: unusable })!.pageWaitMs).toBe(60_000);
   });
 
   it("says what the limit is made of", () => {
