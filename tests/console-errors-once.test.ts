@@ -349,6 +349,34 @@ describe("a later failure of the same address", () => {
     expect(list.map((e) => e.text)).toEqual(["net::ERR_CONNECTION_REFUSED http://127.0.0.1:9/x", cors]);
     expect(consoleErrorCount(list)).toBe(2);
   });
+
+  it("is counted when it was cancelled after a 404 message that came once its request had finished", () => {
+    const { page, fire } = fakePage();
+    const list = recordConsoleErrors(page);
+    const main = frame();
+    const first = request(`${PAGE}/api`, main);
+    fire("request", first);
+    fire("response", response(first, 404));
+    fire("requestfinished", first);
+    fire("console", consoleMessage(NOT_FOUND, `${PAGE}/api`));
+    const second = request(`${PAGE}/api`, main);
+    fire("request", second);
+    fire("requestfailed", second);
+    expect(list.map((e) => e.text)).toEqual([NOT_FOUND, `net::ERR_ABORTED ${PAGE}/api`]);
+    expect(consoleErrorCount(list)).toBe(2);
+  });
+
+  it("is counted when it was cancelled after a message the page wrote that reads like a 404", () => {
+    const { page, fire } = fakePage();
+    const list = recordConsoleErrors(page);
+    const main = frame();
+    fire("console", consoleMessage(NOT_FOUND, `${PAGE}/app.js`));
+    const later = request(`${PAGE}/app.js`, main);
+    fire("request", later);
+    fire("requestfailed", later);
+    expect(list.map((e) => e.text)).toEqual([NOT_FOUND, `net::ERR_ABORTED ${PAGE}/app.js`]);
+    expect(consoleErrorCount(list)).toBe(2);
+  });
 });
 
 describe("a request still loading when a navigation did not replace its document", () => {

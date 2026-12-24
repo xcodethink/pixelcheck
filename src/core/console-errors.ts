@@ -156,7 +156,10 @@ export function listenForConsoleErrors(page: Pick<Page, "on">, add: (entry: Cons
       timestamp: new Date().toISOString(),
     });
   });
-  page.on("request", (req) => navigations.sent(req));
+  page.on("request", (req) => {
+    reports.sent(req);
+    navigations.sent(req);
+  });
   page.on("response", (res) => {
     // Chromium writes "the server responded with a status of …" for each of these.
     if (res.status() >= 400) reports.answered(res.request());
@@ -220,6 +223,8 @@ interface Failure {
   error: string;
   /** The request, for one that answered an error status. */
   request?: Request;
+  /** For one without a request: how many requests had been sent when it was first reported. */
+  openedAt?: number;
 }
 
 /**
@@ -228,6 +233,13 @@ interface Failure {
  */
 class FailureReports {
   private readonly failures = new Map<string, Failure[]>();
+  private sentCount = 0;
+  private readonly sentAt = new WeakMap<Request, number>();
+
+  /** `request` was sent: a failure first reported before then is not its failure. */
+  sent(request: Request): void {
+    this.sentAt.set(request, ++this.sentCount);
+  }
 
   /** `request` answered an HTTP error status, which a status message, and perhaps its failure, will report. */
   answered(request: Request): void {
@@ -248,7 +260,10 @@ class FailureReports {
    * failure of the address that failed the same way and has not had this
    * kind of report: a console message, which does not say which request it
    * is about, any of them; a failed request none that belongs to another
-   * request.
+   * request, nor one first reported before the request was sent (a status
+   * message that came after its request finished, or a page's own message
+   * that reads like one, would otherwise take a later cancelled request
+   * for its failure).
    */
   further(url: string, kind: number, error: string, request?: Request): boolean {
     const key = addressKey(url);
@@ -256,12 +271,15 @@ class FailureReports {
     let i = request ? list.findIndex((failure) => failure.request === request) : -1;
     if (i < 0) {
       i = list.findIndex(
-        (failure) => failure.error === error && (failure.reports & kind) === 0 && !(request && failure.request),
+        (failure) =>
+          failure.error === error &&
+          (failure.reports & kind) === 0 &&
+          !(request && (failure.request || this.sentSince(request, failure))),
       );
     }
     if (i < 0) {
       // A request cancelled without an error status gets no other report.
-      if (kind !== FAILED_REQUEST || error !== HTTP_STATUS) this.open(url, { reports: kind, error });
+      if (kind !== FAILED_REQUEST || error !== HTTP_STATUS) this.open(url, { reports: kind, error, openedAt: this.sentCount });
       return false;
     }
     const failure = list[i]!;
@@ -269,6 +287,12 @@ class FailureReports {
     failure.reports |= kind;
     if ((failure.reports & LAST_REPORTS) === LAST_REPORTS) this.close(key, i);
     return reported;
+  }
+
+  /** True when `request` was sent after `failure` was first reported. */
+  private sentSince(request: Request, failure: Failure): boolean {
+    const at = this.sentAt.get(request);
+    return at !== undefined && failure.openedAt !== undefined && at > failure.openedAt;
   }
 
   private open(url: string, failure: Failure): void {
