@@ -12,7 +12,11 @@ import { buildDefaultRegistry } from "../../../src/mcp/server.js";
 import { _setEnsureHeadlessShellForTests } from "../../../src/core/browser-install.js";
 
 const registry = buildDefaultRegistry();
-const url = "https://example.com/";
+// No browser opens, so nothing is ever sent to this address. A loopback
+// address keeps the URL check from looking a name up in DNS: a host name
+// was looked up before each call, and on a runner whose DNS answered
+// slowly the four calls outlasted the test's time limit.
+const url = "http://127.0.0.1:9/";
 
 async function call(tool: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string }> {
   const r = await registry.get(tool)!.handler(args);
