@@ -11,6 +11,7 @@ import { ConsoleErrorLog } from "./console-errors.js";
 // this; the coupling is the house style and costs less than the silence.
 import { getLogger } from "./logger.js";
 import { scrollForLazyContent } from "./lazy-scroll.js";
+import { SENSITIVE_FIELD_HINT } from "../agent/dom-summary.js";
 
 const log = getLogger("recorder");
 
@@ -451,7 +452,7 @@ export class Recorder {
  *   3. Env `AUDIT_REDACT_INPUTS=0` → skip (CLI --no-redact-inputs flag sets this)
  *   4. Default → redact (privacy-first)
  */
-function shouldRedactInputs(callerOpt: boolean | undefined): boolean {
+export function shouldRedactInputs(callerOpt: boolean | undefined): boolean {
   if (callerOpt === false) return false;
   if (callerOpt === true) return true;
   if (process.env.AUDIT_REDACT_INPUTS === "0") return false;
@@ -558,9 +559,10 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
 
   for (const frame of frames) {
     try {
-      const values = await frame.evaluate((marker) => {
-        const SENSITIVE_NAME_RE =
-          /password|secret|token|api[_-]?key|otp|pin|recovery[_-]?code|backup[_-]?code|mfa|2fa|aws[_-]?(?:access|secret)|access[_-]?key|private[_-]?key|passphrase|ssn|social[_-]?security|card[_-]?number|cardnumber|cc[_-]?number|cvv|cvc/i;
+      const values = await frame.evaluate(([marker, hint]) => {
+        // The page summary masks the values of fields matching the same
+        // list, so a field is masked in both or in neither.
+        const SENSITIVE_NAME_RE = new RegExp(hint, "i");
 
         const SENSITIVE_AUTOCOMPLETE = new Set([
           "current-password",
@@ -601,6 +603,7 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
             SENSITIVE_AUTOCOMPLETE.has(
               (input.getAttribute("autocomplete") || "").toLowerCase(),
             ) ||
+            SENSITIVE_NAME_RE.test(input.getAttribute("autocomplete") || "") ||
             SENSITIVE_NAME_RE.test(input.getAttribute("name") || "") ||
             SENSITIVE_NAME_RE.test(input.getAttribute("id") || "") ||
             SENSITIVE_NAME_RE.test(input.getAttribute("aria-label") || "") ||
@@ -612,7 +615,7 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
           }
         }
         return originals;
-      }, REDACT_MARKER);
+      }, [REDACT_MARKER, SENSITIVE_FIELD_HINT] as [string, string]);
       if (values.length > 0) perFrame.push({ frame, values });
     } catch {
       // A frame that navigated or detached mid-pass. Counted rather than

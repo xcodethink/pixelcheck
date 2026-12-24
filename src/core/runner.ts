@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import pLimit from "p-limit";
+import type { Page } from "playwright";
 import { getLogger } from "./logger.js";
 import { deleteAtExit, keepAtExit } from "./delete-at-exit.js";
 
@@ -18,6 +19,7 @@ import type {
 } from "./types.js";
 import { createStagehandWrapper } from "./stagehand-wrapper.js";
 import { Recorder } from "./recorder.js";
+import { screenshotMasked } from "./masked-screenshot.js";
 import { executeStep, type StepContext } from "../handlers/index.js";
 import { readInterpolatedEnvKeys } from "./scenario.js";
 import { resolvePersonaSecrets } from "./persona.js";
@@ -384,7 +386,11 @@ async function captureFailureScreenshot(
   if (!page || typeof page.screenshot !== "function") return undefined;
   const target = path.join(unitDir, "failure.png");
   try {
-    await page.screenshot({ path: target, timeout: 5_000 });
+    // Masked like every other screenshot when it is a real page; a page that
+    // does not answer the masking within the same 5 s gives no screenshot.
+    const real = page as unknown as Page;
+    if (typeof real.frames === "function") await screenshotMasked(real, { path: target, timeout: 5_000 }, 5_000);
+    else await page.screenshot({ path: target, timeout: 5_000 });
     return fs.existsSync(target) ? target : undefined;
   } catch {
     return undefined;

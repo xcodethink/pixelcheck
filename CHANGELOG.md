@@ -211,6 +211,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so they can still be used directly; the instructions now name them as
   page data too. The JSON shape is unchanged, but a caller that compares
   one of these strings exactly must strip the fence first.
+- **`see`, `act`, `extract`, `judge`, `compare` and `diagnose` mask
+  sensitive fields in their screenshots.** PRIVACY.md said password, token
+  and key fields are masked before each screenshot, but only the audit
+  recorder did it. These tools took their screenshots straight from the
+  page, so a typed or prefilled secret was in the saved file and in the
+  image sent to the model, while the page summary of the same call showed
+  it as redacted; an audit's failure screenshot was not masked either.
+  They now mask the fields for the moment of the screenshot and put the
+  values back before the next step, under the page read limit, so a page
+  that does not answer fails the call instead of leaving it waiting.
+  Screenshots and the page summary now use one list of field names, so a
+  field such as `auth_code` or `session_id` is masked in both. The
+  screenshots computer use works from are still not masked, and
+  PRIVACY.md now says so.
 
 ### Fixed
 

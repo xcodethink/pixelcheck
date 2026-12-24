@@ -132,11 +132,12 @@ interface RawControl {
 
 /**
  * A field whose name, id, `autocomplete`, placeholder or label matches this
- * holds something that must not be shown: its value is masked. Passed into
- * the page as a string, so every reader of field values uses one list.
+ * holds something that must not be shown: its value is masked in the page
+ * summary, and in screenshots (src/core/recorder.ts). Passed into the page
+ * as a string, so every reader of field values uses one list.
  */
 export const SENSITIVE_FIELD_HINT =
-  "pass|pwd|otp|2fa|mfa|cvc|cvv|card|ssn|secret|token|auth|session|\\bpin\\b|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number";
+  "pass|pwd|otp|2fa|mfa|cvc|cvv|card|ssn|secret|token|auth|session|(?:^|[^a-z])pin(?:[^a-z]|$)|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number|api[-_]?key|access[-_]?key|private[-_]?key|recovery[-_]?code|backup[-_]?code|social[-_]?security";
 
 /** How much of a control's own text its line shows. */
 const CONTROL_TEXT_MAX = 60;

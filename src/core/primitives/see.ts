@@ -52,6 +52,7 @@ import { RESULT_SCHEMA_VERSION, type ResultCacheMeta } from "../result-schema.js
 import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { consoleErrorCount } from "../console-errors.js";
+import { screenshotMasked } from "../masked-screenshot.js";
 
 const log = getLogger("primitive.see");
 
@@ -396,7 +397,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       // is used as is: the page is captured as it stands then, without the
       // seconds the scroll takes.
       if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
-      const buf = await page.screenshot({ fullPage, type: "png" });
+      const buf = await screenshotMasked(page, { fullPage, type: "png" });
       const screenshotPath = path.join(runDir, "screenshot.png");
       screenshot = saveCapture(buf, screenshotPath);
 

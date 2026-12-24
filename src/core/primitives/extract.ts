@@ -87,6 +87,7 @@ import {
 } from "./see.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { consoleErrorCount } from "../console-errors.js";
+import { screenshotMasked } from "../masked-screenshot.js";
 
 const log = getLogger("primitive.extract");
 
@@ -687,7 +688,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
         // it scrolls into view would be missing from it. An explicit wait_for
         // is used as is: the page is captured as it stands then.
         if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
-        const buf = await page.screenshot({ fullPage, type: "png" });
+        const buf = await screenshotMasked(page, { fullPage, type: "png" });
         screenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
       } catch (err) {
         log.warn(

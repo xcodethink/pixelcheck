@@ -61,6 +61,7 @@ import {
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { meterStagehandCall } from "../stagehand-spend.js";
 import { consoleErrorCount } from "../console-errors.js";
+import { screenshotMasked } from "../masked-screenshot.js";
 
 const log = getLogger("primitive.act");
 
@@ -434,7 +435,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           // wait_for is used as is: the page is captured as it stands then.
           // A screenshot or note step scrolls either way.
           if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
-          const buf = await page.screenshot({ fullPage, type: "png" });
+          const buf = await screenshotMasked(page, { fullPage, type: "png" });
           finalScreenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
         } catch (err) {
           log.warn(
@@ -1030,7 +1031,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         const stepFullPage = ctx.step.full_page ?? true;
         // Ends where the page was, for the steps after this one.
         if (stepFullPage) await scrollForLazyContent(ctx.page, { returnTo: "start" });
-        const buf = await ctx.page.screenshot({
+        const buf = await screenshotMasked(ctx.page, {
           fullPage: stepFullPage,
           type: "png",
         });
@@ -1080,7 +1081,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       }
       case "note": {
         await scrollForLazyContent(ctx.page, { returnTo: "start" });
-        const buf = await ctx.page.screenshot({ fullPage: true, type: "png" });
+        const buf = await screenshotMasked(ctx.page, { fullPage: true, type: "png" });
         const compressed = await compressForVisionMulti(buf);
         const multiImage = compressed.length > 1;
         const resp: VisionResponse = await ctx.callVisionImpl({

@@ -15,6 +15,7 @@ import type { Page } from "playwright";
 
 import { readPngSize } from "./image.js";
 import { withinReadLimit } from "./page-read-limit.js";
+import { screenshotMasked } from "./masked-screenshot.js";
 
 export interface CaptureInfo {
   path: string;
@@ -118,7 +119,7 @@ export async function captureLayout(args: {
     return args.mainCapture ? { ...layout, viewport_screenshot: args.mainCapture } : layout;
   }
   try {
-    const buf = await args.page.screenshot({ fullPage: false, type: "png" });
+    const buf = await screenshotMasked(args.page, { fullPage: false, type: "png" });
     const filePath = freeCapturePath(args.runDir, "screenshot-viewport");
     return { ...layout, viewport_screenshot: saveCapture(buf, filePath) };
   } catch {
