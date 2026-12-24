@@ -211,6 +211,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so they can still be used directly; the instructions now name them as
   page data too. The JSON shape is unchanged, but a caller that compares
   one of these strings exactly must strip the fence first.
+- **This machine's own network addresses count as this machine.** A
+  server listening on every interface (`0.0.0.0` or `[::]`, as many
+  development servers and published container ports do) answers on the
+  machine's LAN address too. The guard judged that address by its class
+  alone: with `PIXELCHECK_ALLOW_PRIVATE=1` a page from another site
+  reached such a server at `http://<LAN address>:<port>/` while the same
+  port at `127.0.0.1` was refused, and a global IPv6 address of the
+  machine counted as public under every setting, so a page could point a
+  name of its own at it. The addresses of this machine's own interfaces,
+  read from the system and refreshed every few seconds, now go by the
+  rules for `127.0.0.1`. **Behaviour change**: a page on this machine
+  opened by its LAN address is refused; open it at `localhost` instead.
 
 ### Fixed
 
