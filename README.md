@@ -1100,6 +1100,8 @@ A persistent local cache memoises successful results so repeated identical calls
 
 **Schema-version invalidation:** entries written under a different `RESULT_SCHEMA_VERSION` are treated as misses and removed at the next prune. The cache survives additive minor bumps automatically; major bumps invalidate everything.
 
+**A cache file that cannot be used.** When the cache file cannot be opened or read (another process holds a lock on it for more than 250 ms, or a newer PixelCheck wrote it), the call runs without the cache and a warning in the log names the file. A file that is not a readable SQLite database, or whose contents are damaged, is renamed to `<file>.corrupt-<time>` and a new cache is started; delete the old copy once you no longer need it.
+
 See [ADR-015](docs/decisions/ADR-015-result-cache.md) for design.
 
 ## Artifact retention

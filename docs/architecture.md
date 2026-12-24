@@ -384,6 +384,8 @@ Three primitives — `judge`, `extract`, `see` (when `goal` is set) — are wrap
 
 **TTL & invalidation.** Default 24h via `AUDIT_RESULT_CACHE_TTL_MS`. Entries written under a different `RESULT_SCHEMA_VERSION` are misses and pruned on read. Opportunistic prune at most once per opened DB per hour.
 
+**A file that cannot be used.** The cache only saves time and money, so a call never fails because of it. Opening waits at most `CACHE_LOCK_WAIT_MS` (250 ms) for a lock another process holds, both for the lock around the switch to WAL and as SQLite's `busy_timeout`; these waits block the whole process. A file that cannot be opened or read is logged with its path (`filePath`) and the call runs without the cache, as the cost ledger does with its file. A file SQLite reports as not a database (`SQLITE_NOTADB`) or damaged (`SQLITE_CORRUPT*`), on opening or on a later read or write, is closed and renamed with its `-wal` and `-shm` files to `<file>.corrupt-<time>`, and the next open starts a new one. A file written by a newer version (`MigrationVersionError`) is left as it is.
+
 **Atomic writes.** `INSERT ... ON CONFLICT(key) DO UPDATE` — one statement, SQLite serialises it; concurrent writers on the same key converge cleanly.
 
 **Cache-aware result envelope.** `RESULT_SCHEMA_VERSION` 1.0.0 → 1.1.0. Each primitive envelope (`see` / `act` / `extract` / `judge` / `compare`) gained an optional `cache?: { hit, age_ms, key, cost_saved_usd? }` field. On hit, the envelope's `cost_usd` is set to 0 and the original cost moves to `cache.cost_saved_usd` so cost aggregators (e.g. `compare` summing two `judge` calls) do not double-count cached work.

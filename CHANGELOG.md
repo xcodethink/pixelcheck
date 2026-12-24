@@ -214,6 +214,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A result cache file that cannot be used no longer fails the call.**
+  When `result-cache.db` was not a database, was damaged, or was written
+  by a newer PixelCheck, `see` with a `goal`, `extract`, `judge`,
+  `compare` and `diagnose` failed with an error that did not name the
+  file, and a file another process held locked stalled each call for 5
+  seconds. Now a call whose cache cannot be opened or read runs without
+  it and logs a warning that names the file. A file that is not a
+  readable database, or whose contents are damaged, is renamed to
+  `<file>.corrupt-<time>` and a new cache is started. The cache waits at
+  most 250 ms for a lock instead of 5 s.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the
