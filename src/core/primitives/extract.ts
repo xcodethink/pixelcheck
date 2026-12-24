@@ -63,7 +63,7 @@ import { z } from "zod";
 import { getLogger } from "../logger.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
-import { extractDomSummary } from "../../agent/dom-summary.js";
+import { readDomSummary } from "../../agent/dom-summary.js";
 import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
 import { scrollForLazyContent } from "../lazy-scroll.js";
 import { readTitle, withinReadLimit } from "../page-read-limit.js";
@@ -698,7 +698,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
 
       if (includeDom) {
         try {
-          const summary = await withinReadLimit(extractDomSummary(page), "summarizing its content");
+          const summary = await withinReadLimit(readDomSummary(page), "summarizing its content");
           dom = {
             interactive_count: summary.totalInteractive,
             headings: summary.headings ?? [],
