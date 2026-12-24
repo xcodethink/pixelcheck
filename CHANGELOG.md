@@ -214,6 +214,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The daily cost cap holds when the spend ledger cannot be written.**
+  When the ledger could not be written (a read-only folder, a full disk,
+  or the ledger lock timing out), each call was compared with the daily
+  cap on its own cost alone, so calls in that process never added up to
+  the cap: five $0.018 calls against a $0.05 cap all ran. The log line
+  said the cap was "not bypassed". The process now keeps a running total
+  of the spend it could not write and adds it to the ledger's total for
+  the day, so its calls stop at the cap. Other processes still do not see
+  that spend; the log now says so, once per process instead of on every
+  call.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the

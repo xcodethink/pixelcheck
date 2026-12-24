@@ -195,6 +195,14 @@ function emptyDay(): DayEntry {
   return { input_tokens: 0, output_tokens: 0, usd: 0 };
 }
 
+function addDays(a: DayEntry, b: DayEntry): DayEntry {
+  return {
+    input_tokens: a.input_tokens + b.input_tokens,
+    output_tokens: a.output_tokens + b.output_tokens,
+    usd: a.usd + b.usd,
+  };
+}
+
 function emptyRun(now: Date): RunSnapshot {
   return {
     startedAt: now.toISOString(),
@@ -292,6 +300,13 @@ export class CostGuard {
   private readonly now: () => Date;
   private disabled: boolean;
   private fallbackRun: RunSnapshot;
+  /**
+   * Spend this process made on `date` that could not be written to the
+   * ledger. It counts toward the daily cap here, on top of what the
+   * ledger holds; other processes do not see it.
+   */
+  private unwritten: DayEntry & { date: string } = { date: "", ...emptyDay() };
+  private warnedUnwritten = false;
 
   constructor(opts: CostGuardOptions = {}) {
     this.ledgerPath = opts.ledgerPath ?? defaultLedgerPath();
@@ -408,15 +423,15 @@ export class CostGuard {
     // the lock as well (only one withFileLockSync can hold a given path
     // at a time within the same process either).
     const dayKey = todayKey(this.now());
-    let dayUsdAfter = 0;
-    let dayTokensAfter = 0;
+    let written: DayEntry | null = null;
+    let writeError: unknown;
     try {
       // 30s lock-acquire budget (default 5s) — withFileLockSync's default is
       // tuned for low contention; cost-guard ledger writes can be hit by 10+
       // concurrent processes (3-child cross-process race test, plus 12-worker
       // vitest matrices, plus real audit fan-out). 30s gives the lock
       // exponential backoff (max 100ms) ~300 retries to find a window.
-      withFileLockSync(
+      written = withFileLockSync(
         this.lockPath,
         () => {
           const ledger = pruneLedger(loadLedger(this.ledgerPath), this.now());
@@ -427,35 +442,27 @@ export class CostGuard {
           ledger.days[dayKey] = day;
           ledger.schema_version = COST_LEDGER_SCHEMA_VERSION;
           writeLedgerAtomic(this.ledgerPath, ledger);
-          dayUsdAfter = day.usd;
-          dayTokensAfter = day.input_tokens + day.output_tokens;
+          return day;
         },
         { timeoutMs: 30_000 },
       );
     } catch (err) {
-      // The ledger WRITE failed (lock timeout / fs error) so this call's spend
-      // was not persisted. Leaving dayUsdAfter at 0 would silently BYPASS the
-      // daily cap (it reads "0 spent today" → never fires). Best-effort re-read
-      // the ledger (lockless) and add this call's delta so the cap still tracks
-      // approximately rather than fail-open on contention.
-      try {
-        const today = this.readToday();
-        dayUsdAfter = today.usd + usd;
-        dayTokensAfter =
-          today.input_tokens + today.output_tokens + inputTokens + outputTokens;
-      } catch {
-        dayUsdAfter = usd;
-        dayTokensAfter = inputTokens + outputTokens;
-      }
-      log.warn(
-        {
-          filePath: this.ledgerPath,
-          err: err instanceof Error ? err.message : String(err),
-          estimatedDayUsd: dayUsdAfter,
-        },
-        "ledger write failed — daily cap using best-effort estimate (not bypassed)",
-      );
+      writeError = err;
     }
+
+    let today: DayEntry;
+    if (written) {
+      today = addDays(written, this.unwrittenOn(dayKey));
+    } else {
+      // The ledger write failed (lock timeout, read-only folder, full disk),
+      // so this call's spend is not in the ledger. Keep it here, so this
+      // process's later checks still count it.
+      this.addUnwritten(dayKey, inputTokens, outputTokens, usd);
+      this.warnUnwritten(writeError);
+      today = this.readToday();
+    }
+    const dayUsdAfter = today.usd;
+    const dayTokensAfter = today.input_tokens + today.output_tokens;
 
     log.debug(
       {
@@ -521,11 +528,53 @@ export class CostGuard {
     return { usd, runUsd: runSnap.usd, dailyUsd: dayUsdAfter };
   }
 
-  /** Read the current day's totals without mutating. */
+  /**
+   * Today's totals without mutating: the ledger's entry plus the spend
+   * this process could not write to it.
+   */
   private readToday(): DayEntry {
     const dayKey = todayKey(this.now());
     const ledger = loadLedger(this.ledgerPath);
-    return ledger.days[dayKey] ?? emptyDay();
+    return addDays(ledger.days[dayKey] ?? emptyDay(), this.unwrittenOn(dayKey));
+  }
+
+  private unwrittenOn(dayKey: string): DayEntry {
+    if (this.unwritten.date !== dayKey) return emptyDay();
+    const { input_tokens, output_tokens, usd } = this.unwritten;
+    return { input_tokens, output_tokens, usd };
+  }
+
+  private addUnwritten(
+    dayKey: string,
+    inputTokens: number,
+    outputTokens: number,
+    usd: number,
+  ): void {
+    if (this.unwritten.date !== dayKey) {
+      this.unwritten = { date: dayKey, ...emptyDay() };
+    }
+    this.unwritten.input_tokens += inputTokens;
+    this.unwritten.output_tokens += outputTokens;
+    this.unwritten.usd += usd;
+  }
+
+  /** Warn on the first failed write; later failures log at debug level. */
+  private warnUnwritten(err: unknown): void {
+    const fields = {
+      filePath: this.ledgerPath,
+      err: err instanceof Error ? err.message : String(err),
+      unwrittenUsd: this.unwritten.usd,
+    };
+    if (this.warnedUnwritten) {
+      log.debug(fields, "ledger write failed again");
+      return;
+    }
+    this.warnedUnwritten = true;
+    log.warn(
+      fields,
+      "ledger write failed — spend that is not in the ledger counts toward " +
+        "the daily cap in this process only; other processes do not see it",
+    );
   }
 
   snapshot(): CostGuardSnapshot {
