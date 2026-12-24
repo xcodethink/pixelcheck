@@ -609,8 +609,9 @@ async function runOne(
     } else {
       // Scripted mode: execute steps sequentially (existing behavior)
       for (const step of steps) {
-        // A unit the runner stopped waiting for starts no further step.
-        if (leftRunning) break;
+        // No step starts once the unit's deadline has fired or its call was
+        // cancelled, nor in a unit the runner stopped waiting for.
+        if (leftRunning || unitSignal.aborted) break;
         opts.eventBus?.emitEvent("step:start", {
           step_id: step.id,
           step_type: step.type,

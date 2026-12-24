@@ -243,7 +243,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page calls that run at once) until it ended. The requests a
   `check_email` step sends to the temporary mailbox now stop after 15 s,
   and stop with the call or unit; one that got no answer waited 5
-  minutes, and the polling went on after the unit was stopped.
+  minutes, and the polling went on after the unit was stopped. A
+  scripted audit unit starts no further step once its deadline has
+  fired: one whose browser opened late went on to run its steps,
+  clicks and form submissions included.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the

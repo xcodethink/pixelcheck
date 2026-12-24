@@ -843,7 +843,8 @@ describe("runAudit — execution failures", () => {
     process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
     try {
       // The browser takes longer to open than the deadline, then the unit
-      // crashes with the page open.
+      // crashes with the page open. No step starts after the deadline, so
+      // the crash comes from writing the console log.
       vi.mocked(createStagehandWrapper).mockImplementationOnce((async () => {
         await new Promise((resolve) => setTimeout(resolve, 120));
         return {
@@ -862,10 +863,37 @@ describe("runAudit — execution failures", () => {
       mockPageScreenshot.mockImplementationOnce(async ({ path: target }) => {
         fs.writeFileSync(target, "png");
       });
-      mockStepHandler.mockRejectedValueOnce(new Error("synthetic crash"));
+      mockFlushConsoleLog.mockImplementationOnce(() => {
+        throw new Error("synthetic crash");
+      });
       const { executionFailures } = await run(mkScenario());
       expect(executionFailures).toHaveLength(1);
       expect(executionFailures[0]!.screenshot_path).toMatch(/failure\.png$/);
+    } finally {
+      mockFlushConsoleLog.mockReset();
+      if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+    }
+  });
+
+  it("starts no step once the deadline has fired", async () => {
+    const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+    process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+    try {
+      // The browser opens after the deadline; a step after it could still
+      // click, type or submit on the page.
+      vi.mocked(createStagehandWrapper).mockImplementationOnce((async () => {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        return {
+          page: { on: vi.fn(), off: vi.fn(), url: () => "https://example.com", screenshot: vi.fn() },
+          stagehand: {},
+          fingerprint: { id: "fp-test-123" },
+          close: mockStagehandClose,
+          harPath: "/tmp/run/network.har",
+        };
+      }) as unknown as typeof createStagehandWrapper);
+      await run(mkScenario());
+      expect(mockStepHandler).not.toHaveBeenCalled();
     } finally {
       if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
       else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
