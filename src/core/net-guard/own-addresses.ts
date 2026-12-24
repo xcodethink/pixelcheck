@@ -14,6 +14,7 @@
  * The list is read from `os.networkInterfaces()` and kept for a few
  * seconds, since it changes when a network or VPN comes up or goes down.
  */
+import * as net from "node:net";
 import * as os from "node:os";
 
 const TTL_MS = 5_000;
@@ -28,16 +29,28 @@ export function _setOwnAddressesForTests(addresses: readonly string[] | null): v
 }
 
 /**
- * An address as compared here: without brackets or an IPv6 zone, lower
- * case, and an IPv4-mapped IPv6 address as its IPv4 form.
+ * An address as compared here: without brackets or an IPv6 zone, an IPv6
+ * address in the one spelling `URL.hostname` gives it (lower case,
+ * shortest form), and an IPv4-mapped IPv6 address as its IPv4 form.
+ * `URL.hostname` writes a mapped address in hex (`::ffff:c0a8:4d32` for
+ * `::ffff:192.168.77.50`), so both spellings are unwrapped.
  */
 function normalize(address: string): string {
   let a = address.trim().toLowerCase();
   if (a.startsWith("[") && a.endsWith("]")) a = a.slice(1, -1);
   const zone = a.indexOf("%");
   if (zone >= 0) a = a.slice(0, zone);
-  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(a);
-  return mapped ? mapped[1]! : a;
+  if (!net.isIPv6(a)) return a;
+  try {
+    a = new URL(`http://[${a}]/`).hostname.slice(1, -1);
+  } catch {
+    return a;
+  }
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(a);
+  if (!mapped) return a;
+  const hi = parseInt(mapped[1]!, 16);
+  const lo = parseInt(mapped[2]!, 16);
+  return [hi >> 8, hi & 255, lo >> 8, lo & 255].join(".");
 }
 
 function read(): ReadonlySet<string> {

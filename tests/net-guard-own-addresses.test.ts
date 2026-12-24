@@ -75,6 +75,28 @@ describe("judgeHost and this machine's own addresses", () => {
     expect(verdict).toMatchObject({ cls: "loopback" });
   });
 
+  it("refuses the IPv4-mapped form as URL.hostname spells it, in hex", async () => {
+    const host = new URL(`http://[::ffff:${OWN_V4}]:3000/`).hostname;
+    expect(host).not.toContain(".");
+    const verdict = await judgeHost(policy({ allowPrivate: true }), host, 3000);
+    expect(verdict).toMatchObject({ allow: false, cls: "loopback" });
+  });
+
+  it("refuses an own IPv6 address written out in full, in upper case", async () => {
+    // OWN_V6 is 2a01:4f8:1:2::50.
+    const verdict = await judgeHost(policy(), "[2A01:04F8:0001:0002:0000:0000:0000:0050]", 443);
+    expect(verdict).toMatchObject({ allow: false, cls: "loopback" });
+  });
+
+  it("refuses a page opened at the hex IPv4-mapped form of the LAN address", async () => {
+    vi.stubEnv("PIXELCHECK_ALLOW_PRIVATE", "1");
+    const err = await assertSafeUrlResolved(`http://[::ffff:${OWN_V4}]:3000/`).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(Error);
+  });
+
   it("refuses an own link-local address as this machine", async () => {
     const verdict = await judgeHost(policy({ allowHosts: [{ host: "[fe80::1]" }] as never }), "[fe80::1]", 80);
     expect(verdict).toMatchObject({ allow: false, cls: "loopback" });
