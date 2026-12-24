@@ -229,6 +229,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the client closed the connection and exits with code 0; any other error
   writing to the client exits with code 1, since the server can no longer
   answer. Browsers still open are killed at exit, as before.
+- **A read-only field is described as read-only.** Typing into an input
+  with `readonly`, or a textbox with `aria-readonly="true"`, failed with
+  "cannot be typed into. Target an input, a textarea or an editable
+  element instead", though the target was one. Playwright reports this
+  only for a read-only field, and the error now says the field is
+  read-only and to do what makes it editable first, if the page has such
+  a step.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the
