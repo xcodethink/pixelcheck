@@ -214,6 +214,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Steps that act on the page are not run again after a failure, and a
+  computer-use task that fails still counts what it spent.** A step's
+  `retry` (2 by default) re-ran a failed `computer_use` task, `custom`
+  handler, or `assert_visual` with `critical_review` (which escalates to a
+  computer-use pass) from the start, repeating the clicks, typing or
+  submission it had already made and paying for the model calls again.
+  These steps now run once, as `act` already did; a `retry` written on
+  them is ignored. And when a computer-use task threw part-way through,
+  the model calls it had paid for were recorded in the daily ledger but
+  not in the unit's cost, so `budget_usd` saw less than was spent; they
+  are now added before the error is reported.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the

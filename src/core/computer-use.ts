@@ -35,6 +35,11 @@ export interface ComputerUseOptions {
    * the text is typed.
    */
   variables?: Record<string, string>;
+  /**
+   * Added to as each model call is paid for, so a caller still knows what
+   * was spent when the task throws part-way through.
+   */
+  spent?: { value: number };
 }
 
 export interface ComputerUseResult {
@@ -159,11 +164,13 @@ export async function runComputerUseTask(
       response.usage.input_tokens,
       response.usage.output_tokens,
     );
-    totalCost += estimateCost(
+    const callCost = estimateCost(
       opts.model,
       response.usage.input_tokens,
       response.usage.output_tokens,
     );
+    totalCost += callCost;
+    if (opts.spent) opts.spent.value += callCost;
 
     const content = response.content as AnyContentBlock[];
     messages.push({ role: "assistant", content });
