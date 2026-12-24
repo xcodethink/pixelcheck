@@ -65,8 +65,80 @@ beforeAll(async () => {
     }
   });
 
+  const hits = new Map<string, number>();
+  /** Answers after `ms`, if the page has not given up on the request by then. */
+  const answerLater = (res: http.ServerResponse, ms: number) =>
+    timers.push(
+      setTimeout(() => {
+        if (res.writableEnded || res.destroyed) return;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end("{}");
+      }, ms),
+    );
+  /** A page whose script fetches, waits, and fetches again with an AbortController. */
+  const fetchAgain = (first: string, then: string) =>
+    `<script>
+  const fetchHeld = (url) => { const c = new AbortController(); fetch(url, { signal: c.signal }).catch(() => {}); return c; };
+  ${first}
+  setTimeout(() => { ${then} }, 300);
+</script>`;
+  /** A page that holds a request open, navigates to `to` after 100 ms, and gives up on the request after 800 ms. */
+  const holdThenNavigate = (held: string, to: string) =>
+    `<script>
+  const c = new AbortController();
+  fetch(${JSON.stringify(held)}, { signal: c.signal }).catch(() => {});
+  setTimeout(() => { location.href = ${JSON.stringify(to)}; }, 100);
+  setTimeout(() => c.abort(), 800);
+</script>`;
+
   page = await listen((req, res) => {
+    const hit = (hits.get(req.url!) ?? 0) + 1;
+    hits.set(req.url!, hit);
     switch (req.url) {
+      case "/again-404-then-cancelled":
+        return html(res, fetchAgain(`fetch("/api-a").catch(() => {});`, `const c = fetchHeld("/api-a"); setTimeout(() => c.abort(), 200);`));
+      case "/api-a":
+        if (hit === 1) {
+          res.writeHead(404, { "content-type": "text/plain" });
+          return res.end("not found");
+        }
+        return answerLater(res, 5_000);
+      case "/again-cancelled-then-404":
+        return html(res, fetchAgain(`const c = fetchHeld("/api-b"); setTimeout(() => c.abort(), 200);`, `fetch("/api-b").catch(() => {});`));
+      case "/api-b":
+        if (hit === 1) return answerLater(res, 5_000);
+        res.writeHead(404, { "content-type": "text/plain" });
+        return res.end("not found");
+      case "/again-while-404-loads":
+        return html(res, fetchAgain(`fetch("/api-c").catch(() => {});`, `const c = fetchHeld("/api-c"); setTimeout(() => c.abort(), 200);`));
+      case "/api-c":
+        if (hit === 1) {
+          // The 404's body takes 1.5 s, so the request is still loading when the second is cancelled.
+          res.writeHead(404, { "content-type": "text/plain" });
+          res.write("not ");
+          timers.push(setTimeout(() => res.end("found"), 1_500));
+          return;
+        }
+        return answerLater(res, 5_000);
+      case "/to-download":
+        return html(res, holdThenNavigate("/held-d", "/report.bin"));
+      case "/to-no-content":
+        return html(res, holdThenNavigate("/held-n", "/no-content"));
+      case "/to-redirected-download":
+        return html(res, holdThenNavigate("/held-r", "/get-report"));
+      case "/held-d":
+      case "/held-n":
+      case "/held-r":
+        return answerLater(res, 5_000);
+      case "/report.bin":
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": "attachment; filename=report.bin" });
+        return res.end("report");
+      case "/get-report":
+        res.writeHead(302, { location: "/report.bin" });
+        return res.end();
+      case "/no-content":
+        res.writeHead(204);
+        return res.end();
       case "/problems":
         // Seven problems: a script that answers 404, an address that refuses
         // the connection, a fetch the CORS policy blocks, a failed assertion,
@@ -144,6 +216,35 @@ describe("see, against a real Chromium", () => {
     expect(r.url_final).toBe(`${page}/final`);
     expect(r.console!.errors).toEqual([]);
     expect(r.console!.errors_count).toBe(0);
+  }, 60_000);
+
+  // A fetch that answers 404 gets only the console message; a cancelled
+  // request gets only the failed request. Each is a failure of its own.
+  it.each([
+    ["a 404, then a cancelled request", "/again-404-then-cancelled", "/api-a"],
+    ["a cancelled request, then a 404", "/again-cancelled-then-404", "/api-b"],
+    ["a 404 still loading when a second request is cancelled", "/again-while-404-loads", "/api-c"],
+  ])("counts two failures of one address: %s", async (_, path, api) => {
+    const r = await see({ url: `${page}${path}`, artifactsRoot: workspace, timeoutMs: 20_000 });
+    expect(r.status).toBe("ok");
+    const errors = r.console!.errors;
+    const shown = JSON.stringify(errors, null, 1);
+    expect(naming(errors, `${page}${api}`).map((e) => e.type).sort(), shown).toEqual(["console", "requestfailed"]);
+    expect(r.console!.errors_count, shown).toBe(2);
+  }, 60_000);
+
+  // Chromium fails such a navigation with net::ERR_ABORTED and keeps the
+  // page, whose requests go on.
+  it.each([
+    ["a download", "/to-download", "/held-d"],
+    ["a 204 response", "/to-no-content", "/held-n"],
+    ["a redirect to a download", "/to-redirected-download", "/held-r"],
+  ])("counts a request the page cancels after navigating to %s", async (_, path, held) => {
+    const r = await see({ url: `${page}${path}`, artifactsRoot: workspace, timeoutMs: 20_000 });
+    expect(r.status).toBe("ok");
+    expect(r.url_final).toBe(`${page}${path}`);
+    const shown = JSON.stringify(r.console!.errors, null, 1);
+    expect(naming(r.console!.errors, held).map((e) => e.text), shown).toEqual([`net::ERR_ABORTED ${page}${held}`]);
   }, 60_000);
 
   it("fences another site's errors with that site's origin over MCP", async () => {

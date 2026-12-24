@@ -45,13 +45,31 @@ function frame(parent: FakeFrame | null = null): FakeFrame {
   return { parentFrame: () => parent };
 }
 
-function request(url: string, from: FakeFrame, opts: { navigation?: boolean; errorText?: string } = {}) {
+interface FakeRequest {
+  url(): string;
+  frame(): FakeFrame;
+  isNavigationRequest(): boolean;
+  redirectedFrom(): FakeRequest | null;
+  failure(): { errorText: string };
+}
+
+function request(
+  url: string,
+  from: FakeFrame,
+  opts: { navigation?: boolean; errorText?: string; redirectedFrom?: FakeRequest } = {},
+): FakeRequest {
   return {
     url: () => url,
     frame: () => from,
     isNavigationRequest: () => opts.navigation ?? false,
+    redirectedFrom: () => opts.redirectedFrom ?? null,
     failure: () => ({ errorText: opts.errorText ?? "net::ERR_ABORTED" }),
   };
+}
+
+/** A response with `status` to `req`, as Playwright reports it before the request finishes or fails. */
+function response(req: FakeRequest, status: number) {
+  return { status: () => status, request: () => req };
 }
 
 function consoleMessage(text: string, url: string, type = "error") {
@@ -223,6 +241,193 @@ describe("a request a navigation cancelled", () => {
   });
 });
 
+describe("a later failure of the same address", () => {
+  // A fetch, an XHR or an image that answers 404 gets only the console
+  // message and then finishes; a cancelled request gets only the failed
+  // request. Neither may take the other's place.
+
+  it("is counted when the address answered 404 to a fetch before, and the later request was cancelled", () => {
+    const { page, fire } = fakePage();
+    const list = recordConsoleErrors(page);
+    const main = frame();
+    const first = request(`${PAGE}/api`, main);
+    fire("request", first);
+    fire("response", response(first, 404));
+    fire("console", consoleMessage(NOT_FOUND, `${PAGE}/api`));
+    fire("requestfinished", first);
+    const second = request(`${PAGE}/api`, main);
+    fire("request", second);
+    fire("requestfailed", second);
+    expect(list.map((e) => e.text)).toEqual([NOT_FOUND, `net::ERR_ABORTED ${PAGE}/api`]);
+    expect(consoleErrorCount(list)).toBe(2);
+  });
+
+  it("is counted when it was cancelled while the 404 before it was still loading", () => {
+    const { page, fire } = fakePage();
+    const list = recordConsoleErrors(page);
+    const main = frame();
+    const first = request(`${PAGE}/api`, main);
+    fire("request", first);
+    fire("response", response(first, 404));
+    fire("console", consoleMessage(NOT_FOUND, `${PAGE}/api`));
+    const second = request(`${PAGE}/api`, main);
+    fire("request", second);
+    fire("requestfailed", second);
+    fire("requestfinished", first);
+    expect(consoleErrorCount(list)).toBe(2);
+  });
+
+  it("is counted when it answered 404 after a cancelled request of the address", () => {
+    const { page, fire } = fakePage();
+    const list = recordConsoleErrors(page);
+    const main = frame();
+    const cancelled = request(`${PAGE}/api`, main);
+    fire("request", cancelled);
+    fire("requestfailed", cancelled);
+    const second = request(`${PAGE}/api`, main);
+    fire("request", second);
+    fire("response", response(second, 404));
+    fire("console", consoleMessage(NOT_FOUND, `${PAGE}/api`));
+    fire("requestfinished", second);
+    expect(list.map((e) => e.text)).toEqual([`net::ERR_ABORTED ${PAGE}/api`, NOT_FOUND]);
+    expect(consoleErrorCount(list)).toBe(2);
+  });
+
+  it("is counted when it answered 404 after a navigation to the address failed, which gets no console message", () => {
+    const { page, fire } = fakePage();
+    const list = recordConsoleErrors(page);
+    const main = frame();
+    const child = frame(main);
+    const navigation = request(`${PAGE}/flaky`, child, { navigation: true, errorText: "net::ERR_EMPTY_RESPONSE" });
+    fire("request", navigation);
+    fire("requestfailed", navigation);
+    const fetch = request(`${PAGE}/flaky`, main);
+    fire("request", fetch);
+    fire("response", response(fetch, 404));
+    fire("console", consoleMessage(NOT_FOUND, `${PAGE}/flaky`));
+    fire("requestfinished", fetch);
+    expect(consoleErrorCount(list)).toBe(2);
+  });
+
+  it("still counts a script that answers 404 once, its message and its failure matched by its response", () => {
+    const { page, fire } = fakePage();
+    const list = recordConsoleErrors(page);
+    const main = frame();
+    const scripts = [request(`${PAGE}/missing.js`, main), request(`${PAGE}/missing.js`, main)];
+    for (const script of scripts) {
+      fire("request", script);
+      fire("response", response(script, 404));
+    }
+    // Another request of the address is cancelled between the reports of the first.
+    fire("console", consoleMessage(NOT_FOUND, `${PAGE}/missing.js`));
+    const cancelled = request(`${PAGE}/missing.js`, main);
+    fire("request", cancelled);
+    fire("requestfailed", cancelled);
+    fire("requestfailed", scripts[0]);
+    fire("console", consoleMessage(NOT_FOUND, `${PAGE}/missing.js`));
+    fire("requestfailed", scripts[1]);
+    expect(list.map((e) => e.text)).toEqual([NOT_FOUND, `net::ERR_ABORTED ${PAGE}/missing.js`]);
+    expect(consoleErrorCount(list)).toBe(3);
+  });
+
+  it("is counted when the reports name another network error than the open failure's", () => {
+    const { page, fire } = fakePage();
+    const list = recordConsoleErrors(page);
+    const main = frame();
+    // A navigation failure gets no console message, so its failure stays open.
+    const navigation = request("http://127.0.0.1:9/x", frame(main), { navigation: true, errorText: "net::ERR_CONNECTION_REFUSED" });
+    fire("request", navigation);
+    fire("requestfailed", navigation);
+    const cors =
+      "Access to fetch at 'http://127.0.0.1:9/x' from origin 'http://127.0.0.1:47831' has been blocked by CORS policy: " +
+      "No 'Access-Control-Allow-Origin' header is present on the requested resource.";
+    const blocked = request("http://127.0.0.1:9/x", main, { errorText: "net::ERR_FAILED" });
+    fire("request", blocked);
+    fire("console", consoleMessage(cors, `${PAGE}/page.html`));
+    fire("requestfailed", blocked);
+    fire("console", consoleMessage("Failed to load resource: net::ERR_FAILED", "http://127.0.0.1:9/x"));
+    expect(list.map((e) => e.text)).toEqual(["net::ERR_CONNECTION_REFUSED http://127.0.0.1:9/x", cors]);
+    expect(consoleErrorCount(list)).toBe(2);
+  });
+});
+
+describe("a request still loading when a navigation did not replace its document", () => {
+  // Chromium fails such a navigation request with net::ERR_ABORTED and
+  // keeps the document: the requests on it go on.
+
+  function heldThenNavigated(navigations: Array<{ url: string; errorText?: string; finished?: boolean }>) {
+    const { page, fire } = fakePage();
+    const list = recordConsoleErrors(page);
+    const main = frame();
+    fire("request", request(`${PAGE}/page.html`, main, { navigation: true }));
+    const held = request(`${PAGE}/held`, main);
+    fire("request", held);
+    let previous: FakeRequest | undefined;
+    for (const n of navigations) {
+      const nav = request(`${PAGE}${n.url}`, main, { navigation: true, redirectedFrom: previous, errorText: n.errorText });
+      fire("request", nav);
+      fire(n.finished ? "requestfinished" : "requestfailed", nav);
+      previous = nav;
+    }
+    // The page gives up on its own request later.
+    fire("requestfailed", held);
+    return list;
+  }
+
+  it("is counted after a download", () => {
+    const list = heldThenNavigated([{ url: "/report.pdf" }]);
+    expect(list.map((e) => e.text)).toContain(`net::ERR_ABORTED ${PAGE}/held`);
+  });
+
+  it("is counted after a 204 or 205 response", () => {
+    const list = heldThenNavigated([{ url: "/no-content" }]);
+    expect(list.map((e) => e.text)).toContain(`net::ERR_ABORTED ${PAGE}/held`);
+  });
+
+  it("is counted after a redirect to a download", () => {
+    const list = heldThenNavigated([{ url: "/get?id=1", finished: true }, { url: "/report.pdf" }]);
+    expect(list.map((e) => e.text)).toContain(`net::ERR_ABORTED ${PAGE}/held`);
+  });
+
+  it("is counted in a frame whose navigation started a download", () => {
+    const { page, fire } = fakePage();
+    const list = recordConsoleErrors(page);
+    const main = frame();
+    const child = frame(main);
+    const held = request(`${PAGE}/held`, child);
+    fire("request", held);
+    const download = request(`${PAGE}/report.pdf`, child, { navigation: true });
+    fire("request", download);
+    fire("requestfailed", download);
+    fire("requestfailed", held);
+    expect(list.map((e) => e.text)).toContain(`net::ERR_ABORTED ${PAGE}/held`);
+  });
+
+  it("is still dropped when a later navigation replaced the one that did not", () => {
+    const list = heldThenNavigated([{ url: "/report.pdf" }, { url: "/final.html", finished: true }]);
+    expect(list.map((e) => e.text)).not.toContain(`net::ERR_ABORTED ${PAGE}/held`);
+  });
+
+  it("is still dropped when the navigation failed another way, which shows an error page", () => {
+    const list = heldThenNavigated([{ url: "/down", errorText: "net::ERR_CONNECTION_REFUSED" }]);
+    expect(list.map((e) => e.text)).not.toContain(`net::ERR_ABORTED ${PAGE}/held`);
+  });
+
+  it("is still dropped when a navigation replaced by another was the one that did not", () => {
+    const { page, fire } = fakePage();
+    const list = recordConsoleErrors(page);
+    const main = frame();
+    const held = request(`${PAGE}/held`, main);
+    fire("request", held);
+    const first = request(`${PAGE}/a.html`, main, { navigation: true });
+    fire("request", first);
+    fire("request", request(`${PAGE}/b.html`, main, { navigation: true }));
+    fire("requestfailed", first);
+    fire("requestfailed", held);
+    expect(list.map((e) => e.text)).not.toContain(`net::ERR_ABORTED ${PAGE}/held`);
+  });
+});
+
 describe("console messages", () => {
   it("collect a failed console.assert, as DevTools shows it", () => {
     const { page, fire } = fakePage();
@@ -266,6 +471,24 @@ describe("the audit recorder", () => {
     fire("request", request(`${PAGE}/next.html`, main, { navigation: true }));
     fire("requestfailed", image);
     expect(r.drainConsoleErrors()).toEqual([]);
+  });
+
+  it("counts a later failure of an address after a step drained the 404 before it", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "console-once-"));
+    dirs.push(dir);
+    const { page, fire } = fakePage();
+    const r = new Recorder(page, dir);
+    const main = frame();
+    const fetch = request(`${PAGE}/api`, main);
+    fire("request", fetch);
+    fire("response", response(fetch, 404));
+    fire("console", consoleMessage(NOT_FOUND, `${PAGE}/api`));
+    fire("requestfinished", fetch);
+    expect(r.drainConsoleErrors().map((e) => e.text)).toEqual([NOT_FOUND]);
+    const cancelled = request(`${PAGE}/api`, main);
+    fire("request", cancelled);
+    fire("requestfailed", cancelled);
+    expect(r.drainConsoleErrors().map((e) => e.text)).toEqual([`net::ERR_ABORTED ${PAGE}/api`]);
   });
 });
 
