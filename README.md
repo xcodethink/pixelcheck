@@ -966,6 +966,7 @@ pixelcheck/
 
 ## Safety
 
+- **The network guard covers MCP tool calls only** — the command line and the library run without it. They are for checking sites you own or trust, including ones on this machine or your network. A page they open can reach services on this machine and your network: in an AI-driven command-line run (`audit`, `explore`, an autonomous scenario), a visit the model writes is checked only by its address and by the page the navigation ends on, and the library's `see`, `act`, `extract`, `judge`, `compare` and `diagnose` open the address they are given without a check. To let an AI browse sites you do not trust, use the MCP server. See [SECURITY.md](SECURITY.md#the-network-guard-covers-mcp-tool-calls-only).
 - **Stripe live key protection** — refuses to start if `pk_live_` detected in environment
 - **Credential redaction** — OAuth tokens, passwords, API keys, and webhook URLs are never written to reports OR to logs (two layers: well-known field names like `apiKey` / `password` / `token` / `cookie` are always censored, and concrete env-derived secret values are substring-replaced anywhere they appear, including inside log messages)
 - **Computer Use guardrails** — Anthropic's prompt-injection classifier enabled by default
