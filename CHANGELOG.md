@@ -214,6 +214,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Each console problem is counted once.** Chromium reports one failed
+  request several times, and the `console` block of `see`, `act`,
+  `extract`, `judge`, `compare` and `diagnose` counted each report: a
+  script that answered 404 as "Failed to load resource" and again as a
+  failed request (`net::ERR_ABORTED`), an address that refused the
+  connection twice the same way, and a request the CORS policy blocked
+  three times, with the CORS explanation. These reports now make one
+  entry, the first to arrive, and `errors_count` counts the failure once.
+  A request that a navigation cancelled on the page being left
+  (`net::ERR_ABORTED`) is no longer reported on the page that replaced
+  it. A failed `console.assert`, which DevTools shows as an error, was
+  not collected; it now is, as "Assertion failed: …". An error the page
+  logs three times still counts three times. Audit steps collect console
+  errors the same way. Over MCP, an error that a script or frame of
+  another site wrote was fenced with the page's origin; each console
+  entry is now fenced with the origin of the address it names (the script
+  or frame that logged it, the first script in an uncaught error's stack,
+  the address that failed), or the page's when it names none. A page can
+  rename its own scripts, so this is where the text says it came from.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the
