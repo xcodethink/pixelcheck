@@ -249,11 +249,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot be put in place, the folder that was there is put back. And
   `pixelcheck install` and `doctor --fix` now start the executable once to
   check it; when the file itself cannot be run (not a program, cut short,
-  or without permission to run), they install it again. An executable
-  that starts is left as it is and nothing is downloaded, whoever
-  installed it; one that starts and then crashes or hangs is not
-  replaced. The install that runs when a page call finds no browser does
-  not check this.
+  without permission to run, or gone by the time it is started), they
+  install it again. An executable that starts is left as it is and
+  nothing is downloaded, whoever installed it; one that starts and then
+  crashes or hangs is not replaced. The install that runs when a page
+  call finds no browser does not check this.
 - **A browser that fails to start is no longer taken for a missing one.**
   Playwright names the browser's executable in every launch error, and the
   name alone was enough to count as "browser not installed". So a browser

@@ -407,6 +407,10 @@ const DARWIN_BAD_EXECUTABLE_ERRNOS: ReadonlySet<number> = new Set([-85, -86, -88
 function isUnrunnableFileError(err: NodeJS.ErrnoException, executablePath: string): boolean {
   // Not a program this system can run. EFTYPE is how Windows says it.
   if (err.code === "ENOEXEC" || err.code === "EFTYPE") return true;
+  // Not found: the file's fault when the file itself is gone, as it is while
+  // another repair has moved the folder aside. A script whose interpreter is
+  // missing gets the same error while the file is still there.
+  if (err.code === "ENOENT") return !fs.existsSync(executablePath);
   if (process.platform === "darwin" && err.errno !== undefined && DARWIN_BAD_EXECUTABLE_ERRNOS.has(err.errno)) {
     return true;
   }
@@ -426,11 +430,11 @@ function isUnrunnableFileError(err: NodeJS.ErrnoException, executablePath: strin
 /**
  * Why the executable at `executablePath` cannot be run, when the file
  * itself is the reason: it is not a program this system can run (cut
- * short, damaged, or built for another system), or it has no permission to
- * run. Null when it starts, whatever it does next, and for any other
- * failure, such as a missing system library: installing the browser again
- * changes neither. The program is started with `--version` and stopped as
- * soon as it has started.
+ * short, damaged, or built for another system), it has no permission to
+ * run, or it is gone. Null when it starts, whatever it does next, and for
+ * any other failure, such as a missing system library: installing the
+ * browser again changes neither. The program is started with `--version`
+ * and stopped as soon as it has started.
  */
 export function unrunnableExecutableReason(executablePath: string): Promise<string | null> {
   return new Promise((resolve) => {

@@ -23,11 +23,13 @@ import { execFileSync } from "node:child_process";
 
 const httpsGet = vi.hoisted(() => vi.fn());
 vi.mock("node:https", () => ({ get: httpsGet, default: { get: httpsGet } }));
-// Passes through; one test makes a rename fail.
+// Passes through; one test makes a rename fail, another an executable that
+// is gone by the time it is started.
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   const renameSync = vi.fn(actual.renameSync);
-  return { ...actual, renameSync, default: { ...actual, renameSync } };
+  const existsSync = vi.fn(actual.existsSync);
+  return { ...actual, renameSync, existsSync, default: { ...actual, renameSync, existsSync } };
 });
 
 import {
@@ -182,8 +184,13 @@ describe("unrunnableExecutableReason", () => {
     expect(await unrunnableExecutableReason(file("exe", "#!/bin/sh\nkill -SEGV $$\n", 0o755))).toBeNull();
   });
 
-  it("is null for a file that is not there", async () => {
-    expect(await unrunnableExecutableReason(path.join(dir, "nothing"))).toBeNull();
+  it("names a file that is not there", async () => {
+    expect(await unrunnableExecutableReason(path.join(dir, "nothing"))).toBe("ENOENT");
+  });
+
+  it.skipIf(!unix)("is null for a script whose interpreter is not there", async () => {
+    const script = file("exe", `#!${path.join(dir, "no-such-shell")}\nexit 0\n`, 0o755);
+    expect(await unrunnableExecutableReason(script)).toBeNull();
   });
 });
 
@@ -283,6 +290,33 @@ describe("repairing an executable that cannot be run", () => {
       // The folder that was there is back as it was, and nothing is left beside it.
       expect(fs.readFileSync(exe, "utf8")).toBe("old, cut short");
       expect(fs.readdirSync(browsersDir)).toEqual([path.basename(info.installDir)]);
+    },
+  );
+
+  it.skipIf(!installable)(
+    "installs when the executable is gone by the time it is started (another repair moved it aside)",
+    async () => {
+      const info = resolveHeadlessShell()!;
+      httpsGet.mockImplementation(reply(headlessShellZip()));
+      // Seen when the install is looked up, gone when it is started.
+      const exists = vi.mocked(fs.existsSync);
+      const realExists = exists.getMockImplementation()!;
+      let seen = false;
+      exists.mockImplementation((p) => {
+        if (!seen && p === info.executablePath) {
+          seen = true;
+          return true;
+        }
+        return realExists(p);
+      });
+      try {
+        const heal = await ensureHeadlessShell({ repair: true });
+        expect(heal.status).toBe("installed");
+      } finally {
+        exists.mockImplementation(realExists);
+      }
+      expect(httpsGet).toHaveBeenCalledTimes(1);
+      expect(fs.readFileSync(info.executablePath, "utf8")).toBe(NEW_EXE);
     },
   );
 
