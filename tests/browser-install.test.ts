@@ -104,14 +104,16 @@ describe("isMissingBrowserBinaryError", () => {
     expect(
       isMissingBrowserBinaryError(new Error("run npx playwright install")),
     ).toBe(true);
-    expect(
-      isMissingBrowserBinaryError("missing chrome-headless-shell binary"),
-    ).toBe(true);
   });
 
   it("does NOT match unrelated runtime faults", () => {
     expect(
       isMissingBrowserBinaryError(new Error("Navigation timeout of 30000ms")),
+    ).toBe(false);
+    // Naming the browser is not saying it is missing: a crash of an
+    // installed headless shell names it too.
+    expect(
+      isMissingBrowserBinaryError("missing chrome-headless-shell binary"),
     ).toBe(false);
     expect(
       isMissingBrowserBinaryError(new Error("connect ECONNREFUSED 127.0.0.1")),
