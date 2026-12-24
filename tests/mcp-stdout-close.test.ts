@@ -35,6 +35,14 @@ describe("exitWhenStdoutCloses", () => {
     expect(codes).toEqual([0]);
   });
 
+  it("exits with code 0 when Windows reports the closed pipe as EOF", () => {
+    const stream = new EventEmitter();
+    const codes: number[] = [];
+    exitWhenStdoutCloses({ stream: stream as unknown as ErrorSource, exit: (c) => codes.push(c) });
+    stream.emit("error", errnoError("EOF"));
+    expect(codes).toEqual([0]);
+  });
+
   it("exits with code 0 when the stream was already destroyed", () => {
     const stream = new EventEmitter();
     const codes: number[] = [];

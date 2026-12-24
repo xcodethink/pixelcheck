@@ -216,9 +216,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`pixelcheck-mcp` exits cleanly when its client stops reading.** A
   client that went away while a call was running closed the pipe the
-  server answers on, and the reply failed to write with EPIPE. Nothing
-  listened for that error, so Node treated it as an uncaught exception:
-  the server logged a fatal error and exited with code 1. It now logs that
+  server answers on, and the reply failed to write with EPIPE (`EOF` on
+  Windows). Nothing listened for that error, so Node treated it as an
+  uncaught exception: the server logged a fatal error and exited with
+  code 1. It now logs that
   the client closed the connection and exits with code 0; any other error
   writing to the client exits with code 1, since the server can no longer
   answer. Browsers still open are killed at exit, as before.

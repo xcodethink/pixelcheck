@@ -15,8 +15,12 @@ import { getLogger } from "../core/logger.js";
 
 const log = getLogger("mcp.stdout");
 
-/** Error codes that mean the reading end of the pipe is gone. */
-const CLIENT_GONE: ReadonlySet<string> = new Set(["EPIPE", "ERR_STREAM_DESTROYED", "ECONNRESET"]);
+/**
+ * Error codes that mean the reading end of the pipe is gone. On Windows a
+ * write to a pipe whose reader has closed often fails with `EOF` rather
+ * than `EPIPE`.
+ */
+const CLIENT_GONE: ReadonlySet<string> = new Set(["EPIPE", "EOF", "ERR_STREAM_DESTROYED", "ECONNRESET"]);
 
 type ErrorListener = (err: unknown) => void;
 
