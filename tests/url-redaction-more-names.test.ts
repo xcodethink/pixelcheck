@@ -94,11 +94,30 @@ describe("one-time tokens in the path", () => {
     );
   });
 
-  it("does not take a segment that only contains a trigger's letters for one", () => {
+  it("redacts it after words written together or in mixed case", () => {
+    for (const segment of [
+      "forgotpassword",
+      "emailverification",
+      "userinvite",
+      "PASSWord",
+      "RESet",
+      "VERIFication",
+      "account-PASSWord",
+    ]) {
+      expect(redactUrl(`https://example.com/${segment}/${token}`)).toBe(`https://example.com/${segment}/${REDACTED}`);
+    }
+  });
+
+  it("errs towards hiding: a longer word that holds a trigger counts too", () => {
+    expect(redactUrl(`https://example.com/unconfirmed-orders/${token}`)).toBe(
+      `https://example.com/unconfirmed-orders/${REDACTED}`,
+    );
+  });
+
+  it("does not take presets for a reset", () => {
     for (const url of [
       `https://example.com/presets/${token}`,
       `https://example.com/my-presets/${token}`,
-      `https://example.com/unconfirmed-orders/${token}`,
       `https://example.com/XMLPresets/${token}`,
     ]) {
       expect(redactUrl(url)).toBe(url);

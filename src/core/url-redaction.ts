@@ -297,27 +297,22 @@ function isOauthPath(path: string): boolean {
 }
 
 /**
- * The start of a word in a path segment that says the next segment is a
- * one-time token: `/reset/<token>`, `/password-reset/<token>`,
- * `/verify-email/<token>`, `/invite/<token>`, `/magic-link/<token>`,
- * `/unsubscribe/<token>`, `/passwordReset/<token>`.
+ * Letters in a path segment that say the next segment is a one-time token:
+ * `/reset/<token>`, `/password-reset/<token>`, `/verify-email/<token>`,
+ * `/invite/<token>`, `/magic-link/<token>`, `/unsubscribe/<token>`,
+ * `/passwordReset/<token>`, `/forgotpassword/<token>`.
+ *
+ * They count anywhere in the segment and in any case, so words written
+ * together or in mixed case (`emailverification`, `PASSWord`) are caught.
+ * `preset` is the common word that holds `reset` and is let through. Another
+ * word that holds them (`unconfirmed`) hides a token-shaped segment after
+ * it, which only takes an id out of the report.
  */
-const TOKEN_BEFORE_WORDS = ["reset", "confirm", "verif", "activat", "invit", "magic", "token", "unsubscribe", "passw"];
+const NAMES_ONE_TIME_LINK = /(?<!p)reset|confirm|verif|activat|invit|magic|token|unsubscribe|passw/i;
 
-/**
- * Whether a segment names a one-time link: one of its words, split at
- * punctuation, at a lower-to-upper case change (`passwordReset`) and where
- * an upper-case run ends before a capitalised word (`APIReset`,
- * `EMAILVerification`), starts with one of TOKEN_BEFORE_WORDS. `presets`
- * or `configs` does not.
- */
+/** Whether a segment names a one-time link (see NAMES_ONE_TIME_LINK). */
 function namesOneTimeLink(segment: string): boolean {
-  const words = segment
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/);
-  return words.some((w) => TOKEN_BEFORE_WORDS.some((t) => w.startsWith(t)));
+  return NAMES_ONE_TIME_LINK.test(segment);
 }
 
 /**

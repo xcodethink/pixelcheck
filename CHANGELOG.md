@@ -222,8 +222,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `-` and `_` with at least one digit, after a segment that names a
   password, reset, confirmation, verification, activation, invitation,
   magic link, token or unsubscribe link, is now redacted too, as in
-  `/password-reset/<token>`. Other path segments, such as commit hashes
-  and order numbers, are unchanged.
+  `/password-reset/<token>`; these words count inside longer words and in
+  any case (`/forgotpassword/<token>`), except in `presets`. Other path
+  segments, such as commit hashes and order numbers, are unchanged.
 
 ### Fixed
 
