@@ -214,6 +214,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A browser that fails to start is no longer taken for a missing one.**
+  Playwright names the browser's executable in every launch error, and the
+  name alone was enough to count as "browser not installed". So a browser
+  that crashed or hung on start was looked for, found installed, and
+  launched a second time: a launch that hung took twice Playwright's
+  launch timeout, 6 minutes instead of 3, before the call failed. The same
+  happened when Linux lacked a library the browser needs. Only
+  Playwright's own missing-executable message counts now, and any other
+  launch failure is reported after one launch. The reply also said to
+  check the selector against `dom.summary`; it now says the browser did
+  not start (or did not start within the launch timeout) and to call the
+  `doctor` tool.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the

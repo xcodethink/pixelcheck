@@ -175,6 +175,14 @@ Ask the agent to call the `doctor` tool with `fix: true`, or run
 faster than a tool call. `headless: false` needs the full Chromium as well:
 `npx pixelcheck install --headed`.
 
+### `The browser could not start` or `The browser did not start within …`
+
+The browser is installed but crashed, hung or could not be run, so no page
+was opened. Ask the agent to call the `doctor` tool, or run
+`npx pixelcheck doctor`: its `Browser launch` line shows Playwright's own
+error. On Linux the usual cause is a missing system library;
+`npx playwright install-deps chromium` adds them.
+
 ### A tool says `ANTHROPIC_API_KEY` is missing
 
 `see`, `act` with fixed steps, `doctor` and the list tools need no key. The

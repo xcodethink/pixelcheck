@@ -216,3 +216,50 @@ describe("launchWithBrowserAutoInstall", () => {
     expect(heal).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * Playwright's errors for a browser that is installed but does not start.
+ * Each names the executable's path, as Playwright's launch errors always do.
+ */
+const SHELL_PATH = "/b/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell";
+const LAUNCH_FAILURES: Array<[string, string]> = [
+  [
+    "a launch that hangs",
+    `browserType.launch: Timeout 180000ms exceeded.\nCall log:\n  - <launching> ${SHELL_PATH} --disable-field-trial-config --headless\n  - <launched> pid=4242`,
+  ],
+  [
+    "a browser that exits on start",
+    `browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\n<launching> ${SHELL_PATH} --headless\n<launched> pid=4242\n[pid=4242] <process did exit: exitCode=1, signal=null>`,
+  ],
+  [
+    "an executable that cannot be run",
+    `browserType.launch: spawn Unknown system error -88\nCall log:\n  - <launching> ${SHELL_PATH} --headless`,
+  ],
+  [
+    "missing system libraries",
+    "browserType.launch: \n╔══════════════════════════════════════════════════════╗\n" +
+      "║ Host system is missing dependencies to run browsers. ║\n" +
+      "║ Please install them with the following command:      ║\n" +
+      "║                                                      ║\n" +
+      "║     sudo npx playwright install-deps                 ║\n" +
+      "╚══════════════════════════════════════════════════════╝",
+  ],
+];
+
+describe("a browser that is installed but does not start", () => {
+  afterEach(() => _setEnsureHeadlessShellForTests(null));
+
+  it.each(LAUNCH_FAILURES)("is not taken for a missing browser: %s", (_case, message) => {
+    expect(isMissingBrowserBinaryError(new Error(message))).toBe(false);
+  });
+
+  it.each(LAUNCH_FAILURES)("launches once and installs nothing: %s", async (_case, message) => {
+    const heal = vi.fn().mockResolvedValue({ status: "already-present", message: "already installed" });
+    _setEnsureHeadlessShellForTests(heal as never);
+    const original = new Error(message);
+    const launch = vi.fn().mockRejectedValue(original);
+    await expect(launchWithBrowserAutoInstall(launch)).rejects.toBe(original);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(heal).not.toHaveBeenCalled();
+  });
+});

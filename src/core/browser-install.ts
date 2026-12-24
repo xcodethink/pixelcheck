@@ -726,16 +726,20 @@ export function noVideoWarning(
  * Playwright's message is stable across versions:
  *   "browserType.launch: Executable doesn't exist at <path>"
  * followed by the "Please run the following command to download new
- * browsers: npx playwright install" banner. We also match the
- * headless-shell path fragment so a future message reword still trips it.
+ * browsers: npx playwright install" banner, which is matched too so a
+ * reworded first line still trips it.
+ *
+ * The executable's name is no sign of anything: Playwright puts its path in
+ * every launch error, including a browser that crashed or hung on start.
+ * Taking those for a missing browser ran the launch a second time, so a
+ * hung launch waited out Playwright's launch timeout twice. Nor is
+ * `playwright install-deps`, which Playwright suggests when the system
+ * lacks libraries the browser needs: installing the browser again does not
+ * add them.
  */
 export function isMissingBrowserBinaryError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return (
-    /Executable doesn't exist/i.test(msg) ||
-    /chrome-headless-shell/i.test(msg) ||
-    /playwright install/i.test(msg)
-  );
+  return /Executable doesn't exist/i.test(msg) || /playwright install(?!-deps)/i.test(msg);
 }
 
 /**
@@ -757,8 +761,9 @@ const KILL_RETRY_MS = 100;
  *
  * If the first attempt throws a "browser executable missing" error, download
  * the headless-shell directly (bypassing Playwright's extractor, which can
- * hang on some macOS hosts) and retry exactly once. Any OTHER error — or a
- * second failure — propagates unchanged so genuine faults are never masked.
+ * hang on some macOS hosts) and retry exactly once. Any OTHER error, such as
+ * a browser that crashes or hangs on start, is thrown at once without a
+ * second launch; a failure of the retry is thrown too. Neither is masked.
  *
  * This closes the worst first-run papercut: `pixelcheck explore` / `run` and
  * every MCP primitive launch `chromium.launch({ headless: true })`, which on
