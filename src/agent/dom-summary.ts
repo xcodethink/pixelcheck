@@ -337,10 +337,11 @@ export async function readDomSummary(
         // own opacity times its ancestors'.
         // What makes an ancestor hold a fixed box, so that it scrolls with the
         // page: a transform (or translate, rotate, scale, perspective,
-        // offset-path, preserve-3d), a filter or backdrop filter, layout or
-        // paint containment (content-visibility: auto applies it), or
-        // will-change naming one of these. Size and style containment,
-        // container-type and will-change: opacity do not.
+        // offset-path, offset-position, preserve-3d), a filter or backdrop
+        // filter, layout or paint containment (content-visibility: auto
+        // applies it), or will-change naming one of these. Size and style
+        // containment, container-type and will-change: opacity do not. The
+        // will-change list is every property Chromium treats so.
         const [movesFixed] = [
           (s: CSSStyleDeclaration): boolean => {
             const holders = [
@@ -355,12 +356,13 @@ export async function readDomSummary(
             ];
             return (
               holders.some((p) => !/^(none)?$/.test(s.getPropertyValue(p))) ||
+              !/^(normal|auto)?$/.test(s.getPropertyValue("offset-position")) ||
               s.getPropertyValue("transform-style") === "preserve-3d" ||
               /\b(layout|paint|content|strict)\b/.test(s.contain) ||
               s.getPropertyValue("content-visibility") === "auto" ||
               s.willChange
                 .split(",")
-                .some((v) => [...holders, "transform-style", "contain"].includes(v.trim()))
+                .some((v) => [...holders, "offset-position", "transform-style", "contain"].includes(v.trim()))
             );
           },
         ];
@@ -860,13 +862,19 @@ export async function readDomSummary(
               .slice(0, selectedMax)
               .map((o) => (o.value.length > valueMax ? `${head(o.value, valueMax)}…` : o.value));
           }
-          const fullText = (el.textContent ?? "").trim().replace(/\s+/g, " ");
+          // A closed <details> shows only its <summary>.
+          const shownPart =
+            tag === "details" && !(el as HTMLDetailsElement).open ? el.querySelector(":scope > summary") : el;
+          const fullText = (shownPart?.textContent ?? "").trim().replace(/\s+/g, " ");
           // A field shows its value or placeholder, and an input button its
           // value (or the browser's own "Submit" or "Reset"): a title there
-          // is only a tooltip.
+          // is only a tooltip. Only a textarea and text-like inputs show a
+          // placeholder; a date, range or checkbox input ignores it.
+          const showsPlaceholder =
+            tag === "textarea" || ["text", "search", "url", "tel", "email", "password", "number"].includes(type);
           const showsOwnName =
             (tag === "input" || tag === "textarea") &&
-            (placeholder.trim() !== "" ||
+            ((showsPlaceholder && placeholder.trim() !== "") ||
               (rawValue !== "" && !["checkbox", "radio", "range", "color"].includes(type)) ||
               (tag === "input" && (type === "submit" || type === "reset")));
           // With no text, and no aria-label (which the line shows already),

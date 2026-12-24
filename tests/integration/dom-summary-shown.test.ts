@@ -187,6 +187,12 @@ describe("text hidden in more ways", () => {
     <div style="will-change:opacity, transform">
       <p style="position:fixed;top:2000px;left:0">Text fixed inside a box about to be transformed</p>
     </div>
+    <div style="offset-position:10px 10px">
+      <p style="position:fixed;top:2000px;left:0">Text fixed inside a box with an offset position</p>
+    </div>
+    <div style="will-change:offset-position">
+      <p style="position:fixed;top:2000px;left:0">Text fixed inside a box about to get an offset position</p>
+    </div>
     <div style="will-change:opacity">
       <p style="position:fixed;top:110vh;left:0">Pinned below the window under will-change opacity</p>
     </div>
@@ -234,6 +240,8 @@ describe("text hidden in more ways", () => {
     "Text fixed inside a content-visibility box",
     "Text fixed inside a preserve-3d box",
     "Text fixed inside a box about to be transformed",
+    "Text fixed inside a box with an offset position",
+    "Text fixed inside a box about to get an offset position",
     "Shipping options",
     "Return policy",
     "Bare text inside an open details",
@@ -383,11 +391,14 @@ describe("a control that is a closed details, and a control's title", () => {
     <input id="find" placeholder="Search" title="Search the docs">
     <input id="coupon" title="Coupon code">
     <input id="volume" type="range" title="Volume">
+    <input id="when" type="date" placeholder="Pick a day" title="Delivery date">
+    <input id="agree" type="checkbox" placeholder="Tick" title="Agree to the terms">
   `;
 
   it("lists a closed details that is itself a control", async () => {
     const lines = (await summarise(PAGE)).outline.split("\n");
-    expect(lineFor(lines, "faq")).toMatch(/^<details#faq> "Delivery times/);
+    // Named by its summary: what is folded away is not shown.
+    expect(lineFor(lines, "faq")).toBe('<details#faq> "Delivery times"');
   });
 
   it("does not show a title as the text of a field or input button that shows its own", async () => {
@@ -398,6 +409,9 @@ describe("a control that is a closed details, and a control's title", () => {
     // Nothing they show names these two.
     expect(lineFor(lines, "coupon")).toBe('<input#coupon type="text"> "Coupon code"');
     expect(lineFor(lines, "volume")).toBe('<input#volume type="range"> "Volume" value="50"');
+    // These inputs do not show a placeholder, so it does not name them.
+    expect(lineFor(lines, "when")).toContain('"Delivery date"');
+    expect(lineFor(lines, "agree")).toContain('"Agree to the terms"');
   });
 });
 
