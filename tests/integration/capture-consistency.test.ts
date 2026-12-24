@@ -74,8 +74,8 @@ const PAGES: Record<string, string> = {
   ),
   // The title changes every 10 ms; nothing in the body does.
   "/title-ticker": doc(
-    "T0",
-    `<h1>Inbox</h1><script>let k = 0; setInterval(() => { document.title = "T" + (++k); }, 10);</script>`,
+    "Unread 0",
+    `<h1>Inbox</h1><script>let k = 0; setInterval(() => { document.title = "Unread " + (++k); }, 10);</script>`,
   ),
   // The address changes every 20 ms; nothing in the page does.
   "/url-ticker": doc(
