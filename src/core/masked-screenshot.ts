@@ -31,14 +31,17 @@ export { maskingSettled } from "./masking-turn.js";
  * `PageNotAnsweringError` with no screenshot taken, and its values are put
  * back if the masking finishes later. Until they are, the page stays held,
  * and the next masked screenshot of it and the next `act` step wait.
+ * Waiting for another pass to let go of the page is limited by
+ * `turnLimitMs`, `limitMs` unless given.
  */
 export async function screenshotMasked(
   page: Page,
   options: Parameters<Page["screenshot"]>[0],
   limitMs: number = PAGE_READ_LIMIT_MS,
+  turnLimitMs: number = limitMs,
 ): Promise<Buffer> {
   if (!shouldRedactInputs(undefined)) return page.screenshot(options);
-  const release = await takeMaskingTurn(page, limitMs);
+  const release = await takeMaskingTurn(page, turnLimitMs);
   const masking = redactSensitiveInputs(page);
   let pass: Awaited<typeof masking>;
   try {

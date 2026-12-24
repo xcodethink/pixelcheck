@@ -17,6 +17,7 @@ vi.mock("../src/core/recorder.js", async () => ({
 }));
 
 import { maskingSettled, screenshotMasked } from "../src/core/masked-screenshot.js";
+import { takeMaskingTurn } from "../src/core/masking-turn.js";
 import { PageNotAnsweringError } from "../src/core/page-read-limit.js";
 
 afterEach(() => {
@@ -126,6 +127,19 @@ describe("screenshotMasked", () => {
     await expect(second).resolves.toEqual(Buffer.from([1, 2, 3]));
     expect(redactSensitiveInputs).toHaveBeenCalledTimes(2);
     expect(putBack).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for another pass to let go of the page for turnLimitMs, which can be longer than the masking limit", async () => {
+    redactSensitiveInputs.mockResolvedValue({ redacted: 1, unreachableFrames: 0, restore: async () => undefined });
+    const page = fakePage();
+    const release = await takeMaskingTurn(page as never);
+    setTimeout(release, 150);
+    // Within the masking limit alone, the page is not let go of in time.
+    await expect(screenshotMasked(page as never, { type: "png" }, 50)).rejects.toBeInstanceOf(PageNotAnsweringError);
+    expect(page.screenshot).not.toHaveBeenCalled();
+    // A longer wait for the page gets the screenshot once the pass lets go.
+    await expect(screenshotMasked(page as never, { type: "png" }, 50, 2_000)).resolves.toEqual(Buffer.from([1, 2, 3]));
+    expect(page.screenshot).toHaveBeenCalledTimes(1);
   });
 
   it("does not hold other pages", async () => {

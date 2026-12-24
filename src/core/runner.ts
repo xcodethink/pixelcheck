@@ -20,6 +20,7 @@ import type {
 import { createStagehandWrapper } from "./stagehand-wrapper.js";
 import { Recorder } from "./recorder.js";
 import { screenshotMasked } from "./masked-screenshot.js";
+import { PAGE_READ_LIMIT_MS } from "./page-read-limit.js";
 import { executeStep, type StepContext } from "../handlers/index.js";
 import { readInterpolatedEnvKeys } from "./scenario.js";
 import { resolvePersonaSecrets } from "./persona.js";
@@ -386,10 +387,15 @@ async function captureFailureScreenshot(
   if (!page || typeof page.screenshot !== "function") return undefined;
   const target = path.join(unitDir, "failure.png");
   try {
-    // Masked like every other screenshot when it is a real page; a page that
-    // does not answer the masking within the same 5 s gives no screenshot.
+    // Masked like every other screenshot when it is a real page. A step's
+    // capture may still hold the page's masking when a deadline fires; it is
+    // waited for up to the page read limit, as other screenshots wait. A page
+    // that does not answer the masking within the same 5 s as the screenshot
+    // gives no screenshot.
     const real = page as unknown as Page;
-    if (typeof real.frames === "function") await screenshotMasked(real, { path: target, timeout: 5_000 }, 5_000);
+    if (typeof real.frames === "function") {
+      await screenshotMasked(real, { path: target, timeout: 5_000 }, 5_000, PAGE_READ_LIMIT_MS);
+    }
     else await page.screenshot({ path: target, timeout: 5_000 });
     return fs.existsSync(target) ? target : undefined;
   } catch {

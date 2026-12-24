@@ -230,8 +230,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at a time runs on a page, an audit's screenshots included: the next
   screenshot of the page, and the next `act` step, wait until the values
   of the one before are back, also when that masking did not finish in
-  time. Two at once let the first put its values back while the second
-  took its screenshot.
+  time; an audit's failure screenshot waits for them up to the page read
+  limit, as the others do. Two at once let the first put its values back
+  while the second took its screenshot.
   The screenshots computer use works from are still not masked, and
   PRIVACY.md now says so.
 
