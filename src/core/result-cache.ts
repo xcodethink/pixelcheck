@@ -62,6 +62,7 @@ import * as crypto from "node:crypto";
 import type Database from "better-sqlite3";
 
 import { openManagedDatabase, type Migration } from "./db-migrate.js";
+import { errorText, fileIdOf, isCorruptDatabaseError, setAsideCorruptFile } from "./db-fallback.js";
 import { pixelcheckHome } from "./home-dir.js";
 import { getLogger } from "./logger.js";
 import { isCallCancelled } from "./call-scope.js";
@@ -320,69 +321,6 @@ function openDb(dbPath: string): Database.Database {
   });
 }
 
-/** Device and inode of the file at `filePath`, or null when there is none. */
-function fileIdOf(filePath: string): string | null {
-  try {
-    const st = fs.statSync(filePath);
-    return `${st.dev}:${st.ino}`;
-  } catch {
-    return null;
-  }
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-/**
- * Whether `err` (or what caused it) says the file is not a usable SQLite
- * database: not one at all, or one whose contents are damaged.
- */
-function isCorruptDatabaseError(err: unknown): boolean {
-  for (let e: unknown = err, depth = 0; e !== undefined && e !== null && depth < 5; depth++) {
-    const code = (e as { code?: unknown }).code;
-    if (code === "SQLITE_NOTADB" || (typeof code === "string" && code.startsWith("SQLITE_CORRUPT"))) {
-      return true;
-    }
-    e = (e as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
-/**
- * Move a damaged cache file, with its `-wal` and `-shm` files, to
- * `<file>.corrupt-<time>` so a new one can be started, when the path still
- * names the file found damaged (`fileId`; another process may have moved it
- * aside and started a new one already). Returns whether the path is free
- * for a new file.
- */
-function setAsideCorruptFile(dbPath: string, fileId: string | null, err: unknown): boolean {
-  if (fileId !== null && fileIdOf(dbPath) !== fileId) return true;
-  const aside = `${dbPath}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-  try {
-    fs.renameSync(dbPath, aside);
-  } catch (renameErr) {
-    log.warn(
-      { filePath: dbPath, err: errorText(err), renameErr: errorText(renameErr) },
-      "result-cache: the cache file is not a readable database and could not be moved aside; running without the cache. Delete it to start a new one",
-    );
-    return false;
-  }
-  for (const suffix of ["-wal", "-shm"]) {
-    try {
-      fs.renameSync(dbPath + suffix, aside + suffix);
-    } catch {
-      // Absent, most often. A leftover -shm is rebuilt; a -wal is not
-      // replayed into a new file whose header does not match it.
-    }
-  }
-  log.warn(
-    { filePath: dbPath, movedTo: aside, err: errorText(err) },
-    "result-cache: the cache file is not a readable database; moved it aside and started a new one",
-  );
-  return true;
-}
-
 /**
  * The open cache at `dbPath`, or null when it cannot be opened: the call
  * then runs without the cache, and a warning names the file. A file that is
@@ -398,7 +336,7 @@ function getDb(dbPath: string): DbHandle | null {
       dbHandles.set(dbPath, handle);
       return handle;
     } catch (err) {
-      if (attempt === 0 && isCorruptDatabaseError(err) && setAsideCorruptFile(dbPath, fileId, err)) {
+      if (attempt === 0 && isCorruptDatabaseError(err) && setAsideCorruptFile(dbPath, fileId, err, log, "result-cache")) {
         continue;
       }
       log.warn(
@@ -427,7 +365,7 @@ function cacheOperationFailed(dbPath: string, handle: DbHandle, what: string, er
   } catch {
     // already closed
   }
-  setAsideCorruptFile(dbPath, handle.fileId, err);
+  setAsideCorruptFile(dbPath, handle.fileId, err, log, "result-cache");
 }
 
 function shouldPrune(handle: DbHandle, now: number): boolean {
