@@ -306,12 +306,15 @@ const TOKEN_BEFORE_WORDS = ["reset", "confirm", "verif", "activat", "invit", "ma
 
 /**
  * Whether a segment names a one-time link: one of its words, split at
- * punctuation and at a lower-to-upper case change, starts with one of
- * TOKEN_BEFORE_WORDS. `presets` or `configs` does not.
+ * punctuation, at a lower-to-upper case change (`passwordReset`) and where
+ * an upper-case run ends before a capitalised word (`APIReset`,
+ * `EMAILVerification`), starts with one of TOKEN_BEFORE_WORDS. `presets`
+ * or `configs` does not.
  */
 function namesOneTimeLink(segment: string): boolean {
   const words = segment
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^a-z0-9]+/);
   return words.some((w) => TOKEN_BEFORE_WORDS.some((t) => w.startsWith(t)));

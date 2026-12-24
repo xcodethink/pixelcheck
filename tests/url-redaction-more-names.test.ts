@@ -87,11 +87,19 @@ describe("one-time tokens in the path", () => {
     );
   });
 
+  it("redacts it after a segment where a capitalised word follows an acronym", () => {
+    expect(redactUrl(`https://example.com/APIReset/${token}`)).toBe(`https://example.com/APIReset/${REDACTED}`);
+    expect(redactUrl(`https://example.com/EMAILVerification/${token}`)).toBe(
+      `https://example.com/EMAILVerification/${REDACTED}`,
+    );
+  });
+
   it("does not take a segment that only contains a trigger's letters for one", () => {
     for (const url of [
       `https://example.com/presets/${token}`,
       `https://example.com/my-presets/${token}`,
       `https://example.com/unconfirmed-orders/${token}`,
+      `https://example.com/XMLPresets/${token}`,
     ]) {
       expect(redactUrl(url)).toBe(url);
     }
