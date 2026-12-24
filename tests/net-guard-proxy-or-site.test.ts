@@ -29,6 +29,7 @@ import {
   UNRESOLVED_HERE_FIX,
   UPSTREAM_RESOLVES_HINT,
   WHILE_FETCHING,
+  whenConnected,
   type FailedRequest,
   type GuardProxy,
 } from "../src/core/net-guard/proxy.js";
@@ -140,6 +141,43 @@ describe("whether a by-name failure may be the site's", () => {
 
   it("is the proxy's own for a refusal, whenever it came", () => {
     expect(byNameFailure(err("ECONNREFUSED"), true)).toBe("refused the connection: nothing is listening there");
+  });
+});
+
+describe("when the guard has reached the proxy", () => {
+  const socket = (state: { connecting: boolean; destroyed: boolean }) => {
+    const listeners: Array<[string, () => void]> = [];
+    return {
+      ...state,
+      once(event: string, fn: () => void) {
+        listeners.push([event, fn]);
+        return this;
+      },
+      emit(event: string) {
+        for (const [e, fn] of listeners) if (e === event) fn();
+      },
+    };
+  };
+
+  it("has reached it on a pooled connection that is already open", () => {
+    let reached = false;
+    whenConnected(socket({ connecting: false, destroyed: false }) as never, () => (reached = true));
+    expect(reached).toBe(true);
+  });
+
+  it("reaches it when a new connection connects, not before", () => {
+    let reached = false;
+    const s = socket({ connecting: true, destroyed: false });
+    whenConnected(s as never, () => (reached = true));
+    expect(reached).toBe(false);
+    s.emit("connect");
+    expect(reached).toBe(true);
+  });
+
+  it("has not reached it on a connection that already failed", () => {
+    let reached = false;
+    whenConnected(socket({ connecting: false, destroyed: true }) as never, () => (reached = true));
+    expect(reached).toBe(false);
   });
 });
 

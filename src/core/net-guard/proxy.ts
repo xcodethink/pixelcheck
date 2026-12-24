@@ -366,6 +366,16 @@ export function byNameFailure(err: unknown, reachedProxy: boolean): string {
   return reachedProxy && MAYBE_THE_SITE.has(reason) ? `${reason}${WHILE_FETCHING}` : reason;
 }
 
+/**
+ * Calls `reached` once `socket` is connected: at once for a pooled
+ * connection, on its connect event for a new one. A socket whose
+ * connection already failed is not connecting either, and never was.
+ */
+export function whenConnected(socket: Pick<net.Socket, "connecting" | "destroyed" | "once">, reached: () => void): void {
+  if (socket.connecting) socket.once("connect", reached);
+  else if (!socket.destroyed) reached();
+}
+
 /** A reset on a pooled connection: what a site that closed it while idle gives the next request. */
 function staleSocket(err: unknown): boolean {
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
@@ -747,10 +757,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             .writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: "switched protocols on a plain request" })
             .end(`PixelCheck could not pass on the answer from ${url.host}: it switched protocols on a plain request.`);
         });
-        out.on("socket", (socket) => {
-          if (!socket.connecting) reached = true;
-          else socket.once("connect", () => (reached = true));
-        });
+        out.on("socket", (socket) => whenConnected(socket, () => (reached = true)));
         out.setTimeout(requestTimeoutMs, () => {
           timedOut = true;
           out.destroy(new Error("timed out"));
