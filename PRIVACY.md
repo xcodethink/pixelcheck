@@ -159,8 +159,8 @@ storage values, except under names such as `session`, `token` or
 Before each screenshot it saves or sends, PixelCheck replaces the
 contents of `<input type="password">`, fields with a password, one-time
 code or card `autocomplete` value, and fields whose name, id,
-`autocomplete`, placeholder or label names a password, token, session,
-key, card or similar secret (the same list that masks field values in the
+`autocomplete`, placeholder or label names a password, PIN, token,
+session, key, card or similar secret (the same list that masks field values in the
 page summary) with `********`, and puts the values back right after. This
 covers the screenshots of `see`, `act`, `extract`, `judge`, `compare` and
 `diagnose`, and the step, visual-check and failure screenshots of an

@@ -510,7 +510,11 @@ export interface RedactionPass {
   restore(): Promise<void>;
 }
 
-/** Marks a redacted field so restore can find it again without a selector. */
+/**
+ * Marks a redacted field so restore can find it again without a selector.
+ * Its value is `<pass>:<index>`: a pass puts back only the fields it
+ * masked, and leaves alone a field another pass still holds.
+ */
 const REDACT_MARKER = "data-pixelcheck-redacted";
 
 /**
@@ -544,6 +548,7 @@ const REDACT_MARKER = "data-pixelcheck-redacted";
 async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
   const perFrame: Array<{ frame: Frame; values: string[] }> = [];
   let unreachableFrames = 0;
+  const passId = crypto.randomBytes(6).toString("hex");
 
   // Enumerating the frames can itself fail — a page that has been closed, or
   // a test double standing in for one. A screenshot is forensic evidence and
@@ -560,7 +565,7 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
 
   for (const frame of frames) {
     try {
-      const values = await frame.evaluate(([marker, hint]) => {
+      const values = await frame.evaluate(([marker, hint, passId]) => {
         // The page summary masks the values of fields matching the same
         // list, so a field is masked in both or in neither.
         const SENSITIVE_NAME_RE = new RegExp(hint, "i");
@@ -594,29 +599,67 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
           }
         }
 
+        // Inputs that show no typed text. A file input also refuses a text
+        // value: setting one throws, which used to end the pass for the
+        // whole frame with the fields after it unmasked.
+        const NO_TYPED_TEXT = new Set([
+          "file",
+          "checkbox",
+          "radio",
+          "submit",
+          "button",
+          "reset",
+          "image",
+          "hidden",
+          "range",
+          "color",
+        ]);
+
         const originals: string[] = [];
         for (const el of found) {
           const input = el as HTMLInputElement | HTMLTextAreaElement;
+          // Masked by a pass that has not put it back yet; that pass
+          // restores it, and its value here is the mask.
+          if (input.hasAttribute(marker)) continue;
           const type =
             (input.getAttribute("type") || "").toLowerCase() || "text";
+          if (NO_TYPED_TEXT.has(type)) continue;
+          // Each name is also read split at every lowercase-to-uppercase
+          // step, as in the page summary, so `userPin` is read as `user_Pin`.
+          let named = false;
+          for (const raw of [
+            input.getAttribute("autocomplete") || "",
+            input.getAttribute("name") || "",
+            input.getAttribute("id") || "",
+            input.getAttribute("aria-label") || "",
+            input.getAttribute("placeholder") || "",
+          ]) {
+            if (SENSITIVE_NAME_RE.test(raw) || SENSITIVE_NAME_RE.test(raw.replace(/([a-z])([A-Z])/g, "$1_$2"))) {
+              named = true;
+              break;
+            }
+          }
           const sensitive =
             type === "password" ||
             SENSITIVE_AUTOCOMPLETE.has(
               (input.getAttribute("autocomplete") || "").toLowerCase(),
             ) ||
-            SENSITIVE_NAME_RE.test(input.getAttribute("autocomplete") || "") ||
-            SENSITIVE_NAME_RE.test(input.getAttribute("name") || "") ||
-            SENSITIVE_NAME_RE.test(input.getAttribute("id") || "") ||
-            SENSITIVE_NAME_RE.test(input.getAttribute("aria-label") || "") ||
-            SENSITIVE_NAME_RE.test(input.getAttribute("placeholder") || "");
+            named;
           if (sensitive && input.value && input.value.length > 0) {
-            input.setAttribute(marker, String(originals.length));
-            originals.push(input.value);
-            input.value = "********";
+            const original = input.value;
+            try {
+              input.value = "********";
+            } catch {
+              // A field that refuses the mask keeps its value; the rest of
+              // the frame is still masked.
+              continue;
+            }
+            input.setAttribute(marker, `${passId}:${originals.length}`);
+            originals.push(original);
           }
         }
         return originals;
-      }, [REDACT_MARKER, SENSITIVE_FIELD_HINT] as [string, string]);
+      }, [REDACT_MARKER, SENSITIVE_FIELD_HINT, passId] as [string, string, string]);
       if (values.length > 0) perFrame.push({ frame, values });
     } catch {
       // A frame that navigated or detached mid-pass. Counted rather than
@@ -636,7 +679,7 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
       for (const { frame, values } of perFrame) {
         try {
           await frame.evaluate(
-            ([marker, vals]) => {
+            ([marker, vals, pass]) => {
               // Same explicit stack, same reason.
               const found: Element[] = [];
               const roots: Array<Document | ShadowRoot> = [document];
@@ -653,13 +696,15 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
               }
               for (const el of found) {
                 const input = el as HTMLInputElement | HTMLTextAreaElement;
-                const i = Number(input.getAttribute(marker as string));
-                const original = (vals as string[])[i];
+                const mark = input.getAttribute(marker as string) || "";
+                const sep = mark.indexOf(":");
+                if (mark.slice(0, sep) !== pass) continue;
+                const original = (vals as string[])[Number(mark.slice(sep + 1))];
                 if (original !== undefined) input.value = original;
                 input.removeAttribute(marker as string);
               }
             },
-            [REDACT_MARKER, values] as [string, string[]],
+            [REDACT_MARKER, values, passId] as [string, string[], string],
           );
         } catch {
           // The frame is gone, so there is nothing left to restore in it.

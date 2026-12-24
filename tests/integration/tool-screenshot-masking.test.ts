@@ -22,6 +22,7 @@ import { chromium, type Browser } from "playwright";
 import { see } from "../../src/core/primitives/see.js";
 import { act } from "../../src/core/primitives/act.js";
 import { screenshotMasked } from "../../src/core/masked-screenshot.js";
+import { extractDomSummary } from "../../src/agent/dom-summary.js";
 
 const PAGE = `<!doctype html><title>Sign in</title>
 <form>
@@ -45,6 +46,18 @@ const PAGE = `<!doctype html><title>Sign in</title>
   }).observe(document.body, { attributes: true, subtree: true, attributeFilter: ["data-pixelcheck-redacted"] });
 </script>`;
 
+// A file input whose name matches the list, holding a file, comes first:
+// setting it to the mask throws, which used to leave every field after it
+// unmasked. `cc_number` and `userPin` were masked in screenshots before the
+// list was shared with the page summary; "shipping" only contains "pin".
+const NAMES_PAGE = `<!doctype html><title>Pay</title>
+<form>
+  <input type="file" name="passport_scan" id="file">
+  <input name="cc_number" id="cc" value="4111111111111111">
+  <input name="userPin" id="pin" value="2468">
+  <input name="shipping_city" id="city" value="Springfield">
+</form>`;
+
 const ORIGINAL = ["tok-abc123-SECRET", "hunter2-REAL", "key-9f8e7d", "code-55aa", "alice@example.test"];
 const MASKED = ["********", "********", "********", "********", "alice@example.test"];
 
@@ -62,7 +75,7 @@ beforeAll(async () => {
       res.writeHead(204).end();
       return;
     }
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(PAGE);
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(u.pathname === "/names" ? NAMES_PAGE : PAGE);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -131,6 +144,35 @@ describe("screenshotMasked", () => {
       expect(buf.length).toBeGreaterThan(0);
       expect(during).toEqual(MASKED);
       expect(await page.$$eval("input", (els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(ORIGINAL);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it("masks card number and PIN names past a file input, and the page summary masks the same fields", async () => {
+    const page = await browser.newPage();
+    const upload = path.join(workspace, "scan.pdf");
+    fs.writeFileSync(upload, "%PDF-1.4\n");
+    const values = () =>
+      page.$$eval("#cc, #pin, #city", (els) => els.map((e) => (e as HTMLInputElement).value));
+    try {
+      await page.goto(`${base}/names`);
+      await page.setInputFiles("#file", upload);
+      const shot = page.screenshot.bind(page);
+      let during: string[] = [];
+      page.screenshot = (async (o?: Parameters<typeof shot>[0]) => {
+        during = await values();
+        return shot(o);
+      }) as typeof page.screenshot;
+      await screenshotMasked(page, { type: "png" });
+      expect(during).toEqual(["********", "********", "Springfield"]);
+      expect(await values()).toEqual(["4111111111111111", "2468", "Springfield"]);
+      expect(await page.$eval("#file", (e) => (e as HTMLInputElement).files?.length)).toBe(1);
+
+      const summary = await extractDomSummary(page);
+      expect(summary.outline).not.toContain("4111111111111111");
+      expect(summary.outline).not.toContain("2468");
+      expect(summary.outline).toContain("Springfield");
     } finally {
       await page.close();
     }

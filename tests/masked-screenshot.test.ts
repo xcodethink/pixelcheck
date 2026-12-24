@@ -16,7 +16,7 @@ vi.mock("../src/core/recorder.js", async () => ({
   redactSensitiveInputs,
 }));
 
-import { screenshotMasked } from "../src/core/masked-screenshot.js";
+import { maskingSettled, screenshotMasked } from "../src/core/masked-screenshot.js";
 import { PageNotAnsweringError } from "../src/core/page-read-limit.js";
 
 afterEach(() => {
@@ -55,6 +55,65 @@ describe("screenshotMasked", () => {
     redactSensitiveInputs.mockResolvedValue({ redacted: 1, unreachableFrames: 0, restore: () => new Promise(() => {}) });
     const page = fakePage();
     await expect(screenshotMasked(page as never, { type: "png" }, 50)).resolves.toEqual(Buffer.from([1, 2, 3]));
+  });
+
+  it("starts no second masking of the page until the first one's late values are back", async () => {
+    let finish!: (pass: { redacted: number; unreachableFrames: number; restore: () => Promise<void> }) => void;
+    redactSensitiveInputs.mockReturnValueOnce(new Promise((r) => (finish = r)));
+    const page = fakePage();
+    await expect(screenshotMasked(page as never, { type: "png" }, 50)).rejects.toBeInstanceOf(PageNotAnsweringError);
+
+    const second = vi.fn(async () => undefined);
+    redactSensitiveInputs.mockResolvedValue({ redacted: 1, unreachableFrames: 0, restore: second });
+    let putBack!: () => void;
+    const late = vi.fn(() => new Promise<void>((r) => (putBack = r)));
+    const next = screenshotMasked(page as never, { type: "png" }, 2_000);
+    finish({ redacted: 1, unreachableFrames: 0, restore: late });
+    await vi.waitFor(() => expect(late).toHaveBeenCalledTimes(1));
+    expect(redactSensitiveInputs).toHaveBeenCalledTimes(1);
+    expect(page.screenshot).not.toHaveBeenCalled();
+
+    putBack();
+    await expect(next).resolves.toEqual(Buffer.from([1, 2, 3]));
+    expect(redactSensitiveInputs).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes no second screenshot of the page while the first one's values are still not back", async () => {
+    redactSensitiveInputs.mockReturnValueOnce(new Promise(() => {}));
+    const page = fakePage();
+    await expect(screenshotMasked(page as never, { type: "png" }, 50)).rejects.toBeInstanceOf(PageNotAnsweringError);
+    await expect(screenshotMasked(page as never, { type: "png" }, 50)).rejects.toBeInstanceOf(PageNotAnsweringError);
+    await expect(maskingSettled(page as never, 50)).rejects.toBeInstanceOf(PageNotAnsweringError);
+    expect(redactSensitiveInputs).toHaveBeenCalledTimes(1);
+    expect(page.screenshot).not.toHaveBeenCalled();
+  });
+
+  it("holds the next screenshot of the page until a slow put-back finishes", async () => {
+    let putBack!: () => void;
+    redactSensitiveInputs.mockResolvedValueOnce({
+      redacted: 1,
+      unreachableFrames: 0,
+      restore: () => new Promise<void>((r) => (putBack = r)),
+    });
+    const page = fakePage();
+    await expect(screenshotMasked(page as never, { type: "png" }, 50)).resolves.toEqual(Buffer.from([1, 2, 3]));
+
+    redactSensitiveInputs.mockResolvedValue({ redacted: 0, unreachableFrames: 0, restore: async () => undefined });
+    const next = screenshotMasked(page as never, { type: "png" }, 2_000);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(redactSensitiveInputs).toHaveBeenCalledTimes(1);
+    putBack();
+    await expect(next).resolves.toEqual(Buffer.from([1, 2, 3]));
+    expect(redactSensitiveInputs).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not hold other pages", async () => {
+    redactSensitiveInputs.mockReturnValueOnce(new Promise(() => {}));
+    await expect(screenshotMasked(fakePage() as never, { type: "png" }, 50)).rejects.toBeInstanceOf(PageNotAnsweringError);
+    redactSensitiveInputs.mockResolvedValue({ redacted: 0, unreachableFrames: 0, restore: async () => undefined });
+    await expect(screenshotMasked(fakePage() as never, { type: "png" }, 50)).resolves.toEqual(Buffer.from([1, 2, 3]));
+    await expect(maskingSettled(fakePage() as never, 50)).resolves.toBeUndefined();
   });
 
   it("does not mask with AUDIT_REDACT_INPUTS=0", async () => {

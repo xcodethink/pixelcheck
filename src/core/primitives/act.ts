@@ -61,7 +61,7 @@ import {
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { meterStagehandCall } from "../stagehand-spend.js";
 import { consoleErrorCount } from "../console-errors.js";
-import { screenshotMasked } from "../masked-screenshot.js";
+import { maskingSettled, screenshotMasked } from "../masked-screenshot.js";
 
 const log = getLogger("primitive.act");
 
@@ -929,6 +929,9 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
   // What a Stagehand call spent, reported even when the step then fails.
   let spentUsd = 0;
   try {
+    // A screenshot whose masking ran past the limit may still mask and put
+    // back the page's fields: nothing types, clicks or submits until it has.
+    await maskingSettled(ctx.page);
     switch (ctx.step.type) {
       case "goto": {
         const wait = navigationWaitUntil(ctx.step.wait_for);
