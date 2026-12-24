@@ -122,7 +122,12 @@ import { runAudit, claimRunDir } from "../src/core/runner.js";
 import { pendingAtExit } from "../src/core/delete-at-exit.js";
 import { saveAuditToHistory, loadHistory } from "../src/core/history.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
-import { CallCancelledError, callSignal, runInCallScope } from "../src/core/call-scope.js";
+import {
+  CallCancelledError,
+  callSignal,
+  runInCallScope,
+  STOPPED_WORK_WAIT_MS,
+} from "../src/core/call-scope.js";
 import { giveUpOn } from "../src/core/abandoned-pages.js";
 
 let tmp: string;
@@ -963,6 +968,28 @@ describe("runAudit — execution failures", () => {
       else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
     }
   });
+
+  it(
+    "the deadline does not wait for a step that does not see its abort",
+    async () => {
+      const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+      process.env.PIXELCHECK_UNIT_DEADLINE_MS = "50";
+      try {
+        // A step waiting on a model request Stagehand makes itself: neither
+        // the closed browser nor the unit's abort reaches it.
+        mockStepHandler.mockImplementationOnce(() => new Promise<StepResult>(() => {}));
+        const started = Date.now();
+        const { executionFailures } = await within(run(mkScenario()), STOPPED_WORK_WAIT_MS + 5000);
+        expect(Date.now() - started).toBeGreaterThanOrEqual(STOPPED_WORK_WAIT_MS);
+        expect(executionFailures).toHaveLength(1);
+        expect(executionFailures[0]!.error).toMatch(/wall-clock deadline/);
+      } finally {
+        if (prev === undefined) delete process.env.PIXELCHECK_UNIT_DEADLINE_MS;
+        else process.env.PIXELCHECK_UNIT_DEADLINE_MS = prev;
+      }
+    },
+    STOPPED_WORK_WAIT_MS + 15_000,
+  );
 
   it("a setup failure from before the deadline is still reported when its teardown ends after it", async () => {
     const prev = process.env.PIXELCHECK_UNIT_DEADLINE_MS;

@@ -34,7 +34,13 @@ import type { CriticResult } from "./critic.js";
 import type { DiffResult } from "./visual-diff.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 import { getCostGuard, withCostRun } from "./cost-guard.js";
-import { CallCancelledError, callSignal, runInCallScope } from "./call-scope.js";
+import {
+  CallCancelledError,
+  callSignal,
+  runInCallScope,
+  settlesWithin,
+  STOPPED_WORK_WAIT_MS,
+} from "./call-scope.js";
 import { pageAbandoned } from "./abandoned-pages.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
@@ -726,7 +732,15 @@ async function runOne(
     // Then stop what has no wrapper to close: a browser still starting, or
     // the rest of a unit whose browser started after the deadline.
     unitAbort.abort(deadlineMessage);
-    await work.catch(() => {});
+    // The abort stops PixelCheck's own requests, but not a model request
+    // Stagehand makes itself: work still waiting on one is left to end in
+    // the background, and what it fails with then is a symptom.
+    if (!(await settlesWithin(work, STOPPED_WORK_WAIT_MS))) {
+      log.warn(
+        { scenarioId: opts.scenario.id, personaId: opts.persona.id, waitedMs: STOPPED_WORK_WAIT_MS },
+        "unit still running after its deadline; not waiting for it",
+      );
+    }
     // Set after the work unwinds: the forced close makes the in-flight
     // operation throw, and that crash is a symptom of the deadline.
     executionError = errorBeforeDeadline ?? deadlineMessage;

@@ -99,6 +99,7 @@ import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import { exitOnStopSignals } from "./signal-exit.js";
 import { makeDataNotice, modelToolNames } from "./data-notice.js";
 import { PageCallQueue } from "./page-call-queue.js";
+import { callTimeLimit, runWithinCallLimit } from "./call-time-limit.js";
 import {
   makeInstalledVersionCheck,
   parseServerArgs,
@@ -259,7 +260,10 @@ export function toolCallContext(
  * ledger is still shared (and write-locked).
  *
  * Calls to tools that open pages run at most four at once; the rest wait
- * their turn in the order they arrived (page-call-queue.ts).
+ * their turn in the order they arrived (page-call-queue.ts). A call to a
+ * tool that takes `timeout_ms` is stopped when its time limit passes, and
+ * a stopped or cancelled call is waited for only briefly
+ * (call-time-limit.ts).
  *
  * The SDK's ServerResult union also covers task and progress shapes that
  * a tool reply never takes, hence the cast on the way out.
@@ -286,9 +290,15 @@ export function makeCallToolHandler(
         if (refusal) return errorResult(refusal);
         // The call scope carries the cancel signal to the browser launcher,
         // the model client and the result cache (see call-scope.ts). A call
-        // that opens pages first waits for a place (page-call-queue.ts).
+        // that opens pages first waits for a place (page-call-queue.ts),
+        // then runs under its time limit (call-time-limit.ts), which aborts
+        // that signal too.
         return tool
-          ? await pageCalls.run(tool, ctx.signal, () => runInCallScope(ctx.signal, () => tool.handler(args, ctx)))
+          ? await pageCalls.run(tool, ctx.signal, () =>
+              runWithinCallLimit(callTimeLimit(tool, args), ctx, (callCtx) =>
+                runInCallScope(callCtx.signal, () => tool.handler(args, callCtx)),
+              ),
+            )
           : errorResult(`unknown tool: ${name}`);
       });
       try {
