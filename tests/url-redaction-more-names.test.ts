@@ -72,6 +72,31 @@ describe("one-time tokens in the path", () => {
     expect(redactUrl(`https://example.com/#/reset/${token}`)).toBe(`https://example.com/#/reset/${REDACTED}`);
   });
 
+  it("redacts it before the :line:column of a stack frame or console location", () => {
+    expect(redactText(`at load (https://example.com/reset/${token}:10:5)`)).toBe(
+      `at load (https://example.com/reset/${REDACTED}:10:5)`,
+    );
+    expect(redactText(`https://example.com/verify-email/${token}:7 Uncaught TypeError`)).toBe(
+      `https://example.com/verify-email/${REDACTED}:7 Uncaught TypeError`,
+    );
+  });
+
+  it("redacts it after a segment in camel case", () => {
+    expect(redactUrl(`https://example.com/passwordReset/${token}`)).toBe(
+      `https://example.com/passwordReset/${REDACTED}`,
+    );
+  });
+
+  it("does not take a segment that only contains a trigger's letters for one", () => {
+    for (const url of [
+      `https://example.com/presets/${token}`,
+      `https://example.com/my-presets/${token}`,
+      `https://example.com/unconfirmed-orders/${token}`,
+    ]) {
+      expect(redactUrl(url)).toBe(url);
+    }
+  });
+
   it("leaves the same shape alone after other segments", () => {
     for (const url of [
       `https://github.com/owner/repo/commit/${token}`,

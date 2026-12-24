@@ -297,11 +297,31 @@ function isOauthPath(path: string): boolean {
 }
 
 /**
- * A path segment that says the next one is a one-time token:
- * `/reset/<token>`, `/password-reset/<token>`, `/verify-email/<token>`,
- * `/invite/<token>`, `/magic-link/<token>`, `/unsubscribe/<token>`.
+ * The start of a word in a path segment that says the next segment is a
+ * one-time token: `/reset/<token>`, `/password-reset/<token>`,
+ * `/verify-email/<token>`, `/invite/<token>`, `/magic-link/<token>`,
+ * `/unsubscribe/<token>`, `/passwordReset/<token>`.
  */
-const TOKEN_BEFORE = /reset|confirm|verif|activat|invit|magic|token|unsubscribe|passw/i;
+const TOKEN_BEFORE_WORDS = ["reset", "confirm", "verif", "activat", "invit", "magic", "token", "unsubscribe", "passw"];
+
+/**
+ * Whether a segment names a one-time link: one of its words, split at
+ * punctuation and at a lower-to-upper case change, starts with one of
+ * TOKEN_BEFORE_WORDS. `presets` or `configs` does not.
+ */
+function namesOneTimeLink(segment: string): boolean {
+  const words = segment
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/);
+  return words.some((w) => TOKEN_BEFORE_WORDS.some((t) => w.startsWith(t)));
+}
+
+/**
+ * A `:line` or `:line:column` suffix, as a stack frame or a console
+ * message's location puts after the address of a script.
+ */
+const LINE_SUFFIX = /(?::\d+){1,2}$/;
 
 /**
  * A segment long and random enough to be a token: 16 or more letters,
@@ -321,10 +341,14 @@ function redactPathSegments(path: string): string {
   return segments
     .map((segment, i) => {
       if (!segment) return segment;
-      const decoded = decodeComponent(segment);
-      if (looksLikeSecretValue(decoded)) return REDACTED;
+      // The last segment of a script's address in a stack frame or a
+      // console location carries `:line:column`; the token is before it.
+      const suffix = i === segments.length - 1 ? (LINE_SUFFIX.exec(segment)?.[0] ?? "") : "";
+      const bare = suffix ? segment.slice(0, -suffix.length) : segment;
+      const decoded = decodeComponent(bare);
+      if (looksLikeSecretValue(decoded)) return REDACTED + suffix;
       const before = i > 0 ? decodeComponent(segments[i - 1]!) : "";
-      return before && TOKEN_BEFORE.test(before) && TOKEN_SHAPE.test(decoded) ? REDACTED : segment;
+      return before && namesOneTimeLink(before) && TOKEN_SHAPE.test(decoded) ? REDACTED + suffix : segment;
     })
     .join("/");
 }
