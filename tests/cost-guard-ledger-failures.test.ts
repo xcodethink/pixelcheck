@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 /**
- * The daily cap when the spend ledger cannot be written.
+ * The daily cap when the spend ledger cannot be written or read.
  *
  * `vi.mock` rather than `vi.spyOn` for node:fs: an ESM module namespace is
  * not configurable. Every fs function passes through to the real one unless
@@ -32,6 +32,8 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...actual,
     renameSync: vi.fn(actual.renameSync),
+    openSync: vi.fn(actual.openSync),
+    fsyncSync: vi.fn(actual.fsyncSync),
   };
 });
 
@@ -56,6 +58,9 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "cost-guard-fail-"));
   warn.mockClear();
   debug.mockClear();
+  vi.mocked(fs.renameSync).mockClear();
+  vi.mocked(fs.openSync).mockClear();
+  vi.mocked(fs.fsyncSync).mockClear();
   vi.mocked(fs.renameSync).mockImplementation(realRename);
 });
 
@@ -178,5 +183,135 @@ describe("CostGuard — spend the ledger could not be written", () => {
 
     expect(() => guard.checkBudget()).not.toThrow();
     expect(guard.snapshot().today.usd).toBe(0);
+  });
+});
+
+describe("CostGuard — a ledger file that cannot be read", () => {
+  /** Six days of history; the day in FIXED_NOW is already at a $50 cap. */
+  function ledgerAtCap(): string {
+    const days: Record<string, { input_tokens: number; output_tokens: number; usd: number }> = {};
+    for (const d of ["23", "24", "25", "26", "27"]) {
+      days[`2026-04-${d}`] = { input_tokens: 1000, output_tokens: 1000, usd: 12.5 };
+    }
+    days["2026-04-28"] = { input_tokens: 1000, output_tokens: 1000, usd: 49.999 };
+    return JSON.stringify({ schema_version: COST_LEDGER_SCHEMA_VERSION, days }, null, 2);
+  }
+
+  function refusal(guard: InstanceType<typeof CostGuard>): InstanceType<typeof BudgetExceededError> {
+    try {
+      guard.checkBudget();
+    } catch (err) {
+      expect(err).toBeInstanceOf(BudgetExceededError);
+      return err as InstanceType<typeof BudgetExceededError>;
+    }
+    throw new Error("checkBudget let the call through");
+  }
+
+  const damaged: Array<[string, (whole: string) => string]> = [
+    ["empty", () => ""],
+    ["cut off halfway", (whole) => whole.slice(0, Math.floor(whole.length / 2))],
+    ["not JSON", () => "{ this is not json"],
+    ["JSON without daily totals", () => JSON.stringify({ schema_version: COST_LEDGER_SCHEMA_VERSION })],
+  ];
+
+  for (const [label, damage] of damaged) {
+    it(`refuses the next call when the ledger is ${label}, and names the file`, () => {
+      const ledgerPath = path.join(dir, "ledger.json");
+      fs.writeFileSync(ledgerPath, damage(ledgerAtCap()));
+      const guard = guardAt(ledgerPath, 50);
+
+      const err = refusal(guard);
+
+      expect(err.kind).toBe("daily-usd");
+      expect(err.message).toContain(ledgerPath);
+      expect(err.message).toMatch(/cannot be read/);
+      expect(err.message).toMatch(/move it aside to start a new ledger/i);
+      expect(err.message).toMatch(/will then not count/);
+    });
+  }
+
+  it("does not write over it when a call that already ran is recorded", () => {
+    const ledgerPath = path.join(dir, "ledger.json");
+    const whole = ledgerAtCap();
+    const cut = whole.slice(0, Math.floor(whole.length / 2));
+    fs.writeFileSync(ledgerPath, cut);
+    const guard = guardAt(ledgerPath, 50);
+
+    // The call ran before the file was damaged; its spend still counts here.
+    const r = guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+
+    expect(r.usd).toBeCloseTo(CALL_USD, 9);
+    expect(r.runUsd).toBeCloseTo(CALL_USD, 9);
+    expect(guard.snapshot().today.usd).toBeCloseTo(CALL_USD, 9);
+    expect(fs.readFileSync(ledgerPath, "utf-8")).toBe(cut);
+    expect(vi.mocked(fs.renameSync).mock.calls.some((c) => c[1] === ledgerPath)).toBe(false);
+  });
+
+  it("logs that it cannot be read once, not on every refused call", () => {
+    const ledgerPath = path.join(dir, "ledger.json");
+    fs.writeFileSync(ledgerPath, "");
+    const guard = guardAt(ledgerPath, 50);
+
+    refusal(guard);
+    refusal(guard);
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+
+    const unreadable = warn.mock.calls.filter((c) => /cannot be read/.test(String(c[1])));
+    expect(unreadable).toHaveLength(1);
+    expect(warn.mock.calls.filter((c) => /starting fresh/.test(String(c[1])))).toHaveLength(0);
+  });
+
+  it("starts a new ledger once the file is moved aside, leaving the old one as it was", () => {
+    const ledgerPath = path.join(dir, "ledger.json");
+    fs.writeFileSync(ledgerPath, "");
+    const guard = guardAt(ledgerPath, 50);
+    refusal(guard);
+
+    const aside = `${ledgerPath}.damaged`;
+    realRename(ledgerPath, aside);
+
+    expect(() => guard.checkBudget()).not.toThrow();
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+    const fresh = JSON.parse(fs.readFileSync(ledgerPath, "utf-8")) as {
+      days: Record<string, { usd: number }>;
+    };
+    expect(Object.keys(fresh.days)).toEqual(["2026-04-28"]);
+    expect(fresh.days["2026-04-28"]!.usd).toBeCloseTo(CALL_USD, 9);
+    expect(fs.readFileSync(aside, "utf-8")).toBe("");
+  });
+
+  it("a missing ledger is a first run", () => {
+    const ledgerPath = path.join(dir, "ledger.json");
+    const guard = guardAt(ledgerPath, 50);
+
+    expect(() => guard.checkBudget()).not.toThrow();
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+    expect(fs.existsSync(ledgerPath)).toBe(true);
+  });
+});
+
+describe("CostGuard — writing the ledger", () => {
+  it("flushes the new file to disk before renaming it over the ledger", () => {
+    const ledgerPath = path.join(dir, "ledger.json");
+    const guard = guardAt(ledgerPath, 50);
+
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+
+    const rename = vi.mocked(fs.renameSync);
+    const renameIdx = rename.mock.calls.findIndex((c) => c[1] === ledgerPath);
+    expect(renameIdx).toBeGreaterThanOrEqual(0);
+    const tmp = rename.mock.calls[renameIdx]![0];
+    const renameOrder = rename.mock.invocationCallOrder[renameIdx]!;
+
+    const open = vi.mocked(fs.openSync);
+    const openIdx = open.mock.calls.findIndex((c) => c[0] === tmp);
+    expect(openIdx).toBeGreaterThanOrEqual(0);
+    const fd = open.mock.results[openIdx]!.value as number;
+
+    const fsync = vi.mocked(fs.fsyncSync);
+    const syncedTmp = fsync.mock.calls
+      .map((c, i) => ({ fd: c[0], order: fsync.mock.invocationCallOrder[i]! }))
+      .filter((c) => c.fd === fd && c.order < renameOrder);
+    expect(syncedTmp).toHaveLength(1);
   });
 });

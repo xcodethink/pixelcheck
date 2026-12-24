@@ -79,11 +79,14 @@ export class BudgetExceededError extends Error {
     public readonly kind: BudgetExceededKind,
     public readonly current: number,
     public readonly limit: number,
+    /** Replaces the standard message when a reached cap is not the reason. */
+    message?: string,
   ) {
     super(
-      `Cost guard tripped: ${kind} ${formatValue(kind, current)} ` +
-        `exceeds limit ${formatValue(kind, limit)}. ` +
-        `Set AUDIT_COST_MAX_${kindEnv(kind)} or AUDIT_COST_GUARD_DISABLED=1 to override.`,
+      message ??
+        `Cost guard tripped: ${kind} ${formatValue(kind, current)} ` +
+          `exceeds limit ${formatValue(kind, limit)}. ` +
+          `Set AUDIT_COST_MAX_${kindEnv(kind)} or AUDIT_COST_GUARD_DISABLED=1 to override.`,
     );
     this.name = "BudgetExceededError";
   }
@@ -212,27 +215,62 @@ function emptyRun(now: Date): RunSnapshot {
   };
 }
 
-function loadLedger(filePath: string): LedgerSnapshot {
+type LedgerRead =
+  | { ok: true; ledger: LedgerSnapshot }
+  | { ok: false; reason: string };
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/**
+ * Read the ledger. A missing file is a first run. A file that is there but
+ * cannot be read or parsed is reported, not treated as empty: it may hold
+ * the day's spend and up to 30 days of history, so callers must neither
+ * let a call through as if nothing had been spent nor write over it.
+ */
+function loadLedger(filePath: string): LedgerRead {
+  let raw: string;
   try {
-    if (!fs.existsSync(filePath)) {
-      return { schema_version: COST_LEDGER_SCHEMA_VERSION, days: {} };
-    }
-    const raw = fs.readFileSync(filePath, "utf-8");
-    const parsed = JSON.parse(raw) as Partial<LedgerSnapshot> | null;
-    if (!parsed || typeof parsed !== "object" || !parsed.days) {
-      return { schema_version: COST_LEDGER_SCHEMA_VERSION, days: {} };
-    }
-    return {
-      schema_version: parsed.schema_version ?? COST_LEDGER_SCHEMA_VERSION,
-      days: parsed.days,
-    };
+    raw = fs.readFileSync(filePath, "utf-8");
   } catch (err) {
-    log.warn(
-      { filePath, err: err instanceof Error ? err.message : String(err) },
-      "ledger load failed — starting fresh",
-    );
-    return { schema_version: COST_LEDGER_SCHEMA_VERSION, days: {} };
+    const code = (err as NodeJS.ErrnoException).code;
+    // ENOTDIR: a folder on the path is a file, so there is no ledger there.
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return { ok: true, ledger: { schema_version: COST_LEDGER_SCHEMA_VERSION, days: {} } };
+    }
+    const detail = code ?? (err instanceof Error ? err.message : String(err));
+    return { ok: false, reason: `reading it failed with ${detail}` };
   }
+  if (raw.trim() === "") return { ok: false, reason: "it is empty" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, reason: "it is not valid JSON" };
+  }
+  if (!isRecord(parsed) || !isRecord(parsed.days)) {
+    return { ok: false, reason: "it holds no daily totals" };
+  }
+  return {
+    ok: true,
+    ledger: {
+      schema_version:
+        typeof parsed.schema_version === "string"
+          ? parsed.schema_version
+          : COST_LEDGER_SCHEMA_VERSION,
+      days: parsed.days as Record<string, DayEntry>,
+    },
+  };
+}
+
+function unreadableLedgerMessage(filePath: string, reason: string): string {
+  return (
+    `Cost guard stopped this call: the spend ledger ${filePath} cannot be read ` +
+    `(${reason}), so today's spend is unknown. The file is left as it is. ` +
+    `Move it aside to start a new ledger; the spend recorded in it will then ` +
+    `not count toward the daily cap.`
+  );
 }
 
 function pruneLedger(ledger: LedgerSnapshot, now: Date): LedgerSnapshot {
@@ -251,7 +289,16 @@ function writeLedgerAtomic(filePath: string, ledger: LedgerSnapshot): void {
   // The ledger records what was spent and when; keep it owner-only.
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(ledger, null, 2), { encoding: "utf-8", mode: 0o600 });
+  const fd = fs.openSync(tmp, "w", 0o600);
+  try {
+    fs.writeFileSync(fd, JSON.stringify(ledger, null, 2), "utf-8");
+    // Flush the data before the rename puts the file in place: the rename
+    // can reach the disk first, and a power loss would then leave an
+    // empty ledger.
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
   // `mode` only applies when the file is created; a leftover temp file keeps
   // its old permissions, and the rename below carries them to the ledger.
   fs.chmodSync(tmp, 0o600);
@@ -307,6 +354,7 @@ export class CostGuard {
    */
   private unwritten: DayEntry & { date: string } = { date: "", ...emptyDay() };
   private warnedUnwritten = false;
+  private warnedUnreadable = false;
 
   constructor(opts: CostGuardOptions = {}) {
     this.ledgerPath = opts.ledgerPath ?? defaultLedgerPath();
@@ -357,8 +405,9 @@ export class CostGuard {
 
   /**
    * Verify spend is below all four caps. Throws BudgetExceededError if
-   * already at or over the limit. Cheap — no IO under the lock; reads
-   * the ledger once but does not mutate.
+   * already at or over the limit, or if the ledger file is there but cannot
+   * be read (today's spend is then unknown). Cheap — no IO under the lock;
+   * reads the ledger once but does not mutate.
    */
   checkBudget(): void {
     if (this.disabled) return;
@@ -378,7 +427,16 @@ export class CostGuard {
         this.limits.maxRunTokens,
       );
     }
-    const today = this.readToday();
+    const { day: today, unreadable } = this.readToday();
+    if (unreadable !== null) {
+      this.warnUnreadable(unreadable);
+      throw new BudgetExceededError(
+        "daily-usd",
+        Number.NaN, // today's spend is unknown
+        this.limits.maxDailyUsd,
+        unreadableLedgerMessage(this.ledgerPath, unreadable),
+      );
+    }
     if (today.usd >= this.limits.maxDailyUsd) {
       throw new BudgetExceededError(
         "daily-usd",
@@ -424,6 +482,7 @@ export class CostGuard {
     // at a time within the same process either).
     const dayKey = todayKey(this.now());
     let written: DayEntry | null = null;
+    let unreadable: string | null = null;
     let writeError: unknown;
     try {
       // 30s lock-acquire budget (default 5s) — withFileLockSync's default is
@@ -431,10 +490,13 @@ export class CostGuard {
       // concurrent processes (3-child cross-process race test, plus 12-worker
       // vitest matrices, plus real audit fan-out). 30s gives the lock
       // exponential backoff (max 100ms) ~300 retries to find a window.
-      written = withFileLockSync(
+      const outcome = withFileLockSync(
         this.lockPath,
-        () => {
-          const ledger = pruneLedger(loadLedger(this.ledgerPath), this.now());
+        (): { day: DayEntry } | { unreadable: string } => {
+          const read = loadLedger(this.ledgerPath);
+          // Never write over a ledger that cannot be read.
+          if (!read.ok) return { unreadable: read.reason };
+          const ledger = pruneLedger(read.ledger, this.now());
           const day = ledger.days[dayKey] ?? emptyDay();
           day.input_tokens += inputTokens;
           day.output_tokens += outputTokens;
@@ -442,10 +504,12 @@ export class CostGuard {
           ledger.days[dayKey] = day;
           ledger.schema_version = COST_LEDGER_SCHEMA_VERSION;
           writeLedgerAtomic(this.ledgerPath, ledger);
-          return day;
+          return { day };
         },
         { timeoutMs: 30_000 },
       );
+      if ("day" in outcome) written = outcome.day;
+      else unreadable = outcome.unreadable;
     } catch (err) {
       writeError = err;
     }
@@ -454,12 +518,13 @@ export class CostGuard {
     if (written) {
       today = addDays(written, this.unwrittenOn(dayKey));
     } else {
-      // The ledger write failed (lock timeout, read-only folder, full disk),
-      // so this call's spend is not in the ledger. Keep it here, so this
-      // process's later checks still count it.
+      // The ledger could not be read, or the write failed (lock timeout,
+      // read-only folder, full disk), so this call's spend is not in the
+      // ledger. Keep it here, so this process's later checks still count it.
       this.addUnwritten(dayKey, inputTokens, outputTokens, usd);
-      this.warnUnwritten(writeError);
-      today = this.readToday();
+      if (unreadable !== null) this.warnUnreadable(unreadable);
+      else this.warnUnwritten(writeError);
+      today = this.readToday().day;
     }
     const dayUsdAfter = today.usd;
     const dayTokensAfter = today.input_tokens + today.output_tokens;
@@ -530,12 +595,28 @@ export class CostGuard {
 
   /**
    * Today's totals without mutating: the ledger's entry plus the spend
-   * this process could not write to it.
+   * this process could not write to it. When the ledger cannot be read,
+   * `unreadable` says why and `day` holds only this process's unwritten
+   * spend.
    */
-  private readToday(): DayEntry {
+  private readToday(): { day: DayEntry; unreadable: string | null } {
     const dayKey = todayKey(this.now());
-    const ledger = loadLedger(this.ledgerPath);
-    return addDays(ledger.days[dayKey] ?? emptyDay(), this.unwrittenOn(dayKey));
+    const read = loadLedger(this.ledgerPath);
+    const fromLedger = read.ok ? (read.ledger.days[dayKey] ?? emptyDay()) : emptyDay();
+    return {
+      day: addDays(fromLedger, this.unwrittenOn(dayKey)),
+      unreadable: read.ok ? null : read.reason,
+    };
+  }
+
+  private warnUnreadable(reason: string): void {
+    if (this.warnedUnreadable) return;
+    this.warnedUnreadable = true;
+    log.warn(
+      { filePath: this.ledgerPath, reason },
+      "ledger cannot be read — it is left as it is, and calls are refused " +
+        "until it can be read or is moved aside",
+    );
   }
 
   private unwrittenOn(dayKey: string): DayEntry {
@@ -583,7 +664,7 @@ export class CostGuard {
       disabled: this.disabled,
       limits: { ...this.limits },
       run: { ...this.run },
-      today: { date: dayKey, ...this.readToday() },
+      today: { date: dayKey, ...this.readToday().day },
       ledgerPath: this.ledgerPath,
     };
   }

@@ -214,6 +214,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A spend ledger that cannot be read no longer counts as nothing
+  spent.** When the ledger file was empty, cut off or not valid JSON, the
+  cost guard logged "starting fresh" and let the next call through, even
+  when the day's cap had already been reached, and the next write
+  replaced up to 30 days of history with that one call. The guard now
+  leaves such a file as it is and refuses calls with a
+  `BudgetExceededError` whose message names the file and says that
+  moving it aside starts a new ledger, which will not count the spend
+  recorded in the old file. A call that had already run is still counted
+  in this process. A missing ledger is still a first run. The ledger is
+  also flushed to disk before it replaces the old one, so a power loss
+  can no longer leave it empty.
 - **The daily cost cap holds when the spend ledger cannot be written.**
   When the ledger could not be written (a read-only folder, a full disk,
   or the ledger lock timing out), each call was compared with the daily

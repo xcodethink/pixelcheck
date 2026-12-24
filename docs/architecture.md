@@ -368,7 +368,7 @@ Six call sites are wrapped this way: `core/llm.ts:callVision`, `core/computer-us
 
 `BudgetExceededError` carries a `kind` (`run-usd` / `run-tokens` / `daily-usd` / `daily-tokens`), the `current` total, and the `limit`. The error message includes the exact env var name to override and the `AUDIT_COST_GUARD_DISABLED=1` bypass for CI / tests.
 
-Ledger is stamped with `COST_LEDGER_SCHEMA_VERSION = "1.0.0"` (per ADR-007's SemVer rules) and auto-prunes entries older than 30 days at every write. A malformed ledger file is treated as empty (warn-logged) so audits never get bricked by a corrupted file.
+Ledger is stamped with `COST_LEDGER_SCHEMA_VERSION = "1.0.0"` (per ADR-007's SemVer rules) and auto-prunes entries older than 30 days at every write. A missing ledger file is a first run. A ledger file that is there but cannot be read or parsed (empty, cut off, not JSON) is never written over: `checkBudget` refuses with a `BudgetExceededError` whose message names the file and says that moving it aside starts a new ledger, whose total will not include the old file's spend.
 
 This layer is independent of the runner's `budget_usd` setting, which is a unit-scheduling hint that stops *new* units from starting; the cost guard is a hard cap at the LLM-call boundary that also catches direct MCP tool calls and computer-use loops not orchestrated by the runner.
 
