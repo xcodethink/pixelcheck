@@ -187,8 +187,8 @@ export interface SeeResult {
   /** Page width against the viewport; absent when the page could not be measured. */
   layout?: PageLayout;
   /** True when the default wait ended with the page still changing or
-   *  showing a loading indicator, or when the page changed between its
-   *  screenshot and the reads that follow it. Absent otherwise. */
+   *  showing a loading indicator, or, with that wait, when the page changed
+   *  between its screenshot and the reads that follow it. Absent otherwise. */
   may_still_be_loading?: boolean;
   note: string | null;
   /** Visual state detected from screenshot (loading / ready / error / empty / partial). */
@@ -402,10 +402,12 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       // seconds the scroll takes.
       if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
       // The address and title are read with the screenshot, after the
-      // scroll, and the page is watched until the last read of it below.
+      // scroll. With the default wait, the page is watched until the last
+      // read of it below; an explicit wait_for never sets
+      // may_still_be_loading.
       urlFinal = safePageUrl(page, opts.url);
       title = await readTitle(page);
-      const captureStart = await startCaptureWatch(page, { url: urlFinal, title });
+      const captureStart = settle ? await startCaptureWatch(page, { url: urlFinal, title }) : null;
       const buf = await page.screenshot({ fullPage, type: "png" });
       const screenshotPath = path.join(runDir, "screenshot.png");
       screenshot = saveCapture(buf, screenshotPath);
@@ -432,7 +434,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
       // A page that changed between the screenshot and these reads gives
       // a result whose parts disagree; say it may still be loading.
-      if (await changedSinceCaptureStart(page, captureStart)) mayStillBeLoading = true;
+      if (captureStart && (await changedSinceCaptureStart(page, captureStart))) mayStillBeLoading = true;
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();

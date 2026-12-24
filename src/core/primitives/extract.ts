@@ -230,8 +230,8 @@ export interface ExtractResult {
   /** Page width against the viewport; absent when the page could not be measured. */
   layout?: PageLayout;
   /** True when the default wait ended with the page still changing or
-   *  showing a loading indicator, or when the page changed between its
-   *  screenshot and the reads that follow it. Absent otherwise. */
+   *  showing a loading indicator, or, with that wait, when the page changed
+   *  between its screenshot and the reads that follow it. Absent otherwise. */
   may_still_be_loading?: boolean;
   persona_id: string;
   artifacts_dir: string;
@@ -691,11 +691,14 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       // it scrolls into view would be missing from it. An explicit wait_for
       // is used as is: the page is captured as it stands then.
       if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
-      // The title is read with the screenshot, after the scroll, and the
-      // page is watched until the last read of it below. `url_final` stays
-      // the address the data was extracted from.
+      // The title is read with the screenshot, after the scroll. With the
+      // default wait, the page is watched until the last read of it below;
+      // an explicit wait_for never sets may_still_be_loading. `url_final`
+      // stays the address the data was extracted from.
       title = await readTitle(page);
-      const captureStart = await startCaptureWatch(page, { url: safePageUrl(page, opts.url), title });
+      const captureStart = settle
+        ? await startCaptureWatch(page, { url: safePageUrl(page, opts.url), title })
+        : null;
 
       try {
         const buf = await page.screenshot({ fullPage, type: "png" });
@@ -729,7 +732,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
       // A page that changed between the screenshot and these reads gives
       // a result whose parts disagree; say it may still be loading.
-      if (await changedSinceCaptureStart(page, captureStart)) mayStillBeLoading = true;
+      if (captureStart && (await changedSinceCaptureStart(page, captureStart))) mayStillBeLoading = true;
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();

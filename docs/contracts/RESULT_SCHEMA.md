@@ -92,17 +92,19 @@ polling is not flagged.
 
 `may_still_be_loading: true` on `SeeResult`, `ActResult`, `ExtractResult`
 and `DiagnoseResult` means the 3 seconds ran out first, so the capture may
-be missing content that was still on its way. The call still succeeds. An
-explicit value (`load`, `domcontentloaded`, `networkidle`, a selector) is
-used exactly as before, with no settle step. To wait for a specific
-element, pass it as `wait_for`.
+be missing content that was still on its way. The call still succeeds. The
+field is absent when the page settled and whenever an explicit `wait_for`
+was given; an explicit value (`load`, `domcontentloaded`, `networkidle`, a
+selector) is used exactly as before, with no settle step. To wait for a
+specific element, pass it as `wait_for`.
 
 The address and title are read just before the screenshot (for `act`, the
-final one), and the text and layout just after it. The field is also set,
-with or without `wait_for`, when the page's address, title or content
-(elements added or removed, text changed; not attribute changes) changed
-between the screenshot and the last of these reads: the screenshot, title,
-text and layout may then not show the same page. It is absent otherwise.
+final one), and the text and layout just after it. With the default wait,
+the field is also set when the page's address, title or content (elements
+added or removed, text changed; not attribute changes) changed between the
+screenshot and the last of these reads: the screenshot, title, text and
+layout may then not show the same page. With an explicit `wait_for` this
+is not checked.
 
 Up to pixelcheck 3.0.0, the default was `networkidle`, and the field was
 never set.

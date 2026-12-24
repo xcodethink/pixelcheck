@@ -150,8 +150,8 @@ describe("a page that changes while it is captured is flagged", () => {
     expect(r.may_still_be_loading).toBe(true);
   }, 30_000);
 
-  it("see: an address that changes, with an explicit wait_for", async () => {
-    const r = await see({ url: at("/url-ticker"), waitFor: "load", artifactsRoot: workspace, timeoutMs: 15_000 });
+  it("see: an address that changes, with the default wait", async () => {
+    const r = await see({ url: at("/url-ticker"), artifactsRoot: workspace, timeoutMs: 15_000 });
     expect(r.status).toBe("ok");
     expect(r.may_still_be_loading).toBe(true);
   }, 30_000);
@@ -160,13 +160,30 @@ describe("a page that changes while it is captured is flagged", () => {
     const r = await act({
       url: at("/click-ticker"),
       steps: [{ type: "click", selector: "#go" }],
-      waitFor: "load",
       artifactsRoot: workspace,
       timeoutMs: 15_000,
     });
     expect(r.status).toBe("ok");
     expect(r.may_still_be_loading).toBe(true);
   }, 30_000);
+});
+
+describe("an explicit wait_for keeps the field absent, as documented", () => {
+  it("see and act with wait_for on a page that keeps changing", async () => {
+    const s = await see({ url: at("/url-ticker"), waitFor: "load", artifactsRoot: workspace, timeoutMs: 15_000 });
+    expect(s.status).toBe("ok");
+    expect("may_still_be_loading" in s).toBe(false);
+
+    const a = await act({
+      url: at("/click-ticker"),
+      steps: [{ type: "click", selector: "#go" }],
+      waitFor: "load",
+      artifactsRoot: workspace,
+      timeoutMs: 15_000,
+    });
+    expect(a.status).toBe("ok");
+    expect("may_still_be_loading" in a).toBe(false);
+  }, 60_000);
 });
 
 describe("a page that does not change is not flagged", () => {

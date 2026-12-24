@@ -224,7 +224,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     read just before the screenshot, and the result sets
     `may_still_be_loading: true` when the address, the title or the content
     (elements added or removed, text changed) changed before the last read
-    after it. This holds with or without `wait_for`.
+    after it. Only the default wait checks this: with an explicit
+    `wait_for` the field stays absent, as documented.
   - `act` captures with the same file name wrote over each other: two steps
     labelled `shot`, a step labelled `screenshot` and the final capture, or
     labels such as `a/b c` and `a?b?c` that clean up to the same name. An
