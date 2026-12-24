@@ -178,6 +178,27 @@ describe("text hidden in more ways", () => {
     <div style="transform:translateX(0)">
       <p style="position:fixed;top:2000px;left:0">Text fixed inside a transformed box</p>
     </div>
+    <div style="content-visibility:auto">
+      <p style="position:fixed;top:2000px;left:0">Text fixed inside a content-visibility box</p>
+    </div>
+    <div style="transform-style:preserve-3d">
+      <p style="position:fixed;top:2000px;left:0">Text fixed inside a preserve-3d box</p>
+    </div>
+    <div style="will-change:opacity, transform">
+      <p style="position:fixed;top:2000px;left:0">Text fixed inside a box about to be transformed</p>
+    </div>
+    <div style="will-change:opacity">
+      <p style="position:fixed;top:110vh;left:0">Pinned below the window under will-change opacity</p>
+    </div>
+    <div style="contain:style">
+      <p style="position:fixed;top:110vh;left:0">Pinned below the window under style containment</p>
+    </div>
+    <div style="contain:size;height:20px">
+      <p style="position:fixed;top:110vh;left:0">Pinned below the window under size containment</p>
+    </div>
+    <div style="container-type:inline-size">
+      <p style="position:fixed;top:110vh;left:0">Pinned below the window in a size container</p>
+    </div>
 
     <details><summary>Shipping options</summary>Bare text inside a closed details<p>Wrapped text inside a closed details</p></details>
     <details open><summary>Return policy</summary>Bare text inside an open details</details>
@@ -193,6 +214,10 @@ describe("text hidden in more ways", () => {
     "Text at a combined opacity of 0.04",
     "Text fixed below the window",
     "Text fixed right of the window",
+    "Pinned below the window under will-change opacity",
+    "Pinned below the window under style containment",
+    "Pinned below the window under size containment",
+    "Pinned below the window in a size container",
     "Bare text inside a closed details",
     "Wrapped text inside a closed details",
   ];
@@ -206,6 +231,9 @@ describe("text hidden in more ways", () => {
     "Text in a fixed footer bar",
     "Text further down a fixed scroll panel",
     "Text fixed inside a transformed box",
+    "Text fixed inside a content-visibility box",
+    "Text fixed inside a preserve-3d box",
+    "Text fixed inside a box about to be transformed",
     "Shipping options",
     "Return policy",
     "Bare text inside an open details",
@@ -344,6 +372,32 @@ describe("headings and controls with no text", () => {
     // Its aria-label is shown already.
     expect(lineFor(lines, "labelled")).toBe('<button#labelled type="button" aria-label="Search">');
     expect(lineFor(lines, "go")).toBe('<input#go type="image"> "Go"');
+  });
+});
+
+describe("a control that is a closed details, and a control's title", () => {
+  const PAGE = `
+    <details id="faq" tabindex="0"><summary>Delivery times</summary>Two to five days.</details>
+    <input id="save" type="submit" value="Save" title="Save changes">
+    <input id="send" type="submit" title="Send the form">
+    <input id="find" placeholder="Search" title="Search the docs">
+    <input id="coupon" title="Coupon code">
+    <input id="volume" type="range" title="Volume">
+  `;
+
+  it("lists a closed details that is itself a control", async () => {
+    const lines = (await summarise(PAGE)).outline.split("\n");
+    expect(lineFor(lines, "faq")).toMatch(/^<details#faq> "Delivery times/);
+  });
+
+  it("does not show a title as the text of a field or input button that shows its own", async () => {
+    const lines = (await summarise(PAGE)).outline.split("\n");
+    expect(lineFor(lines, "save")).toBe('<input#save> value="Save"');
+    expect(lineFor(lines, "send")).toBe("<input#send>");
+    expect(lineFor(lines, "find")).toBe('<input#find type="text" placeholder="Search">');
+    // Nothing they show names these two.
+    expect(lineFor(lines, "coupon")).toBe('<input#coupon type="text"> "Coupon code"');
+    expect(lineFor(lines, "volume")).toBe('<input#volume type="range"> "Volume" value="50"');
   });
 });
 

@@ -320,8 +320,8 @@ export async function readDomSummary(
         // Past the page's top or left edge, where scrolling cannot reach
         // (left: -9999px). Or fixed to the window outside it, where
         // scrolling does not move it (position:fixed; top:110vh), unless an
-        // ancestor of the fixed box (a transform, a filter, containment)
-        // makes it scroll with the page.
+        // ancestor of the fixed box (see movesFixed) makes it scroll with
+        // the page.
         //
         // Clipped away by itself or an ancestor: clip: rect(0 0 0 0),
         // clip-path: inset(50%), or a collapsed overflow:hidden panel,
@@ -335,14 +335,34 @@ export async function readDomSummary(
         //
         // `faded` says whether `box` is drawn at less than MIN_OPACITY, its
         // own opacity times its ancestors'.
+        // What makes an ancestor hold a fixed box, so that it scrolls with the
+        // page: a transform (or translate, rotate, scale, perspective,
+        // offset-path, preserve-3d), a filter or backdrop filter, layout or
+        // paint containment (content-visibility: auto applies it), or
+        // will-change naming one of these. Size and style containment,
+        // container-type and will-change: opacity do not.
         const [movesFixed] = [
-          (s: CSSStyleDeclaration): boolean =>
-            ["transform", "translate", "rotate", "scale", "perspective", "filter", "backdrop-filter"].some(
-              (p) => !/^(none)?$/.test(s.getPropertyValue(p)),
-            ) ||
-            s.contain !== "none" ||
-            s.willChange !== "auto" ||
-            !/^(normal)?$/.test(s.getPropertyValue("container-type")),
+          (s: CSSStyleDeclaration): boolean => {
+            const holders = [
+              "transform",
+              "translate",
+              "rotate",
+              "scale",
+              "perspective",
+              "offset-path",
+              "filter",
+              "backdrop-filter",
+            ];
+            return (
+              holders.some((p) => !/^(none)?$/.test(s.getPropertyValue(p))) ||
+              s.getPropertyValue("transform-style") === "preserve-3d" ||
+              /\b(layout|paint|content|strict)\b/.test(s.contain) ||
+              s.getPropertyValue("content-visibility") === "auto" ||
+              s.willChange
+                .split(",")
+                .some((v) => [...holders, "transform-style", "contain"].includes(v.trim()))
+            );
+          },
         ];
         const [outOfSight, faded] = [
           (box: Element, rect: DOMRect): boolean => {
@@ -550,9 +570,15 @@ export async function readDomSummary(
           }
           // A closed <details> shows only its <summary>. checkVisibility
           // already says so for an element inside it; text sitting directly
-          // in it belongs to the <details> itself, which is shown.
+          // in it belongs to the <details> itself, which is shown. A closed
+          // <details> that is itself a control is shown too.
           const summary = target.closest("summary");
-          if (box.tagName === "DETAILS" && !(box as HTMLDetailsElement).open && summary?.parentElement !== box) {
+          if (
+            (strict || box !== target) &&
+            box.tagName === "DETAILS" &&
+            !(box as HTMLDetailsElement).open &&
+            summary?.parentElement !== box
+          ) {
             continue;
           }
           if (strict && faded(box)) continue;
@@ -835,11 +861,21 @@ export async function readDomSummary(
               .map((o) => (o.value.length > valueMax ? `${head(o.value, valueMax)}…` : o.value));
           }
           const fullText = (el.textContent ?? "").trim().replace(/\s+/g, " ");
+          // A field shows its value or placeholder, and an input button its
+          // value (or the browser's own "Submit" or "Reset"): a title there
+          // is only a tooltip.
+          const showsOwnName =
+            (tag === "input" || tag === "textarea") &&
+            (placeholder.trim() !== "" ||
+              (rawValue !== "" && !["checkbox", "radio", "range", "color"].includes(type)) ||
+              (tag === "input" && (type === "submit" || type === "reset")));
           // With no text, and no aria-label (which the line shows already),
-          // its images or its title name it.
+          // its images or, when nothing it shows names it, its title.
           const name =
             fullText ||
-            (ariaLabel.trim() ? "" : imageName(el) || (el.getAttribute("title") ?? "").trim().replace(/\s+/g, " "));
+            (ariaLabel.trim()
+              ? ""
+              : imageName(el) || (showsOwnName ? "" : (el.getAttribute("title") ?? "").trim().replace(/\s+/g, " ")));
           const shownValue = head(rawValue, valueMax);
           interactive.push({
             tag,
