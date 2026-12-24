@@ -74,9 +74,7 @@ export interface VisionResponse {
 /**
  * Send one or more images + prompt to Claude vision.
  *
- * Pricing reference (USD per million tokens, as of late 2025):
- *   Sonnet 4.6: $3 input / $15 output
- *   Opus 4.6:   $15 input / $75 output
+ * Pricing: see PRICING below (USD per million tokens).
  */
 export async function callVision(req: VisionRequest): Promise<VisionResponse> {
   const c = getAnthropicClient();
@@ -146,19 +144,23 @@ export async function callVision(req: VisionRequest): Promise<VisionResponse> {
   };
 }
 
+// USD per million tokens, as Anthropic publishes them (checked 2026-12-24).
+// The table prices the default models. A dated id and its alias are separate
+// keys because the API accepts both.
 const PRICING: Record<string, { in: number; out: number }> = {
-  "claude-opus-4-6": { in: 15, out: 75 },
+  "claude-opus-4-6": { in: 5, out: 25 },
   "claude-sonnet-4-6": { in: 3, out: 15 },
-  "claude-haiku-4-5-20251001": { in: 0.8, out: 4 },
+  "claude-haiku-4-5": { in: 1, out: 5 },
+  "claude-haiku-4-5-20251001": { in: 1, out: 5 },
 };
 
-// Most-expensive known rate — the conservative fallback for unknown model ids.
-// Falling back to a cheap rate (previously Sonnet) silently UNDER-counts spend
-// for a typo'd/new model, weakening every budget cap. Over-estimating an
-// unknown model is the safe direction for a guard.
-const HIGHEST_RATE = Object.values(PRICING).reduce((hi, x) =>
-  x.in + x.out > hi.in + hi.out ? x : hi,
-);
+// The rate charged for a model id that is not in PRICING. Under-counting an
+// unknown or mistyped model would quietly weaken every budget cap, so the
+// fallback errs high. It is a fixed figure, not the dearest entry in the
+// table: some models on sale cost more than every default model, and a
+// fallback taken from the table would under-count them. $15 / $75 is at or
+// above the published rate of every model listed when the table was checked.
+const UNPRICED_MODEL_RATE = { in: 15, out: 75 } as const;
 
 /**
  * Models already reported as unpriced, so the warning fires once per model
@@ -181,21 +183,22 @@ export function estimateCost(
     warnedUnpricedModels.add(model);
     // The fallback direction is deliberate and stays — under-counting an
     // unknown model would quietly weaken every budget cap. But silently
-    // charging the most expensive known rate is its own problem: the table
-    // covers three model ids while the API offers more, so picking a current
-    // model can bill the estimate at Opus rates and trip the budget several
-    // times early, with nothing on screen to explain why the audit stopped.
+    // charging the fallback rate is its own problem: the table covers only
+    // the default models while the API offers more, so picking another
+    // model can bill the estimate several times over and trip the budget
+    // early, with nothing on screen to explain why the audit stopped.
     //
     // Measured while comparing critic calibration across models: the same five
     // fixtures reported $0.09 on a priced model and $0.47 on an unpriced one,
     // a difference that was entirely this fallback and not the model.
     getLogger("llm").warn(
-      { model, fallbackRateUsdPerMTokIn: HIGHEST_RATE.in },
-      "no published price for this model; estimating at the highest known rate. " +
+      { model, fallbackRateUsdPerMTokIn: UNPRICED_MODEL_RATE.in },
+      "no price for this model in PixelCheck's table; estimating at $15 input / $75 output " +
+        "per million tokens, at or above every published rate. " +
         "Spend figures and budget limits will over-count until it is added to PRICING.",
     );
   }
-  const p = known ?? HIGHEST_RATE;
+  const p = known ?? UNPRICED_MODEL_RATE;
   return (inputTokens * p.in + outputTokens * p.out) / 1_000_000;
 }
 

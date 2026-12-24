@@ -214,6 +214,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Spend estimates use the published model prices.** The price table
+  charged Claude Opus 4.6 at $15 / $75 per million input / output tokens,
+  three times its published $5 / $25, so audits on the default planner and
+  computer-use model reached their budget limits early. It charged Claude
+  Haiku 4.5 at $0.80 / $4 instead of $1 / $5, so the economy navigator was
+  under-counted, and it did not know the `claude-haiku-4-5` alias, which
+  was billed at the fallback rate. A model missing from the table is still
+  estimated at $15 / $75. That rate is now fixed rather than taken from the
+  dearest entry in the table, which after the correction would have been
+  $5 / $25, below some models on sale.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the
