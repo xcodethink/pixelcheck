@@ -57,6 +57,7 @@
 import type { BrowserContext, Page } from "playwright";
 import {
   DEFAULT_SENSITIVE_KEY_PATTERNS,
+  isSensitiveKey,
   redactByKey,
 } from "./secrets.js";
 import { redactText, redactUrl } from "./url-redaction.js";
@@ -511,8 +512,8 @@ export class WhiteboxCollector {
       ), "reading its storage")
       .catch(() => null);
 
-    const local = storageArea(raw?.local_storage, this.rawValues);
-    const session = storageArea(raw?.session_storage, this.rawValues);
+    const local = storageArea(raw?.local_storage, this.rawValues, this.sensitiveKeyPatterns);
+    const session = storageArea(raw?.session_storage, this.rawValues, this.sensitiveKeyPatterns);
     if (!this.rawValues) {
       return {
         local_storage: local.map,
@@ -537,10 +538,17 @@ export class WhiteboxCollector {
  * One storage area as the page reported it, checked in Node: the page runs
  * the code that reads it and can answer anything. At most STORAGE_KEY_CAP
  * keys, each cut to STORAGE_KEY_MAX_CHARS characters; outside raw mode each
- * value must be a length, and its placeholder is written here. The count is
- * the number of keys the page said it had, never fewer than those kept.
+ * value must be a length, and its placeholder is written here. In raw mode
+ * a value whose whole key matches `sensitiveKeyPatterns` is `[REDACTED]`,
+ * judged before the key is cut, so a sensitive word past the cut still
+ * counts. The count is the number of keys the page said it had, never
+ * fewer than those kept.
  */
-export function storageArea(reported: unknown, rawValues: boolean): { map: Record<string, string>; count: number } {
+export function storageArea(
+  reported: unknown,
+  rawValues: boolean,
+  sensitiveKeyPatterns: readonly string[] = [],
+): { map: Record<string, string>; count: number } {
   const map: Record<string, string> = {};
   if (typeof reported !== "object" || reported === null) return { map, count: 0 };
   const { entries, count } = reported as { entries?: unknown; count?: unknown };
@@ -553,7 +561,8 @@ export function storageArea(reported: unknown, rawValues: boolean): { map: Recor
     const value = entry[1];
     if (rawValues) {
       if (typeof value !== "string") continue;
-      map[key] = value.length > STORAGE_VALUE_MAX_BYTES * 2 ? value.slice(0, STORAGE_VALUE_MAX_BYTES * 2) : value;
+      if (isSensitiveKey(entry[0], sensitiveKeyPatterns)) map[key] = "[REDACTED]";
+      else map[key] = value.length > STORAGE_VALUE_MAX_BYTES * 2 ? value.slice(0, STORAGE_VALUE_MAX_BYTES * 2) : value;
     } else {
       if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) continue;
       map[key] = `[REDACTED:${value}]`;

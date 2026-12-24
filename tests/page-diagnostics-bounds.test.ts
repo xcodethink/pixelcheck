@@ -66,6 +66,25 @@ describe("storageArea", () => {
     }
   });
 
+  it("in raw mode judges a key by its whole name, before cutting it", () => {
+    const padding = "k".repeat(STORAGE_KEY_MAX_CHARS);
+    const r = storageArea(
+      {
+        entries: [
+          [`${padding}_auth_token`, "secret-value-1"],
+          [`${padding.slice(0, -3)}_session`, "secret-value-2"],
+          ["theme", "dark"],
+        ],
+        count: 3,
+      },
+      true,
+      ["token", "session"],
+    );
+    expect(JSON.stringify(r)).not.toContain("secret-value");
+    expect(r.map.theme).toBe("dark");
+    expect(Object.values(r.map).filter((v) => v === "[REDACTED]")).toHaveLength(2);
+  });
+
   it("in raw mode keeps string values, bounded", () => {
     const huge = "x".repeat(STORAGE_VALUE_MAX_BYTES * 10);
     const r = storageArea({ entries: [["name", "Alice"], ["blob", huge], ["n", 3]], count: 3 }, true);
