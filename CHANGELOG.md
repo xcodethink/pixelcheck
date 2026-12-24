@@ -55,6 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **README and SECURITY.md say where the network guard applies.** It
+  covers MCP tool calls only; the command line and the library run without
+  it, so a page they open can reach services on this machine and your
+  network. The README's Safety section now starts with this, and
+  SECURITY.md has a section on what the command line and the library check
+  and when to use the MCP server instead. Behaviour is unchanged.
 - **The browser and ffmpeg downloads are written to a folder only you can
   open.** `pixelcheck install`, `doctor --fix` and the automatic download
   when the browser is missing wrote the archive to a fixed name in the
@@ -214,6 +220,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`pixelcheck-mcp` exits cleanly when its client stops reading.** A
+  client that went away while a call was running closed the pipe the
+  server answers on, and the reply failed to write with EPIPE (`EOF` on
+  Windows). Nothing listened for that error, so Node treated it as an
+  uncaught exception: the server logged a fatal error and exited with
+  code 1. It now logs that
+  the client closed the connection and exits with code 0; any other error
+  writing to the client exits with code 1, since the server can no longer
+  answer. Browsers still open are killed at exit, as before.
+- **A read-only field is described as read-only.** Typing into an input
+  with `readonly`, or a textbox with `aria-readonly="true"`, failed with
+  "cannot be typed into. Target an input, a textarea or an editable
+  element instead", though the target was one. Playwright reports this
+  only for a read-only field, and the error now says the field is
+  read-only and to do what makes it editable first, if the page has such
+  a step.
 - **Each console problem is counted once.** Chromium reports one failed
   request several times, and the `console` block of `see`, `act`,
   `extract`, `judge`, `compare` and `diagnose` counted each report: a
@@ -714,6 +736,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   message was taken as ready, and the storage snapshot in an audit's
   diagnostics was empty. The helpers no longer get the wrapper. The
   published package was not affected: its build adds no wrapper.
+
+### Known limits
+
+The limits listed under 4.0.0 still apply. Through a proxy, PixelCheck
+still cannot tell a site's failure from the proxy's in the cases listed
+there; the message now says it may be either. These are known as well:
+
+- **The page summary errs towards keeping text.** It still counts as
+  visible text that is covered by another element, moved out of its box
+  with `text-indent`, placed over a picture, or set behind its backdrop
+  with a negative `z-index`, and text hidden with a `clip-path` other than
+  `inset()`, with `filter: opacity(0)`, with a fully transparent
+  `mask-image` or with a transparent text colour (gradient text uses one).
+  Such text, a hidden instruction for one, can reach `dom.summary` and
+  `dom.text_excerpt`; in MCP replies it stays inside the page-text fence.
+  The other way round, text that spills out of a zero-height box with
+  `overflow: visible` is left out when that box sits inside another
+  element below `<body>`.
+- A heading styled `display: inline` or `inline-block` that holds a block
+  element, such as a `div`, is listed among the headings, but its words
+  are not kept in the text line around it.
+- A control with `pointer-events: none`, or one behind an open modal
+  `<dialog>`, is listed as usable, and `aria-disabled` on an ancestor is
+  not applied to the controls inside it.
+- The alt text of an image standing on its own, such as a broken image
+  that shows it, is not in the visible text. `::before` and `::after` text
+  is counted under `[Not Read]` but never names a control, and list
+  numbers and an SVG's `<title>` are not read. The canvas and
+  `::before`/`::after` counts cover the first 20,000 elements.
+- With an explicit `wait_for`, `may_still_be_loading` is never set, also
+  when the page changed between the screenshot and the reads after it.
+  With the default wait, changes made only by switching a `class`, `style`
+  or `hidden` attribute, changes inside frames and shadow roots, and the
+  screenshots of `act` steps before the last are not checked; a page that
+  updates on a timer, such as a clock, can be flagged whenever an update
+  lands during the capture.
+- `layout.horizontal_overflow` says the content is wider than the
+  viewport, also when `overflow-x: hidden` keeps a visitor from scrolling
+  to it. The result does not say whether a visitor can.
+- The `dark_pattern` rubric has criteria a single screenshot cannot show:
+  how many steps a cancellation hides behind (`obstruction`), what a
+  button does once pressed (`bait_and_switch`), whether a prompt comes
+  back after it is declined (`nagging`), and what happens when a trial
+  ends (`forced_continuity`). The reviewer must still score each one, has
+  no way to say it could not tell, and gives 10 when it finds nothing, so
+  such a score can raise `overall_score`.
+- Calls that run at the same time, in one process or in several that share
+  the daily ledger, each check `AUDIT_COST_MAX_DAILY_USD` before they spend
+  and record what they spent after. Together they can go past the daily
+  cap by about what the calls in flight cost.
+- A cancel stops PixelCheck's own model requests, but not those Stagehand
+  makes for a natural-language `act` step or for `extract`. Those run to
+  their end in the background, and are charged.
+- A field inside a closed shadow root is not masked in screenshots. The
+  masking works through the page's DOM, which a closed shadow root keeps
+  out of reach; masking such fields would need a different mechanism.
+  Nor are the screenshots the model works from during computer use
+  masked (see [PRIVACY.md](PRIVACY.md)).
+- An audit's screen recording (`video/`) and, with `--trace`, its trace
+  keep what was typed into fields; the trace keeps passwords too. Masking
+  applies to screenshots only.
+- On macOS with Node 24, timers count the time the machine spends asleep.
+  A call that is running when the machine sleeps can report a timeout when
+  it wakes, although the page had loaded.
+- When the MCP client closes the server's input during a call, the server
+  exits only once that call has ended. An idle server exits at once.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
