@@ -170,7 +170,10 @@ Not masked: the screenshots the model works from while it operates the
 page itself, in a `computer_use` step, the computer-use fallback of an
 `act` step and an autonomous scenario. There a password field shows dots,
 as the browser draws it, and other fields show what they hold. Text on
-the page outside form fields is not masked anywhere.
+the page outside form fields is not masked anywhere. Nor is a field inside
+a closed shadow root: the masking works through the page's DOM, which a
+closed shadow root keeps out of reach, so masking those fields would need
+a different mechanism.
 
 To disable (e.g., a test fixture page where redaction would interfere
 with the audit), set `AUDIT_REDACT_INPUTS=0`, or for an audit run:

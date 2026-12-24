@@ -523,8 +523,9 @@ const REDACT_MARKER = "data-pixelcheck-redacted";
  *    iframe kept its value (`4111111111111111`), as did a password inside
  *    an open shadow root — while the comment above named Stripe, which
  *    renders its fields in exactly such a frame. Every frame and every open
- *    shadow root is walked now. Closed shadow roots remain unreachable, and
- *    nothing can change that from outside the page.
+ *    shadow root is walked now. Closed shadow roots are not reached: this
+ *    pass works through the DOM, which they keep out of reach, so masking
+ *    their fields would need a different mechanism.
  *
  * 2. The replacement was permanent. A scenario that fills a password, takes
  *    a screenshot, then submits, submitted `********` — measured end to end.
