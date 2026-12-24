@@ -144,12 +144,48 @@ export async function callVision(req: VisionRequest): Promise<VisionResponse> {
   };
 }
 
-// USD per million tokens, as Anthropic publishes them (checked 2026-12-24).
-// The table prices the default models. A dated id and its alias are separate
-// keys because the API accepts both.
-const PRICING: Record<string, { in: number; out: number }> = {
+interface ModelRate {
+  in: number;
+  out: number;
+  /**
+   * Rate for a request whose prompt is over 100,000 tokens, for models
+   * priced by prompt length. Tokens summed over several requests can only
+   * be larger than any one of them, so a summed count may be billed at
+   * this rate when no single request was: an over-count, never an
+   * under-count.
+   */
+  longPrompt?: { in: number; out: number };
+}
+
+const LONG_PROMPT_TOKENS = 100_000;
+
+// USD per million tokens, as Anthropic publishes them (checked 2026-12-24):
+// every model on the price list that is not retired. A dated id and its
+// alias are separate keys because the API accepts both.
+const PRICING: Record<string, ModelRate> = {
+  "claude-fable-5-2": { in: 8, out: 40 },
+  "claude-mythos-5-2": { in: 8, out: 40 },
+  "claude-fable-5-1": { in: 10, out: 50 },
+  "claude-mythos-5-1": { in: 10, out: 50 },
+  "claude-fable-5": { in: 10, out: 50 },
+  "claude-mythos-5": { in: 10, out: 50 },
+  "claude-opus-5-6": { in: 4, out: 20 },
+  "claude-opus-5-5": { in: 4, out: 20 },
+  "claude-opus-5": { in: 5, out: 25 },
+  "claude-opus-4-8": { in: 5, out: 25 },
+  "claude-opus-4-7": { in: 5, out: 25 },
   "claude-opus-4-6": { in: 5, out: 25 },
+  "claude-opus-4-5": { in: 5, out: 25 },
+  "claude-opus-4-5-20251101": { in: 5, out: 25 },
+  "claude-sonnet-5-6": { in: 2, out: 10 },
+  "claude-sonnet-5-5": { in: 2, out: 10 },
+  "claude-sonnet-5": { in: 2, out: 10 },
   "claude-sonnet-4-6": { in: 3, out: 15 },
+  "claude-haiku-5-5": {
+    in: 0.1,
+    out: 0.5,
+    longPrompt: { in: 0.5, out: 2.5 },
+  },
   "claude-haiku-4-5": { in: 1, out: 5 },
   "claude-haiku-4-5-20251001": { in: 1, out: 5 },
 };
@@ -157,9 +193,9 @@ const PRICING: Record<string, { in: number; out: number }> = {
 // The rate charged for a model id that is not in PRICING. Under-counting an
 // unknown or mistyped model would quietly weaken every budget cap, so the
 // fallback errs high. It is a fixed figure, not the dearest entry in the
-// table: some models on sale cost more than every default model, and a
-// fallback taken from the table would under-count them. $15 / $75 is at or
-// above the published rate of every model listed when the table was checked.
+// table, so that a price cut in the table never lowers it. $15 / $75 is at
+// or above the published rate of every model listed when the table was
+// checked.
 const UNPRICED_MODEL_RATE = { in: 15, out: 75 } as const;
 
 /**
@@ -173,6 +209,11 @@ export function _resetUnpricedWarningsForTests(): void {
   warnedUnpricedModels.clear();
 }
 
+/** Test seam: the model ids the price table covers. */
+export function _pricedModelIdsForTests(): string[] {
+  return Object.keys(PRICING);
+}
+
 export function estimateCost(
   model: string,
   inputTokens: number,
@@ -183,10 +224,9 @@ export function estimateCost(
     warnedUnpricedModels.add(model);
     // The fallback direction is deliberate and stays — under-counting an
     // unknown model would quietly weaken every budget cap. But silently
-    // charging the fallback rate is its own problem: the table covers only
-    // the default models while the API offers more, so picking another
-    // model can bill the estimate several times over and trip the budget
-    // early, with nothing on screen to explain why the audit stopped.
+    // charging the fallback rate is its own problem: a model released after
+    // the table was checked is billed several times over and can trip the
+    // budget early, with nothing on screen to explain why the audit stopped.
     //
     // Measured while comparing critic calibration across models: the same five
     // fixtures reported $0.09 on a priced model and $0.47 on an unpriced one,
@@ -198,7 +238,10 @@ export function estimateCost(
         "Spend figures and budget limits will over-count until it is added to PRICING.",
     );
   }
-  const p = known ?? UNPRICED_MODEL_RATE;
+  const p =
+    known?.longPrompt && inputTokens > LONG_PROMPT_TOKENS
+      ? known.longPrompt
+      : (known ?? UNPRICED_MODEL_RATE);
   return (inputTokens * p.in + outputTokens * p.out) / 1_000_000;
 }
 
