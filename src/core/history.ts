@@ -102,11 +102,13 @@ export class HistoryFileError extends Error {
   readonly filePath: string;
 
   constructor(filePath: string, err: unknown) {
+    // What to do comes before the file's path, which can be long: an MCP
+    // error reply keeps only the start of the message.
     const message = isCorruptDatabaseError(err)
-      ? `The audit history ${filePath} is not a readable SQLite database. Move it aside or delete it; the next audit run starts a new one.`
+      ? `The audit history is not a readable SQLite database. Move it aside or delete it; the next audit run starts a new one. File: ${filePath}`
       : err instanceof MigrationVersionError
-        ? `The audit history ${filePath} was written by a newer version of PixelCheck. Read it with that version, or move it aside to start a new history.`
-        : `Could not use the audit history ${filePath}: check that it can be read and written, or try again when no other process is using it (${errorText(err)}).`;
+        ? `The audit history was written by a newer version of PixelCheck. Read it with that version, or move it aside to start a new history. File: ${filePath}`
+        : `Could not use the audit history: check that the file can be read and written, or try again when no other process is using it. File: ${filePath} (${errorText(err)})`;
     super(message, { cause: err });
     this.name = "HistoryFileError";
     this.filePath = filePath;

@@ -245,7 +245,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it and logs a warning that names the file. The plan cache
   (`plan-cache.db`) and agent memory (`memory.db`), which failed each
   autonomous audit unit the same way, now do the same, with one warning
-  per file in a process. A file that is not a readable database, or
+  per file in a process; a file another process holds is tried again on
+  the next use. A file that is not a readable database, or
   whose contents are damaged, is renamed to `<file>.corrupt-<time>` and
   a new one is started (`history.db` when a run is saved). The result
   cache waits at most 250 ms for a lock instead of 5 s. A `history.db`

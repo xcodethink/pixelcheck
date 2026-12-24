@@ -13,6 +13,7 @@ import * as fs from "node:fs";
 import type Database from "better-sqlite3";
 import type { Logger } from "./logger.js";
 import { openManagedDatabase, type Migration } from "./db-migrate.js";
+import { FileLockTimeout } from "./file-lock.js";
 
 /** Device and inode of the file at `filePath`, or null when there is none. */
 export function fileIdOf(filePath: string): string | null {
@@ -44,11 +45,49 @@ export function isCorruptDatabaseError(err: unknown): boolean {
 }
 
 /**
+ * Whether `err` (or what caused it) is a wait that ran out: another process
+ * held the file, or the lock around its first switch to WAL. A later try
+ * may succeed.
+ */
+export function isBusyDatabaseError(err: unknown): boolean {
+  for (let e: unknown = err, depth = 0; e !== undefined && e !== null && depth < 5; depth++) {
+    if (e instanceof FileLockTimeout) return true;
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string" && (code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED"))) {
+      return true;
+    }
+    e = (e as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/** Put the file at `from` back at `to`, unless a file is there by now. */
+function putBack(from: string, to: string): boolean {
+  try {
+    // A link fails when `to` exists, where a rename would replace it.
+    fs.linkSync(from, to);
+    fs.unlinkSync(from);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+  }
+  try {
+    // A file system without hard links.
+    if (fs.existsSync(to)) return false;
+    fs.renameSync(from, to);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Move a damaged database file, with its `-wal` and `-shm` files, to
  * `<file>.corrupt-<time>` so a new one can be started, when the path still
  * names the file found damaged (`fileId`; another process may have moved it
- * aside and started a new one already). Returns whether the path is free
- * for a new file. `label` starts the warnings logged, which name the file.
+ * aside and started a new one already). A file that was not identified when
+ * it failed is left where it is. Returns whether the path is free for a new
+ * file. `label` starts the warnings logged, which name the file.
  */
 export function setAsideCorruptFile(
   dbPath: string,
@@ -57,7 +96,14 @@ export function setAsideCorruptFile(
   log: Logger,
   label: string,
 ): boolean {
-  if (fileId !== null && fileIdOf(dbPath) !== fileId) return true;
+  if (fileId === null) {
+    log.warn(
+      { filePath: dbPath, err: errorText(err) },
+      `${label}: the file is not a readable database, and was left where it is. Delete it to start a new one`,
+    );
+    return false;
+  }
+  if (fileIdOf(dbPath) !== fileId) return true;
   const aside = `${dbPath}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   try {
     fs.renameSync(dbPath, aside);
@@ -67,6 +113,17 @@ export function setAsideCorruptFile(
       `${label}: the file is not a readable database and could not be moved aside. Delete it to start a new one`,
     );
     return false;
+  }
+  if (fileIdOf(aside) !== fileId) {
+    // Between the check and the rename, another process moved the damaged
+    // file aside and started a new one, which was moved instead.
+    if (!putBack(aside, dbPath)) {
+      log.warn(
+        { filePath: dbPath, movedTo: aside },
+        `${label}: moved aside a file another process had just started, and could not put it back`,
+      );
+    }
+    return true;
   }
   for (const suffix of ["-wal", "-shm"]) {
     try {
@@ -92,13 +149,13 @@ const warnedFiles = new Set<string>();
  * each method gets the answer it would get with the store turned off. A
  * file that is not a readable database, or is damaged, is closed and moved
  * aside, and a new one started; a file a newer version wrote is left as it
- * is.
+ * is. A file another process holds is tried again on the next use.
  */
 export class OptionalDatabase {
   private db: Database.Database | null = null;
   /** The file `db` was opened on, to tell whether the path still names it. */
   private fileId: string | null = null;
-  /** Set when the file could not be opened: the store stays off. */
+  /** Set when the file cannot be used, not only busy: the store stays off. */
   private unusable = false;
 
   constructor(
@@ -149,6 +206,11 @@ export class OptionalDatabase {
       } catch (err) {
         if (attempt === 0 && isCorruptDatabaseError(err) && setAsideCorruptFile(dbPath, fileId, err, log, label)) {
           continue;
+        }
+        if (isBusyDatabaseError(err)) {
+          // Another process holds it: the next use tries again.
+          this.warnOnce(err, `${label}: the file is in use by another process; running without it for now`);
+          return null;
         }
         this.unusable = true;
         this.warnOnce(err, `${label}: could not open the file; running without it`);

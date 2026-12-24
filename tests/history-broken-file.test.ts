@@ -205,6 +205,16 @@ describe("reading the history", () => {
     });
   }
 
+  it("says what to do before the file's path, which an MCP error reply may cut", () => {
+    const longDir = path.join(dir, "a-folder-with-a-long-name-".repeat(6));
+    fs.mkdirSync(longDir);
+    fs.writeFileSync(path.join(longDir, "history.db"), "This is not a SQLite database. ".repeat(20));
+    const err = thrown(() => loadHistory(longDir));
+    expect(err).toBeInstanceOf(HistoryFileError);
+    expect((err as Error).message.slice(0, 200)).toContain("Move it aside or delete it");
+    expect((err as Error).message).toContain(path.join(longDir, "history.db"));
+  });
+
   it("the HTML report leaves the trend chart out and names the file", () => {
     writeNewerVersion();
     const reporterWarn = vi.spyOn(getLogger("reporter"), "warn");
