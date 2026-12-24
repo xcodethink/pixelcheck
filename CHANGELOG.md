@@ -55,6 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **README and SECURITY.md say where the network guard applies.** It
+  covers MCP tool calls only; the command line and the library run without
+  it, so a page they open can reach services on this machine and your
+  network. The README's Safety section now starts with this, and
+  SECURITY.md has a section on what the command line and the library check
+  and when to use the MCP server instead. Behaviour is unchanged.
 - **The browser and ffmpeg downloads are written to a folder only you can
   open.** `pixelcheck install`, `doctor --fix` and the automatic download
   when the browser is missing wrote the archive to a fixed name in the
@@ -214,6 +220,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`pixelcheck-mcp` exits cleanly when its client stops reading.** A
+  client that went away while a call was running closed the pipe the
+  server answers on, and the reply failed to write with EPIPE (`EOF` on
+  Windows). Nothing listened for that error, so Node treated it as an
+  uncaught exception: the server logged a fatal error and exited with
+  code 1. It now logs that
+  the client closed the connection and exits with code 0; any other error
+  writing to the client exits with code 1, since the server can no longer
+  answer. Browsers still open are killed at exit, as before.
+- **A read-only field is described as read-only.** Typing into an input
+  with `readonly`, or a textbox with `aria-readonly="true"`, failed with
+  "cannot be typed into. Target an input, a textarea or an editable
+  element instead", though the target was one. Playwright reports this
+  only for a read-only field, and the error now says the field is
+  read-only and to do what makes it editable first, if the page has such
+  a step.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the
