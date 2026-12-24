@@ -11,6 +11,7 @@ import { ConsoleErrorLog } from "./console-errors.js";
 // this; the coupling is the house style and costs less than the silence.
 import { getLogger } from "./logger.js";
 import { scrollForLazyContent } from "./lazy-scroll.js";
+import { takeMaskingTurn } from "./masking-turn.js";
 import { SENSITIVE_FIELD_HINT } from "../agent/dom-summary.js";
 
 const log = getLogger("recorder");
@@ -91,15 +92,7 @@ export class Recorder {
       await this.settleAnimations();
     }
 
-    const pass = shouldRedactInputs(opts.redactInputs)
-      ? await redactSensitiveInputs(this.page)
-      : undefined;
-    if (pass && pass.unreachableFrames > 0) {
-      log.warn(
-        { unreachable: pass.unreachableFrames, redacted: pass.redacted },
-        `input redaction could not reach every frame`,
-      );
-    }
+    const { pass, release } = await this.maskInputs(opts.redactInputs);
     try {
       const buffer = await this.page.screenshot({ fullPage, type: "png" });
       fs.writeFileSync(filepath, buffer);
@@ -116,7 +109,7 @@ export class Recorder {
     } finally {
       // Restore before returning, not after the caller is done: the next
       // step may type into or submit this very form.
-      await pass?.restore();
+      await this.putBack(pass, release);
     }
   }
 
@@ -181,15 +174,7 @@ export class Recorder {
     // in this method has to be taken inside the same pass, and the restore has
     // to happen even if one of them throws — a page left holding ******** in
     // its password field breaks the steps that come after it.
-    const pass = shouldRedactInputs(opts.redactInputs)
-      ? await redactSensitiveInputs(this.page)
-      : undefined;
-    if (pass && pass.unreachableFrames > 0) {
-      log.warn(
-        { unreachable: pass.unreachableFrames, redacted: pass.redacted },
-        `input redaction could not reach every frame`,
-      );
-    }
+    const { pass, release } = await this.maskInputs(opts.redactInputs);
     try {
 
     // ─── 2. Save full-page composite for archival ─────────────────────
@@ -264,7 +249,41 @@ export class Recorder {
       segmentPaths,
     };
     } finally {
+      await this.putBack(pass, release);
+    }
+  }
+
+  /**
+   * Mask the page's sensitive fields for a screenshot, unless turned off.
+   * The pass has the page to itself until `putBack`: it first waits for
+   * any other masking pass on the page, a page tool's included.
+   */
+  private async maskInputs(
+    redactInputs: boolean | undefined,
+  ): Promise<{ pass?: RedactionPass; release?: () => void }> {
+    if (!shouldRedactInputs(redactInputs)) return {};
+    const release = await takeMaskingTurn(this.page);
+    try {
+      const pass = await redactSensitiveInputs(this.page);
+      if (pass.unreachableFrames > 0) {
+        log.warn(
+          { unreachable: pass.unreachableFrames, redacted: pass.redacted },
+          `input redaction could not reach every frame`,
+        );
+      }
+      return { pass, release };
+    } catch (err) {
+      release();
+      throw err;
+    }
+  }
+
+  /** Put back what `maskInputs` masked, and let the next pass in. */
+  private async putBack(pass: RedactionPass | undefined, release: (() => void) | undefined): Promise<void> {
+    try {
       await pass?.restore();
+    } finally {
+      release?.();
     }
   }
 

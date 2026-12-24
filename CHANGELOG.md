@@ -226,9 +226,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   masked in both; "pin" counts only as a word of its own, so a field such
   as `shipping_city` is no longer masked in screenshots. A file input that
   matches the list is skipped: setting it to the mask threw, which left
-  every field after it in that frame unmasked, in audits too. If the
-  masking for one screenshot does not finish in time, the next screenshot
-  of that page and the next `act` step wait until its values are back.
+  every field after it in that frame unmasked, in audits too. One masking
+  at a time runs on a page, an audit's screenshots included: the next
+  screenshot of the page, and the next `act` step, wait until the values
+  of the one before are back, also when that masking did not finish in
+  time. Two at once let the first put its values back while the second
+  took its screenshot.
   The screenshots computer use works from are still not masked, and
   PRIVACY.md now says so.
 

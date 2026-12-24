@@ -108,6 +108,26 @@ describe("screenshotMasked", () => {
     expect(redactSensitiveInputs).toHaveBeenCalledTimes(2);
   });
 
+  it("masks a second screenshot of the page only once the first one's values are back", async () => {
+    const putBack = vi.fn(async () => undefined);
+    redactSensitiveInputs.mockResolvedValue({ redacted: 1, unreachableFrames: 0, restore: putBack });
+    let firstShot!: (buf: Buffer<ArrayBuffer>) => void;
+    const page = fakePage();
+    page.screenshot.mockReturnValueOnce(new Promise<Buffer<ArrayBuffer>>((r) => (firstShot = r)));
+    const first = screenshotMasked(page as never, { type: "png" }, 2_000);
+    await vi.waitFor(() => expect(page.screenshot).toHaveBeenCalledTimes(1));
+    const second = screenshotMasked(page as never, { type: "png" }, 2_000);
+    await new Promise((r) => setTimeout(r, 30));
+    // The second pass would leave the first one's masked fields alone, and
+    // the first would put them back before the second's screenshot.
+    expect(redactSensitiveInputs).toHaveBeenCalledTimes(1);
+    firstShot(Buffer.from([9]));
+    await expect(first).resolves.toEqual(Buffer.from([9]));
+    await expect(second).resolves.toEqual(Buffer.from([1, 2, 3]));
+    expect(redactSensitiveInputs).toHaveBeenCalledTimes(2);
+    expect(putBack).toHaveBeenCalledTimes(2);
+  });
+
   it("does not hold other pages", async () => {
     redactSensitiveInputs.mockReturnValueOnce(new Promise(() => {}));
     await expect(screenshotMasked(fakePage() as never, { type: "png" }, 50)).rejects.toBeInstanceOf(PageNotAnsweringError);
