@@ -25,7 +25,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as https from "node:https";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { URL } from "node:url";
 import { getLogger } from "./logger.js";
@@ -395,18 +395,104 @@ function withInstallLock(
   });
 }
 
+// ── an executable that is there but cannot be run ────────────────
+
+/**
+ * macOS's errors for a file that is not a program it can run (EBADEXEC,
+ * EBADARCH, EBADMACHO). Node has no names for them, only these numbers.
+ */
+const DARWIN_BAD_EXECUTABLE_ERRNOS: ReadonlySet<number> = new Set([-85, -86, -88]);
+
+/** Whether a failure to start `executablePath` is the file's own fault. */
+function isUnrunnableFileError(err: NodeJS.ErrnoException, executablePath: string): boolean {
+  // Not a program this system can run. EFTYPE is how Windows says it.
+  if (err.code === "ENOEXEC" || err.code === "EFTYPE") return true;
+  if (process.platform === "darwin" && err.errno !== undefined && DARWIN_BAD_EXECUTABLE_ERRNOS.has(err.errno)) {
+    return true;
+  }
+  // Refused: the file's fault only when it has no permission to run at all,
+  // as an unpack that stopped before setting it leaves it. A folder the
+  // system will not run programs from refuses an executable that has it.
+  if (err.code === "EACCES" && process.platform !== "win32") {
+    try {
+      return (fs.statSync(executablePath).mode & 0o111) === 0;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Why the executable at `executablePath` cannot be run, when the file
+ * itself is the reason: it is not a program this system can run (cut
+ * short, damaged, or built for another system), or it has no permission to
+ * run. Null when it starts, whatever it does next, and for any other
+ * failure, such as a missing system library: installing the browser again
+ * changes neither. The program is started with `--version` and stopped as
+ * soon as it has started.
+ */
+export function unrunnableExecutableReason(executablePath: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const judge = (err: NodeJS.ErrnoException): void => {
+      resolve(isUnrunnableFileError(err, executablePath) ? (err.code ?? `errno ${err.errno}`) : null);
+    };
+    let child: ChildProcess;
+    try {
+      child = spawn(executablePath, ["--version"], { stdio: "ignore" });
+    } catch (err) {
+      // Node throws at once for most of these; EACCES arrives as an event.
+      judge(err as NodeJS.ErrnoException);
+      return;
+    }
+    child.once("error", judge);
+    child.once("spawn", () => {
+      child.kill("SIGKILL");
+      resolve(null);
+    });
+  });
+}
+
+/**
+ * Rename a folder. On Windows a virus scanner can hold files that were
+ * just written for a moment, so a refused rename is tried again there,
+ * for up to about 7 seconds.
+ */
+async function renameFolder(from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      const busy = code === "EPERM" || code === "EACCES" || code === "EBUSY";
+      if (process.platform !== "win32" || !busy || attempt >= 8) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
+    }
+  }
+}
+
 /**
  * Self-heal a missing headless-shell binary by downloading the
  * Chrome-for-Testing zip and unpacking it with the system archiver —
  * bypassing Playwright's bundled extractor (which can hang on some macOS
- * hosts). No-op when the binary already exists.
+ * hosts). No-op when the binary already exists, unless `repair` is set and
+ * the binary cannot be run (see {@link unrunnableExecutableReason}): then
+ * it is installed again. `pixelcheck install` and `doctor --fix` repair;
+ * the install on launch does not.
+ *
+ * The archive is unpacked next to the install folder and renamed into
+ * place, so an install that stops part-way (a full disk, a crash) leaves
+ * no executable that looks installed.
  *
  * `onProgress` receives human-readable status lines for the CLI to print.
  */
 export async function ensureHeadlessShell(opts: {
   onProgress?: (line: string) => void;
+  repair?: boolean;
 } = {}): Promise<HealResult> {
   const progress = opts.onProgress ?? (() => {});
+  const repair = opts.repair === true;
   const info = resolveHeadlessShell();
   if (!info) {
     return {
@@ -416,11 +502,15 @@ export async function ensureHeadlessShell(opts: {
     };
   }
   if (info.present) {
-    return {
-      status: "already-present",
-      message: `headless-shell already installed at ${info.executablePath}`,
-      executablePath: info.executablePath,
-    };
+    const reason = repair ? await unrunnableExecutableReason(info.executablePath) : null;
+    if (!reason) {
+      return {
+        status: "already-present",
+        message: `headless-shell already installed at ${info.executablePath}`,
+        executablePath: info.executablePath,
+      };
+    }
+    progress(`The installed Chrome Headless Shell cannot be run (${reason}); installing it again ...`);
   }
   if (!info.platform || !info.browserVersion) {
     return {
@@ -433,7 +523,7 @@ export async function ensureHeadlessShell(opts: {
   const platform = info.platform;
   try {
     return await withInstallLock(info.installDir, () =>
-      installHeadlessShell(info, platform, progress),
+      installHeadlessShell(info, platform, progress, repair),
     );
   } catch (err) {
     // Only the lock can throw here: waiting for another install timed out.
@@ -455,14 +545,22 @@ function privateDownloadDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "pixelcheck-download-"));
 }
 
-/** Download and unpack the headless shell. Runs with the install lock held. */
+/**
+ * Download and unpack the headless shell. Runs with the install lock held.
+ * With `repair`, an executable that is there but cannot be run is replaced.
+ */
 async function installHeadlessShell(
   info: HeadlessShellInfo,
   platform: string,
   progress: (line: string) => void,
+  repair: boolean,
 ): Promise<HealResult> {
-  // Another process may have installed it while this one waited for the lock.
-  if (fs.existsSync(info.executablePath)) {
+  // Another process may have installed (or repaired) it while this one
+  // waited for the lock.
+  if (
+    fs.existsSync(info.executablePath) &&
+    !(repair && (await unrunnableExecutableReason(info.executablePath)))
+  ) {
     return {
       status: "already-present",
       message: `headless-shell already installed at ${info.executablePath}`,
@@ -472,6 +570,8 @@ async function installHeadlessShell(
   const url =
     `https://cdn.playwright.dev/builds/cft/${info.browserVersion}/` +
     `${platform}/chrome-headless-shell-${platform}.zip`;
+  const staging = `${info.installDir}.partial-${process.pid}`;
+  const replaced = `${info.installDir}.replaced-${process.pid}`;
   let tmpDir: string | undefined;
   try {
     tmpDir = privateDownloadDir();
@@ -483,22 +583,30 @@ async function installHeadlessShell(
     await downloadToFile(url, tmpZip);
 
     progress("Extracting (bypassing Playwright's extractor) ...");
-    extractZip(tmpZip, info.installDir);
-
+    fs.rmSync(staging, { recursive: true, force: true });
+    extractZip(tmpZip, staging);
+    const relExe = path.relative(info.installDir, info.executablePath);
+    const stagedExe = path.join(staging, relExe);
+    if (!fs.existsSync(stagedExe)) {
+      return { status: "error", message: `the headless-shell archive did not contain ${relExe}` };
+    }
     if (process.platform !== "win32") {
       try {
-        fs.chmodSync(info.executablePath, 0o755);
+        fs.chmodSync(stagedExe, 0o755);
       } catch {
         // best-effort; unzip usually preserves the mode
       }
     }
 
-    if (!fs.existsSync(info.executablePath)) {
-      return {
-        status: "error",
-        message: `extraction finished but ${info.executablePath} is still missing`,
-      };
+    // The unpacked folder becomes the install folder in one rename, so the
+    // executable appears complete or not at all. A folder already there has
+    // no executable that can run (none, or one that cannot be run), so
+    // nothing usable is lost: it is moved aside and removed below.
+    if (fs.existsSync(info.installDir)) {
+      fs.rmSync(replaced, { recursive: true, force: true });
+      await renameFolder(info.installDir, replaced);
     }
+    await renameFolder(staging, info.installDir);
     progress(`Installed: ${info.executablePath}`);
     return {
       status: "installed",
@@ -512,10 +620,12 @@ async function installHeadlessShell(
         "Fallback: `npx playwright install chromium-headless-shell`.",
     };
   } finally {
-    try {
-      if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
-    } catch {
-      // ignore temp-folder cleanup failures
+    for (const leftover of [tmpDir, staging, replaced]) {
+      try {
+        if (leftover) fs.rmSync(leftover, { recursive: true, force: true });
+      } catch {
+        // ignore cleanup failures
+      }
     }
   }
 }

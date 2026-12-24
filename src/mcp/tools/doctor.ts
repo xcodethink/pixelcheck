@@ -81,8 +81,10 @@ export const doctorTool: ToolDefinition = {
   sideEffects: ["fs_reads", "navigation"],
   // With { fix: true } it downloads the browser into Playwright's shared
   // browser cache, outside PixelCheck's own folder, so it is not read-only.
-  // It only adds what is missing (not destructive), and a second call finds
-  // the browser installed (idempotent).
+  // It only adds what is missing, or replaces a browser whose executable
+  // cannot be run at all, with the same build (not destructive: nothing
+  // usable is removed), and a second call finds the browser installed
+  // (idempotent).
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
   requires: { apiKeys: [], browser: true },
   inputSchema,

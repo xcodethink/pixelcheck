@@ -214,6 +214,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A browser install that stopped part-way can be repaired.** The
+  automatic install, `pixelcheck install` and `doctor --fix` unpacked
+  Chrome Headless Shell straight into its final folder, and "installed"
+  meant only that the executable was there. An unpack cut short by a full
+  disk or a crash left an executable that could not be run: every page
+  call then failed (on macOS with `spawn Unknown system error -88`),
+  `doctor` reported the browser found and said to run
+  `pixelcheck install`, and that saw the file and did nothing. The
+  archive is now unpacked next to the final folder and renamed into place
+  only when it is complete, as the ffmpeg install already did. And
+  `pixelcheck install` and `doctor --fix` now start the executable once to
+  check it; when the file itself cannot be run (not a program, cut short,
+  or without permission to run), they install it again. An executable
+  that starts is left as it is and nothing is downloaded, whoever
+  installed it; one that starts and then crashes or hangs is not
+  replaced. The install that runs when a page call finds no browser does
+  not check this.
 - **A browser that fails to start is no longer taken for a missing one.**
   Playwright names the browser's executable in every launch error, and the
   name alone was enough to count as "browser not installed". So a browser

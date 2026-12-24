@@ -181,7 +181,10 @@ The browser is installed but crashed, hung or could not be run, so no page
 was opened. Ask the agent to call the `doctor` tool, or run
 `npx pixelcheck doctor`: its `Browser launch` line shows Playwright's own
 error. On Linux the usual cause is a missing system library;
-`npx playwright install-deps chromium` adds them.
+`npx playwright install-deps chromium` adds them. An error such as
+`spawn ENOEXEC` or `spawn Unknown system error -88` means the browser's
+file is damaged, often by an install that stopped part-way:
+`npx pixelcheck install`, or `doctor` with `fix: true`, installs it again.
 
 ### A tool says `ANTHROPIC_API_KEY` is missing
 
