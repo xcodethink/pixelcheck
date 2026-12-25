@@ -132,11 +132,18 @@ interface RawControl {
 
 /**
  * A field whose name, id, `autocomplete`, placeholder or label matches this
- * holds something that must not be shown: its value is masked. Passed into
- * the page as a string, so every reader of field values uses one list.
+ * holds something that must not be shown: its value is masked in the page
+ * summary, and in screenshots (src/core/recorder.ts). Passed into the page
+ * as a string, so every reader of field values uses one list.
+ *
+ * It covers every name the screenshot masking matched before the two
+ * shared it (`cc_number`, `aws_secret`, ...), except a bare "pin" inside
+ * another word ("shipping", "spinner", "pincode" as a postal code): "pin"
+ * counts as a word of its own, including in camelCase names such as
+ * `userPin`, which readers split at each lowercase-to-uppercase step.
  */
 export const SENSITIVE_FIELD_HINT =
-  "pass|pwd|otp|2fa|mfa|cvc|cvv|card|ssn|secret|token|auth|session|\\bpin\\b|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number";
+  "pass|pwd|otp|2fa|mfa|cvc|cvv|card|cc[-_]?num|ssn|secret|token|auth|session|(?:^|[^a-z])pin(?:[^a-z]|$)|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number|api[-_]?key|access[-_]?key|aws[-_]?(?:access|secret)|private[-_]?key|recovery[-_]?code|backup[-_]?code|social[-_]?security";
 
 /** How much of a control's own text its line shows. */
 const CONTROL_TEXT_MAX = 60;
@@ -640,16 +647,23 @@ export async function extractDomSummary(
               absHref = "";
             }
           }
-          const fieldName = (el.getAttribute("name") ?? "").toLowerCase();
-          const fieldAutocomplete = (el.getAttribute("autocomplete") ?? "").toLowerCase();
-          const isSensitiveField =
-            type === "password" ||
-            type === "hidden" ||
-            SENSITIVE_HINT.test(fieldName) ||
-            SENSITIVE_HINT.test((el.id ?? "").toLowerCase()) ||
-            SENSITIVE_HINT.test(fieldAutocomplete) ||
-            SENSITIVE_HINT.test(placeholder) ||
-            SENSITIVE_HINT.test(ariaLabel);
+          // Each name is also read split at every lowercase-to-uppercase
+          // step, so `userPin` is read as `user_Pin`. A loop, not a helper
+          // function: see the note on `__name` in src/core/recorder.ts.
+          let namedSensitive = false;
+          for (const raw of [
+            el.getAttribute("name") ?? "",
+            el.id ?? "",
+            el.getAttribute("autocomplete") ?? "",
+            placeholder,
+            ariaLabel,
+          ]) {
+            if (SENSITIVE_HINT.test(raw) || SENSITIVE_HINT.test(raw.replace(/([a-z])([A-Z])/g, "$1_$2"))) {
+              namedSensitive = true;
+              break;
+            }
+          }
+          const isSensitiveField = type === "password" || type === "hidden" || namedSensitive;
           const isTickable = tag === "input" && (type === "checkbox" || type === "radio");
           const isMultiSelect = tag === "select" && (el as HTMLSelectElement).multiple;
           // An unticked checkbox with no `value` attribute still has the

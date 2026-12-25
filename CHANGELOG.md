@@ -271,6 +271,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `/password-reset/<token>`; these words count inside longer words and in
   any case (`/forgotpassword/<token>`), except in `presets`. Other path
   segments, such as commit hashes and order numbers, are unchanged.
+- **`see`, `act`, `extract`, `judge`, `compare` and `diagnose` mask
+  sensitive fields in their screenshots.** PRIVACY.md said password, token
+  and key fields are masked before each screenshot, but only the audit
+  recorder did it. These tools took their screenshots straight from the
+  page, so a typed or prefilled secret was in the saved file and in the
+  image sent to the model, while the page summary of the same call showed
+  it as redacted; an audit's failure screenshot was not masked either.
+  They now mask the fields for the moment of the screenshot and put the
+  values back before the next step, under the page read limit, so a page
+  that does not answer fails the call instead of leaving it waiting.
+  Screenshots and the page summary now use one list of field names, so a
+  field such as `auth_code`, `session_id`, `cc_number` or `userPin` is
+  masked in both; "pin" counts only as a word of its own, so a field such
+  as `shipping_city` is no longer masked in screenshots. A file input that
+  matches the list is skipped: setting it to the mask threw, which left
+  every field after it in that frame unmasked, in audits too. One masking
+  at a time runs on a page, an audit's screenshots included: the next
+  screenshot of the page, and the next `act` step, wait until the values
+  of the one before are back, also when that masking did not finish in
+  time; an audit's failure screenshot waits for them up to the page read
+  limit, as the others do. Two at once let the first put its values back
+  while the second took its screenshot.
+  The screenshots computer use works from are still not masked, and
+  PRIVACY.md now says so.
 
 ### Fixed
 

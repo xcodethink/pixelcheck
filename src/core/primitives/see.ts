@@ -58,6 +58,7 @@ import { RESULT_SCHEMA_VERSION, type ResultCacheMeta } from "../result-schema.js
 import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { consoleErrorCount } from "../console-errors.js";
+import { screenshotMasked } from "../masked-screenshot.js";
 
 const log = getLogger("primitive.see");
 
@@ -408,7 +409,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       urlFinal = safePageUrl(page, opts.url);
       title = await readTitle(page);
       const captureStart = settle ? await startCaptureWatch(page, { url: urlFinal, title }) : null;
-      const buf = await page.screenshot({ fullPage, type: "png" });
+      const buf = await screenshotMasked(page, { fullPage, type: "png" });
       const screenshotPath = path.join(runDir, "screenshot.png");
       screenshot = saveCapture(buf, screenshotPath);
 

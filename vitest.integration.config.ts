@@ -37,6 +37,7 @@ export default defineConfig({
       "tests/integration/whitebox-collector.test.ts",
       "tests/integration/whitebox-act-redaction.test.ts",
       "tests/integration/whitebox-storage-bounds.test.ts",
+      "tests/integration/tool-screenshot-masking.test.ts",
       "tests/integration/performance-collector-integration.test.ts",
         // This list is an allowlist, not a glob: a new file added under
         // tests/integration/ is silently not run until it appears here.

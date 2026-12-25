@@ -1270,8 +1270,9 @@ What leaves your machine when you run an audit:
 Privacy-first defaults:
 
 - **Password / secret / API-key inputs are redacted** to `********` before
-  screenshots (`--redact-inputs`, on by default; opt out with
-  `--no-redact-inputs` only for fixture audits)
+  screenshots, in every tool and audit step except the screenshots
+  computer use works from (`--redact-inputs`, on by default; opt out with
+  `--no-redact-inputs` or `AUDIT_REDACT_INPUTS=0` only for fixture audits)
 - **First-run consent prompt** explicitly informs you what data goes to
   Anthropic. Persisted in `~/.pixelcheck/consent.json` so subsequent
   runs don't re-prompt. Bypass for CI / non-TTY:

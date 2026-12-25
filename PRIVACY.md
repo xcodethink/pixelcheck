@@ -32,7 +32,7 @@ explicitly noted in [MIGRATION.md](MIGRATION.md).
 | Does it log user data without consent? | **No.** First-run prompt explicitly informs the user data leaves the machine via Anthropic API. |
 | Where is data stored? | **Locally**, in the project's `reports/` directory + `~/.pixelcheck/` cache (legacy `~/.ai-browser-auditor/` still resolved via `AUDIT_HOME` alias). |
 | What leaves your machine? | Page screenshots + DOM + LLM prompts → Claude API only. URLs / metadata never logged anywhere else. |
-| Default behaviour for sensitive inputs? | **Password / secret / API-key inputs are redacted before screenshots** (`--redact-inputs` enabled by default). |
+| Default behaviour for sensitive inputs? | **Password, token, key and card fields are masked before screenshots** (on by default), except in the screenshots computer use works from; see below. |
 | GDPR / CCPA scope | You (the operator) are the **data controller**. We ship the tool; we never receive your audit data. |
 
 ---
@@ -156,14 +156,27 @@ storage values, except under names such as `session`, `token` or
 
 ### Password / secret input redaction (default ON)
 
-Before each screenshot, the auditor automatically replaces the contents
-of `<input type="password">`, fields with `autocomplete="current-password"
-| "new-password"`, and fields whose `name`/`id` matches `/password|secret|
-token|api[_-]?key/i` with `********`. This means the screenshot sent to
-Claude shows masked dots, not the user's actual credentials.
+Before each screenshot it saves or sends, PixelCheck replaces the
+contents of `<input type="password">`, fields with a password, one-time
+code or card `autocomplete` value, and fields whose name, id,
+`autocomplete`, placeholder or label names a password, PIN, token,
+session, key, card or similar secret (the same list that masks field values in the
+page summary) with `********`, and puts the values back right after. This
+covers the screenshots of `see`, `act`, `extract`, `judge`, `compare` and
+`diagnose`, and the step, visual-check and failure screenshots of an
+audit run, so the image sent to Claude shows the mask, not the value.
+
+Not masked: the screenshots the model works from while it operates the
+page itself, in a `computer_use` step, the computer-use fallback of an
+`act` step and an autonomous scenario. There a password field shows dots,
+as the browser draws it, and other fields show what they hold. Text on
+the page outside form fields is not masked anywhere. Nor is a field inside
+a closed shadow root: the masking works through the page's DOM, which a
+closed shadow root keeps out of reach, so masking those fields would need
+a different mechanism.
 
 To disable (e.g., a test fixture page where redaction would interfere
-with the audit):
+with the audit), set `AUDIT_REDACT_INPUTS=0`, or for an audit run:
 
 ```bash
 ai-audit run --no-redact-inputs
