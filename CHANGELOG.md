@@ -244,6 +244,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change**: if you keep one of these in a project `.env` for your own use,
   set it in the shell instead. Other variables load as before. The MCP
   server does not read a `.env` and is unchanged.
+- **Page diagnostics are bounded, and the rest of what a page writes there
+  is fenced.** A page that wrote thousands of long `localStorage` keys
+  made a `see` or `diagnose` reply with diagnostics tens of megabytes. At
+  most 200 keys per storage area are now kept, each cut to 200
+  characters, and `local_storage_keys` / `session_storage_keys` still say
+  how many there were; at most 200 cookies are kept. Outside raw mode the
+  page now reports only each value's length and the `[REDACTED:n]`
+  placeholder is written by PixelCheck, so a page that replaces
+  `localStorage` with an object of its own cannot put text where a value
+  is said to be redacted. A cookie's path is fenced in MCP replies like its
+  name. `diagnose` sent the page's address, title and diagnostics to the
+  model as plain text; they are now fenced, and the model is told that
+  fenced text is page data, as in the other tools.
+- **Redaction catches more credential names and reset links.** A
+  parameter was redacted when its name was on a fixed list or contained
+  `token`, `secret`, `password` and similar words, ignoring case only.
+  `api-key`, `access-key`, `private_key`, `auth_code`, `pass`, `pin`,
+  `passcode`, `hash`, `magic`, `invite`, `verification_code`, `assertion`,
+  `SAMLResponse` and `oauth_verifier` kept their values in logs, replies
+  and reports. Names are now compared without case, `-`, `_` and `.`,
+  and these are on the list. A path segment of 16 or more letters, digits,
+  `-` and `_` with at least one digit, after a segment that names a
+  password, reset, confirmation, verification, activation, invitation,
+  magic link, token or unsubscribe link, is now redacted too, as in
+  `/password-reset/<token>`; these words count inside longer words and in
+  any case (`/forgotpassword/<token>`), except in `presets`. Other path
+  segments, such as commit hashes and order numbers, are unchanged.
+- **`see`, `act`, `extract`, `judge`, `compare` and `diagnose` mask
+  sensitive fields in their screenshots.** PRIVACY.md said password, token
+  and key fields are masked before each screenshot, but only the audit
+  recorder did it. These tools took their screenshots straight from the
+  page, so a typed or prefilled secret was in the saved file and in the
+  image sent to the model, while the page summary of the same call showed
+  it as redacted; an audit's failure screenshot was not masked either.
+  They now mask the fields for the moment of the screenshot and put the
+  values back before the next step, under the page read limit, so a page
+  that does not answer fails the call instead of leaving it waiting.
+  Screenshots and the page summary now use one list of field names, so a
+  field such as `auth_code`, `session_id`, `cc_number` or `userPin` is
+  masked in both; "pin" counts only as a word of its own, so a field such
+  as `shipping_city` is no longer masked in screenshots. A file input that
+  matches the list is skipped: setting it to the mask threw, which left
+  every field after it in that frame unmasked, in audits too. One masking
+  at a time runs on a page, an audit's screenshots included: the next
+  screenshot of the page, and the next `act` step, wait until the values
+  of the one before are back, also when that masking did not finish in
+  time; an audit's failure screenshot waits for them up to the page read
+  limit, as the others do. Two at once let the first put its values back
+  while the second took its screenshot.
+  The screenshots computer use works from are still not masked, and
+  PRIVACY.md now says so.
 
 ### Fixed
 
@@ -372,6 +423,118 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the day, so its calls stop at the cap. Other processes still do not see
   that spend; the log now says so, once per process instead of on every
   call.
+- **A page tool call ends within a time limit for the whole call.**
+  `timeout_ms` limits each wait for the page, and each read of a page
+  that does not answer stops after 10 s, but nothing limited their sum:
+  on a page that kept a script running, `see`, `act`, `extract`,
+  `judge`, `compare` and `diagnose` waited out one limit after another,
+  for minutes. Each of these calls now has a limit made of three parts:
+  the page waits its arguments allow (`timeout_ms`, default 30 s, for
+  each page it opens, twice when `wait_for` is a CSS selector, and in
+  `act` for each step, or the step's own `timeout_ms` on a `goto`,
+  `click`, `fill` or `wait_for` step, or a `wait` step's time);
+  for each model request the call can make, the time that request may
+  take within its own limits (three attempts of `PIXELCHECK_LLM_TIMEOUT_MS`,
+  default 120 s, and the waits between them: 376 s); and 120 s for
+  starting and closing the browser, reading the page and the
+  screenshots. A slow model answer that arrived before still arrives. A
+  `see` with a `goal`, `diagnose` and `extract` count 2 requests, `judge`
+  1, `compare` 3 (1 in `fast` mode), and `act` 1 for each `note` step and
+  4 for each `act` step. Past the limit the call is stopped as a cancel
+  stops it: its browser is closed, model requests are aborted, nothing
+  is cached, and the reply says how long the call ran and what the limit
+  is made of. `timeout_ms: 0` still sets no limit on a call that opens
+  a page, or on an `act` step that uses it. A call stopped this
+  way or cancelled by the client, and an audit unit stopped by
+  `PIXELCHECK_UNIT_DEADLINE_MS`, are now waited for at most 10 seconds
+  more: a model request Stagehand makes itself does not see the stop,
+  and it held the reply (and, over MCP, the call's place among the four
+  page calls that run at once) until it ended. The requests a
+  `check_email` step sends to the temporary mailbox now stop after 15 s,
+  and stop with the call or unit; one that got no answer waited 5
+  minutes, and the polling went on after the unit was stopped. A
+  scripted audit unit starts no further step once its deadline has
+  fired: one whose browser opened late went on to run its steps,
+  clicks and form submissions included.
+- **Each console problem is counted once.** Chromium reports one failed
+  request several times, and the `console` block of `see`, `act`,
+  `extract`, `judge`, `compare` and `diagnose` counted each report: a
+  script that answered 404 as "Failed to load resource" and again as a
+  failed request (`net::ERR_ABORTED`), an address that refused the
+  connection twice the same way, and a request the CORS policy blocked
+  three times, with the CORS explanation. These reports now make one
+  entry, the first to arrive, and `errors_count` counts the failure once.
+  A request that a navigation cancelled on the page being left
+  (`net::ERR_ABORTED`) is no longer reported on the page that replaced
+  it. A failed `console.assert`, which DevTools shows as an error, was
+  not collected; it now is, as "Assertion failed: …". An error the page
+  logs three times still counts three times. Audit steps collect console
+  errors the same way. Over MCP, an error that a script or frame of
+  another site wrote was fenced with the page's origin; each console
+  entry is now fenced with the origin of the address it names (the script
+  or frame that logged it, the first script in an uncaught error's stack,
+  the address that failed), or the page's when it names none. A page can
+  rename its own scripts, so this is where the text says it came from.
+- **A page tool's screenshot and what it reads of the page agree, or the
+  result says they may not.**
+  - `see`, `act` and `extract` read the title before the scroll that comes
+    before a full-page screenshot, and the text and layout after the
+    screenshot, seconds apart. A page that changed in between gave a result
+    whose parts disagreed, such as text the screenshot does not show under
+    an old title, with nothing to say so. The address and title are now
+    read just before the screenshot, and the result sets
+    `may_still_be_loading: true` when the address, the title or the content
+    (elements added or removed, text changed) changed before the last read
+    after it. Only the default wait checks this: with an explicit
+    `wait_for` the field stays absent, as documented.
+  - `act` captures with the same file name wrote over each other: two steps
+    labelled `shot`, a step labelled `screenshot` and the final capture, or
+    labels such as `a/b c` and `a?b?c` that clean up to the same name. An
+    earlier step's path, hash and size then described an image that was no
+    longer on disk. A later capture now gets `-2`, `-3` and so on.
+  - With `overflow-x: hidden` on both `html` and `body`, `layout` said the
+    page did not overflow while the full-page screenshot showed the cut-off
+    content, and no viewport screenshot came with it. Set on only one of
+    them, the overflow was reported. `scroll_width` is now the larger of the
+    scroll widths of `html` and `body`, so all three report the overflow
+    and add `viewport_screenshot`, and a full-page screenshot wider than the
+    viewport always comes with one.
+  - Three elements with `placeholder`, `loading` or `skeleton` in a class
+    name took a finished page for one still loading, also when they held
+    text, such as captions in `.image-placeholder` boxes: the default wait
+    went on for another second and set `may_still_be_loading`, and an audit
+    step waited up to 8 seconds. Such an element now counts only when it
+    has no text or is animating.
+- **The page summary reports what the page shows, and says when it
+  cannot read it.** Five fixes to `dom` in the results of `see`, `act`
+  and `extract`:
+  - When the page could not be read (it navigated away while being read,
+    for one), `dom` held a summary with no headings, no controls and no
+    text, which reads as an empty page. `dom` is now `null`, as it already
+    was when reading the page took too long.
+  - Text hidden in four more ways no longer counts as visible: clipped by
+    its own `overflow` (text directly in a `height: 0; overflow: hidden`
+    panel), drawn below 0.05 opacity once its ancestors' opacity is
+    multiplied in (inside two boxes at 0.2), `position: fixed` outside the
+    window where scrolling cannot bring it in (no transformed or
+    layout-contained ancestor carries it), and text directly in a closed
+    `<details>` outside its `<summary>`.
+  - A line that appears more than once was listed once with nothing to
+    say so, so three identical errors or two identical rows in a cart read
+    as one. It is still listed once, followed by its count:
+    `Error: invalid (×3)`.
+  - A control inside a disabled `<fieldset>`, or with
+    `aria-disabled="true"`, is marked `[disabled]`; controls inside an
+    `inert` subtree, which cannot be clicked or focused, are no longer
+    listed or counted in `interactive_count`; fields now carry
+    `[readonly]` and `[required]`.
+  - A heading or control with no text is named by the alt text or
+    `aria-label` of the image in it, or by its `title` when it shows no
+    value or placeholder of its own: a logo heading
+    reads `h1: Acme Store`, where it was not listed at all, and an icon
+    button `"Close"`. The `[Not Read]` section also says when the page
+    shows a canvas or `::before`/`::after` text, which the summary does
+    not read.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the

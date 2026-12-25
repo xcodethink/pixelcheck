@@ -84,6 +84,11 @@ const MIN_CONTRAST = 1.2;
  */
 const MIN_CHROMA_GAP = 10;
 /**
+ * Text drawn at less than this opacity (its own times its ancestors') counts
+ * as hidden. Even black on white is then below MIN_CONTRAST.
+ */
+const MIN_OPACITY = 0.05;
+/**
  * Elements scanned for something painted under near-invisible text. On a
  * larger page that text is kept rather than judged.
  */
@@ -109,7 +114,15 @@ interface RawControl {
   value: string;
   /** The value's full length when `value` holds only its start, else 0. */
   valueTotal: number;
+  /**
+   * Matches `:disabled` (its own `disabled`, or inside a disabled
+   * `<fieldset>`), or has `aria-disabled="true"`.
+   */
   disabled: boolean;
+  /** A text field whose `readonly` applies, or `aria-readonly="true"`. */
+  readonly?: boolean;
+  /** Matches `:required`, or has `aria-required="true"`. */
+  required?: boolean;
   /**
    * Whether the control is ticked: a checkbox or radio's live state (a
    * checkbox in its indeterminate state is "mixed"), or `aria-checked` on
@@ -132,11 +145,18 @@ interface RawControl {
 
 /**
  * A field whose name, id, `autocomplete`, placeholder or label matches this
- * holds something that must not be shown: its value is masked. Passed into
- * the page as a string, so every reader of field values uses one list.
+ * holds something that must not be shown: its value is masked in the page
+ * summary, and in screenshots (src/core/recorder.ts). Passed into the page
+ * as a string, so every reader of field values uses one list.
+ *
+ * It covers every name the screenshot masking matched before the two
+ * shared it (`cc_number`, `aws_secret`, ...), except a bare "pin" inside
+ * another word ("shipping", "spinner", "pincode" as a postal code): "pin"
+ * counts as a word of its own, including in camelCase names such as
+ * `userPin`, which readers split at each lowercase-to-uppercase step.
  */
 export const SENSITIVE_FIELD_HINT =
-  "pass|pwd|otp|2fa|mfa|cvc|cvv|card|ssn|secret|token|auth|session|\\bpin\\b|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number";
+  "pass|pwd|otp|2fa|mfa|cvc|cvv|card|cc[-_]?num|ssn|secret|token|auth|session|(?:^|[^a-z])pin(?:[^a-z]|$)|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number|api[-_]?key|access[-_]?key|aws[-_]?(?:access|secret)|private[-_]?key|recovery[-_]?code|backup[-_]?code|social[-_]?security";
 
 /** How much of a control's own text its line shows. */
 const CONTROL_TEXT_MAX = 60;
@@ -156,17 +176,53 @@ interface RawSummary {
   textTotal: number;
   textCapped: boolean;
   /** Places whose content the summary does not read, counted when shown on the page. */
-  unread: { frames: number; openShadowRoots: number; closedHosts: number };
+  unread: {
+    frames: number;
+    openShadowRoots: number;
+    closedHosts: number;
+    /** Canvases: what is drawn on them is not text. */
+    canvases?: number;
+    /** Elements whose ::before or ::after shows letters or numbers. */
+    pseudoText?: number;
+  };
 }
 
 /**
  * Extract a compact DOM summary optimized for LLM context windows.
- * Includes interactive elements, headings, and visible text.
+ * Includes interactive elements, headings, and visible text. When the page
+ * cannot be read (it navigated away meanwhile, for one), the summary says
+ * so in its text; `readDomSummary` throws instead.
  *
  * @param maxElements Maximum interactive elements to include (default 50)
  * @param maxTextLength Maximum characters of visible text (default 500)
  */
 export async function extractDomSummary(
+  page: Page,
+  maxElements = 50,
+  maxTextLength = 500,
+): Promise<DomSummary> {
+  const url = page.url();
+  try {
+    return await readDomSummary(page, maxElements, maxTextLength);
+  } catch {
+    return {
+      url,
+      title: "(unable to read page)",
+      elements: "[Interactive Elements]\n(unable to read DOM)",
+      outline: "[Interactive Elements]\n(unable to read DOM)",
+      headings: [],
+      totalInteractive: 0,
+      textContent: "",
+    };
+  }
+}
+
+/**
+ * The DOM summary, as `extractDomSummary` returns it, or an error when the
+ * page cannot be read: a result built from it then has no summary at all
+ * rather than one with no headings and no controls.
+ */
+export async function readDomSummary(
   page: Page,
   maxElements = 50,
   maxTextLength = 500,
@@ -194,6 +250,7 @@ export async function extractDomSummary(
         minContrast,
         minChromaGap,
         painterCap,
+        minOpacity,
         textMax,
         valueMax,
         selectedMax,
@@ -252,10 +309,12 @@ export async function extractDomSummary(
         // What is judged: display:none and content-visibility
         // (checkVisibility), visibility on the element itself (inherited, so
         // it also covers a display:contents holder whose box belongs to an
-        // ancestor), opacity on it or an ancestor, an empty or 1px box,
-        // clipping by clip, clip-path or overflow, and a position past the
-        // page's top or left edge, text set below a readable size, and text
-        // in nearly the colour of the backdrop where that backdrop is known.
+        // ancestor), opacity (its own times its ancestors'), an empty or 1px
+        // box, clipping by clip, clip-path or overflow (the element's own
+        // included), a position past the page's top or left edge or fixed
+        // outside the window, the content of a closed <details> other than
+        // its <summary>, text set below a readable size, and text in nearly
+        // the colour of the backdrop where that backdrop is known.
         // Not judged: transparent text colour (gradient text uses it and is
         // visible), text-indent inside a box that is itself shown, text
         // covered by another element, text over a picture, which counts
@@ -266,17 +325,55 @@ export async function extractDomSummary(
         // display:contents element inside it renders), cannot be seen.
         //
         // Past the page's top or left edge, where scrolling cannot reach
-        // (left: -9999px).
+        // (left: -9999px). Or fixed to the window outside it, where
+        // scrolling does not move it (position:fixed; top:110vh), unless an
+        // ancestor of the fixed box (see movesFixed) makes it scroll with
+        // the page.
         //
         // Clipped away by itself or an ancestor: clip: rect(0 0 0 0),
-        // clip-path: inset(50%), or a collapsed overflow:hidden panel.
+        // clip-path: inset(50%), or a collapsed overflow:hidden panel,
+        // whether the text sits in it directly or further down.
         // Inside a scroll container any part can be scrolled into view,
         // so from there on the container's box is what is judged. Once
         // an absolutely positioned or fixed box is passed, outer overflow
         // may not apply, so it is no longer checked: this errs towards
         // keeping text. <body> and <html> are left out; their overflow
         // governs the window's scrolling.
-        const [outOfSight] = [
+        //
+        // `faded` says whether `box` is drawn at less than MIN_OPACITY, its
+        // own opacity times its ancestors'.
+        // What makes an ancestor hold a fixed box, so that it scrolls with the
+        // page: a transform (or translate, rotate, scale, perspective,
+        // offset-path, offset-position, preserve-3d), a filter or backdrop
+        // filter, layout or paint containment (content-visibility: auto
+        // applies it), or will-change naming one of these. Size and style
+        // containment, container-type and will-change: opacity do not. The
+        // will-change list is every property Chromium treats so.
+        const [movesFixed] = [
+          (s: CSSStyleDeclaration): boolean => {
+            const holders = [
+              "transform",
+              "translate",
+              "rotate",
+              "scale",
+              "perspective",
+              "offset-path",
+              "filter",
+              "backdrop-filter",
+            ];
+            return (
+              holders.some((p) => !/^(none)?$/.test(s.getPropertyValue(p))) ||
+              !/^(normal|auto)?$/.test(s.getPropertyValue("offset-position")) ||
+              s.getPropertyValue("transform-style") === "preserve-3d" ||
+              /\b(layout|paint|content|strict)\b/.test(s.contain) ||
+              s.getPropertyValue("content-visibility") === "auto" ||
+              s.willChange
+                .split(",")
+                .some((v) => [...holders, "offset-position", "transform-style", "contain"].includes(v.trim()))
+            );
+          },
+        ];
+        const [outOfSight, faded] = [
           (box: Element, rect: DOMRect): boolean => {
             if (rect.right + window.scrollX <= 0 || rect.bottom + window.scrollY <= 0) return true;
             let left = rect.left;
@@ -284,6 +381,9 @@ export async function extractDomSummary(
             let right = rect.right;
             let bottom = rect.bottom;
             let escaped = false;
+            // Null until a fixed box is passed; then whether it stays put
+            // in the window.
+            let pinned: boolean | null = null;
             for (
               let a: Element | null = box;
               a && a !== document.body && a !== document.documentElement;
@@ -298,6 +398,25 @@ export async function extractDomSummary(
               }
               const inset = /^inset\(\s*([\d.]+)%\s*\)$/.exec(s.clipPath);
               if (inset && Number(inset[1]) >= 50) return true;
+              if (pinned !== null && movesFixed(s)) pinned = false;
+              if (a === box && !/^(inline|contents)$/.test(s.display)) {
+                // Its own overflow clips what it holds. Only an axis that
+                // clips is judged: text spilling out of a 0-height box
+                // with overflow visible is seen.
+                const ar = a.getBoundingClientRect();
+                if (s.overflowX !== "visible") {
+                  const clips = /hidden|clip/.test(s.overflowX);
+                  left = clips ? Math.max(left, ar.left) : ar.left;
+                  right = clips ? Math.min(right, ar.right) : ar.right;
+                  if (right - left <= 0) return true;
+                }
+                if (s.overflowY !== "visible") {
+                  const clips = /hidden|clip/.test(s.overflowY);
+                  top = clips ? Math.max(top, ar.top) : ar.top;
+                  bottom = clips ? Math.min(bottom, ar.bottom) : ar.bottom;
+                  if (bottom - top <= 0) return true;
+                }
+              }
               if (a !== box && !escaped) {
                 const ar = a.getBoundingClientRect();
                 if (/hidden|clip/.test(s.overflowX)) {
@@ -319,10 +438,30 @@ export async function extractDomSummary(
                 if (right - left <= 0 || bottom - top <= 0) return true;
               }
               if (s.position === "absolute" || s.position === "fixed") escaped = true;
+              if (s.position === "fixed" && pinned === null) pinned = true;
+            }
+            if (pinned) {
+              for (const outer of [document.body, document.documentElement]) {
+                if (outer && movesFixed(getComputedStyle(outer))) pinned = false;
+              }
+            }
+            // What is left after clipping does not move once a fixed box is
+            // passed.
+            if (pinned && (right <= 0 || bottom <= 0 || left >= window.innerWidth || top >= window.innerHeight)) {
+              return true;
             }
             // What is left after clipping is the screen-reader-only 1px box
             // (text nested inside it has a box of its own).
             return right - left <= 1 && bottom - top <= 1;
+          },
+          (box: Element): boolean => {
+            let alpha = 1;
+            for (let a: Element | null = box; a; a = a.parentElement) {
+              const s = getComputedStyle(a);
+              // display:contents has no box for its opacity to apply to.
+              if (s.display !== "contents") alpha *= parseFloat(s.opacity);
+            }
+            return alpha < minOpacity;
           },
         ];
 
@@ -417,6 +556,8 @@ export async function extractDomSummary(
           },
         ] as const;
         for (const [target, strict] of jobs) {
+          // Inert content cannot be focused or clicked.
+          if (!strict && target.closest("[inert]")) continue;
           const ownVisibility = getComputedStyle(target).visibility;
           if (ownVisibility === "hidden" || ownVisibility === "collapse") continue;
           // display:contents has no box of its own: judge it by the nearest
@@ -436,6 +577,20 @@ export async function extractDomSummary(
           } else if (getComputedStyle(box).visibility !== "visible") {
             continue;
           }
+          // A closed <details> shows only its <summary>. checkVisibility
+          // already says so for an element inside it; text sitting directly
+          // in it belongs to the <details> itself, which is shown. A closed
+          // <details> that is itself a control is shown too.
+          const summary = target.closest("summary");
+          if (
+            (strict || box !== target) &&
+            box.tagName === "DETAILS" &&
+            !(box as HTMLDetailsElement).open &&
+            summary?.parentElement !== box
+          ) {
+            continue;
+          }
+          if (strict && faded(box)) continue;
 
           let rect: DOMRect;
           if (box === target) {
@@ -594,6 +749,25 @@ export async function extractDomSummary(
         }
 
         // ── 3. Controls ───────────────────────────────────────────
+        // A heading or control with no text is named by what it shows
+        // instead: the alt text or aria-label of the images in it (a logo,
+        // an icon), or of the element itself when it is one, such as
+        // <input type="image">. Images hidden from view do not count.
+        const IMAGE = 'img[alt], input[type="image"][alt], [role="img"][aria-label], svg[aria-label]';
+        const [imageName] = [
+          (el: Element): string => {
+            const names: string[] = [];
+            for (const img of el.matches(IMAGE) ? [el] : Array.from(el.querySelectorAll(IMAGE))) {
+              const imgCheck = (img as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+              if (imgCheck && !imgCheck.call(img, { checkVisibilityCSS: true, visibilityProperty: true })) continue;
+              const r = img.getBoundingClientRect();
+              if (r.width <= 1 || r.height <= 1) continue;
+              const name = ((img.getAttribute("aria-label") ?? "").trim() || img.getAttribute("alt")) ?? "";
+              if (name.trim()) names.push(name.trim());
+            }
+            return names.join(" ").replace(/\s+/g, " ");
+          },
+        ];
         const interactive: Array<{
           tag: string;
           id: string;
@@ -608,6 +782,8 @@ export async function extractDomSummary(
           value: string;
           valueTotal: number;
           disabled: boolean;
+          readonly: boolean;
+          required: boolean;
           checked: "" | "true" | "false" | "mixed";
           pressed: "" | "true" | "false" | "mixed";
           expanded: "" | "true" | "false";
@@ -640,16 +816,23 @@ export async function extractDomSummary(
               absHref = "";
             }
           }
-          const fieldName = (el.getAttribute("name") ?? "").toLowerCase();
-          const fieldAutocomplete = (el.getAttribute("autocomplete") ?? "").toLowerCase();
-          const isSensitiveField =
-            type === "password" ||
-            type === "hidden" ||
-            SENSITIVE_HINT.test(fieldName) ||
-            SENSITIVE_HINT.test((el.id ?? "").toLowerCase()) ||
-            SENSITIVE_HINT.test(fieldAutocomplete) ||
-            SENSITIVE_HINT.test(placeholder) ||
-            SENSITIVE_HINT.test(ariaLabel);
+          // Each name is also read split at every lowercase-to-uppercase
+          // step, so `userPin` is read as `user_Pin`. A loop, not a helper
+          // function: see the note on `__name` in src/core/recorder.ts.
+          let namedSensitive = false;
+          for (const raw of [
+            el.getAttribute("name") ?? "",
+            el.id ?? "",
+            el.getAttribute("autocomplete") ?? "",
+            placeholder,
+            ariaLabel,
+          ]) {
+            if (SENSITIVE_HINT.test(raw) || SENSITIVE_HINT.test(raw.replace(/([a-z])([A-Z])/g, "$1_$2"))) {
+              namedSensitive = true;
+              break;
+            }
+          }
+          const isSensitiveField = type === "password" || type === "hidden" || namedSensitive;
           const isTickable = tag === "input" && (type === "checkbox" || type === "radio");
           const isMultiSelect = tag === "select" && (el as HTMLSelectElement).multiple;
           // An unticked checkbox with no `value` attribute still has the
@@ -693,7 +876,28 @@ export async function extractDomSummary(
               .slice(0, selectedMax)
               .map((o) => (o.value.length > valueMax ? `${head(o.value, valueMax)}…` : o.value));
           }
-          const fullText = (el.textContent ?? "").trim().replace(/\s+/g, " ");
+          // A closed <details> shows only its <summary>.
+          const shownPart =
+            tag === "details" && !(el as HTMLDetailsElement).open ? el.querySelector(":scope > summary") : el;
+          const fullText = (shownPart?.textContent ?? "").trim().replace(/\s+/g, " ");
+          // A field shows its value or placeholder, and an input button its
+          // value (or the browser's own "Submit" or "Reset"): a title there
+          // is only a tooltip. Only a textarea and text-like inputs show a
+          // placeholder; a date, range or checkbox input ignores it.
+          const showsPlaceholder =
+            tag === "textarea" || ["text", "search", "url", "tel", "email", "password", "number"].includes(type);
+          const showsOwnName =
+            (tag === "input" || tag === "textarea") &&
+            ((showsPlaceholder && placeholder.trim() !== "") ||
+              (rawValue !== "" && !["checkbox", "radio", "range", "color"].includes(type)) ||
+              (tag === "input" && (type === "submit" || type === "reset")));
+          // With no text, and no aria-label (which the line shows already),
+          // its images or, when nothing it shows names it, its title.
+          const name =
+            fullText ||
+            (ariaLabel.trim()
+              ? ""
+              : imageName(el) || (showsOwnName ? "" : (el.getAttribute("title") ?? "").trim().replace(/\s+/g, " ")));
           const shownValue = head(rawValue, valueMax);
           interactive.push({
             tag,
@@ -704,15 +908,27 @@ export async function extractDomSummary(
             placeholder,
             href,
             absHref,
-            text: head(fullText, textMax).trimEnd(),
-            textCut: fullText.length > textMax,
+            text: head(name, textMax).trimEnd(),
+            textCut: name.length > textMax,
             value: isSensitiveField
               ? rawValue || (isMultiSelect && (el as HTMLSelectElement).selectedOptions.length > 0)
                 ? "[redacted]"
                 : ""
               : shownValue,
             valueTotal: !isSensitiveField && shownValue.length < rawValue.length ? rawValue.length : 0,
-            disabled: Boolean((el as HTMLButtonElement).disabled),
+            // :disabled includes a field inside a disabled <fieldset>.
+            disabled:
+              el.matches(":disabled") ||
+              Boolean((el as HTMLButtonElement).disabled) ||
+              ariaState("aria-disabled", ["true"]) === "true",
+            // readonly applies only to fields typed into.
+            readonly:
+              (el.hasAttribute("readonly") &&
+                (tag === "textarea" ||
+                  (tag === "input" &&
+                    /^(text|search|url|tel|email|password|date|month|week|time|datetime-local|number)$/.test(type)))) ||
+              ariaState("aria-readonly", ["true"]) === "true",
+            required: el.matches(":required") || ariaState("aria-required", ["true"]) === "true",
             checked: checked as "" | "true" | "false" | "mixed",
             pressed: ariaState("aria-pressed", ["true", "false", "mixed"]) as "" | "true" | "false" | "mixed",
             expanded: ariaState("aria-expanded", ["true", "false"]) as "" | "true" | "false",
@@ -805,13 +1021,9 @@ export async function extractDomSummary(
         }
 
         // ── 5. Lines, within the budget ───────────────────────────
-        const headings: string[] = [];
-        let headingsTotal = 0;
-        const lines: string[] = [];
-        const emitted = new Set<string>();
-        let shown = 0;
-        let total = 0;
-        let full = false;
+        const headingItems: Array<[Element, string]> = [];
+        // Each line, in page order, with how many times it appears.
+        const times = new Map<string, number>();
         for (const { key, kind } of lineOrder) {
           if (kind !== "heading" && !lineHasOwnText.has(key)) continue;
           let text: string;
@@ -829,29 +1041,65 @@ export async function extractDomSummary(
           if (!/[\p{L}\p{N}]/u.test(text)) continue;
 
           if (kind === "heading") {
-            headingsTotal++;
-            if (headings.length < headingsMax) {
-              const cut = text.length > headingMax ? text.slice(0, headingMax - 1) + "…" : text;
-              headings.push(`${key.tagName.toLowerCase()}: ${cut}`);
-            }
+            headingItems.push([key, text]);
             continue;
           }
+          times.set(text, (times.get(text) ?? 0) + 1);
+        }
 
-          // The same line twice (a repeated label, a sticky header cloned
-          // for scrolling) is listed once.
-          if (emitted.has(text)) continue;
-          emitted.add(text);
-          total += (total > 0 ? 1 : 0) + text.length;
+        // A heading with no text shown in it (a logo with alt text) is named
+        // by its aria-label, its images or its title.
+        const named = new Set(headingItems.map(([h]) => h));
+        for (const h of Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
+          if (named.has(h)) continue;
+          const hCheck = (h as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+          if (
+            hCheck &&
+            !hCheck.call(h, { checkOpacity: true, opacityProperty: true, checkVisibilityCSS: true, visibilityProperty: true })
+          ) {
+            continue;
+          }
+          const hr = h.getBoundingClientRect();
+          if (hr.width <= 1 || hr.height <= 1 || outOfSight(h, hr) || faded(h)) continue;
+          const hName = (
+            (h.getAttribute("aria-label") ?? "").trim() ||
+            imageName(h) ||
+            (h.getAttribute("title") ?? "").trim()
+          ).replace(/\s+/g, " ");
+          if (/[\p{L}\p{N}]/u.test(hName)) headingItems.push([h, hName]);
+        }
+        if (headingItems.length > named.size) {
+          headingItems.sort(([a], [b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+        }
+        const headingsTotal = headingItems.length;
+        const headings = headingItems
+          .slice(0, headingsMax)
+          .map(
+            ([h, text]) =>
+              `${h.tagName.toLowerCase()}: ${text.length > headingMax ? text.slice(0, headingMax - 1) + "…" : text}`,
+          );
+
+        // The same line more than once (a repeated error, two identical rows
+        // in a cart, a sticky header cloned for scrolling) is listed once,
+        // marked with how many times it appears: "Error: invalid (×3)".
+        const lines: string[] = [];
+        let shown = 0;
+        let total = 0;
+        let full = false;
+        for (const [text, n] of times) {
+          const mark = n > 1 ? ` (×${n})` : "";
+          total += (total > 0 ? 1 : 0) + text.length + mark.length;
           if (full) continue;
 
           let line = text.length > lineMax ? text.slice(0, lineMax - 1) + "…" : text;
-          const room = maxText - shown - (lines.length > 0 ? 1 : 0);
+          const room = maxText - shown - (lines.length > 0 ? 1 : 0) - mark.length;
           if (line.length > room) {
             full = true;
             // Too little room left for a useful fragment.
             if (room < 20) continue;
             line = line.slice(0, room - 1) + "…";
           }
+          line += mark;
           shown += (lines.length > 0 ? 1 : 0) + line.length;
           lines.push(line);
         }
@@ -874,6 +1122,10 @@ export async function extractDomSummary(
         // and judged by the nearest ancestor that has a box, clipping
         // included. A frame's own size is its content box: a 0×0 frame
         // keeps the browser's default border.
+        //
+        // The walk also reads only text nodes: canvases on screen, and
+        // elements on screen whose ::before or ::after shows text, are
+        // counted the same way.
         const UNRENDERED = "script,style,template,noscript,link,meta";
         const [extent, onScreen] = [
           (el: Element, depth: number): DOMRect | null => {
@@ -924,7 +1176,7 @@ export async function extractDomSummary(
             return !outOfSight(el, r);
           },
         ];
-        const unread = { frames: 0, openShadowRoots: 0, closedHosts: 0 };
+        const unread = { frames: 0, openShadowRoots: 0, closedHosts: 0, canvases: 0, pseudoText: 0 };
         const all = document.querySelectorAll("*");
         for (let i = 0; i < all.length && i < nodeCap; i++) {
           const el = all[i]!;
@@ -948,6 +1200,23 @@ export async function extractDomSummary(
               break;
             }
             if (empty && onScreen(el)) unread.closedHosts++;
+          } else if (tag === "CANVAS") {
+            if (onScreen(el)) unread.canvases++;
+          }
+          // Text a ::before or ::after shows: a quoted string with a letter
+          // or a digit in it, or a counter. An icon font's character (private
+          // use) and an escape such as "\A" for a line break are neither.
+          for (const pseudo of ["::before", "::after"]) {
+            const ps = getComputedStyle(el, pseudo);
+            if (ps.content === "none" || ps.content === "normal" || ps.display === "none") continue;
+            const quoted = ps.content.match(/"(?:[^"\\]|\\.)*"/g) ?? [];
+            if (
+              /\bcounters?\(/.test(ps.content) ||
+              quoted.some((q) => /[\p{L}\p{N}]/u.test(q.replace(/\\[0-9a-fA-F]{1,6} ?|\\./g, "")))
+            ) {
+              if (onScreen(el)) unread.pseudoText++;
+              break;
+            }
           }
         }
 
@@ -979,21 +1248,10 @@ export async function extractDomSummary(
         minContrast: MIN_CONTRAST,
         minChromaGap: MIN_CHROMA_GAP,
         painterCap: PAINTER_SCAN_CAP,
+        minOpacity: MIN_OPACITY,
       },
-    )
-    .catch(() => null);
-
-  if (!raw) {
-    return {
-      url,
-      title: "(unable to read page)",
-      elements: "[Interactive Elements]\n(unable to read DOM)",
-      outline: "[Interactive Elements]\n(unable to read DOM)",
-      headings: [],
-      totalInteractive: 0,
-      textContent: "",
-    };
-  }
+    );
+  if (!raw || typeof raw !== "object") throw new Error("the page's content could not be read");
 
   const headings = Array.isArray(raw.headings) ? raw.headings : [];
   const controls = Array.isArray(raw.interactive) ? raw.interactive : [];
@@ -1019,9 +1277,16 @@ export async function extractDomSummary(
       ? plural(u.closedHosts, "custom element", "custom elements") + " whose content cannot be read (probably a closed shadow root)"
       : "",
   ].filter(Boolean);
-  const notRead = unreadParts.length
-    ? `[Not Read]\nThe headings, controls and text inside ${unreadParts.join(", ")} are not in this summary.`
-    : "";
+  const notReadLines = [
+    unreadParts.length ? `The headings, controls and text inside ${unreadParts.join(", ")} are not in this summary.` : "",
+    (u.canvases ?? 0) > 0
+      ? `What is drawn on ${plural(u.canvases ?? 0, "canvas", "canvases")} is not in this summary.`
+      : "",
+    (u.pseudoText ?? 0) > 0
+      ? `The ::before/::after text of ${plural(u.pseudoText ?? 0, "element", "elements")} is not in this summary.`
+      : "",
+  ].filter(Boolean);
+  const notRead = notReadLines.length ? `[Not Read]\n${notReadLines.join("\n")}` : "";
 
   const countLabel =
     total === 0
@@ -1108,6 +1373,8 @@ function formatControl(c: RawControl, pageUrl: string): string {
     c.placeholder ? ` placeholder=${quote(c.placeholder)}` : "",
     href ? ` href=${quote(href)}` : "",
     c.disabled ? " [disabled]" : "",
+    c.readonly ? " [readonly]" : "",
+    c.required ? " [required]" : "",
     c.checked === "true"
       ? " [checked]"
       : c.checked === "false"

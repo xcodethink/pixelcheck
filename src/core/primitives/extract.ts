@@ -63,8 +63,14 @@ import { z } from "zod";
 import { getLogger } from "../logger.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
-import { extractDomSummary } from "../../agent/dom-summary.js";
-import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
+import { readDomSummary } from "../../agent/dom-summary.js";
+import {
+  captureLayout,
+  changedSinceCaptureStart,
+  saveCapture,
+  startCaptureWatch,
+  type PageLayout,
+} from "../page-capture.js";
 import { scrollForLazyContent } from "../lazy-scroll.js";
 import { readTitle, withinReadLimit } from "../page-read-limit.js";
 import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
@@ -87,6 +93,7 @@ import {
 } from "./see.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { consoleErrorCount } from "../console-errors.js";
+import { screenshotMasked } from "../masked-screenshot.js";
 
 const log = getLogger("primitive.extract");
 
@@ -224,7 +231,8 @@ export interface ExtractResult {
   /** Page width against the viewport; absent when the page could not be measured. */
   layout?: PageLayout;
   /** True when the default wait ended with the page still changing or
-   *  showing a loading indicator. Absent otherwise. */
+   *  showing a loading indicator, or, with that wait, when the page changed
+   *  between its screenshot and the reads that follow it. Absent otherwise. */
   may_still_be_loading?: boolean;
   persona_id: string;
   artifacts_dir: string;
@@ -680,14 +688,21 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
         }
       }
 
+      // A full-page screenshot does not scroll, so content drawn only when
+      // it scrolls into view would be missing from it. An explicit wait_for
+      // is used as is: the page is captured as it stands then.
+      if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
+      // The title is read with the screenshot, after the scroll. With the
+      // default wait, the page is watched until the last read of it below;
+      // an explicit wait_for never sets may_still_be_loading. `url_final`
+      // stays the address the data was extracted from.
       title = await readTitle(page);
+      const captureStart = settle
+        ? await startCaptureWatch(page, { url: safePageUrl(page, opts.url), title })
+        : null;
 
       try {
-        // A full-page screenshot does not scroll, so content drawn only when
-        // it scrolls into view would be missing from it. An explicit wait_for
-        // is used as is: the page is captured as it stands then.
-        if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
-        const buf = await page.screenshot({ fullPage, type: "png" });
+        const buf = await screenshotMasked(page, { fullPage, type: "png" });
         screenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
       } catch (err) {
         log.warn(
@@ -698,7 +713,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
 
       if (includeDom) {
         try {
-          const summary = await withinReadLimit(extractDomSummary(page), "summarizing its content");
+          const summary = await withinReadLimit(readDomSummary(page), "summarizing its content");
           dom = {
             interactive_count: summary.totalInteractive,
             headings: summary.headings ?? [],
@@ -716,6 +731,9 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       // Measured after the DOM summary so the summary's page calls keep
       // their order; a measuring failure leaves `layout` absent.
       layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
+      // A page that changed between the screenshot and these reads gives
+      // a result whose parts disagree; say it may still be loading.
+      if (captureStart && (await changedSinceCaptureStart(page, captureStart))) mayStillBeLoading = true;
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();

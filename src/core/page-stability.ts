@@ -204,6 +204,9 @@ export async function waitForPageStable(
   //   - A progress bar with `aria-valuenow`: a determinate bar ("60%
   //     complete") is a static display. ARIA marks an indeterminate one, the
   //     loading kind, by leaving the value out.
+  //   - A SOFT match that holds text and does not animate: a finished image
+  //     caption in a `.image-placeholder` box, a `.loading-times` table.
+  //     A skeleton is empty, or pulses.
   if (!opts?.skipContentReady && answering) {
     const contentBudget = opts?.contentReadyTimeout ?? 8000;
     try {
@@ -221,7 +224,7 @@ export async function waitForPageStable(
           // Helpers are arrow functions in an array literal, destructured
           // into names, which esbuild leaves alone.
           // tests/integration/page-checks-under-tsx.test.ts checks it.
-          const [rendered, count, strong, notFormControl, stillLoading] = [
+          const [rendered, count, strong, notFormControl, placeholderLike, stillLoading] = [
             (el: Element): boolean => {
               const check = (el as Element & { checkVisibility?: (o: object) => boolean })
                 .checkVisibility;
@@ -249,11 +252,21 @@ export async function waitForPageStable(
               el.getAttribute("aria-busy") === "true" ||
               el.getAttribute("data-loading") === "true",
             (el: Element): boolean => !el.matches(FORM_CONTROL),
+            // A soft match stands in for content only while it has none (no
+            // text in it), or while it animates: a pulse or a shimmer
+            // running on it or on its ::before / ::after.
+            (el: Element): boolean =>
+              notFormControl(el) &&
+              (!(el.textContent ?? "").trim() ||
+                (typeof el.getAnimations === "function" &&
+                  el
+                    .getAnimations({ subtree: true })
+                    .some((a) => a.playState === "running" && (a.effect as KeyframeEffect | null)?.target === el))),
             (): boolean => {
               try {
                 if (count(STRONG, strong) > 0) return true;
                 if (count(SPINNER, notFormControl) > 0) return true;
-                return count(SOFT, notFormControl) >= 3;
+                return count(SOFT, placeholderLike) >= 3;
               } catch {
                 return false;
               }

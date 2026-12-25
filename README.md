@@ -802,7 +802,7 @@ Each step kind:
 |---|---|---|
 | `goto` | 0 | Re-navigate. Supports `wait_for` (load / domcontentloaded / networkidle / CSS selector). |
 | `click` / `fill` / `press` / `wait` / `wait_for` / `scroll` | 0 | Direct Playwright. No LLM. |
-| `screenshot` | 0 | Writes `<label>.png` (default `step-<index>.png`) into the per-call artefacts dir. |
+| `screenshot` | 0 | Writes `<label>.png` (default `step-<index>.png`) into the per-call artefacts dir; a name already used in the call gets `-2`, `-3`, and so on. |
 | `act` | ~1 LLM call | Stagehand-resolved natural-language action. Forces the engine to Stagehand for the whole session. |
 | `note` | ~$0.005 | One vision call against the current page. Works on either engine. |
 
@@ -1270,8 +1270,9 @@ What leaves your machine when you run an audit:
 Privacy-first defaults:
 
 - **Password / secret / API-key inputs are redacted** to `********` before
-  screenshots (`--redact-inputs`, on by default; opt out with
-  `--no-redact-inputs` only for fixture audits)
+  screenshots, in every tool and audit step except the screenshots
+  computer use works from (`--redact-inputs`, on by default; opt out with
+  `--no-redact-inputs` or `AUDIT_REDACT_INPUTS=0` only for fixture audits)
 - **First-run consent prompt** explicitly informs you what data goes to
   Anthropic. Persisted in `~/.pixelcheck/consent.json` so subsequent
   runs don't re-prompt. Bypass for CI / non-TTY:
