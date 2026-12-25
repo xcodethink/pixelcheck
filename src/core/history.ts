@@ -10,12 +10,18 @@
  *   issues_history     — one row per issue
  *
  * Uses better-sqlite3 for synchronous, zero-config local storage.
+ *
+ * A file that cannot be opened or read is reported with a HistoryFileError,
+ * whose message names the file and says what to do. Saving a run moves a
+ * file that is not a readable database aside and starts a new one.
  */
 
 import * as path from "node:path";
 import * as fs from "node:fs";
 import type Database from "better-sqlite3";
-import { openManagedDatabase, type Migration } from "./db-migrate.js";
+import { MigrationVersionError, openManagedDatabase, type Migration } from "./db-migrate.js";
+import { errorText, fileIdOf, isCorruptDatabaseError, setAsideCorruptFile } from "./db-fallback.js";
+import { getLogger } from "./logger.js";
 import type { AuditRun } from "./types.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 import { averageUnitScore, isRunScored } from "./unit-score.js";
@@ -85,22 +91,75 @@ const MIGRATIONS: Migration[] = [
   },
 ];
 
+const log = getLogger("history");
+
+/**
+ * The history database could not be opened or read. The message names the
+ * file and says what to do; `cause` is the error SQLite or the opening
+ * raised.
+ */
+export class HistoryFileError extends Error {
+  readonly filePath: string;
+
+  constructor(filePath: string, err: unknown) {
+    // What to do comes before the file's path, which can be long: an MCP
+    // error reply keeps only the start of the message.
+    const message = isCorruptDatabaseError(err)
+      ? `The audit history is not a readable SQLite database. Move it aside or delete it; the next audit run starts a new one. File: ${filePath}`
+      : err instanceof MigrationVersionError
+        ? `The audit history was written by a newer version of PixelCheck. Read it with that version, or move it aside to start a new history. File: ${filePath}`
+        : `Could not use the audit history: check that the file can be read and written, or try again when no other process is using it. File: ${filePath} (${errorText(err)})`;
+    super(message, { cause: err });
+    this.name = "HistoryFileError";
+    this.filePath = filePath;
+  }
+}
+
 function openDb(dbPath: string): Database.Database {
-  return openManagedDatabase({
-    dbPath,
-    migrations: MIGRATIONS,
-    foreignKeys: true,
-  });
+  try {
+    return openManagedDatabase({
+      dbPath,
+      migrations: MIGRATIONS,
+      foreignKeys: true,
+    });
+  } catch (err) {
+    throw new HistoryFileError(dbPath, err);
+  }
+}
+
+/** `err` as a HistoryFileError naming `dbPath` when SQLite raised it. */
+function fileError(dbPath: string, err: unknown): unknown {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" && code.startsWith("SQLITE_") ? new HistoryFileError(dbPath, err) : err;
 }
 
 /**
- * Save an audit run to the history database.
+ * Save an audit run to the history database. A file that is not a readable
+ * database, or is damaged, is moved aside to `history.db.corrupt-<time>`
+ * and the run saved to a new one. Any other file that cannot be used, such
+ * as one a newer version wrote, is left as it is and a HistoryFileError
+ * thrown: callers carry on without saving.
  */
 export function saveAuditToHistory(
   audit: AuditRun,
   reportsDir: string,
 ): void {
   const dbPath = path.join(reportsDir, "history.db");
+  for (let attempt = 0; ; attempt++) {
+    const fileId = fileIdOf(dbPath);
+    try {
+      writeAuditRun(audit, dbPath);
+      return;
+    } catch (err) {
+      if (attempt === 0 && isCorruptDatabaseError(err) && setAsideCorruptFile(dbPath, fileId, err, log, "history")) {
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+function writeAuditRun(audit: AuditRun, dbPath: string): void {
   const db = openDb(dbPath);
 
   try {
@@ -179,6 +238,8 @@ export function saveAuditToHistory(
     });
 
     transaction();
+  } catch (err) {
+    throw fileError(dbPath, err);
   } finally {
     db.close();
   }
@@ -269,6 +330,8 @@ export function loadHistory(
         schemaVersion: row.schema_version ?? undefined,
       };
     });
+  } catch (err) {
+    throw fileError(dbPath, err);
   } finally {
     db.close();
   }
@@ -309,6 +372,8 @@ export function listHistoryProjects(reportsDir: string): string[] {
       )
       .all() as Array<{ project_name: string }>;
     return rows.map((r) => r.project_name);
+  } catch (err) {
+    throw fileError(dbPath, err);
   } finally {
     db.close();
   }
@@ -376,6 +441,8 @@ export function diffRuns(
       newIssues,
       resolvedIssues,
     };
+  } catch (err) {
+    throw fileError(dbPath, err);
   } finally {
     db.close();
   }

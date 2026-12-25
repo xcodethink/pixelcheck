@@ -139,12 +139,12 @@ describe("getAnthropicClient", () => {
 // ─────────────────────────────────────────────────────────────
 
 describe("estimateCost", () => {
-  it("computes opus 4.6 cost at $15 in / $75 out per 1M", async () => {
+  it("computes opus 4.6 cost at $5 in / $25 out per 1M", async () => {
     const { estimateCost } = await import("../src/core/llm.js");
-    expect(estimateCost("claude-opus-4-6", 1_000_000, 0)).toBe(15);
-    expect(estimateCost("claude-opus-4-6", 0, 1_000_000)).toBe(75);
+    expect(estimateCost("claude-opus-4-6", 1_000_000, 0)).toBe(5);
+    expect(estimateCost("claude-opus-4-6", 0, 1_000_000)).toBe(25);
     expect(estimateCost("claude-opus-4-6", 100_000, 50_000)).toBeCloseTo(
-      (100_000 * 15 + 50_000 * 75) / 1_000_000,
+      (100_000 * 5 + 50_000 * 25) / 1_000_000,
       6,
     );
   });
@@ -155,19 +155,20 @@ describe("estimateCost", () => {
     expect(estimateCost("claude-sonnet-4-6", 0, 1_000_000)).toBe(15);
   });
 
-  it("computes haiku 4.5 cost at $0.80 in / $4 out per 1M", async () => {
+  it("computes haiku 4.5 cost at $1 in / $5 out per 1M", async () => {
     const { estimateCost } = await import("../src/core/llm.js");
     expect(estimateCost("claude-haiku-4-5-20251001", 1_000_000, 0)).toBeCloseTo(
-      0.8,
+      1,
       6,
     );
-    expect(estimateCost("claude-haiku-4-5-20251001", 0, 1_000_000)).toBe(4);
+    expect(estimateCost("claude-haiku-4-5-20251001", 0, 1_000_000)).toBe(5);
   });
 
-  it("falls back to the HIGHEST known rate for an unknown model", async () => {
+  it("falls back to a fixed rate at or above every published rate for an unknown model", async () => {
     // Conservative fallback: an unknown/typo'd model must not be under-priced
     // (previously fell back to the cheaper sonnet rate, silently under-counting
-    // the budget guard). Highest current rate is opus (15 in / 75 out).
+    // the budget guard). The fallback is fixed at 15 in / 75 out, at or above
+    // every published rate.
     const { estimateCost } = await import("../src/core/llm.js");
     expect(estimateCost("future-model-not-in-table", 1_000_000, 0)).toBe(15);
     expect(estimateCost("future-model-not-in-table", 0, 1_000_000)).toBe(75);

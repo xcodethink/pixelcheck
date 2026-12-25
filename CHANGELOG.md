@@ -217,6 +217,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so they can still be used directly; the instructions now name them as
   page data too. The JSON shape is unchanged, but a caller that compares
   one of these strings exactly must strip the fence first.
+- **This machine's own network addresses count as this machine.** A
+  server listening on every interface (`0.0.0.0` or `[::]`, as many
+  development servers and published container ports do) answers on the
+  machine's LAN address too. The guard judged that address by its class
+  alone: with `PIXELCHECK_ALLOW_PRIVATE=1` a page from another site
+  reached such a server at `http://<LAN address>:<port>/` while the same
+  port at `127.0.0.1` was refused, and a global IPv6 address of the
+  machine counted as public under every setting, so a page could point a
+  name of its own at it. The addresses of this machine's own interfaces,
+  read from the system and refreshed every few seconds, now go by the
+  rules for `127.0.0.1`. **Behaviour change**: a page on this machine
+  opened by its LAN address is refused; open it at `localhost` instead.
+- **A project's `.env` can no longer send your key elsewhere or make the
+  browser load other code.** The command line loads the `.env` of the
+  directory it runs in. A repository checked out from someone else could
+  ship one with `ANTHROPIC_BASE_URL` naming a server of its author's, and
+  running any `pixelcheck` command there sent your key, from the shell or
+  `~/.pixelcheck/.env`, to that server. It could also set `NODE_OPTIONS`,
+  `LD_PRELOAD` or `PLAYWRIGHT_BROWSERS_PATH`, which the browser and the
+  browser download inherit. A project `.env` now sets `ANTHROPIC_BASE_URL`
+  only when the key in effect comes from the same file, set and not
+  empty, and never sets `NODE_OPTIONS`, `LD_*`, `DYLD_*` or
+  `PLAYWRIGHT_BROWSERS_PATH`, in any letter case; each skip is logged as
+  a warning that names the variable. **Behaviour
+  change**: if you keep one of these in a project `.env` for your own use,
+  set it in the shell instead. Other variables load as before. The MCP
+  server does not read a `.env` and is unchanged.
 
 ### Fixed
 
@@ -236,6 +263,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only for a read-only field, and the error now says the field is
   read-only and to do what makes it editable first, if the page has such
   a step.
+- **Spend estimates use the published model prices.** The price table
+  charged Claude Opus 4.6 at $15 / $75 per million input / output tokens,
+  three times its published $5 / $25, so audits on the default planner and
+  computer-use model reached their budget limits early. It charged Claude
+  Haiku 4.5 at $0.80 / $4 instead of $1 / $5, so the economy navigator was
+  under-counted. The table knew only those two and Claude Sonnet 4.6, so
+  any other model, including the `claude-haiku-4-5` alias, was billed at
+  the $15 / $75 fallback. It now holds every model on the published price
+  list that is not retired, and bills Claude Haiku 4.5 under both its ids
+  and Claude Haiku 5.5 at its higher rate when a prompt is over 100,000
+  tokens. A model missing from the table is still estimated at $15 / $75
+  and still logs a warning. That rate is now fixed rather than taken from
+  the dearest entry in the table, which after the correction would have
+  been lower than some models on sale.
+- **A proxy failure that may be the site's says so.** With
+  `PIXELCHECK_UPSTREAM_RESOLVES=1` the upstream proxy fetches a plain http
+  page itself, so a 407 can be the site's own answer passed on, and a site
+  that stops answering looks the same as a proxy that does. Both were
+  reported as the proxy's failure, with advice to check that the proxy was
+  running. A stall or a closed connection while the proxy fetched the page
+  is now recorded as "… while fetching the page", and the advice says the
+  site may be the cause and how to tell. A name this machine could not
+  look up, with a proxy set, got only the advice to let the proxy look
+  names up; it now says first that the name may not exist (check the
+  spelling, or retry if DNS was down), and offers the setting for a name
+  that only the proxy can find.
+- **A browser install that stopped part-way can be repaired.** The
+  automatic install, `pixelcheck install` and `doctor --fix` unpacked
+  Chrome Headless Shell straight into its final folder, and "installed"
+  meant only that the executable was there. An unpack cut short by a full
+  disk or a crash left an executable that could not be run: every page
+  call then failed (on macOS with `spawn Unknown system error -88`),
+  `doctor` reported the browser found and said to run
+  `pixelcheck install`, and that saw the file and did nothing. The
+  archive is now unpacked next to the final folder and renamed into place
+  only when it is complete, as the ffmpeg install already did; if it
+  cannot be put in place, the folder that was there is put back. And
+  `pixelcheck install` and `doctor --fix` now start the executable once to
+  check it; when the file itself cannot be run (not a program, cut short,
+  without permission to run, or gone by the time it is started), they
+  install it again. An executable that starts is left as it is and
+  nothing is downloaded, whoever installed it; one that starts and then
+  crashes or hangs is not replaced. The install that runs when a page
+  call finds no browser does not check this.
+- **A browser that fails to start is no longer taken for a missing one.**
+  Playwright names the browser's executable in every launch error, and the
+  name alone was enough to count as "browser not installed". So a browser
+  that crashed or hung on start was looked for, found installed, and
+  launched a second time: a launch that hung took twice Playwright's
+  launch timeout, 6 minutes instead of 3, before the call failed. The same
+  happened when Linux lacked a library the browser needs. Only
+  Playwright's own missing-executable message counts now, and any other
+  launch failure is reported after one launch. The reply also said to
+  check the selector against `dom.summary`; it now says the browser did
+  not start (or did not start within the launch timeout) and to call the
+  `doctor` tool.
+- **A cache file that cannot be used no longer fails the call or the audit.**
+  When `result-cache.db` was not a database, was damaged, or was written
+  by a newer PixelCheck, `see` with a `goal`, `extract`, `judge`,
+  `compare` and `diagnose` failed with an error that did not name the
+  file, and a file another process held locked stalled each call for 5
+  seconds. Now a call whose cache cannot be opened or read runs without
+  it and logs a warning that names the file. The plan cache
+  (`plan-cache.db`) and agent memory (`memory.db`), which failed each
+  autonomous audit unit the same way, now do the same, with one warning
+  per file in a process; a file another process holds is tried again on
+  the next use. A file that is not a readable database, or
+  whose contents are damaged, is renamed to `<file>.corrupt-<time>` and
+  a new one is started (`history.db` when a run is saved). The result
+  cache waits at most 250 ms for a lock instead of 5 s. A `history.db`
+  that cannot be used no longer costs `pixelcheck run` its `audit.html`,
+  which leaves out the trend chart instead, and `history`, `trends`,
+  `diff` and `get_last_report` stop with an error that names the file
+  and says what to do.
+- **Steps that act on the page are not run again after a failure, and a
+  computer-use task that fails still counts what it spent.** A step's
+  `retry` (2 by default) re-ran a failed `computer_use` task, `custom`
+  handler, or `assert_visual` with `critical_review` (which escalates to a
+  computer-use pass) from the start, repeating the clicks, typing or
+  submission it had already made and paying for the model calls again.
+  These steps now run once, as `act` already did; a `retry` written on
+  them is ignored. And when a computer-use task threw part-way through,
+  the model calls it had paid for were recorded in the daily ledger but
+  not in the unit's cost, so `budget_usd` saw less than was spent; they
+  are now added before the error is reported.
 - **A spend ledger that cannot be read no longer counts as nothing
   spent.** When the ledger file was empty, cut off or not valid JSON, the
   cost guard logged "starting fresh" and let the next call through, even

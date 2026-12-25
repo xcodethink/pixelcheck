@@ -2,7 +2,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AuditRun, ScenarioRunResult, Issue } from "./types.js";
 import { redactDeep, buildRedactPatterns } from "./secrets.js";
-import { loadHistory, type HistoryEntry } from "./history.js";
+import { HistoryFileError, loadHistory, type HistoryEntry } from "./history.js";
+import { getLogger } from "./logger.js";
 import { escapeHtml } from "./html-escape.js";
 import { isRunScored, isUnitScored, NOT_SCORED_TEXT } from "./unit-score.js";
 
@@ -129,12 +130,28 @@ export function writeHtmlReport(
   const filePath = path.join(runDir, "audit.html");
   const patterns = buildRedactPatterns(audit.redact_patterns ?? []);
   const safe = redactDeep(audit, patterns);
-  const history = reportsDir
-    ? loadHistory(reportsDir, { limit: 20, project: audit.project_name })
-    : [];
+  const history = reportsDir ? loadTrendHistory(reportsDir, audit.project_name) : [];
   const html = renderHtml(safe, runDir, history, opts.warnings ?? []);
   fs.writeFileSync(filePath, html);
   return filePath;
+}
+
+/**
+ * The project's recent runs, for the report's trend chart. A history file
+ * that cannot be read leaves the chart out, with a warning naming the file,
+ * instead of failing the report.
+ */
+function loadTrendHistory(reportsDir: string, project: string): HistoryEntry[] {
+  try {
+    return loadHistory(reportsDir, { limit: 20, project });
+  } catch (err) {
+    if (!(err instanceof HistoryFileError)) throw err;
+    getLogger("reporter").warn(
+      { filePath: err.filePath, err: err.message },
+      "report: could not read the audit history; the report has no trend chart",
+    );
+    return [];
+  }
 }
 
 /**
