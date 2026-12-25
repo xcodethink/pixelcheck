@@ -93,6 +93,7 @@ import {
 } from "./see.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { consoleErrorCount } from "../console-errors.js";
+import { screenshotMasked } from "../masked-screenshot.js";
 
 const log = getLogger("primitive.extract");
 
@@ -701,7 +702,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
         : null;
 
       try {
-        const buf = await page.screenshot({ fullPage, type: "png" });
+        const buf = await screenshotMasked(page, { fullPage, type: "png" });
         screenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
       } catch (err) {
         log.warn(
