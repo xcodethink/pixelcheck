@@ -783,12 +783,17 @@ export const SeeScreenshotSchema = z.object({
   bytes: z.number().int().positive().optional(),
 });
 
-/** Page geometry measured after load. `horizontal_overflow` is
+/** Page geometry measured after load. `scroll_width` is the larger of the
+ *  scroll widths of `html` and `body`, so content cut off by
+ *  `overflow-x: hidden` counts the same whether that is set on `html`, on
+ *  `body` or on both. `horizontal_overflow` is
  *  `scroll_width > viewport_width`: content wider than the viewport, the
- *  usual sign of a layout that breaks on narrow screens. When the page
- *  overflows, `viewport_screenshot` holds a capture of just the visible
- *  viewport, which shows what a visitor actually sees, where a full-page
- *  capture would be stretched to the overflowing width. */
+ *  usual sign of a layout that breaks on narrow screens, whether or not a
+ *  visitor can scroll to it. When the page overflows, or a full-page
+ *  capture came out wider than the viewport at the page's pixel ratio,
+ *  `viewport_screenshot` holds a capture of just the visible viewport,
+ *  which shows what a visitor actually sees, where a full-page capture is
+ *  stretched to the overflowing width. */
 export const PageLayoutSchema = z.object({
   viewport_width: z.number().int().positive(),
   scroll_width: z.number().int().nonnegative(),
@@ -797,8 +802,11 @@ export const PageLayoutSchema = z.object({
 });
 
 /** Set to true when the page had not settled within the wait budget, so
- *  the capture may be missing content that was still loading. Absent
- *  means the page settled, or the payload predates 2.0.0. */
+ *  the capture may be missing content that was still loading, or when the
+ *  page changed (its address, its title or its content) between the
+ *  screenshot and the reads that follow it, so the screenshot, title, text
+ *  and layout may not show the same page. Absent means neither happened,
+ *  or the payload predates 2.0.0. */
 const MayStillBeLoadingField = z.boolean().optional();
 
 /** What the page looks like it is doing, as the vision model reads the
