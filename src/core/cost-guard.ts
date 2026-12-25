@@ -79,11 +79,14 @@ export class BudgetExceededError extends Error {
     public readonly kind: BudgetExceededKind,
     public readonly current: number,
     public readonly limit: number,
+    /** Replaces the standard message when a reached cap is not the reason. */
+    message?: string,
   ) {
     super(
-      `Cost guard tripped: ${kind} ${formatValue(kind, current)} ` +
-        `exceeds limit ${formatValue(kind, limit)}. ` +
-        `Set AUDIT_COST_MAX_${kindEnv(kind)} or AUDIT_COST_GUARD_DISABLED=1 to override.`,
+      message ??
+        `Cost guard tripped: ${kind} ${formatValue(kind, current)} ` +
+          `exceeds limit ${formatValue(kind, limit)}. ` +
+          `Set AUDIT_COST_MAX_${kindEnv(kind)} or AUDIT_COST_GUARD_DISABLED=1 to override.`,
     );
     this.name = "BudgetExceededError";
   }
@@ -195,6 +198,14 @@ function emptyDay(): DayEntry {
   return { input_tokens: 0, output_tokens: 0, usd: 0 };
 }
 
+function addDays(a: DayEntry, b: DayEntry): DayEntry {
+  return {
+    input_tokens: a.input_tokens + b.input_tokens,
+    output_tokens: a.output_tokens + b.output_tokens,
+    usd: a.usd + b.usd,
+  };
+}
+
 function emptyRun(now: Date): RunSnapshot {
   return {
     startedAt: now.toISOString(),
@@ -204,27 +215,85 @@ function emptyRun(now: Date): RunSnapshot {
   };
 }
 
-function loadLedger(filePath: string): LedgerSnapshot {
+/**
+ * Why the ledger could not be used: its content is not a ledger
+ * (`damaged`), or reading the file failed, which says nothing about its
+ * content (`code` is the error code, such as EPERM).
+ */
+type LedgerFailure =
+  | { ok: false; damaged: true; reason: string }
+  | { ok: false; damaged: false; code: string };
+
+type LedgerRead = { ok: true; ledger: LedgerSnapshot } | LedgerFailure;
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/**
+ * Read the ledger. A missing file is a first run. A file that is there but
+ * cannot be read or parsed is reported, not treated as empty: it may hold
+ * the day's spend and up to 30 days of history, so callers must neither
+ * let a call through as if nothing had been spent nor write over it.
+ */
+function loadLedger(filePath: string): LedgerRead {
+  let raw: string;
   try {
-    if (!fs.existsSync(filePath)) {
-      return { schema_version: COST_LEDGER_SCHEMA_VERSION, days: {} };
-    }
-    const raw = fs.readFileSync(filePath, "utf-8");
-    const parsed = JSON.parse(raw) as Partial<LedgerSnapshot> | null;
-    if (!parsed || typeof parsed !== "object" || !parsed.days) {
-      return { schema_version: COST_LEDGER_SCHEMA_VERSION, days: {} };
+    raw = fs.readFileSync(filePath, "utf-8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    // ENOTDIR: a folder on the path is a file, so there is no ledger there.
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return { ok: true, ledger: { schema_version: COST_LEDGER_SCHEMA_VERSION, days: {} } };
     }
     return {
-      schema_version: parsed.schema_version ?? COST_LEDGER_SCHEMA_VERSION,
-      days: parsed.days,
+      ok: false,
+      damaged: false,
+      code: code ?? (err instanceof Error ? err.name : "an unknown error"),
     };
-  } catch (err) {
-    log.warn(
-      { filePath, err: err instanceof Error ? err.message : String(err) },
-      "ledger load failed — starting fresh",
-    );
-    return { schema_version: COST_LEDGER_SCHEMA_VERSION, days: {} };
   }
+  if (raw.trim() === "") return { ok: false, damaged: true, reason: "it is empty" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, damaged: true, reason: "it is not valid JSON" };
+  }
+  if (!isRecord(parsed) || !isRecord(parsed.days)) {
+    return { ok: false, damaged: true, reason: "it holds no daily totals" };
+  }
+  return {
+    ok: true,
+    ledger: {
+      schema_version:
+        typeof parsed.schema_version === "string"
+          ? parsed.schema_version
+          : COST_LEDGER_SCHEMA_VERSION,
+      days: parsed.days as Record<string, DayEntry>,
+    },
+  };
+}
+
+/**
+ * The refusal's text, in the layout error replies use: a first line short
+ * enough not to be cut, saying what happened and what to do, then a
+ * `Detail:` line with the file.
+ */
+function unreadableLedgerMessage(filePath: string, failure: LedgerFailure): string {
+  const where = `Detail: ledger ${filePath}, left as it is.`;
+  if (failure.damaged) {
+    return (
+      `Cost guard stopped this call: the spend ledger cannot be read (${failure.reason}), ` +
+      `so today's spend is unknown. Move it aside to start a new ledger.\n` +
+      `${where} Once it is moved aside, the spend recorded in it will then not ` +
+      `count toward the daily cap.`
+    );
+  }
+  return (
+    `Cost guard stopped this call: the spend ledger could not be read (${failure.code}), ` +
+    `so today's spend is unknown. Check that this process can read the file, then retry.\n` +
+    where
+  );
 }
 
 function pruneLedger(ledger: LedgerSnapshot, now: Date): LedgerSnapshot {
@@ -243,7 +312,16 @@ function writeLedgerAtomic(filePath: string, ledger: LedgerSnapshot): void {
   // The ledger records what was spent and when; keep it owner-only.
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const tmp = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(ledger, null, 2), { encoding: "utf-8", mode: 0o600 });
+  const fd = fs.openSync(tmp, "w", 0o600);
+  try {
+    fs.writeFileSync(fd, JSON.stringify(ledger, null, 2), "utf-8");
+    // Flush the data before the rename puts the file in place: the rename
+    // can reach the disk first, and a power loss would then leave an
+    // empty ledger.
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
   // `mode` only applies when the file is created; a leftover temp file keeps
   // its old permissions, and the rename below carries them to the ledger.
   fs.chmodSync(tmp, 0o600);
@@ -292,6 +370,14 @@ export class CostGuard {
   private readonly now: () => Date;
   private disabled: boolean;
   private fallbackRun: RunSnapshot;
+  /**
+   * Spend this process made on `date` that could not be written to the
+   * ledger. It counts toward the daily cap here, on top of what the
+   * ledger holds; other processes do not see it.
+   */
+  private unwritten: DayEntry & { date: string } = { date: "", ...emptyDay() };
+  private warnedUnwritten = false;
+  private warnedUnreadable = false;
 
   constructor(opts: CostGuardOptions = {}) {
     this.ledgerPath = opts.ledgerPath ?? defaultLedgerPath();
@@ -342,8 +428,9 @@ export class CostGuard {
 
   /**
    * Verify spend is below all four caps. Throws BudgetExceededError if
-   * already at or over the limit. Cheap — no IO under the lock; reads
-   * the ledger once but does not mutate.
+   * already at or over the limit, or if the ledger file is there but cannot
+   * be read (today's spend is then unknown). Cheap — no IO under the lock;
+   * reads the ledger once but does not mutate.
    */
   checkBudget(): void {
     if (this.disabled) return;
@@ -363,7 +450,29 @@ export class CostGuard {
         this.limits.maxRunTokens,
       );
     }
-    const today = this.readToday();
+    let { day: today, unreadable } = this.readToday();
+    if (unreadable && !unreadable.damaged) {
+      // A read can fail for a moment while another process replaces the
+      // file (seen on Windows). Writers replace it while holding the lock,
+      // so read again under the lock before refusing.
+      try {
+        ({ day: today, unreadable } = withFileLockSync(this.lockPath, () =>
+          this.readToday(),
+        ));
+      } catch {
+        // The lock could not be taken: the first read stands.
+      }
+    }
+    if (unreadable) {
+      this.warnUnreadable(unreadable);
+      // `current` is the spend this process knows of; the ledger's is unknown.
+      throw new BudgetExceededError(
+        "daily-usd",
+        today.usd,
+        this.limits.maxDailyUsd,
+        unreadableLedgerMessage(this.ledgerPath, unreadable),
+      );
+    }
     if (today.usd >= this.limits.maxDailyUsd) {
       throw new BudgetExceededError(
         "daily-usd",
@@ -408,18 +517,22 @@ export class CostGuard {
     // the lock as well (only one withFileLockSync can hold a given path
     // at a time within the same process either).
     const dayKey = todayKey(this.now());
-    let dayUsdAfter = 0;
-    let dayTokensAfter = 0;
+    let written: DayEntry | null = null;
+    let unreadable: LedgerFailure | null = null;
+    let writeError: unknown;
     try {
       // 30s lock-acquire budget (default 5s) — withFileLockSync's default is
       // tuned for low contention; cost-guard ledger writes can be hit by 10+
       // concurrent processes (3-child cross-process race test, plus 12-worker
       // vitest matrices, plus real audit fan-out). 30s gives the lock
       // exponential backoff (max 100ms) ~300 retries to find a window.
-      withFileLockSync(
+      const outcome = withFileLockSync(
         this.lockPath,
-        () => {
-          const ledger = pruneLedger(loadLedger(this.ledgerPath), this.now());
+        (): { day: DayEntry } | { unreadable: LedgerFailure } => {
+          const read = loadLedger(this.ledgerPath);
+          // Never write over a ledger that cannot be read.
+          if (!read.ok) return { unreadable: read };
+          const ledger = pruneLedger(read.ledger, this.now());
           const day = ledger.days[dayKey] ?? emptyDay();
           day.input_tokens += inputTokens;
           day.output_tokens += outputTokens;
@@ -427,35 +540,30 @@ export class CostGuard {
           ledger.days[dayKey] = day;
           ledger.schema_version = COST_LEDGER_SCHEMA_VERSION;
           writeLedgerAtomic(this.ledgerPath, ledger);
-          dayUsdAfter = day.usd;
-          dayTokensAfter = day.input_tokens + day.output_tokens;
+          return { day };
         },
         { timeoutMs: 30_000 },
       );
+      if ("day" in outcome) written = outcome.day;
+      else unreadable = outcome.unreadable;
     } catch (err) {
-      // The ledger WRITE failed (lock timeout / fs error) so this call's spend
-      // was not persisted. Leaving dayUsdAfter at 0 would silently BYPASS the
-      // daily cap (it reads "0 spent today" → never fires). Best-effort re-read
-      // the ledger (lockless) and add this call's delta so the cap still tracks
-      // approximately rather than fail-open on contention.
-      try {
-        const today = this.readToday();
-        dayUsdAfter = today.usd + usd;
-        dayTokensAfter =
-          today.input_tokens + today.output_tokens + inputTokens + outputTokens;
-      } catch {
-        dayUsdAfter = usd;
-        dayTokensAfter = inputTokens + outputTokens;
-      }
-      log.warn(
-        {
-          filePath: this.ledgerPath,
-          err: err instanceof Error ? err.message : String(err),
-          estimatedDayUsd: dayUsdAfter,
-        },
-        "ledger write failed — daily cap using best-effort estimate (not bypassed)",
-      );
+      writeError = err;
     }
+
+    let today: DayEntry;
+    if (written) {
+      today = addDays(written, this.unwrittenOn(dayKey));
+    } else {
+      // The ledger could not be read, or the write failed (lock timeout,
+      // read-only folder, full disk), so this call's spend is not in the
+      // ledger. Keep it here, so this process's later checks still count it.
+      this.addUnwritten(dayKey, inputTokens, outputTokens, usd);
+      if (unreadable !== null) this.warnUnreadable(unreadable);
+      else this.warnUnwritten(writeError);
+      today = this.readToday().day;
+    }
+    const dayUsdAfter = today.usd;
+    const dayTokensAfter = today.input_tokens + today.output_tokens;
 
     log.debug(
       {
@@ -521,11 +629,71 @@ export class CostGuard {
     return { usd, runUsd: runSnap.usd, dailyUsd: dayUsdAfter };
   }
 
-  /** Read the current day's totals without mutating. */
-  private readToday(): DayEntry {
+  /**
+   * Today's totals without mutating: the ledger's entry plus the spend
+   * this process could not write to it. When the ledger cannot be read,
+   * `unreadable` says why and `day` holds only this process's unwritten
+   * spend.
+   */
+  private readToday(): { day: DayEntry; unreadable: LedgerFailure | null } {
     const dayKey = todayKey(this.now());
-    const ledger = loadLedger(this.ledgerPath);
-    return ledger.days[dayKey] ?? emptyDay();
+    const read = loadLedger(this.ledgerPath);
+    const fromLedger = read.ok ? (read.ledger.days[dayKey] ?? emptyDay()) : emptyDay();
+    return {
+      day: addDays(fromLedger, this.unwrittenOn(dayKey)),
+      unreadable: read.ok ? null : read,
+    };
+  }
+
+  private warnUnreadable(failure: LedgerFailure): void {
+    if (this.warnedUnreadable) return;
+    this.warnedUnreadable = true;
+    log.warn(
+      {
+        filePath: this.ledgerPath,
+        reason: failure.damaged ? failure.reason : `reading it failed with ${failure.code}`,
+      },
+      "ledger cannot be read — it is left as it is, and calls are refused until it can be read",
+    );
+  }
+
+  private unwrittenOn(dayKey: string): DayEntry {
+    if (this.unwritten.date !== dayKey) return emptyDay();
+    const { input_tokens, output_tokens, usd } = this.unwritten;
+    return { input_tokens, output_tokens, usd };
+  }
+
+  private addUnwritten(
+    dayKey: string,
+    inputTokens: number,
+    outputTokens: number,
+    usd: number,
+  ): void {
+    if (this.unwritten.date !== dayKey) {
+      this.unwritten = { date: dayKey, ...emptyDay() };
+    }
+    this.unwritten.input_tokens += inputTokens;
+    this.unwritten.output_tokens += outputTokens;
+    this.unwritten.usd += usd;
+  }
+
+  /** Warn on the first failed write; later failures log at debug level. */
+  private warnUnwritten(err: unknown): void {
+    const fields = {
+      filePath: this.ledgerPath,
+      err: err instanceof Error ? err.message : String(err),
+      unwrittenUsd: this.unwritten.usd,
+    };
+    if (this.warnedUnwritten) {
+      log.debug(fields, "ledger write failed again");
+      return;
+    }
+    this.warnedUnwritten = true;
+    log.warn(
+      fields,
+      "ledger write failed — spend that is not in the ledger counts toward " +
+        "the daily cap in this process only; other processes do not see it",
+    );
   }
 
   snapshot(): CostGuardSnapshot {
@@ -534,7 +702,7 @@ export class CostGuard {
       disabled: this.disabled,
       limits: { ...this.limits },
       run: { ...this.run },
-      today: { date: dayKey, ...this.readToday() },
+      today: { date: dayKey, ...this.readToday().day },
       ledgerPath: this.ledgerPath,
     };
   }

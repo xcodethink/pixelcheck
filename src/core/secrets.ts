@@ -203,12 +203,15 @@ export function redactByKey<V>(
   map: Record<string, V>,
   keyPatterns: readonly string[],
 ): Record<string, V | string> {
-  const lowered = keyPatterns.map((p) => p.toLowerCase());
   const out: Record<string, V | string> = {};
   for (const [k, v] of Object.entries(map)) {
-    const kLower = k.toLowerCase();
-    const isSensitive = lowered.some((p) => kLower.includes(p));
-    out[k] = isSensitive ? "[REDACTED]" : v;
+    out[k] = isSensitiveKey(k, keyPatterns) ? "[REDACTED]" : v;
   }
   return out;
+}
+
+/** Whether `key` contains any of `keyPatterns`, ignoring case: the test `redactByKey` applies. */
+export function isSensitiveKey(key: string, keyPatterns: readonly string[]): boolean {
+  const kLower = key.toLowerCase();
+  return keyPatterns.some((p) => kLower.includes(p.toLowerCase()));
 }
