@@ -1,6 +1,7 @@
 /**
  * What the primitives (`see`, `act`, `extract`) report about the captures
- * they save, and the page geometry they measure.
+ * they save, the page geometry they measure, and whether the page changed
+ * while they were read.
  *
  * A capture's width and height come from the PNG header of the file that
  * was written, never from the viewport: a full-page capture is as tall as
@@ -11,10 +12,10 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { Page } from "playwright";
+import type { JSHandle, Page } from "playwright";
 
 import { readPngSize } from "./image.js";
-import { withinReadLimit } from "./page-read-limit.js";
+import { PageNotAnsweringError, withinReadLimit } from "./page-read-limit.js";
 
 export interface CaptureInfo {
   path: string;
@@ -60,12 +61,25 @@ export function saveCapture(buf: Buffer, filePath: string): CaptureInfo {
  * measuring failure never fails the call.
  */
 export async function measureLayout(page: Page): Promise<PageLayout | undefined> {
+  return (await measure(page))?.layout;
+}
+
+/** The layout, and the device pixel ratio the page is drawn at (1 when the page does not say). */
+async function measure(page: Page): Promise<{ layout: PageLayout; pixelRatio: number } | undefined> {
   let raw: unknown;
   try {
     raw = await withinReadLimit(
       page.evaluate(() => ({
         layoutViewportWidth: window.innerWidth,
-        layoutScrollWidth: document.documentElement.scrollWidth,
+        // `overflow-x: hidden` on both html and body leaves the document's
+        // scroll width at the viewport while body still holds the wider
+        // content; set on only one of them, the document's scroll width
+        // shows it. The larger of the two is the same in all three cases.
+        layoutScrollWidth: Math.max(
+          document.documentElement.scrollWidth,
+          document.body ? document.body.scrollWidth : 0,
+        ),
+        pixelRatio: window.devicePixelRatio,
       })),
       "measuring its layout",
     );
@@ -73,7 +87,7 @@ export async function measureLayout(page: Page): Promise<PageLayout | undefined>
     return undefined;
   }
   if (!raw || typeof raw !== "object") return undefined;
-  const { layoutViewportWidth, layoutScrollWidth } = raw as Record<string, unknown>;
+  const { layoutViewportWidth, layoutScrollWidth, pixelRatio } = raw as Record<string, unknown>;
   if (typeof layoutViewportWidth !== "number" || typeof layoutScrollWidth !== "number") {
     return undefined;
   }
@@ -84,14 +98,20 @@ export async function measureLayout(page: Page): Promise<PageLayout | undefined>
   const scrollWidth = Math.max(0, Math.round(layoutScrollWidth));
   if (viewportWidth <= 0) return undefined;
   return {
-    viewport_width: viewportWidth,
-    scroll_width: scrollWidth,
-    horizontal_overflow: scrollWidth > viewportWidth,
+    layout: {
+      viewport_width: viewportWidth,
+      scroll_width: scrollWidth,
+      horizontal_overflow: scrollWidth > viewportWidth,
+    },
+    pixelRatio: typeof pixelRatio === "number" && Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 1,
   };
 }
 
-/** A file name in `dir` that no earlier capture of this call is using. */
-function freeCapturePath(dir: string, stem: string): string {
+/**
+ * A file name in `dir` that no earlier capture of this call is using:
+ * `<stem>.png`, else `<stem>-2.png`, `<stem>-3.png` and so on.
+ */
+export function freeCapturePath(dir: string, stem: string): string {
   let candidate = path.join(dir, `${stem}.png`);
   for (let n = 2; fs.existsSync(candidate); n++) {
     candidate = path.join(dir, `${stem}-${n}.png`);
@@ -105,6 +125,12 @@ function freeCapturePath(dir: string, stem: string): string {
  * sideways. A full-page capture of such a page is stretched to the full
  * scroll width, so one more viewport-only capture is taken; a viewport-only
  * main capture already is that view and is reused.
+ *
+ * The same viewport capture is taken when the full-page capture came out
+ * wider than the viewport (at the page's pixel ratio) on a page whose
+ * scroll width does not say it overflows: Playwright sizes a full-page
+ * capture by more measures than the scroll width, and the capture then
+ * shows more than a visitor sees all the same.
  */
 export async function captureLayout(args: {
   page: Page;
@@ -112,8 +138,13 @@ export async function captureLayout(args: {
   fullPage: boolean;
   mainCapture: CaptureInfo | null;
 }): Promise<PageLayout | undefined> {
-  const layout = await measureLayout(args.page);
-  if (!layout || !layout.horizontal_overflow) return layout;
+  const measured = await measure(args.page);
+  if (!measured) return undefined;
+  const { layout, pixelRatio } = measured;
+  const mainWidth = args.mainCapture?.width;
+  const widerCapture =
+    args.fullPage && mainWidth !== undefined && mainWidth > Math.ceil(layout.viewport_width * pixelRatio);
+  if (!layout.horizontal_overflow && !widerCapture) return layout;
   if (!args.fullPage) {
     return args.mainCapture ? { ...layout, viewport_screenshot: args.mainCapture } : layout;
   }
@@ -123,5 +154,82 @@ export async function captureLayout(args: {
     return { ...layout, viewport_screenshot: saveCapture(buf, filePath) };
   } catch {
     return layout;
+  }
+}
+
+/**
+ * The address and title a result reports with its screenshot, and a count,
+ * kept in the page, of the changes made to its content from then on.
+ */
+export interface CaptureStart {
+  url: string;
+  title: string;
+  /** The in-page count; null when it could not be started (a stand-in page, or no answer). */
+  changes: JSHandle<{ count: { n: number }; observer: MutationObserver }> | null;
+}
+
+/**
+ * Start counting changes to the page's content, just before its screenshot.
+ * The screenshot, the text and the layout are read one after the other, and
+ * a page that changes in between gives a result whose parts disagree: text
+ * the screenshot does not show, a title from before. `at` is the address
+ * and title the result reports, read just before this call.
+ *
+ * Counted: elements added or removed and text changed, outside the
+ * document's head. Attribute changes are not counted: taking a screenshot
+ * sets a style on the page's text fields and fires a resize event, which
+ * many pages answer by restyling themselves, on a page whose content stays
+ * the same. Never throws.
+ */
+export async function startCaptureWatch(page: Page, at: { url: string; title: string }): Promise<CaptureStart> {
+  if (typeof page.evaluateHandle !== "function") return { ...at, changes: null };
+  try {
+    const changes = await withinReadLimit(
+      page.evaluateHandle(() => {
+        const count = { n: 0 };
+        const observer = new MutationObserver((records) => {
+          for (const record of records) {
+            if (!document.head || !document.head.contains(record.target)) count.n++;
+          }
+        });
+        observer.observe(document, { subtree: true, childList: true, characterData: true });
+        return { count, observer };
+      }),
+      "watching it for changes",
+    );
+    return { ...at, changes };
+  } catch {
+    return { ...at, changes: null };
+  }
+}
+
+/**
+ * True when the page changed after {@link startCaptureWatch}: it is at
+ * another address, has another title, or its content changed. The count
+ * stops here. A page that does not answer within the read limit is not
+ * taken as changed; a page whose document has gone (a navigation replaced
+ * it) is. Never throws.
+ */
+export async function changedSinceCaptureStart(page: Page, start: CaptureStart): Promise<boolean> {
+  try {
+    if (page.url() !== start.url) return true;
+  } catch {
+    // No address to compare; the count below still runs.
+  }
+  const handle = start.changes;
+  if (!handle) return false;
+  try {
+    const now = await withinReadLimit(
+      handle.evaluate((watch) => {
+        watch.observer.disconnect();
+        return { changes: watch.count.n, title: document.title };
+      }),
+      "checking it for changes",
+    );
+    return now.changes > 0 || now.title !== start.title;
+  } catch (err) {
+    return !(err instanceof PageNotAnsweringError);
+  } finally {
+    handle.dispose().catch(() => undefined);
   }
 }

@@ -69,12 +69,16 @@ page is captured as it stands then.
 
 `layout` on `SeeResult`, `ActResult` and `ExtractResult` is measured after
 load (for `act`, after the last step): `viewport_width` is the window's
-inner width, `scroll_width` the document's scroll width, and
-`horizontal_overflow` is `scroll_width > viewport_width`. A wide table that
-scrolls inside its own box does not count. When the page overflows,
-`viewport_screenshot` shows just the viewport: a separate capture when the
-main one is full-page, or the main capture itself when it is
-viewport-only. `layout` is absent when the page could not be measured.
+inner width, `scroll_width` the larger of the scroll widths of `html` and
+`body`, and `horizontal_overflow` is `scroll_width > viewport_width`.
+Content cut off by `overflow-x: hidden` counts, the same whether that is
+set on `html`, on `body` or on both. A wide table that scrolls inside its
+own box does not count. When the page overflows, `viewport_screenshot`
+shows just the viewport: a separate capture when the main one is
+full-page, or the main capture itself when it is viewport-only. A
+full-page capture wider than the viewport (times the device pixel ratio)
+also gets the separate viewport capture. `layout` is absent when the page
+could not be measured.
 
 ### The default page wait and `may_still_be_loading`
 
@@ -82,8 +86,9 @@ When a call gives no `wait_for`, `see`, `act` (its first navigation),
 `extract`, `judge`, `compare` and `diagnose` navigate until the `load`
 event, then wait up to 3 seconds for the page to settle: the DOM stops
 changing and no loading indicator (`aria-busy="true"`, `role="progressbar"`,
-a spinner, a cluster of skeleton placeholders) is showing. Network traffic
-alone does not hold the wait: a page that keeps polling is not flagged.
+a spinner, a cluster of skeleton placeholders that are empty or animate)
+is showing. Network traffic alone does not hold the wait: a page that keeps
+polling is not flagged.
 
 `may_still_be_loading: true` on `SeeResult`, `ActResult`, `ExtractResult`
 and `DiagnoseResult` means the 3 seconds ran out first, so the capture may
@@ -92,6 +97,14 @@ field is absent when the page settled and whenever an explicit `wait_for`
 was given; an explicit value (`load`, `domcontentloaded`, `networkidle`, a
 selector) is used exactly as before, with no settle step. To wait for a
 specific element, pass it as `wait_for`.
+
+The address and title are read just before the screenshot (for `act`, the
+final one), and the text and layout just after it. With the default wait,
+the field is also set when the page's address, title or content (elements
+added or removed, text changed; not attribute changes) changed between the
+screenshot and the last of these reads: the screenshot, title, text and
+layout may then not show the same page. With an explicit `wait_for` this
+is not checked.
 
 Up to pixelcheck 3.0.0, the default was `networkidle`, and the field was
 never set.
