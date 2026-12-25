@@ -353,6 +353,37 @@ no longer reported.
 
 ---
 
+## The network guard covers MCP tool calls only
+
+Inside an MCP tool call, every request the browser makes goes through
+PixelCheck's network guard, which refuses private network and cloud
+metadata addresses, and this machine's addresses for a page that came from
+elsewhere (the README's Safety section describes it). The command line and
+the library run without it:
+
+- In an AI-driven command-line run (`audit`, `explore`, an autonomous
+  scenario), a visit the model writes is checked by its address and by the
+  page the browser is on when the navigation ends, and nothing after that.
+  The page can still send the browser elsewhere with a meta refresh or a
+  script, and the requests it makes go out unchecked. PixelCheck looks the
+  name up and the browser looks it up again, so a name whose DNS answer
+  changes in between reaches what the second answer says.
+- The library's `see`, `act`, `extract`, `judge`, `compare` and `diagnose`
+  open the address they are given without a check.
+
+So a page opened from the command line or the library can reach a service
+on this machine or your network, and show it to the model or put it in a
+report.
+
+- Use the command line and the library on sites you own or trust.
+- To let an AI browse sites you do not trust, use the MCP server.
+
+Putting the command line and the library behind the guard would refuse the
+local and private addresses they open today, which existing setups rely
+on. This release keeps that behaviour and states the boundary instead.
+
+---
+
 ## While a browser is open: its debugging port
 
 Audits and explorations (`audit_url`, `explore_url` and the CLI),
