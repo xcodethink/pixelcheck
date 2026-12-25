@@ -41,6 +41,10 @@ vi.mock("node:fs", async (importOriginal) => {
 const { CostGuard, BudgetExceededError, COST_LEDGER_SCHEMA_VERSION } = await import(
   "../src/core/cost-guard.js"
 );
+// Loaded here, not inside a test: loading the MCP server takes seconds on a
+// slow machine, and inside a test that time counts toward its 5 s limit.
+const { thrownToolError } = await import("../src/mcp/server.js");
+const { describeError } = await import("../src/core/error-text.js");
 
 const SONNET = "claude-sonnet-4-6"; // $3 in / $15 out per 1M tokens
 // 1000 in + 1000 out on Sonnet = $0.003 + $0.015 = $0.018
@@ -419,9 +423,7 @@ describe("CostGuard — the refusal as a tool reply shows it", () => {
   ];
 
   for (const [label, setUp, firstLineEnd] of cases) {
-    it(`${label}: the MCP reply keeps the whole advice and the file, with no NaN`, async () => {
-      const { thrownToolError } = await import("../src/mcp/server.js");
-      const { describeError } = await import("../src/core/error-text.js");
+    it(`${label}: the MCP reply keeps the whole advice and the file, with no NaN`, () => {
       const ledgerPath = deepLedgerPath();
       setUp(ledgerPath);
       const err = refusalOf(guardAt(ledgerPath, 50));
