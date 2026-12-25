@@ -12,6 +12,7 @@ import { promises as dns } from "node:dns";
 
 import { classifyHost, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostAllowed, type NetGuardPolicy } from "./policy.js";
+import { isOwnAddress } from "./own-addresses.js";
 
 export type Resolver = (host: string) => Promise<string[]>;
 
@@ -42,6 +43,17 @@ export type Verdict =
    */
   | { allow: false; cls: HostClass; address?: string; rebound?: true };
 
+/**
+ * The class of an address (as `URL.hostname` spells it), with the
+ * addresses of this machine's own network interfaces counted as this
+ * machine: a server listening on every interface answers there too.
+ */
+function classifyAddress(host: string): HostClass | null {
+  const cls = classifyHost(host);
+  if (cls === "metadata" || (cls !== null && reachesThisMachine(cls))) return cls;
+  return isOwnAddress(host) ? "loopback" : cls;
+}
+
 /** An address as `URL.hostname` spells it: IPv6 in brackets. */
 export function hostOf(address: string): string {
   return address.includes(":") ? `[${address}]` : address;
@@ -56,7 +68,8 @@ function ipLiteral(host: string): string | null {
 /**
  * Judge `host` (lower case, as `URL.hostname` gives it) on `port`.
  * Metadata is refused under every setting. This machine's addresses
- * (loopback, 0.0.0.0/8, `[::]`) are never allowed here, by any setting:
+ * (loopback, 0.0.0.0/8, `[::]`, and the addresses of its own network
+ * interfaces, judged as loopback) are never allowed here, by any setting:
  * the proxy's chain rules decide what reaches this machine. `allowPrivate`
  * does not open it, or any page could reach every local port by pointing
  * a name of its own at 127.0.0.1 (DNS rebinding), and a rule naming one of
@@ -97,8 +110,9 @@ export async function judgeHost(
   if (spelled === "metadata") return { allow: false, cls: "metadata" };
   const literal = ipLiteral(name);
   if (literal !== null) {
-    if (spelled === null || allowed(spelled)) return { allow: true, address: literal };
-    return { allow: false, cls: spelled, address: literal };
+    const cls = classifyAddress(name);
+    if (cls === null || allowed(cls)) return { allow: true, address: literal };
+    return { allow: false, cls, address: literal };
   }
   // `localhost` and `*.localhost` lead to this machine without asking DNS.
   if (spelled !== null && !allowed(spelled)) return { allow: false, cls: spelled, ...(spelled === "loopback" ? { address: "localhost" } : {}) };
@@ -125,7 +139,7 @@ export async function judgeHost(
   // Named in the refusal first: without it the address would have opened.
   let rebound: { cls: HostClass; address: string; rebound: true } | undefined;
   for (const address of addresses) {
-    const cls = classifyHost(hostOf(address));
+    const cls = classifyAddress(hostOf(address));
     if (cls === null) {
       publicNames?.add(name);
       return { allow: true, address };
