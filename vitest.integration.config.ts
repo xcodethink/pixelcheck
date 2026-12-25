@@ -36,6 +36,7 @@ export default defineConfig({
       "tests/integration/signals-e2e.test.ts",
       "tests/integration/whitebox-collector.test.ts",
       "tests/integration/whitebox-act-redaction.test.ts",
+      "tests/integration/whitebox-storage-bounds.test.ts",
       "tests/integration/performance-collector-integration.test.ts",
         // This list is an allowlist, not a glob: a new file added under
         // tests/integration/ is silently not run until it appears here.
@@ -77,6 +78,7 @@ export default defineConfig({
         "tests/integration/lazy-load-scroll-bound.test.ts",
         "tests/integration/page-checks-under-tsx.test.ts",
         "tests/integration/lazy-scroll-before-full-page.test.ts",
+        "tests/integration/console-errors-once.test.ts",
         "tests/integration/capture-consistency.test.ts",
     ],
     // Forks pool — fresh Node process per file.

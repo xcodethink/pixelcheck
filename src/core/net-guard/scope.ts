@@ -13,6 +13,8 @@ import { loopbackBlocked, NAME_FOLLOWS_DNS, reachesThisMachine } from "../url-gu
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
 import {
   CLASS_TEXT,
+  FETCHED_BY_NAME_FIX,
+  fetchedByName,
   REFUSED_BY_NAME_FIX,
   refusedByName,
   refusedTunnel,
@@ -20,6 +22,7 @@ import {
   UNREADABLE_UPSTREAM,
   UNREADABLE_UPSTREAM_FIX,
   UNRESOLVED_HERE,
+  UNRESOLVED_HERE_FIX,
   UNSUPPORTED_UPSTREAM,
   UPSTREAM_RESOLVES_HINT,
   type BlockedRequest,
@@ -290,7 +293,9 @@ export function failedNotice(failed: readonly FailedRequest[]): string | undefin
         : entry.reason === UNREADABLE_UPSTREAM
           ? UNREADABLE_UPSTREAM_FIX
           : entry.reason === UNRESOLVED_HERE
-          ? UPSTREAM_RESOLVES_HINT
+          ? UNRESOLVED_HERE_FIX
+          : fetchedByName(entry.reason)
+          ? FETCHED_BY_NAME_FIX
           : refusedByName(entry.reason)
           ? REFUSED_BY_NAME_FIX
           : refusedTunnel(entry.reason)

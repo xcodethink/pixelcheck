@@ -179,6 +179,15 @@ function summarize(message: string, log: string, ctx: ErrorContext): string | nu
       : "The visible browser (full Chromium) is not installed. Ask the user to run `pixelcheck install --headed` in a terminal, or retry with headless: true.";
   }
 
+  // The browser itself did not start (it crashed, hung, or could not be
+  // run): no page was opened, so nothing about the page or a selector applies.
+  const launch = /^browserType\.launch\w*:(?: Timeout (\d+)ms exceeded)?/.exec(firstLine(message));
+  if (launch) {
+    return launch[1]
+      ? `The browser did not start within ${launch[1]} ms. Call the doctor tool to find out why, then retry.`
+      : "The browser could not start. Call the doctor tool to find out why, then retry.";
+  }
+
   const net = /net::ERR_([A-Z0-9_]+)(?: at (\S+))?/.exec(message);
   if (net) {
     const where = url ?? (net[2] ? clipText(net[2], 80) : "the page");

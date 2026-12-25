@@ -318,7 +318,7 @@ function walk(
  * `[click/fill/wait_for/scroll]`, every such tag in the text. Null when the
  * description names none.
  */
-function stepTypesOf(schema: unknown): Set<string> | null {
+export function stepTypesOf(schema: unknown): Set<string> | null {
   if (!isPlainObject(schema) || typeof schema.description !== "string") return null;
   const types = new Set<string>();
   for (const m of schema.description.matchAll(/\[([a-z_]+(?:\/[a-z_]+)*)\]/g)) {

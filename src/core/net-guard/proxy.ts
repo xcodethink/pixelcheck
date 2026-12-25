@@ -36,6 +36,7 @@ import type { Duplex } from "node:stream";
 
 import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostOf, judgeHost } from "./judge.js";
+import { isOwnAddress } from "./own-addresses.js";
 import { bypassesUpstream, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
 import { addGuardRecord, clipTarget, newGuardRecords } from "./records.js";
 
@@ -273,6 +274,38 @@ export const UNRESOLVED_HERE =
 export const UPSTREAM_RESOLVES_HINT =
   "To have the proxy look names up itself, set PIXELCHECK_UPSTREAM_RESOLVES=1 in the PixelCheck MCP server's environment and restart it; the proxy must then refuse private and local addresses itself, since the guard no longer sees where a name leads.";
 
+/**
+ * What to do when this machine could not look a name up and the guard did
+ * not ask the proxy. The name may simply not exist, so sending names to the
+ * proxy is offered only for a name that exists where the proxy is.
+ */
+export const UNRESOLVED_HERE_FIX =
+  "The name may not exist: check the spelling, or retry if DNS was down. If it exists and only the proxy can look it up, such as a host on the proxy's own network, let the proxy look names up. " +
+  UPSTREAM_RESOLVES_HINT;
+
+/** The reason recorded when the upstream, fetching a plain page by name, answers 407. */
+export const BY_NAME_407 = "answered 407 instead of fetching the page";
+
+/**
+ * Added to the reason when the upstream, fetching a plain page by name
+ * (PIXELCHECK_UPSTREAM_RESOLVES=1), stopped answering or closed the
+ * connection after it was asked. The proxy fetches the page itself, so the
+ * site may be what stopped answering.
+ */
+export const WHILE_FETCHING = " while fetching the page";
+
+/** Reasons that, while the upstream fetches a page by name, can be the site's doing as well as the proxy's. */
+const MAYBE_THE_SITE: ReadonlySet<string> = new Set(["did not answer", "closed the connection"]);
+
+/** Whether a failure came while the upstream fetched a plain page by name, where the site may be the cause. */
+export function fetchedByName(reason: string): boolean {
+  return reason === BY_NAME_407 || reason.endsWith(WHILE_FETCHING);
+}
+
+/** What to do when a failure while the upstream fetched a page by name may be the site's. */
+export const FETCHED_BY_NAME_FIX =
+  "With PIXELCHECK_UPSTREAM_RESOLVES=1 the proxy fetches the page itself, so this may come from the site rather than the proxy: a 407 can be the site's own answer passed on, and a site that stops answering looks the same as a proxy that does. Open the page without the proxy to tell which; if it is the proxy, check that it is running, reachable from this machine, and given a login if it asks for one.";
+
 /** Whether a failure is the upstream turning down a tunnel to an address (it may take names only, or only port 443). */
 export function refusedTunnel(reason: string): boolean {
   return /^answered (?!407)\d{3} instead of connecting$/.test(reason);
@@ -321,6 +354,27 @@ function upstreamReason(err: unknown): string {
   if (answered) return `answered ${answered[1]} instead of connecting`;
   if (/did not answer|timed out/.test(message)) return "did not answer";
   return `failed: ${message}`;
+}
+
+/**
+ * Why a plain request the upstream fetches by name failed. Once the guard
+ * has reached the proxy, a stall or a closed connection may be the site's:
+ * the proxy was fetching the page. Before that (a connection to the proxy
+ * that timed out), it is the proxy's own failure.
+ */
+export function byNameFailure(err: unknown, reachedProxy: boolean): string {
+  const reason = upstreamReason(err);
+  return reachedProxy && MAYBE_THE_SITE.has(reason) ? `${reason}${WHILE_FETCHING}` : reason;
+}
+
+/**
+ * Calls `reached` once `socket` is connected: at once for a pooled
+ * connection, on its connect event for a new one. A socket whose
+ * connection already failed is not connecting either, and never was.
+ */
+export function whenConnected(socket: Pick<net.Socket, "connecting" | "destroyed" | "once">, reached: () => void): void {
+  if (socket.connecting) socket.once("connect", reached);
+  else if (!socket.destroyed) reached();
 }
 
 /** A reset on a pooled connection: what a site that closed it while idle gives the next request. */
@@ -513,9 +567,11 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
 
   // Loopback is always reached directly: an upstream proxy cannot reach
   // this machine's own services, and Chromium itself never proxies loopback.
+  // The same goes for the addresses of this machine's own interfaces.
   const upstreamFor = (tunnel: boolean, host: string, port: number, address?: string): URL | undefined => {
     const cls = address === undefined ? null : classifyHost(hostOf(address));
     if (cls !== null && reachesThisMachine(cls)) return undefined;
+    if (address !== undefined && isOwnAddress(address)) return undefined;
     if (opts.upstream) return opts.upstream;
     const up = tunnel ? (policy.upstream.https ?? policy.upstream.http) : policy.upstream.http;
     if (!up || bypassesUpstream(policy.upstream.noProxy, host, port)) return undefined;
@@ -646,6 +702,9 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         req.headers["content-length"] === undefined &&
         req.headers["transfer-encoding"] === undefined;
       const send = (opts: http.RequestOptions, fresh: boolean): void => {
+        // Whether the connection this request went out on was made: to the
+        // proxy, when the upstream fetches by name.
+        let reached = false;
         const out = http.request({ ...opts, method: req.method, setHost: false }, (upRes) => {
           answer = upRes;
           upRes.on("error", stopped);
@@ -656,7 +715,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             // The proxy wants a login: its own answer, not the page's. Through
             // a tunnel, the proxy has already answered; a 407 now is the site's.
             upRes.resume();
-            const reason = "answered 407 instead of fetching the page";
+            const reason = BY_NAME_407;
             fail(asked, up!, reason);
             res
               .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
@@ -701,6 +760,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             .writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: "switched protocols on a plain request" })
             .end(`PixelCheck could not pass on the answer from ${url.host}: it switched protocols on a plain request.`);
         });
+        out.on("socket", (socket) => whenConnected(socket, () => (reached = true)));
         out.setTimeout(requestTimeoutMs, () => {
           timedOut = true;
           out.destroy(new Error("timed out"));
@@ -719,7 +779,9 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
               return;
             }
             if (byName) {
-              fail(asked, up!, upstreamReason(err));
+              // The proxy was asked to fetch the page: once it was reached,
+              // a stall or a closed connection may be the site's.
+              fail(asked, up!, byNameFailure(err, reached));
               res.writeHead(502, { "content-type": "text/plain", "x-pixelcheck-failed": "upstream" });
               res.end();
               return;

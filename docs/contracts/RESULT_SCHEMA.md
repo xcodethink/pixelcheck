@@ -144,7 +144,10 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
   `url_final`), `title`, each entry of `dom.headings`, `dom.summary`,
   `dom.text_excerpt`, the console messages and their locations, the title
   and text of each popup, and cookie names and storage keys. The origin is
-  the page the text came from; a popup's is its own.
+  the page the text came from; a popup's is its own, and a console entry's
+  is that of the address it names (the script or frame that logged it, the
+  first script in an uncaught error's stack, the address that failed to
+  load), or the page's when it names none.
 - **What a model wrote about the page** is fenced the same way: `see`'s
   `note` and `key_elements`, `note` steps and the reports of natural-language
   steps in `act`, and the verdicts, findings and summaries of `judge`,
