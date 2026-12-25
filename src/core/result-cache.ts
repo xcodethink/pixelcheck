@@ -62,6 +62,7 @@ import * as crypto from "node:crypto";
 import type Database from "better-sqlite3";
 
 import { openManagedDatabase, type Migration } from "./db-migrate.js";
+import { errorText, fileIdOf, isCorruptDatabaseError, setAsideCorruptFile } from "./db-fallback.js";
 import { pixelcheckHome } from "./home-dir.js";
 import { getLogger } from "./logger.js";
 import { isCallCancelled } from "./call-scope.js";
@@ -296,22 +297,75 @@ interface DbHandle {
   db: Database.Database;
   /** When the last opportunistic prune ran. */
   lastPruneAt: number;
+  /** The file it was opened on, to tell whether the path still names it. */
+  fileId: string | null;
 }
 
 const dbHandles = new Map<string, DbHandle>();
 
+/**
+ * How long the cache waits for a lock another process holds: the lock
+ * around its first switch to WAL, and SQLite's busy wait. Both waits block
+ * the whole process, so every call it serves would stall with them; the
+ * cache only saves time and money, so a call that finds it locked for
+ * longer runs without it.
+ */
+export const CACHE_LOCK_WAIT_MS = 250;
+
 function openDb(dbPath: string): Database.Database {
-  return openManagedDatabase({ dbPath, migrations: MIGRATIONS });
+  return openManagedDatabase({
+    dbPath,
+    migrations: MIGRATIONS,
+    busyTimeoutMs: CACHE_LOCK_WAIT_MS,
+    lockTimeoutMs: CACHE_LOCK_WAIT_MS,
+  });
 }
 
-function getDb(dbPath: string): DbHandle {
-  let handle = dbHandles.get(dbPath);
-  if (!handle) {
-    const db = openDb(dbPath);
-    handle = { db, lastPruneAt: 0 };
-    dbHandles.set(dbPath, handle);
+/**
+ * The open cache at `dbPath`, or null when it cannot be opened: the call
+ * then runs without the cache, and a warning names the file. A file that is
+ * not a readable database is moved aside and a new one started.
+ */
+function getDb(dbPath: string): DbHandle | null {
+  const open = dbHandles.get(dbPath);
+  if (open) return open;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const fileId = fileIdOf(dbPath);
+    try {
+      const handle: DbHandle = { db: openDb(dbPath), lastPruneAt: 0, fileId: fileIdOf(dbPath) };
+      dbHandles.set(dbPath, handle);
+      return handle;
+    } catch (err) {
+      if (attempt === 0 && isCorruptDatabaseError(err) && setAsideCorruptFile(dbPath, fileId, err, log, "result-cache")) {
+        continue;
+      }
+      log.warn(
+        { filePath: dbPath, err: errorText(err) },
+        "result-cache: could not open the cache file; running without the cache",
+      );
+      return null;
+    }
   }
-  return handle;
+  return null;
+}
+
+/**
+ * Note a cache read or write that failed, naming the file. When the file
+ * turned out to be damaged, it is closed and moved aside, so the next call
+ * starts a new one.
+ */
+function cacheOperationFailed(dbPath: string, handle: DbHandle, what: string, err: unknown): void {
+  if (!isCorruptDatabaseError(err)) {
+    log.warn({ filePath: dbPath, err: errorText(err) }, `result-cache: ${what} failed; continuing without the cache`);
+    return;
+  }
+  if (dbHandles.get(dbPath) === handle) dbHandles.delete(dbPath);
+  try {
+    handle.db.close();
+  } catch {
+    // already closed
+  }
+  setAsideCorruptFile(dbPath, handle.fileId, err, log, "result-cache");
 }
 
 function shouldPrune(handle: DbHandle, now: number): boolean {
@@ -340,6 +394,7 @@ export function pruneCache(opts: {
 } = {}): { removed: number; lruEvicted: number } {
   const dbPath = opts.dbPath ?? defaultDbPath();
   const handle = getDb(dbPath);
+  if (!handle) throw new Error(`The result cache at ${dbPath} could not be opened; see the warning logged before this.`);
   const now = opts.now ?? Date.now();
   const maxAge = opts.maxAgeMs ?? readEnvNumber("AUDIT_RESULT_CACHE_TTL_MS", DEFAULT_TTL_MS);
   const cutoff = now - maxAge;
@@ -476,16 +531,15 @@ export function lookupCache<T = unknown>(args: {
 
   const dbPath = cfg.dbPath ?? defaultDbPath();
   const handle = getDb(dbPath);
+  if (!handle) return { hit: false };
   const now = args.now ?? Date.now();
 
   if (shouldPrune(handle, now)) {
     try {
       pruneCache({ dbPath, maxAgeMs: cfg.ttlMs, now });
     } catch (err) {
-      log.warn(
-        { err: err instanceof Error ? err.message : String(err) },
-        "result-cache: prune failed; continuing",
-      );
+      cacheOperationFailed(dbPath, handle, "prune", err);
+      if (dbHandles.get(dbPath) !== handle) return { hit: false };
     }
   }
 
@@ -499,10 +553,7 @@ export function lookupCache<T = unknown>(args: {
       | { value_json: string; schema_version: string; created_at: number }
       | undefined;
   } catch (err) {
-    log.warn(
-      { err: err instanceof Error ? err.message : String(err) },
-      "result-cache: lookup failed",
-    );
+    cacheOperationFailed(dbPath, handle, "lookup", err);
     return { hit: false };
   }
 
@@ -537,10 +588,7 @@ export function lookupCache<T = unknown>(args: {
       .prepare(`UPDATE result_cache SET last_used_at = ? WHERE key = ?`)
       .run(now, args.key);
   } catch (err) {
-    log.warn(
-      { err: err instanceof Error ? err.message : String(err) },
-      "result-cache: last_used_at touch failed; continuing",
-    );
+    cacheOperationFailed(dbPath, handle, "last_used_at touch", err);
   }
 
   return { hit: true, value: parsed as T, ageMs };
@@ -563,6 +611,7 @@ export function storeCache(args: {
 
   const dbPath = cfg.dbPath ?? defaultDbPath();
   const handle = getDb(dbPath);
+  if (!handle) return;
   const now = args.now ?? Date.now();
 
   let json: string;
@@ -590,10 +639,7 @@ export function storeCache(args: {
       )
       .run(args.key, args.primitive, json, cacheEntryVersion(), now, now);
   } catch (err) {
-    log.warn(
-      { err: err instanceof Error ? err.message : String(err), primitive: args.primitive },
-      "result-cache: write failed; continuing without cache",
-    );
+    cacheOperationFailed(dbPath, handle, `write (${args.primitive})`, err);
   }
 }
 

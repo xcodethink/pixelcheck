@@ -175,6 +175,17 @@ Ask the agent to call the `doctor` tool with `fix: true`, or run
 faster than a tool call. `headless: false` needs the full Chromium as well:
 `npx pixelcheck install --headed`.
 
+### `The browser could not start` or `The browser did not start within …`
+
+The browser is installed but crashed, hung or could not be run, so no page
+was opened. Ask the agent to call the `doctor` tool, or run
+`npx pixelcheck doctor`: its `Browser launch` line shows Playwright's own
+error. On Linux the usual cause is a missing system library;
+`npx playwright install-deps chromium` adds them. An error such as
+`spawn ENOEXEC` or `spawn Unknown system error -88` means the browser's
+file is damaged, often by an install that stopped part-way:
+`npx pixelcheck install`, or `doctor` with `fix: true`, installs it again.
+
 ### A tool says `ANTHROPIC_API_KEY` is missing
 
 `see`, `act` with fixed steps, `doctor` and the list tools need no key. The
@@ -211,7 +222,13 @@ For a project-local override, create `.env` (gitignored — see [.gitignore](../
 ANTHROPIC_API_KEY=sk-ant-api03-...
 ```
 
-`dotenv` is loaded automatically; per-project keys win over the shell.
+The command line loads it automatically; a variable already set in the
+shell wins over the file. Two kinds of variable are not taken from a
+project `.env`, so a repository checked out from someone else cannot use
+them against you: `ANTHROPIC_BASE_URL`, unless the key in effect comes
+from the same file, and `NODE_OPTIONS`, `LD_*`, `DYLD_*` and
+`PLAYWRIGHT_BROWSERS_PATH`, which would make the browser load other code.
+Set those in the shell.
 
 ### `401 Unauthorized` from Anthropic API
 

@@ -191,7 +191,7 @@ async function main(): Promise<void> {
 
   process.stdout.write(
     "\nCost is deliberately not compared: a model missing from the PRICING table\n" +
-      "is estimated at the highest known rate, so the figures are not like for like.\n",
+      "is estimated at a deliberately high fallback rate, so the figures are not like for like.\n",
   );
 }
 

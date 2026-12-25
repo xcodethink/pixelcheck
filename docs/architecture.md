@@ -368,7 +368,7 @@ Six call sites are wrapped this way: `core/llm.ts:callVision`, `core/computer-us
 
 `BudgetExceededError` carries a `kind` (`run-usd` / `run-tokens` / `daily-usd` / `daily-tokens`), the `current` total, and the `limit`. The error message includes the exact env var name to override and the `AUDIT_COST_GUARD_DISABLED=1` bypass for CI / tests.
 
-Ledger is stamped with `COST_LEDGER_SCHEMA_VERSION = "1.0.0"` (per ADR-007's SemVer rules) and auto-prunes entries older than 30 days at every write. A malformed ledger file is treated as empty (warn-logged) so audits never get bricked by a corrupted file.
+Ledger is stamped with `COST_LEDGER_SCHEMA_VERSION = "1.0.0"` (per ADR-007's SemVer rules) and auto-prunes entries older than 30 days at every write. A missing ledger file is a first run. A ledger file that is there but cannot be read or parsed (empty, cut off, not JSON) is never written over: `checkBudget` refuses with a `BudgetExceededError` whose message names the file and says that moving it aside starts a new ledger, whose total will not include the old file's spend. A file that fails to open is read again under the ledger lock first; if that fails too, the refusal gives the error code instead of that advice.
 
 This layer is independent of the runner's `budget_usd` setting, which is a unit-scheduling hint that stops *new* units from starting; the cost guard is a hard cap at the LLM-call boundary that also catches direct MCP tool calls and computer-use loops not orchestrated by the runner.
 
@@ -383,6 +383,8 @@ Three primitives — `judge`, `extract`, `see` (when `goal` is set) — are wrap
 **Storage.** SQLite at `~/.pixelcheck/result-cache.db` (override `AUDIT_RESULT_CACHE_PATH`). One table `result_cache(key PK, primitive, value_json, schema_version, created_at)` with indexes on `created_at` (TTL prune) and `primitive` (diagnostics). WAL transition is file-locked per the follow-up pattern.
 
 **TTL & invalidation.** Default 24h via `AUDIT_RESULT_CACHE_TTL_MS`. Entries written under a different `RESULT_SCHEMA_VERSION` are misses and pruned on read. Opportunistic prune at most once per opened DB per hour.
+
+**A file that cannot be used.** The cache only saves time and money, so a call never fails because of it. Opening waits at most `CACHE_LOCK_WAIT_MS` (250 ms) for a lock another process holds, both for the lock around the switch to WAL and as SQLite's `busy_timeout`; these waits block the whole process. A file that cannot be opened or read is logged with its path (`filePath`) and the call runs without the cache, as the cost ledger does with its file. A file SQLite reports as not a database (`SQLITE_NOTADB`) or damaged (`SQLITE_CORRUPT*`), on opening or on a later read or write, is closed and renamed with its `-wal` and `-shm` files to `<file>.corrupt-<time>`, and the next open starts a new one. A file written by a newer version (`MigrationVersionError`) is left as it is. The plan cache and agent memory follow the same rules through `OptionalDatabase` (`src/core/db-fallback.ts`), with one warning per file in a process and the default 5 s lock wait. `history.db` is moved aside only when a run is saved; the HTML report leaves its trend chart out when the history cannot be read, and the commands that show the history stop with a `HistoryFileError` that names the file and says what to do.
 
 **Atomic writes.** `INSERT ... ON CONFLICT(key) DO UPDATE` — one statement, SQLite serialises it; concurrent writers on the same key converge cleanly.
 
