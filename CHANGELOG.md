@@ -348,6 +348,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the model calls it had paid for were recorded in the daily ledger but
   not in the unit's cost, so `budget_usd` saw less than was spent; they
   are now added before the error is reported.
+- **A spend ledger that cannot be read no longer counts as nothing
+  spent.** When the ledger file was empty, cut off or not valid JSON, the
+  cost guard logged "starting fresh" and let the next call through, even
+  when the day's cap had already been reached, and the next write
+  replaced up to 30 days of history with that one call. The guard now
+  leaves such a file as it is and refuses calls with a
+  `BudgetExceededError` whose message names the file and says that
+  moving it aside starts a new ledger, which will not count the spend
+  recorded in the old file. A file that fails to open is read again under
+  the ledger lock, and is refused only if that fails too, with the error
+  code instead of that advice. A call that had already run is still counted
+  in this process. A missing ledger is still a first run. The ledger is
+  also flushed to disk before it replaces the old one, so a power loss
+  can no longer leave it empty.
+- **The daily cost cap holds when the spend ledger cannot be written.**
+  When the ledger could not be written (a read-only folder, a full disk,
+  or the ledger lock timing out), each call was compared with the daily
+  cap on its own cost alone, so calls in that process never added up to
+  the cap: five $0.018 calls against a $0.05 cap all ran. The log line
+  said the cap was "not bypassed". The process now keeps a running total
+  of the spend it could not write and adds it to the ledger's total for
+  the day, so its calls stop at the cap. Other processes still do not see
+  that spend; the log now says so, once per process instead of on every
+  call.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the
