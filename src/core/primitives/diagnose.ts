@@ -44,6 +44,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 
 import { getLogger } from "../logger.js";
+import { fenceUntrusted, UNTRUSTED_CONTENT_RULES } from "../../agent/untrusted-content.js";
 import { callVision, extractJson } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
 import {
@@ -333,21 +334,27 @@ Your job is to emit a structured commercial-grade diagnosis.
 - Limit findings to the 12 most important across all dimensions.
 - Group similar issues (3 small contrast misses → 1 finding citing all locations).
 - Order findings inside the array by severity desc then confidence desc.
-- Return ONLY the JSON object. No prose, no code fences. Must parse cleanly.`;
+- Return ONLY the JSON object. No prose, no code fences. Must parse cleanly.
+${UNTRUSTED_CONTENT_RULES}`;
 }
 
+/**
+ * The address, title and diagnostics come from the page (console messages,
+ * failed request addresses, popup titles), so they go in fences the system
+ * prompt's untrusted-content rules describe.
+ */
 export function buildDiagnoseUserPrompt(args: {
   urlFinal: string;
   title: string;
   diagnosticsBlock: string;
 }): string {
-  return `URL: ${args.urlFinal}
-Title: ${JSON.stringify(args.title)}
-
-Diagnostics envelope (every line is a JSON-pointer path you may cite in evidence_refs):
-\`\`\`
-${args.diagnosticsBlock}
-\`\`\`
+  const page = fenceUntrusted("Page", `URL: ${args.urlFinal}\nTitle: ${JSON.stringify(args.title)}`);
+  const envelope = fenceUntrusted(
+    "Diagnostics envelope (every line is a JSON-pointer path you may cite in evidence_refs)",
+    args.diagnosticsBlock,
+  );
+  return `${page.block}
+${envelope.block}
 
 Return ONLY the JSON object matching the schema in the system prompt.`;
 }

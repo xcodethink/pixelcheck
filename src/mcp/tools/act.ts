@@ -29,7 +29,12 @@ import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.j
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
-const stepShape = {
+/**
+ * One step. A field's description names in brackets the step types that use
+ * it; the others drop it, the argument check says so, and the call's time
+ * limit counts it only for those types.
+ */
+export const stepShape = {
   type: "object",
   description:
     "A single action. type=goto/click/fill/press/wait/wait_for/scroll/screenshot are deterministic (no LLM). type=act runs natural-language Stagehand action; type=note runs one vision call to answer a question about the current screen.",
