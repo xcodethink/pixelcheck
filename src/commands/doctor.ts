@@ -996,6 +996,24 @@ export async function runDoctor(
           remedy: heal.message,
         };
       }
+    } else if (opts.fix && headlessCheck.status === "ok") {
+      // Found is not the same as usable: an install that stopped part-way
+      // can leave an executable that cannot be run. Such a one is installed
+      // again; one that starts is left alone and nothing is downloaded.
+      const heal = await ensureHeadlessShell({
+        onProgress: opts.onFixProgress ?? (() => {}),
+        repair: true,
+      });
+      if (heal.status === "installed") {
+        headlessCheck = checkHeadlessShellBinary();
+      } else if (heal.status !== "already-present") {
+        headlessCheck = {
+          ...headlessCheck,
+          status: "fail",
+          message: `found but cannot be run — reinstall ${heal.status}`,
+          remedy: heal.message,
+        };
+      }
     }
     mcp(headlessCheck);
     if (opts.launchBrowser) {
@@ -1003,7 +1021,7 @@ export async function runDoctor(
         mcp({
           name: "Browser launch",
           status: "skip",
-          message: "skipped: the headless-shell binary is missing",
+          message: "skipped: the headless-shell binary is missing or cannot be run",
         });
       } else {
         mcp(await checkBrowserLaunch(probes.launchBrowser));

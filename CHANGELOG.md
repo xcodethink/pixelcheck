@@ -55,6 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **README and SECURITY.md say where the network guard applies.** It
+  covers MCP tool calls only; the command line and the library run without
+  it, so a page they open can reach services on this machine and your
+  network. The README's Safety section now starts with this, and
+  SECURITY.md has a section on what the command line and the library check
+  and when to use the MCP server instead. Behaviour is unchanged.
 - **The browser and ffmpeg downloads are written to a folder only you can
   open.** `pixelcheck install`, `doctor --fix` and the automatic download
   when the browser is missing wrote the archive to a fixed name in the
@@ -211,6 +217,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so they can still be used directly; the instructions now name them as
   page data too. The JSON shape is unchanged, but a caller that compares
   one of these strings exactly must strip the fence first.
+- **This machine's own network addresses count as this machine.** A
+  server listening on every interface (`0.0.0.0` or `[::]`, as many
+  development servers and published container ports do) answers on the
+  machine's LAN address too. The guard judged that address by its class
+  alone: with `PIXELCHECK_ALLOW_PRIVATE=1` a page from another site
+  reached such a server at `http://<LAN address>:<port>/` while the same
+  port at `127.0.0.1` was refused, and a global IPv6 address of the
+  machine counted as public under every setting, so a page could point a
+  name of its own at it. The addresses of this machine's own interfaces,
+  read from the system and refreshed every few seconds, now go by the
+  rules for `127.0.0.1`. **Behaviour change**: a page on this machine
+  opened by its LAN address is refused; open it at `localhost` instead.
+- **A project's `.env` can no longer send your key elsewhere or make the
+  browser load other code.** The command line loads the `.env` of the
+  directory it runs in. A repository checked out from someone else could
+  ship one with `ANTHROPIC_BASE_URL` naming a server of its author's, and
+  running any `pixelcheck` command there sent your key, from the shell or
+  `~/.pixelcheck/.env`, to that server. It could also set `NODE_OPTIONS`,
+  `LD_PRELOAD` or `PLAYWRIGHT_BROWSERS_PATH`, which the browser and the
+  browser download inherit. A project `.env` now sets `ANTHROPIC_BASE_URL`
+  only when the key in effect comes from the same file, set and not
+  empty, and never sets `NODE_OPTIONS`, `LD_*`, `DYLD_*` or
+  `PLAYWRIGHT_BROWSERS_PATH`, in any letter case; each skip is logged as
+  a warning that names the variable. **Behaviour
+  change**: if you keep one of these in a project `.env` for your own use,
+  set it in the shell instead. Other variables load as before. The MCP
+  server does not read a `.env` and is unchanged.
+- **Page diagnostics are bounded, and the rest of what a page writes there
+  is fenced.** A page that wrote thousands of long `localStorage` keys
+  made a `see` or `diagnose` reply with diagnostics tens of megabytes. At
+  most 200 keys per storage area are now kept, each cut to 200
+  characters, and `local_storage_keys` / `session_storage_keys` still say
+  how many there were; at most 200 cookies are kept. Outside raw mode the
+  page now reports only each value's length and the `[REDACTED:n]`
+  placeholder is written by PixelCheck, so a page that replaces
+  `localStorage` with an object of its own cannot put text where a value
+  is said to be redacted. A cookie's path is fenced in MCP replies like its
+  name. `diagnose` sent the page's address, title and diagnostics to the
+  model as plain text; they are now fenced, and the model is told that
+  fenced text is page data, as in the other tools.
 - **Redaction catches more credential names and reset links.** A
   parameter was redacted when its name was on a fixed list or contained
   `token`, `secret`, `password` and similar words, ignoring case only.
@@ -228,6 +274,131 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`pixelcheck-mcp` exits cleanly when its client stops reading.** A
+  client that went away while a call was running closed the pipe the
+  server answers on, and the reply failed to write with EPIPE (`EOF` on
+  Windows). Nothing listened for that error, so Node treated it as an
+  uncaught exception: the server logged a fatal error and exited with
+  code 1. It now logs that
+  the client closed the connection and exits with code 0; any other error
+  writing to the client exits with code 1, since the server can no longer
+  answer. Browsers still open are killed at exit, as before.
+- **A read-only field is described as read-only.** Typing into an input
+  with `readonly`, or a textbox with `aria-readonly="true"`, failed with
+  "cannot be typed into. Target an input, a textarea or an editable
+  element instead", though the target was one. Playwright reports this
+  only for a read-only field, and the error now says the field is
+  read-only and to do what makes it editable first, if the page has such
+  a step.
+- **Spend estimates use the published model prices.** The price table
+  charged Claude Opus 4.6 at $15 / $75 per million input / output tokens,
+  three times its published $5 / $25, so audits on the default planner and
+  computer-use model reached their budget limits early. It charged Claude
+  Haiku 4.5 at $0.80 / $4 instead of $1 / $5, so the economy navigator was
+  under-counted. The table knew only those two and Claude Sonnet 4.6, so
+  any other model, including the `claude-haiku-4-5` alias, was billed at
+  the $15 / $75 fallback. It now holds every model on the published price
+  list that is not retired, and bills Claude Haiku 4.5 under both its ids
+  and Claude Haiku 5.5 at its higher rate when a prompt is over 100,000
+  tokens. A model missing from the table is still estimated at $15 / $75
+  and still logs a warning. That rate is now fixed rather than taken from
+  the dearest entry in the table, which after the correction would have
+  been lower than some models on sale.
+- **A proxy failure that may be the site's says so.** With
+  `PIXELCHECK_UPSTREAM_RESOLVES=1` the upstream proxy fetches a plain http
+  page itself, so a 407 can be the site's own answer passed on, and a site
+  that stops answering looks the same as a proxy that does. Both were
+  reported as the proxy's failure, with advice to check that the proxy was
+  running. A stall or a closed connection while the proxy fetched the page
+  is now recorded as "… while fetching the page", and the advice says the
+  site may be the cause and how to tell. A name this machine could not
+  look up, with a proxy set, got only the advice to let the proxy look
+  names up; it now says first that the name may not exist (check the
+  spelling, or retry if DNS was down), and offers the setting for a name
+  that only the proxy can find.
+- **A browser install that stopped part-way can be repaired.** The
+  automatic install, `pixelcheck install` and `doctor --fix` unpacked
+  Chrome Headless Shell straight into its final folder, and "installed"
+  meant only that the executable was there. An unpack cut short by a full
+  disk or a crash left an executable that could not be run: every page
+  call then failed (on macOS with `spawn Unknown system error -88`),
+  `doctor` reported the browser found and said to run
+  `pixelcheck install`, and that saw the file and did nothing. The
+  archive is now unpacked next to the final folder and renamed into place
+  only when it is complete, as the ffmpeg install already did; if it
+  cannot be put in place, the folder that was there is put back. And
+  `pixelcheck install` and `doctor --fix` now start the executable once to
+  check it; when the file itself cannot be run (not a program, cut short,
+  without permission to run, or gone by the time it is started), they
+  install it again. An executable that starts is left as it is and
+  nothing is downloaded, whoever installed it; one that starts and then
+  crashes or hangs is not replaced. The install that runs when a page
+  call finds no browser does not check this.
+- **A browser that fails to start is no longer taken for a missing one.**
+  Playwright names the browser's executable in every launch error, and the
+  name alone was enough to count as "browser not installed". So a browser
+  that crashed or hung on start was looked for, found installed, and
+  launched a second time: a launch that hung took twice Playwright's
+  launch timeout, 6 minutes instead of 3, before the call failed. The same
+  happened when Linux lacked a library the browser needs. Only
+  Playwright's own missing-executable message counts now, and any other
+  launch failure is reported after one launch. The reply also said to
+  check the selector against `dom.summary`; it now says the browser did
+  not start (or did not start within the launch timeout) and to call the
+  `doctor` tool.
+- **A cache file that cannot be used no longer fails the call or the audit.**
+  When `result-cache.db` was not a database, was damaged, or was written
+  by a newer PixelCheck, `see` with a `goal`, `extract`, `judge`,
+  `compare` and `diagnose` failed with an error that did not name the
+  file, and a file another process held locked stalled each call for 5
+  seconds. Now a call whose cache cannot be opened or read runs without
+  it and logs a warning that names the file. The plan cache
+  (`plan-cache.db`) and agent memory (`memory.db`), which failed each
+  autonomous audit unit the same way, now do the same, with one warning
+  per file in a process; a file another process holds is tried again on
+  the next use. A file that is not a readable database, or
+  whose contents are damaged, is renamed to `<file>.corrupt-<time>` and
+  a new one is started (`history.db` when a run is saved). The result
+  cache waits at most 250 ms for a lock instead of 5 s. A `history.db`
+  that cannot be used no longer costs `pixelcheck run` its `audit.html`,
+  which leaves out the trend chart instead, and `history`, `trends`,
+  `diff` and `get_last_report` stop with an error that names the file
+  and says what to do.
+- **Steps that act on the page are not run again after a failure, and a
+  computer-use task that fails still counts what it spent.** A step's
+  `retry` (2 by default) re-ran a failed `computer_use` task, `custom`
+  handler, or `assert_visual` with `critical_review` (which escalates to a
+  computer-use pass) from the start, repeating the clicks, typing or
+  submission it had already made and paying for the model calls again.
+  These steps now run once, as `act` already did; a `retry` written on
+  them is ignored. And when a computer-use task threw part-way through,
+  the model calls it had paid for were recorded in the daily ledger but
+  not in the unit's cost, so `budget_usd` saw less than was spent; they
+  are now added before the error is reported.
+- **A spend ledger that cannot be read no longer counts as nothing
+  spent.** When the ledger file was empty, cut off or not valid JSON, the
+  cost guard logged "starting fresh" and let the next call through, even
+  when the day's cap had already been reached, and the next write
+  replaced up to 30 days of history with that one call. The guard now
+  leaves such a file as it is and refuses calls with a
+  `BudgetExceededError` whose message names the file and says that
+  moving it aside starts a new ledger, which will not count the spend
+  recorded in the old file. A file that fails to open is read again under
+  the ledger lock, and is refused only if that fails too, with the error
+  code instead of that advice. A call that had already run is still counted
+  in this process. A missing ledger is still a first run. The ledger is
+  also flushed to disk before it replaces the old one, so a power loss
+  can no longer leave it empty.
+- **The daily cost cap holds when the spend ledger cannot be written.**
+  When the ledger could not be written (a read-only folder, a full disk,
+  or the ledger lock timing out), each call was compared with the daily
+  cap on its own cost alone, so calls in that process never added up to
+  the cap: five $0.018 calls against a $0.05 cap all ran. The log line
+  said the cap was "not bypassed". The process now keeps a running total
+  of the spend it could not write and adds it to the ledger's total for
+  the day, so its calls stop at the cap. Other processes still do not see
+  that spend; the log now says so, once per process instead of on every
+  call.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the
@@ -709,6 +880,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   message was taken as ready, and the storage snapshot in an audit's
   diagnostics was empty. The helpers no longer get the wrapper. The
   published package was not affected: its build adds no wrapper.
+
+### Known limits
+
+The limits listed under 4.0.0 still apply. Through a proxy, PixelCheck
+still cannot tell a site's failure from the proxy's in the cases listed
+there; the message now says it may be either. These are known as well:
+
+- **The page summary errs towards keeping text.** It still counts as
+  visible text that is covered by another element, moved out of its box
+  with `text-indent`, placed over a picture, or set behind its backdrop
+  with a negative `z-index`, and text hidden with a `clip-path` other than
+  `inset()`, with `filter: opacity(0)`, with a fully transparent
+  `mask-image` or with a transparent text colour (gradient text uses one).
+  Such text, a hidden instruction for one, can reach `dom.summary` and
+  `dom.text_excerpt`; in MCP replies it stays inside the page-text fence.
+  The other way round, text that spills out of a zero-height box with
+  `overflow: visible` is left out when that box sits inside another
+  element below `<body>`.
+- A heading styled `display: inline` or `inline-block` that holds a block
+  element, such as a `div`, is listed among the headings, but its words
+  are not kept in the text line around it.
+- A control with `pointer-events: none`, or one behind an open modal
+  `<dialog>`, is listed as usable, and `aria-disabled` on an ancestor is
+  not applied to the controls inside it.
+- The alt text of an image standing on its own, such as a broken image
+  that shows it, is not in the visible text. `::before` and `::after` text
+  is counted under `[Not Read]` but never names a control, and list
+  numbers and an SVG's `<title>` are not read. The canvas and
+  `::before`/`::after` counts cover the first 20,000 elements.
+- With an explicit `wait_for`, `may_still_be_loading` is never set, also
+  when the page changed between the screenshot and the reads after it.
+  With the default wait, changes made only by switching a `class`, `style`
+  or `hidden` attribute, changes inside frames and shadow roots, and the
+  screenshots of `act` steps before the last are not checked; a page that
+  updates on a timer, such as a clock, can be flagged whenever an update
+  lands during the capture.
+- `layout.horizontal_overflow` says the content is wider than the
+  viewport, also when `overflow-x: hidden` keeps a visitor from scrolling
+  to it. The result does not say whether a visitor can.
+- The `dark_pattern` rubric has criteria a single screenshot cannot show:
+  how many steps a cancellation hides behind (`obstruction`), what a
+  button does once pressed (`bait_and_switch`), whether a prompt comes
+  back after it is declined (`nagging`), and what happens when a trial
+  ends (`forced_continuity`). The reviewer must still score each one, has
+  no way to say it could not tell, and gives 10 when it finds nothing, so
+  such a score can raise `overall_score`.
+- Calls that run at the same time, in one process or in several that share
+  the daily ledger, each check `AUDIT_COST_MAX_DAILY_USD` before they spend
+  and record what they spent after. Together they can go past the daily
+  cap by about what the calls in flight cost.
+- A cancel stops PixelCheck's own model requests, but not those Stagehand
+  makes for a natural-language `act` step or for `extract`. Those run to
+  their end in the background, and are charged.
+- A field inside a closed shadow root is not masked in screenshots. The
+  masking works through the page's DOM, which a closed shadow root keeps
+  out of reach; masking such fields would need a different mechanism.
+  Nor are the screenshots the model works from during computer use
+  masked (see [PRIVACY.md](PRIVACY.md)).
+- An audit's screen recording (`video/`) and, with `--trace`, its trace
+  keep what was typed into fields; the trace keeps passwords too. Masking
+  applies to screenshots only.
+- On macOS with Node 24, timers count the time the machine spends asleep.
+  A call that is running when the machine sleeps can report a timeout when
+  it wakes, although the page had loaded.
+- When the MCP client closes the server's input during a call, the server
+  exits only once that call has ended. An idle server exits at once.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 

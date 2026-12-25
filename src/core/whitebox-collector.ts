@@ -42,6 +42,10 @@
  *     `truncated_count` reports how many were dropped.
  *   - POPUP_BODY_TEXT_MAX_BYTES = 2_000 — caps per-popup body text.
  *   - STORAGE_VALUE_MAX_BYTES = 2_000 — truncates per-value storage.
+ *   - STORAGE_KEY_CAP = 200, STORAGE_KEY_MAX_CHARS = 200 — keys kept per
+ *     storage area and characters kept of each key; the key count says how
+ *     many there were.
+ *   - COOKIE_CAP = 200 — cookies kept; the cookie count is the one kept.
  *   - LIST_POPUPS_CONCURRENCY = 10 — bounds latency of `collect()`'s
  *     popup serialization.
  *
@@ -53,6 +57,7 @@
 import type { BrowserContext, Page } from "playwright";
 import {
   DEFAULT_SENSITIVE_KEY_PATTERNS,
+  isSensitiveKey,
   redactByKey,
 } from "./secrets.js";
 import { redactText, redactUrl } from "./url-redaction.js";
@@ -75,6 +80,16 @@ export const POPUP_BODY_TEXT_MAX_BYTES = 2_000;
 
 /** Max bytes per single storage value before truncation. */
 export const STORAGE_VALUE_MAX_BYTES = 2_000;
+
+/** Max keys kept per storage area (localStorage, sessionStorage). A page
+ *  can write any number; the `*_keys` count still says how many there were. */
+export const STORAGE_KEY_CAP = 200;
+
+/** Max characters kept of one storage key. */
+export const STORAGE_KEY_MAX_CHARS = 200;
+
+/** Max cookies kept. */
+export const COOKIE_CAP = 200;
 
 /** Concurrency cap for parallel popup serialization in collect(). */
 export const LIST_POPUPS_CONCURRENCY = 10;
@@ -433,7 +448,7 @@ export class WhiteboxCollector {
   // ── cookie collection ───────────────────────────────────────
 
   private async collectCookies(): Promise<CookieData[]> {
-    const raw = await this.context.cookies().catch(() => []);
+    const raw = (await this.context.cookies().catch(() => [])).slice(0, COOKIE_CAP);
     // Raw mode only: build a map of {name: value} so we can apply
     // redactByKey, then re-zip into the per-cookie shape.
     const redactedValues: Record<string, unknown> = {};
@@ -461,7 +476,7 @@ export class WhiteboxCollector {
     // values never leave the browser. A page that does not answer gives none.
     const raw = await withinReadLimit(this.mainPage
       .evaluate(
-        ({ cap, withValues }: { cap: number; withValues: boolean }) => {
+        ({ cap, withValues, keyCap }: { cap: number; withValues: boolean; keyCap: number }) => {
           // This callback runs in the page and defines no named function:
           // under tsx, esbuild wraps an arrow function assigned straight to a
           // name in `__name(...)`, which does not exist in the page, and the
@@ -469,18 +484,23 @@ export class WhiteboxCollector {
           // helper is an arrow function in an array literal, destructured
           // into a name, which esbuild leaves alone.
           // tests/integration/page-checks-under-tsx.test.ts checks it.
+          // Outside raw mode each value is its length, a number: the
+          // placeholder is written in Node, so the page cannot write text
+          // where a value is said to be redacted. At most `keyCap` keys are
+          // read; `count` is how many there were.
           const [dump] = [
-            (s: any): Record<string, string> => {
-              const out: Record<string, string> = {};
-              if (!s) return out;
-              for (let i = 0; i < s.length; i++) {
+            (s: any): { entries: Array<[string, string | number]>; count: number } => {
+              const entries: Array<[string, string | number]> = [];
+              if (!s) return { entries, count: 0 };
+              const count = Number(s.length) || 0;
+              for (let i = 0; i < count && entries.length < keyCap; i++) {
                 const key = s.key(i);
                 if (key === null) continue;
-                const v = s.getItem(key) ?? "";
-                if (!withValues) out[key] = `[REDACTED:${v.length}]`;
-                else out[key] = v.length > cap ? `${v.slice(0, cap)}[…truncated ${v.length - cap} bytes]` : v;
+                const v = String(s.getItem(key) ?? "");
+                if (!withValues) entries.push([key, v.length]);
+                else entries.push([key, v.length > cap ? `${v.slice(0, cap)}[…truncated ${v.length - cap} bytes]` : v]);
               }
-              return out;
+              return { entries, count };
             },
           ];
           return {
@@ -488,31 +508,70 @@ export class WhiteboxCollector {
             session_storage: dump((globalThis as { sessionStorage?: unknown }).sessionStorage),
           };
         },
-        { cap: STORAGE_VALUE_MAX_BYTES, withValues: this.rawValues },
+        { cap: STORAGE_VALUE_MAX_BYTES, withValues: this.rawValues, keyCap: STORAGE_KEY_CAP },
       ), "reading its storage")
-      .catch(() => ({ local_storage: {}, session_storage: {} }));
+      .catch(() => null);
 
-    const localKeys = Object.keys(raw.local_storage).length;
-    const sessionKeys = Object.keys(raw.session_storage).length;
+    const local = storageArea(raw?.local_storage, this.rawValues, this.sensitiveKeyPatterns);
+    const session = storageArea(raw?.session_storage, this.rawValues, this.sensitiveKeyPatterns);
     if (!this.rawValues) {
       return {
-        local_storage: raw.local_storage,
-        session_storage: raw.session_storage,
-        local_storage_keys: localKeys,
-        session_storage_keys: sessionKeys,
+        local_storage: local.map,
+        session_storage: session.map,
+        local_storage_keys: local.count,
+        session_storage_keys: session.count,
       };
     }
     return {
-      local_storage: redactByKey(raw.local_storage, this.sensitiveKeyPatterns) as Record<string, string>,
-      session_storage: redactByKey(raw.session_storage, this.sensitiveKeyPatterns) as Record<string, string>,
-      local_storage_keys: localKeys,
-      session_storage_keys: sessionKeys,
+      local_storage: redactByKey(local.map, this.sensitiveKeyPatterns) as Record<string, string>,
+      session_storage: redactByKey(session.map, this.sensitiveKeyPatterns) as Record<string, string>,
+      local_storage_keys: local.count,
+      session_storage_keys: session.count,
     };
   }
 }
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
+
+/**
+ * One storage area as the page reported it, checked in Node: the page runs
+ * the code that reads it and can answer anything. At most STORAGE_KEY_CAP
+ * keys, each cut to STORAGE_KEY_MAX_CHARS characters; outside raw mode each
+ * value must be a length, and its placeholder is written here. In raw mode
+ * a value whose whole key matches `sensitiveKeyPatterns` is `[REDACTED]`,
+ * judged before the key is cut, so a sensitive word past the cut still
+ * counts. The count is the number of keys the page said it had, never
+ * fewer than those kept.
+ */
+export function storageArea(
+  reported: unknown,
+  rawValues: boolean,
+  sensitiveKeyPatterns: readonly string[] = [],
+): { map: Record<string, string>; count: number } {
+  const map: Record<string, string> = {};
+  if (typeof reported !== "object" || reported === null) return { map, count: 0 };
+  const { entries, count } = reported as { entries?: unknown; count?: unknown };
+  if (!Array.isArray(entries)) return { map, count: 0 };
+  let kept = 0;
+  for (const entry of entries) {
+    if (kept >= STORAGE_KEY_CAP) break;
+    if (!Array.isArray(entry) || typeof entry[0] !== "string") continue;
+    const key = entry[0].length > STORAGE_KEY_MAX_CHARS ? `${entry[0].slice(0, STORAGE_KEY_MAX_CHARS)}…` : entry[0];
+    const value = entry[1];
+    if (rawValues) {
+      if (typeof value !== "string") continue;
+      if (isSensitiveKey(entry[0], sensitiveKeyPatterns)) map[key] = "[REDACTED]";
+      else map[key] = value.length > STORAGE_VALUE_MAX_BYTES * 2 ? value.slice(0, STORAGE_VALUE_MAX_BYTES * 2) : value;
+    } else {
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) continue;
+      map[key] = `[REDACTED:${value}]`;
+    }
+    kept++;
+  }
+  const said = typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : 0;
+  return { map, count: Math.max(said, Object.keys(map).length) };
+}
 // ─────────────────────────────────────────────────────────────
 
 function safeResourceType(req: { resourceType?: () => string }): string | undefined {

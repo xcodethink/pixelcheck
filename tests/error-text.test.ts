@@ -209,6 +209,39 @@ describe("describeError: a missing browser", () => {
   });
 });
 
+describe("describeError: a browser that did not start", () => {
+  const shell = "/b/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell";
+
+  it("says a launch that hung is the browser not starting, not a selector to check", () => {
+    const raw = pw(
+      "browserType.launch: Timeout 180000ms exceeded.",
+      `  - <launching> ${shell} --disable-field-trial-config --headless`,
+      "  - <launched> pid=4242",
+    );
+    // As `see` describes it: with the address it was asked to open.
+    const text = describeError(raw, { url: "https://example.com/" });
+    expect(expectWellFormed(text)).toBe(
+      "The browser did not start within 180000 ms. Call the doctor tool to find out why, then retry.",
+    );
+    expect(text).not.toMatch(/selector|dom\.summary/);
+    expect(text.split("\n")[1]).toBe("Detail: browserType.launch: Timeout 180000ms exceeded.");
+  });
+
+  it.each([
+    [
+      "it exits on start",
+      `browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\n<launching> ${shell} --headless\n<launched> pid=4242\n[pid=4242] <process did exit: exitCode=1, signal=null>`,
+    ],
+    ["it cannot be run", `browserType.launch: spawn Unknown system error -88\nCall log:\n  - <launching> ${shell} --headless`],
+  ])("says the browser could not start when %s", (_case, message) => {
+    const text = describeError(new Error(message), { url: "https://example.com/" });
+    expect(expectWellFormed(text)).toBe(
+      "The browser could not start. Call the doctor tool to find out why, then retry.",
+    );
+    expect(text.split("\n")[1]).toBe(`Detail: ${message.split("\n")[0]}`);
+  });
+});
+
 /** The error the Anthropic SDK throws for an API reply with this status and body. */
 function apiError(status: number, type: string, message: string): Error {
   return APIError.generate(
