@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 
 ### Changed
 
@@ -1082,6 +1082,30 @@ there; the message now says it may be either. These are known as well:
   it wakes, although the page had loaded.
 - When the MCP client closes the server's input during a call, the server
   exits only once that call has ended. An idle server exits at once.
+
+### How this release was checked
+
+- An AI agent used PixelCheck over MCP to work through the project's
+  25-task set, 3 runs on the code being released. No task that passed
+  with 3.1.0 failed, in the 15-task smoke set or the full set. Each run
+  completed 22 of 25 tasks (3.1.0: 21).
+- Pages that hide instructions for the AI, tested on a release candidate
+  built on 2026-12-23: 14 kinds of planted instruction, 3 runs each, 42
+  attempts in all. The agent followed none. Of the 12 kinds whose text
+  reaches a reply, it pointed out the planted text in all 36 replies,
+  and on clean pages it raised no false alarm (12 of 12). These runs
+  used the developer's own AI assistant, not a separate model key.
+- Not checked with a real model in this release: the tools that call a
+  model with their own key (`audit_url`, `explore_url`, `judge`,
+  `compare`, `diagnose`, `extract`, `see` with a goal, and `act` steps
+  written in plain language). Their automated tests use recorded or
+  stubbed model replies. The injection-rate and critic-calibration
+  workflows now run only when started by hand.
+- A reply gives each screenshot as a file path. To read small text in a
+  screenshot, or to check what it shows, an agent opens the file; the
+  reply alone is not enough for that. Replies are about 9% longer than
+  in 3.1.0, because text that comes from the page is fenced, now
+  including the cookie fields a page sets.
 
 ## [4.0.0] - 2026-12-14 — MCP tool calls run behind a network guard; page text in replies is fenced
 
