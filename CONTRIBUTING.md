@@ -319,11 +319,9 @@ protection rules enabled (configure once when forking):
   - `Test (ubuntu-latest · Node 20)` (and 7 other matrix configs from `ci.yml`)
   - `Playwright integration (real chromium)` from `integration.yml`
   - `Coverage gate (ADR-017 ratchet)` from `coverage.yml`
-- **Observation-only (do NOT require as gates)**: the `windows-latest`
-  matrix configs run with `continue-on-error` (non-blocking — see
-  [docs/INSTALLATION.md](docs/INSTALLATION.md) Tier-1 note), and the
-  `bench.yml` (perf) + `dogfood.yml` workflows run in observation mode by
-  design. They surface signal but must not block merges.
+- **Observation-only (do NOT require as gates)**: the `bench.yml` (perf) +
+  `dogfood.yml` workflows run in observation mode by design. They surface
+  signal but must not block merges.
 - ✅ Require conversation resolution before merging
 - ✅ Do not allow bypassing the above settings
 - ❌ Allow force pushes — keep this OFF on main
@@ -363,7 +361,7 @@ audit and the privacy disclosure; see the corresponding workflows in
 
 ## Required checks
 
-Branch protection on `main` requires nine checks. The set is chosen so the gate
+Branch protection on `main` requires twelve checks. The set is chosen so the gate
 matches what `package.json` claims to support (`os: darwin, linux, win32` and
 `cpu: x64, arm64`), rather than gating only the cheapest platform:
 
@@ -372,6 +370,8 @@ matches what `package.json` claims to support (`os: darwin, linux, win32` and
 | `Test (ubuntu-latest · Node 22 / 24)` | linux-x64, the primary platform |
 | `Test (macos-15 · Node 22 / 24)` | darwin-arm64 |
 | `Test (macos-15-intel · Node 22 / 24)` | darwin-x64 |
+| `Test (windows-latest · Node 22 / 24)` | win32-x64 |
+| `MCP server exits when stdin closes (Windows)` | how clients stop a stdio server on Windows |
 | `Playwright integration (real chromium)` | the browser paths unit tests cannot reach |
 | `Coverage gate (ADR-017 ratchet)` | the coverage floor |
 | `dogfood` | packaging: fresh install from a packed tarball, all bin entries, tarball size |
@@ -380,15 +380,14 @@ Both macOS architectures are gated because `better-sqlite3` and `sharp` ship
 distinct prebuilt binaries per architecture — an arm64-only gate cannot catch an
 Intel native-module regression.
 
-**Windows is deliberately not required.** Its matrix entries run with
-`continue-on-error`, because of cross-process test races that have not been
-fixed yet, so they always report success. Requiring a check that cannot fail
-would look like coverage without being coverage. The honest fix is to resolve
-those races and drop the flag — until then the gap is documented rather than
-disguised.
+**Windows has been required since 2026-12-26.** Its matrix entries used to
+run with `continue-on-error`, so a Windows failure could not block a merge.
+The exit condition recorded in `ci.yml` was 20 consecutive green runs on
+main; by 2026-12-26 there had been 40, so the flag was removed and both
+Windows jobs, plus the Windows stdin-close check, became required.
 
 **Note on `macos-15-intel`**: it is the last x86_64 image GitHub will offer and
 is removed in August 2027. When that happens, the two Intel checks must come out
 of both this matrix and the required-checks list.
 
-**Last updated**: 2026-05-01
+**Last updated**: 2026-12-26

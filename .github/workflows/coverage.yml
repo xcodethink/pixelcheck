@@ -29,6 +29,11 @@ concurrency:
   group: coverage-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: this job only reads the repository. Uploading the report
+# artifact uses the runner's own token, not this one.
+permissions:
+  contents: read
+
 jobs:
   coverage:
     name: Coverage gate (ADR-017 ratchet)
