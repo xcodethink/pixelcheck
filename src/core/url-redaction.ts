@@ -304,15 +304,27 @@ function isOauthPath(path: string): boolean {
  *
  * They count anywhere in the segment and in any case, so words written
  * together or in mixed case (`emailverification`, `PASSWord`) are caught.
- * `preset` is the common word that holds `reset` and is let through. Another
- * word that holds them (`unconfirmed`) hides a token-shaped segment after
- * it, which only takes an id out of the report.
+ * `preset` is the common word that holds `reset` and is let through: a
+ * `reset` after a `p` that begins a word (at the start of the segment,
+ * after a character that is not a letter, or a capital `P`) is not
+ * counted, so `/presets/<id>` and `/userPresets/<id>` keep their id while
+ * `/appReset/<token>` and `/setupreset/<token>` do not. Not caught: capitals
+ * written together, `SETUPRESET`, which reads as a preset. Another word that
+ * holds them (`unconfirmed`) hides a token-shaped segment after it, which
+ * only takes an id out of the report.
  */
-const NAMES_ONE_TIME_LINK = /(?<!p)reset|confirm|verif|activat|invit|magic|token|unsubscribe|passw/i;
+const NAMES_ONE_TIME_LINK = /confirm|verif|activat|invit|magic|token|unsubscribe|passw/i;
 
 /** Whether a segment names a one-time link (see NAMES_ONE_TIME_LINK). */
 function namesOneTimeLink(segment: string): boolean {
-  return NAMES_ONE_TIME_LINK.test(segment);
+  if (NAMES_ONE_TIME_LINK.test(segment)) return true;
+  for (const m of segment.matchAll(/reset/gi)) {
+    const p = segment[m.index - 1];
+    const before = segment[m.index - 2];
+    const preset = p === "P" || (p === "p" && (before === undefined || !/[A-Za-z]/.test(before)));
+    if (!preset) return true;
+  }
+  return false;
 }
 
 /**

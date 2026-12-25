@@ -103,6 +103,9 @@ describe("one-time tokens in the path", () => {
       "RESet",
       "VERIFication",
       "account-PASSWord",
+      "appReset",
+      "setupreset",
+      "groupReset",
     ]) {
       expect(redactUrl(`https://example.com/${segment}/${token}`)).toBe(`https://example.com/${segment}/${REDACTED}`);
     }
@@ -119,6 +122,8 @@ describe("one-time tokens in the path", () => {
       `https://example.com/presets/${token}`,
       `https://example.com/my-presets/${token}`,
       `https://example.com/XMLPresets/${token}`,
+      `https://example.com/userPresets/${token}`,
+      `https://example.com/app_preset/${token}`,
     ]) {
       expect(redactUrl(url)).toBe(url);
     }
