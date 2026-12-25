@@ -7,7 +7,6 @@ import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import chalk from "chalk";
-import dotenv from "dotenv";
 import { loadProjectConfig, validateEnv } from "./core/config.js";
 import { ScenarioSchema } from "./core/types.js";
 import { loadPersonas } from "./core/persona.js";
@@ -67,6 +66,7 @@ import {
 } from "./core/browser-install.js";
 import { pixelcheckHome, securePixelcheckHome } from "./core/home-dir.js";
 import { loadGlobalEnvFile } from "./core/global-env.js";
+import { loadProjectEnvFile } from "./core/project-env.js";
 import {
   findLatestReport,
   loadAuditReport,
@@ -86,11 +86,11 @@ import {
 import { ensureConsent } from "./core/consent.js";
 import { getPackageVersion } from "./core/version.js";
 
-// quiet: true silences dotenv 17's default load banner — `dotenv.config()`
-// without options writes a "[dotenv@17] injecting env (N) from .env" line
-// to stdout on every CLI invocation. That noise breaks any consumer that
-// parses CLI stdout (and would corrupt MCP stdio JSON-RPC frames if this
-// path were ever shared with the MCP server entry).
+// Both env files are parsed with dotenv.parse, which writes nothing.
+// `dotenv.config()` without `quiet: true` writes a "[dotenv@17] injecting
+// env (N) from .env" line to stdout, which breaks any consumer that parses
+// CLI stdout (and would corrupt MCP stdio JSON-RPC frames if this path were
+// ever shared with the MCP server entry).
 //
 // Load order: the project `.env` (cwd) first, then `~/.pixelcheck/.env` as a
 // fallback. Neither overrides a var already present in the environment, so
@@ -99,9 +99,12 @@ import { getPackageVersion } from "./core/version.js";
 // The home fallback is what lets a GLOBAL install (`npm i -g pixelcheck`) find
 // ANTHROPIC_API_KEY without a `.env` in every project directory. Only
 // PixelCheck's own settings load from it (see global-env.ts); the project
-// `.env` loads whole.
+// `.env` loads whole, except an ANTHROPIC_BASE_URL that would send a key from
+// elsewhere to another server, and variables that make the browser load
+// other code (see project-env.ts).
 const globalEnvFile = path.join(pixelcheckHome(), ".env");
-dotenv.config({ quiet: true, path: path.join(process.cwd(), ".env") });
+const projectEnvFile = path.join(process.cwd(), ".env");
+loadProjectEnvFile(projectEnvFile);
 loadGlobalEnvFile(globalEnvFile);
 
 // Register all known env-derived secrets with the logger redaction layer
@@ -866,7 +869,7 @@ program
   .command("install")
   .description(
     "Download what pixelcheck needs: Chrome Headless Shell, and Playwright's ffmpeg for audit video. " +
-      "Usually automatic via postinstall; run this if either is missing.",
+      "Usually automatic via postinstall; run this if either is missing, or if the browser cannot be run.",
   )
   .option(
     "--headed",
@@ -876,20 +879,21 @@ program
     const progress = (line: string) => console.log(chalk.gray(`  ${line}`));
     let failed = false;
 
-    const existing = resolveHeadlessShell();
-    if (existing?.present) {
+    if (!resolveHeadlessShell()?.present) {
+      console.log("Installing Chrome Headless Shell ...");
+    }
+    // An executable that is there but cannot be run (an install that
+    // stopped part-way) is installed again; one that starts is left alone.
+    const heal = await ensureHeadlessShell({ onProgress: progress, repair: true });
+    if (heal.status === "already-present") {
       console.log(
         chalk.green("[OK] Chrome Headless Shell already installed."),
       );
+    } else if (heal.status === "installed") {
+      console.log(chalk.green(`[OK] ${heal.message}`));
     } else {
-      console.log("Installing Chrome Headless Shell ...");
-      const heal = await ensureHeadlessShell({ onProgress: progress });
-      if (heal.status === "installed" || heal.status === "already-present") {
-        console.log(chalk.green(`[OK] ${heal.message}`));
-      } else {
-        console.log(chalk.red(`[FAIL] ${heal.message}`));
-        failed = true;
-      }
+      console.log(chalk.red(`[FAIL] ${heal.message}`));
+      failed = true;
     }
 
     // Audits record video, which needs Playwright's ffmpeg. Without it they
@@ -1021,8 +1025,6 @@ program
     out: string;
   }) => {
     try {
-      dotenv.config({ quiet: true });
-
       // Build an in-memory autonomous scenario
       const scenario = {
         id: "explore-adhoc",
