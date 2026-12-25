@@ -211,7 +211,13 @@ For a project-local override, create `.env` (gitignored — see [.gitignore](../
 ANTHROPIC_API_KEY=sk-ant-api03-...
 ```
 
-`dotenv` is loaded automatically; per-project keys win over the shell.
+The command line loads it automatically; a variable already set in the
+shell wins over the file. Two kinds of variable are not taken from a
+project `.env`, so a repository checked out from someone else cannot use
+them against you: `ANTHROPIC_BASE_URL`, unless the key in effect comes
+from the same file, and `NODE_OPTIONS`, `LD_*`, `DYLD_*` and
+`PLAYWRIGHT_BROWSERS_PATH`, which would make the browser load other code.
+Set those in the shell.
 
 ### `401 Unauthorized` from Anthropic API
 
