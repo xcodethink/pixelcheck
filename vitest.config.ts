@@ -97,6 +97,7 @@ export default defineConfig({
       "tests/integration/lazy-scroll-before-full-page.test.ts",
       "tests/integration/whitebox-storage-bounds.test.ts",
       "tests/integration/console-errors-once.test.ts",
+      "tests/integration/capture-consistency.test.ts",
       "tests/integration/dom-summary-shown.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-

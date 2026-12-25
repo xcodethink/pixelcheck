@@ -44,7 +44,14 @@ import { beginChainFor } from "../net-guard/scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
 import { readDomSummary, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
-import { captureLayout, saveCapture, type PageLayout } from "../page-capture.js";
+import {
+  captureLayout,
+  changedSinceCaptureStart,
+  freeCapturePath,
+  saveCapture,
+  startCaptureWatch,
+  type PageLayout,
+} from "../page-capture.js";
 import { scrollForLazyContent } from "../lazy-scroll.js";
 import { readTitle, withinReadLimit } from "../page-read-limit.js";
 import { callVision, type VisionResponse } from "../llm.js";
@@ -184,7 +191,9 @@ export interface ActResult {
   /** Page width against the viewport at the end; absent when it could not be measured. */
   layout?: PageLayout;
   /** True when the default wait on the first navigation ended with the page
-   *  still changing or showing a loading indicator. Absent otherwise. */
+   *  still changing or showing a loading indicator, or, with that wait,
+   *  when the page changed between the final screenshot and the reads that
+   *  follow it. Absent otherwise. */
   may_still_be_loading?: boolean;
   persona_id: string;
   artifacts_dir: string;
@@ -425,17 +434,24 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       if (!refused) {
         // The page may have gone somewhere the guard refuses since the last step.
         await throwIfGuardRefused(page);
+
+        // A full-page screenshot does not scroll, so content drawn only
+        // when it scrolls into view would be missing from it. An explicit
+        // wait_for is used as is: the page is captured as it stands then.
+        // A screenshot or note step scrolls either way.
+        if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
+        // The address and title are read with the screenshot, after the
+        // scroll. With the default wait, the page is watched until the last
+        // read of it below; an explicit wait_for never sets
+        // may_still_be_loading.
         urlFinal = safePageUrl(page, opts.url);
         title = await readTitle(page);
+        const captureStart = settle ? await startCaptureWatch(page, { url: urlFinal, title }) : null;
 
         try {
-          // A full-page screenshot does not scroll, so content drawn only
-          // when it scrolls into view would be missing from it. An explicit
-          // wait_for is used as is: the page is captured as it stands then.
-          // A screenshot or note step scrolls either way.
-          if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
           const buf = await page.screenshot({ fullPage, type: "png" });
-          finalScreenshot = saveCapture(buf, path.join(runDir, "screenshot.png"));
+          // A step may have saved a capture named `screenshot` already.
+          finalScreenshot = saveCapture(buf, freeCapturePath(runDir, "screenshot"));
         } catch (err) {
           log.warn(
             { err: err instanceof Error ? err.message : String(err) },
@@ -463,6 +479,9 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         // Measured after the DOM summary so the summary's page calls keep
         // their order; a measuring failure leaves `layout` absent.
         layout = await captureLayout({ page, runDir, fullPage, mainCapture: finalScreenshot });
+        // A page that changed between the screenshot and these reads gives
+        // a result whose parts disagree; say it may still be loading.
+        if (captureStart && (await changedSinceCaptureStart(page, captureStart))) mayStillBeLoading = true;
 
         if (includeConsole) {
           const errs = opened.consoleErrors.slice();
@@ -1036,7 +1055,9 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         });
         const safeLabel =
           (ctx.step.label ?? `step-${ctx.index}`).replace(/[^a-zA-Z0-9._-]/g, "-") || `step-${ctx.index}`;
-        const filePath = path.join(ctx.runDir, `${safeLabel}.png`);
+        // Two labels can come out the same ("shot" twice, "a/b c" and
+        // "a?b?c"): a later capture gets a name of its own.
+        const filePath = freeCapturePath(ctx.runDir, safeLabel);
         return {
           ...base,
           duration_ms: Date.now() - t0,

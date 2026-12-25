@@ -82,7 +82,7 @@ export const stepShape = {
     label: {
       type: "string",
       description:
-        "[screenshot] Filename label, slugified into <label>.png under the artefacts directory. Default 'step-<index>'.",
+        "[screenshot] Filename label, slugified into <label>.png under the artefacts directory; a name already used in the call gets -2, -3 and so on. Default 'step-<index>'.",
     },
     full_page: {
       type: "boolean",

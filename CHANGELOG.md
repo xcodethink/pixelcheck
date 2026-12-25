@@ -451,6 +451,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or frame that logged it, the first script in an uncaught error's stack,
   the address that failed), or the page's when it names none. A page can
   rename its own scripts, so this is where the text says it came from.
+- **A page tool's screenshot and what it reads of the page agree, or the
+  result says they may not.**
+  - `see`, `act` and `extract` read the title before the scroll that comes
+    before a full-page screenshot, and the text and layout after the
+    screenshot, seconds apart. A page that changed in between gave a result
+    whose parts disagreed, such as text the screenshot does not show under
+    an old title, with nothing to say so. The address and title are now
+    read just before the screenshot, and the result sets
+    `may_still_be_loading: true` when the address, the title or the content
+    (elements added or removed, text changed) changed before the last read
+    after it. Only the default wait checks this: with an explicit
+    `wait_for` the field stays absent, as documented.
+  - `act` captures with the same file name wrote over each other: two steps
+    labelled `shot`, a step labelled `screenshot` and the final capture, or
+    labels such as `a/b c` and `a?b?c` that clean up to the same name. An
+    earlier step's path, hash and size then described an image that was no
+    longer on disk. A later capture now gets `-2`, `-3` and so on.
+  - With `overflow-x: hidden` on both `html` and `body`, `layout` said the
+    page did not overflow while the full-page screenshot showed the cut-off
+    content, and no viewport screenshot came with it. Set on only one of
+    them, the overflow was reported. `scroll_width` is now the larger of the
+    scroll widths of `html` and `body`, so all three report the overflow
+    and add `viewport_screenshot`, and a full-page screenshot wider than the
+    viewport always comes with one.
+  - Three elements with `placeholder`, `loading` or `skeleton` in a class
+    name took a finished page for one still loading, also when they held
+    text, such as captions in `.image-placeholder` boxes: the default wait
+    went on for another second and set `may_still_be_loading`, and an audit
+    step waited up to 8 seconds. Such an element now counts only when it
+    has no text or is animating.
 - **The page summary reports what the page shows, and says when it
   cannot read it.** Five fixes to `dom` in the results of `see`, `act`
   and `extract`:
