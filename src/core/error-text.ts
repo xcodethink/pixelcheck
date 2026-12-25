@@ -223,8 +223,12 @@ function summarize(message: string, log: string, ctx: ErrorContext): string | nu
     if (/element is not enabled/.test(log)) {
       return `${sel} is disabled. Do what enables it first, such as filling the required fields, then retry.`;
     }
+    // Playwright waits for "editable" only on a field that takes text, and
+    // reports "not editable" when that field is read-only (`readonly`, or
+    // `aria-readonly` on a textbox); an element that takes no text fails
+    // at once with a different error.
     if (/element is not editable/.test(log)) {
-      return `${sel} cannot be typed into. Target an input, a textarea or an editable element instead.`;
+      return `${sel} is read-only, so it cannot be typed into. Do what makes it editable first, if the page has such a step; otherwise target another field.`;
     }
     if (!/locator resolved to/.test(log) && /waiting for/.test(log)) {
       return `No element matches ${sel} after ${ms} ms. Check the selector against dom.summary; if the element appears later, add a wait_for step first.`;
