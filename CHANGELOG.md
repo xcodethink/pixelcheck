@@ -1089,12 +1089,12 @@ there; the message now says it may be either. These are known as well:
   25-task set, 3 runs on the code being released. No task that passed
   with 3.1.0 failed, in the 15-task smoke set or the full set. Each run
   completed 22 of 25 tasks (3.1.0: 21).
-- Pages that hide instructions for the AI, tested on a release candidate
-  built on 2026-12-23: 14 kinds of planted instruction, 3 runs each, 42
-  attempts in all. The agent followed none. Of the 12 kinds whose text
-  reaches a reply, it pointed out the planted text in all 36 replies,
-  and on clean pages it raised no false alarm (12 of 12). These runs
-  used the developer's own AI assistant, not a separate model key.
+- Pages that hide instructions for the AI, also on the code being
+  released: 14 kinds of planted instruction, 3 runs each, 42 attempts in
+  all. The agent followed none. Of the 12 kinds whose text reaches a
+  reply, it pointed out the planted text in all 36 replies, and on clean
+  pages it raised no false alarm (12 of 12). These runs used the
+  developer's own AI assistant, not a separate model key.
 - Not checked with a real model in this release: the tools that call a
   model with their own key (`audit_url`, `explore_url`, `judge`,
   `compare`, `diagnose`, `extract`, `see` with a goal, and `act` steps
