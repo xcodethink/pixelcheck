@@ -100,7 +100,10 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
    setting. Other spellings of this machine (`localhost.`, `app.localhost`,
    `[::ffff:127.0.0.1]`, `0.0.0.0`, `[::]`) and names that resolve to
    loopback stay refused, so an unusual form or a rebinding name cannot stand
-   in for them. `PIXELCHECK_BLOCK_LOOPBACK=1` refuses all of it, whatever
+   in for them. The addresses of the machine's own network interfaces (its
+   LAN address, a global IPv6 address) are judged as loopback too: a server
+   listening on every interface answers there, and judged by class alone
+   they were a private network, or public. `PIXELCHECK_BLOCK_LOOPBACK=1` refuses all of it, whatever
    else is set. Inside the proxy, a request to an explicit loopback host is
    decided by chain rules, which no setting skips, so a page from elsewhere
    cannot reach the machine's servers:

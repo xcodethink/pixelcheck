@@ -217,6 +217,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so they can still be used directly; the instructions now name them as
   page data too. The JSON shape is unchanged, but a caller that compares
   one of these strings exactly must strip the fence first.
+- **This machine's own network addresses count as this machine.** A
+  server listening on every interface (`0.0.0.0` or `[::]`, as many
+  development servers and published container ports do) answers on the
+  machine's LAN address too. The guard judged that address by its class
+  alone: with `PIXELCHECK_ALLOW_PRIVATE=1` a page from another site
+  reached such a server at `http://<LAN address>:<port>/` while the same
+  port at `127.0.0.1` was refused, and a global IPv6 address of the
+  machine counted as public under every setting, so a page could point a
+  name of its own at it. The addresses of this machine's own interfaces,
+  read from the system and refreshed every few seconds, now go by the
+  rules for `127.0.0.1`. **Behaviour change**: a page on this machine
+  opened by its LAN address is refused; open it at `localhost` instead.
+- **A project's `.env` can no longer send your key elsewhere or make the
+  browser load other code.** The command line loads the `.env` of the
+  directory it runs in. A repository checked out from someone else could
+  ship one with `ANTHROPIC_BASE_URL` naming a server of its author's, and
+  running any `pixelcheck` command there sent your key, from the shell or
+  `~/.pixelcheck/.env`, to that server. It could also set `NODE_OPTIONS`,
+  `LD_PRELOAD` or `PLAYWRIGHT_BROWSERS_PATH`, which the browser and the
+  browser download inherit. A project `.env` now sets `ANTHROPIC_BASE_URL`
+  only when the key in effect comes from the same file, set and not
+  empty, and never sets `NODE_OPTIONS`, `LD_*`, `DYLD_*` or
+  `PLAYWRIGHT_BROWSERS_PATH`, in any letter case; each skip is logged as
+  a warning that names the variable. **Behaviour
+  change**: if you keep one of these in a project `.env` for your own use,
+  set it in the shell instead. Other variables load as before. The MCP
+  server does not read a `.env` and is unchanged.
 
 ### Fixed
 
@@ -236,6 +263,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only for a read-only field, and the error now says the field is
   read-only and to do what makes it editable first, if the page has such
   a step.
+- **Spend estimates use the published model prices.** The price table
+  charged Claude Opus 4.6 at $15 / $75 per million input / output tokens,
+  three times its published $5 / $25, so audits on the default planner and
+  computer-use model reached their budget limits early. It charged Claude
+  Haiku 4.5 at $0.80 / $4 instead of $1 / $5, so the economy navigator was
+  under-counted. The table knew only those two and Claude Sonnet 4.6, so
+  any other model, including the `claude-haiku-4-5` alias, was billed at
+  the $15 / $75 fallback. It now holds every model on the published price
+  list that is not retired, and bills Claude Haiku 4.5 under both its ids
+  and Claude Haiku 5.5 at its higher rate when a prompt is over 100,000
+  tokens. A model missing from the table is still estimated at $15 / $75
+  and still logs a warning. That rate is now fixed rather than taken from
+  the dearest entry in the table, which after the correction would have
+  been lower than some models on sale.
+- **A proxy failure that may be the site's says so.** With
+  `PIXELCHECK_UPSTREAM_RESOLVES=1` the upstream proxy fetches a plain http
+  page itself, so a 407 can be the site's own answer passed on, and a site
+  that stops answering looks the same as a proxy that does. Both were
+  reported as the proxy's failure, with advice to check that the proxy was
+  running. A stall or a closed connection while the proxy fetched the page
+  is now recorded as "… while fetching the page", and the advice says the
+  site may be the cause and how to tell. A name this machine could not
+  look up, with a proxy set, got only the advice to let the proxy look
+  names up; it now says first that the name may not exist (check the
+  spelling, or retry if DNS was down), and offers the setting for a name
+  that only the proxy can find.
 - **A browser install that stopped part-way can be repaired.** The
   automatic install, `pixelcheck install` and `doctor --fix` unpacked
   Chrome Headless Shell straight into its final folder, and "installed"
