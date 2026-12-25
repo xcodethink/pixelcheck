@@ -225,7 +225,10 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
 
   if (Array.isArray(diagnostics.cookies)) {
     for (const cookie of diagnostics.cookies) {
-      if (isObject(cookie) && typeof cookie.name === "string") cookie.name = wrap(cookie.name);
+      if (!isObject(cookie)) continue;
+      if (typeof cookie.name === "string") cookie.name = wrap(cookie.name);
+      // A page sets its cookies' paths, and a path can hold a sentence.
+      if (typeof cookie.path === "string") cookie.path = wrap(cookie.path);
     }
   }
 
