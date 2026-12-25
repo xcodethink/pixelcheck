@@ -448,6 +448,19 @@ describe("judge — cache integration", () => {
     expect(second.cache!.cost_saved_usd).toBeCloseTo(0.0123, 6);
   });
 
+  it("judges the page when the cache file is not a database", async () => {
+    fs.writeFileSync(env.dbPath, "not a database ".repeat(40));
+    const result = await judge({
+      url: "https://fixture.example/",
+      rubrics: ["aesthetic" as const],
+      _see: fakeSee(),
+      _callVision: fakeVisionVerdict(),
+    });
+    expect(result.status).toBe("ok");
+    expect(result.cache!.hit).toBe(false);
+    expect(fs.readdirSync(path.dirname(env.dbPath)).some((f) => f.startsWith("cache.db.corrupt-"))).toBe(true);
+  });
+
   it("different rubrics produce different cache keys", async () => {
     const opts = {
       url: "https://fixture.example/",

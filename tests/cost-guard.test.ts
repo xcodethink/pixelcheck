@@ -392,7 +392,9 @@ describe("Ledger pruning", () => {
     fs.rmSync(path.dirname(ledgerPath), { recursive: true, force: true });
   });
 
-  it("recovers from a malformed ledger file (treats as empty)", () => {
+  it("refuses calls on a malformed ledger and leaves the file as it is", () => {
+    // Treating it as empty would reset today's spend to zero and lift the
+    // daily cap; the file is kept for the user to look at or move aside.
     const ledgerPath = tmpLedger();
     fs.mkdirSync(path.dirname(ledgerPath), { recursive: true });
     fs.writeFileSync(ledgerPath, "{ this is not json", "utf-8");
@@ -406,10 +408,9 @@ describe("Ledger pruning", () => {
         maxDailyTokens: 1e9,
       },
     });
+    expect(() => guard.checkBudget()).toThrow(BudgetExceededError);
     expect(() => guard.recordUsage(SONNET, 100, 0)).not.toThrow();
-    const after = readLedger(ledgerPath);
-    expect(after.schema_version).toBe(COST_LEDGER_SCHEMA_VERSION);
-    expect(after.days["2026-04-28"]).toBeDefined();
+    expect(fs.readFileSync(ledgerPath, "utf-8")).toBe("{ this is not json");
     fs.rmSync(path.dirname(ledgerPath), { recursive: true, force: true });
   });
 });

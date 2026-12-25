@@ -23,7 +23,7 @@ import { registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
 import { settleAfterLoad, trackRequests } from "../page-settle.js";
 import type { WaitFor } from "../primitives/see.js";
 import type { ConsoleError } from "../types.js";
-import { newConsoleErrorLog } from "../console-errors.js";
+import { listenForConsoleErrors, newConsoleErrorLog } from "../console-errors.js";
 import type { WhiteboxCollector } from "../whitebox-collector.js";
 
 export interface OpenPageConfig {
@@ -184,41 +184,14 @@ async function openGuardedPage(
 }
 
 /**
- * Collect console errors, uncaught page errors and failed requests as they
- * happen, with credentials removed from their text and location. The list
- * holds the first distinct ones, within the limits in `console-errors.ts`;
- * `consoleErrorCount(list)` counts all of them.
+ * Collect console errors, failed assertions, uncaught page errors and
+ * failed requests as they happen, each problem once (see
+ * `listenForConsoleErrors`), with credentials removed from their text and
+ * location. The list holds the first distinct ones, within the limits in
+ * `console-errors.ts`; `consoleErrorCount(list)` counts all of them.
  */
 export function recordConsoleErrors(page: Pick<Page, "on">): ConsoleError[] {
   const log = newConsoleErrorLog();
-  const push = (entry: ConsoleError): void => {
-    log.add(entry);
-  };
-  page.on("console", (msg) => {
-    if (msg.type() === "error") {
-      push({
-        type: "console",
-        text: msg.text(),
-        location: msg.location()?.url,
-        timestamp: new Date().toISOString(),
-      });
-    }
-  });
-  page.on("pageerror", (err) => {
-    push({
-      type: "pageerror",
-      text: err.message,
-      location: err.stack,
-      timestamp: new Date().toISOString(),
-    });
-  });
-  page.on("requestfailed", (req) => {
-    const failure = req.failure();
-    push({
-      type: "requestfailed",
-      text: `${failure?.errorText ?? "unknown"} ${req.url()}`,
-      timestamp: new Date().toISOString(),
-    });
-  });
+  listenForConsoleErrors(page, (entry) => log.add(entry));
   return log.entries;
 }

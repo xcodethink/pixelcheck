@@ -11,10 +11,16 @@
  *
  * What is removed:
  *   - `user:pass@` in the authority, always.
- *   - The value of a query or fragment parameter whose name is sensitive
- *     (case-insensitive): an exact name from {@link SENSITIVE_PARAM_NAMES},
- *     or a name containing one of {@link SENSITIVE_PARAM_PARTS}. The name
- *     stays so a reader can still tell what the link does.
+ *   - The value of a query or fragment parameter whose name is sensitive,
+ *     compared lower-cased with `-`, `_` and `.` removed: an exact name from
+ *     {@link SENSITIVE_PARAM_NAMES} or a few more (`pass`, `pin`, `hash`,
+ *     `magic`, `invite`, `SAMLResponse`…), or a name containing one of
+ *     {@link SENSITIVE_PARAM_PARTS} or a few more (`api-key`, `access-key`,
+ *     `private_key`, `auth_code`…). The name stays so a reader can still
+ *     tell what the link does.
+ *   - A token-shaped path segment (16 or more letters, digits, `-` or `_`,
+ *     with a digit) right after a segment naming a reset, confirmation,
+ *     verification, invitation, magic-link or unsubscribe link.
  *   - `code`, only on an OAuth-looking URL (a path with `callback`, `oauth`
  *     or `authorize`, or a `state` parameter beside it), so a country or
  *     discount code elsewhere is left alone.
@@ -94,11 +100,50 @@ const SECRET_VALUE_SHAPES: readonly RegExp[] = [
   /\bsk-ant-[A-Za-z0-9_-]{10,}/,
 ];
 
+/**
+ * More names whose value is a credential, compared like the names above but
+ * kept apart so the exported lists stay as they were: login and sign-up
+ * codes, one-time and magic-link tokens, SAML and OAuth 1 exchanges.
+ */
+const MORE_SENSITIVE_NAMES: readonly string[] = [
+  "pass",
+  "passcode",
+  "pin",
+  "hash",
+  "magic",
+  "invite",
+  "assertion",
+  "samlrequest",
+  "samlresponse",
+  "oauth_verifier",
+];
+
+/**
+ * More parts that make a name a credential wherever they stand, compared
+ * with separators removed: `api-key`, `access.key`, `private_key`,
+ * `auth_code`, `verification_code`.
+ */
+const MORE_SENSITIVE_PARTS: readonly string[] = [
+  "apikey",
+  "accesskey",
+  "privatekey",
+  "authcode",
+  "verificationcode",
+];
+
+/** A name lower-cased with `-`, `_` and `.` removed, so `api-key`, `api_key` and `API.Key` compare alike. */
+function squash(name: string): string {
+  return name.toLowerCase().replace(/[-_.]/g, "");
+}
+
+const SQUASHED_NAMES: ReadonlySet<string> = new Set([...SENSITIVE_PARAM_NAMES, ...MORE_SENSITIVE_NAMES].map(squash));
+const SQUASHED_PARTS: readonly string[] = [...SENSITIVE_PARAM_PARTS, ...MORE_SENSITIVE_PARTS].map(squash);
+
 /** True when a parameter name marks its value as a credential. */
 export function isSensitiveParamName(name: string): boolean {
-  const lower = name.toLowerCase();
-  if (SENSITIVE_PARAM_NAMES.has(lower)) return true;
-  return SENSITIVE_PARAM_PARTS.some((part) => lower.includes(part));
+  const squashed = squash(name);
+  if (SQUASHED_NAMES.has(squashed)) return true;
+  return SQUASHED_PARTS.some((part) => squashed.includes(part));
 }
 
 /** Words a persona credential's name can end in when it names the account. */
@@ -251,11 +296,70 @@ function isOauthPath(path: string): boolean {
   return /callback|oauth|authorize/i.test(path);
 }
 
-/** Replace each `/`-separated segment that has the shape of a credential. */
+/**
+ * Letters in a path segment that say the next segment is a one-time token:
+ * `/reset/<token>`, `/password-reset/<token>`, `/verify-email/<token>`,
+ * `/invite/<token>`, `/magic-link/<token>`, `/unsubscribe/<token>`,
+ * `/passwordReset/<token>`, `/forgotpassword/<token>`.
+ *
+ * They count anywhere in the segment and in any case, so words written
+ * together or in mixed case (`emailverification`, `PASSWord`) are caught.
+ * `preset` is the common word that holds `reset` and is let through: a
+ * `reset` after a `p` that begins a word (at the start of the segment,
+ * after a character that is not a letter, or a capital `P`) is not
+ * counted, so `/presets/<id>` and `/userPresets/<id>` keep their id while
+ * `/appReset/<token>` and `/setupreset/<token>` do not. Not caught: capitals
+ * written together, `SETUPRESET`, which reads as a preset. Another word that
+ * holds them (`unconfirmed`) hides a token-shaped segment after it, which
+ * only takes an id out of the report.
+ */
+const NAMES_ONE_TIME_LINK = /confirm|verif|activat|invit|magic|token|unsubscribe|passw/i;
+
+/** Whether a segment names a one-time link (see NAMES_ONE_TIME_LINK). */
+function namesOneTimeLink(segment: string): boolean {
+  if (NAMES_ONE_TIME_LINK.test(segment)) return true;
+  for (const m of segment.matchAll(/reset/gi)) {
+    const p = segment[m.index - 1];
+    const before = segment[m.index - 2];
+    const preset = p === "P" || (p === "p" && (before === undefined || !/[A-Za-z]/.test(before)));
+    if (!preset) return true;
+  }
+  return false;
+}
+
+/**
+ * A `:line` or `:line:column` suffix, as a stack frame or a console
+ * message's location puts after the address of a script.
+ */
+const LINE_SUFFIX = /(?::\d+){1,2}$/;
+
+/**
+ * A segment long and random enough to be a token: 16 or more letters,
+ * digits, `-` or `_`, with at least one digit. A slug of words (`my-first-post`)
+ * has no digit; a short id (`42`) is too short.
+ */
+const TOKEN_SHAPE = /^(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{16,}$/;
+
+/**
+ * Replace each `/`-separated segment that has the shape of a credential,
+ * and a token-shaped segment that follows a segment naming a reset,
+ * confirmation, invitation or similar one-time link. Elsewhere such a
+ * segment is left alone: a commit hash or an order id is not a secret.
+ */
 function redactPathSegments(path: string): string {
-  return path
-    .split("/")
-    .map((segment) => (segment && looksLikeSecretValue(decodeComponent(segment)) ? REDACTED : segment))
+  const segments = path.split("/");
+  return segments
+    .map((segment, i) => {
+      if (!segment) return segment;
+      // The last segment of a script's address in a stack frame or a
+      // console location carries `:line:column`; the token is before it.
+      const suffix = i === segments.length - 1 ? (LINE_SUFFIX.exec(segment)?.[0] ?? "") : "";
+      const bare = suffix ? segment.slice(0, -suffix.length) : segment;
+      const decoded = decodeComponent(bare);
+      if (looksLikeSecretValue(decoded)) return REDACTED + suffix;
+      const before = i > 0 ? decodeComponent(segments[i - 1]!) : "";
+      return before && namesOneTimeLink(before) && TOKEN_SHAPE.test(decoded) ? REDACTED + suffix : segment;
+    })
     .join("/");
 }
 

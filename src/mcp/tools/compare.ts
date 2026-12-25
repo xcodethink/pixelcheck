@@ -144,6 +144,16 @@ function asCapture(v: unknown): ExistingCapture | undefined {
   };
 }
 
+/**
+ * Whether the side `v` opens a page: it has a `url` and no usable `capture`,
+ * since a capture wins over the URL.
+ */
+export function sideOpensPage(v: unknown): boolean {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  return asString(o.url) !== undefined && asCapture(o.capture) === undefined;
+}
+
 async function asSideInput(v: unknown, label: string): Promise<CompareSideInput> {
   if (!v || typeof v !== "object" || Array.isArray(v)) {
     throw new Error(`compare: side ${label} must be an object`);

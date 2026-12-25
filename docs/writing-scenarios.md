@@ -57,7 +57,7 @@ steps:
   description: Optional human note
   critical: false                   # if true, fail aborts the scenario
   critical_review: false            # if true, escalate critic to Computer Use second pass
-  retry: 2                          # 0..5, exponential backoff
+  retry: 2                          # 0..5, exponential backoff; ignored (0) for act, computer_use, custom, and assert_visual with critical_review
   timeout: 15000                    # per-step timeout in ms (overrides default)
   fallback: computer_use            # what to do on terminal failure: computer_use | skip | fail
 ```

@@ -37,7 +37,13 @@ import type { CriticResult } from "./critic.js";
 import type { DiffResult } from "./visual-diff.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 import { getCostGuard, withCostRun } from "./cost-guard.js";
-import { CallCancelledError, callSignal, runInCallScope } from "./call-scope.js";
+import {
+  CallCancelledError,
+  callSignal,
+  runInCallScope,
+  settlesWithin,
+  STOPPED_WORK_WAIT_MS,
+} from "./call-scope.js";
 import { pageAbandoned } from "./abandoned-pages.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
@@ -484,6 +490,10 @@ async function runOne(
   // Set when the deadline fires. The cancel the unit then fails with is a
   // symptom of the deadline, which records the reason and the issue.
   let deadlineFired = false;
+  // Set when the runner stops waiting for a unit still running after its
+  // deadline and builds its result without it. The unit then starts no
+  // further step and writes no console log, so its files stay as reported.
+  let leftRunning = false;
   const outerSignal = callSignal();
   const unitSignal = outerSignal ? AbortSignal.any([outerSignal, unitAbort.signal]) : unitAbort.signal;
 
@@ -611,6 +621,9 @@ async function runOne(
     } else {
       // Scripted mode: execute steps sequentially (existing behavior)
       for (const step of steps) {
+        // No step starts once the unit's deadline has fired or its call was
+        // cancelled, nor in a unit the runner stopped waiting for.
+        if (leftRunning || unitSignal.aborted) break;
         opts.eventBus?.emitEvent("step:start", {
           step_id: step.id,
           step_type: step.type,
@@ -670,7 +683,7 @@ async function runOne(
       }
     }
 
-    recorder.flushConsoleLog();
+    if (!leftRunning) recorder.flushConsoleLog();
   } catch (err) {
     // The cancel the deadline sends is a symptom of it: the deadline records
     // the reason and the issue. The browser setup reports a failure as the
@@ -738,7 +751,16 @@ async function runOne(
     // Then stop what has no wrapper to close: a browser still starting, or
     // the rest of a unit whose browser started after the deadline.
     unitAbort.abort(deadlineMessage);
-    await work.catch(() => {});
+    // The abort stops PixelCheck's own requests, but not a model request
+    // Stagehand makes itself: work still waiting on one is left to end in
+    // the background, and what it fails with then is a symptom.
+    if (!(await settlesWithin(work, STOPPED_WORK_WAIT_MS))) {
+      leftRunning = true;
+      log.warn(
+        { scenarioId: opts.scenario.id, personaId: opts.persona.id, waitedMs: STOPPED_WORK_WAIT_MS },
+        "unit still running after its deadline; not waiting for it",
+      );
+    }
     // Set after the work unwinds: the forced close makes the in-flight
     // operation throw, and that crash is a symptom of the deadline.
     executionError = errorBeforeDeadline ?? deadlineMessage;
@@ -824,10 +846,12 @@ async function runOne(
     duration_ms: Date.now() - startMs,
     status,
     fingerprint_id: fingerprintId,
-    steps: stepResults,
+    // Copies: a unit left running after its deadline may still add to its
+    // own lists, and the result must not change once it is built.
+    steps: [...stepResults],
     scores,
     overall_score: overall,
-    issues,
+    issues: [...issues],
     artifacts: {
       video: videoPath,
       // Absent when nothing was recorded or the log could not be scrubbed.

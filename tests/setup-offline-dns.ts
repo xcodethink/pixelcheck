@@ -16,12 +16,20 @@
  *
  * Unit tests only: integration tests run the guard proxy, which connects
  * to the address a name resolves to.
+ *
+ * For the same reason the machine's own network addresses, which the
+ * guard counts as this machine, are set to loopback only: tests use
+ * private addresses such as 10.0.0.5 as "another machine", and a test
+ * machine on such a network could hold one of them. A test that needs
+ * own addresses sets them with `_setOwnAddressesForTests`.
  */
 import { beforeEach } from "vitest";
 
 import { _setResolverForTests } from "../src/core/net-guard/judge.js";
+import { _setOwnAddressesForTests } from "../src/core/net-guard/own-addresses.js";
 
 beforeEach(() => {
+  _setOwnAddressesForTests(["127.0.0.1", "::1"]);
   _setResolverForTests(async (host) => {
     const err = new Error(`getaddrinfo ENOTFOUND ${host} (unit tests do not use DNS)`) as NodeJS.ErrnoException;
     err.code = "ENOTFOUND";

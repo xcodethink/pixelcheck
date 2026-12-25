@@ -37,6 +37,8 @@ import type { Page, Request, Response } from "playwright";
 import {
   CLASS_TEXT,
   NO_ANSWER_HEADER,
+  FETCHED_BY_NAME_FIX,
+  fetchedByName,
   REFUSED_BY_NAME_FIX,
   refusedByName,
   refusedTunnel,
@@ -44,6 +46,7 @@ import {
   UNREADABLE_UPSTREAM_FIX,
   UNRESOLVED_HEADER,
   UNRESOLVED_HERE,
+  UNRESOLVED_HERE_FIX,
   UNSUPPORTED_UPSTREAM,
   UPSTREAM_RESOLVES_HINT,
   type BlockedRequest,
@@ -240,7 +243,9 @@ function proxyFailure(url: string, entry: FailedRequest, detail: string): Upstre
       : entry.reason === UNREADABLE_UPSTREAM
         ? UNREADABLE_UPSTREAM_FIX
         : entry.reason === UNRESOLVED_HERE
-        ? UPSTREAM_RESOLVES_HINT
+        ? UNRESOLVED_HERE_FIX
+        : fetchedByName(entry.reason)
+        ? FETCHED_BY_NAME_FIX
         : refusedByName(entry.reason)
         ? REFUSED_BY_NAME_FIX
         : refusedTunnel(entry.reason)
