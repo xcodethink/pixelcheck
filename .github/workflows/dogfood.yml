@@ -119,15 +119,17 @@ jobs:
           # Audits record video with Playwright's ffmpeg, a separate download
           # from the browser. An earlier install left the headless shell and
           # no ffmpeg, so both the postinstall step and `pixelcheck install`
-          # must fetch it even when the browser is there. An empty placeholder
-          # stands in for the browser, so each part downloads only ffmpeg
-          # (about 2.3 MB on Linux). The install step above ran with CI set,
+          # must fetch it even when the browser is there. A placeholder that
+          # starts stands in for the browser, so each part downloads only
+          # ffmpeg (about 2.3 MB on Linux). An empty file would not do: it
+          # cannot be run, and `pixelcheck install` replaces an executable
+          # that cannot be run. The install step above ran with CI set,
           # where postinstall skips itself; here it runs with CI unset.
           BROWSER_INSTALL="$PWD/node_modules/pixelcheck/dist/core/browser-install.js"
           seed_browser() {
             local exe
             exe=$(PLAYWRIGHT_BROWSERS_PATH="$1" node -e "import(require('node:url').pathToFileURL(process.argv[1]).href).then((m) => console.log(m.resolveHeadlessShell().executablePath))" "$BROWSER_INSTALL")
-            mkdir -p "$(dirname "$exe")" && touch "$exe" && chmod +x "$exe"
+            mkdir -p "$(dirname "$exe")" && printf '#!/bin/sh\nexit 0\n' > "$exe" && chmod +x "$exe"
           }
           check_ffmpeg() {
             local ff

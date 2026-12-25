@@ -19,13 +19,19 @@
  *
  * Storage: ~/.pixelcheck/plan-cache.db by default; override via opts.dbPath
  * or AUDIT_PLAN_CACHE_PATH env var. Small (< 1 MB in practice).
+ *
+ * A file that cannot be opened or read does not fail the audit: a warning
+ * names it and the cache behaves as if it were turned off (see
+ * OptionalDatabase).
  */
 
 import * as path from "node:path";
 import * as os from "node:os";
 import * as crypto from "node:crypto";
 import type Database from "better-sqlite3";
-import { openManagedDatabase, type Migration } from "../core/db-migrate.js";
+import type { Migration } from "../core/db-migrate.js";
+import { OptionalDatabase } from "../core/db-fallback.js";
+import { getLogger } from "../core/logger.js";
 import type { Plan } from "./planner.js";
 import type { Persona } from "../core/types.js";
 
@@ -80,7 +86,7 @@ export interface CachedPlanRecord {
 }
 
 export class PlanCache {
-  private _db: Database.Database | null = null;
+  private readonly _db: OptionalDatabase;
   private readonly _dbPath: string;
   private readonly _ttlSeconds: number;
   private readonly _disabled: boolean;
@@ -97,15 +103,12 @@ export class PlanCache {
           path.join(os.homedir(), ".pixelcheck"),
         "plan-cache.db",
       );
-  }
-
-  private _open(): Database.Database {
-    if (this._db) return this._db;
-    this._db = openManagedDatabase({
+    this._db = new OptionalDatabase({
       dbPath: this._dbPath,
       migrations: MIGRATIONS,
+      log: getLogger("plan-cache"),
+      label: "plan-cache",
     });
-    return this._db;
   }
 
   /**
@@ -130,7 +133,10 @@ export class PlanCache {
    */
   lookup(input: CacheKeyInput): CachedPlanRecord | undefined {
     if (this._disabled) return undefined;
-    const db = this._open();
+    return this._db.run("lookup", undefined, (db) => this._lookupIn(db, input));
+  }
+
+  private _lookupIn(db: Database.Database, input: CacheKeyInput): CachedPlanRecord | undefined {
     const key = PlanCache.makeKey(input);
     const row = db
       .prepare(
@@ -191,7 +197,10 @@ export class PlanCache {
    */
   store(input: CacheKeyInput, plan: Plan): void {
     if (this._disabled) return;
-    const db = this._open();
+    this._db.run("store", undefined, (db) => this._storeIn(db, input, plan));
+  }
+
+  private _storeIn(db: Database.Database, input: CacheKeyInput, plan: Plan): void {
     const key = PlanCache.makeKey(input);
     const personaClass = `${input.persona.country}|${input.persona.device_class}|${input.persona.payment_tier}`;
     let host: string;
@@ -223,9 +232,10 @@ export class PlanCache {
    */
   recordOutcome(key: string, success: boolean): void {
     if (this._disabled) return;
-    const db = this._open();
     const column = success ? "success_count" : "failure_count";
-    db.prepare(`UPDATE plan_cache SET ${column} = ${column} + 1 WHERE key = ?`).run(key);
+    this._db.run("recording an outcome", undefined, (db) => {
+      db.prepare(`UPDATE plan_cache SET ${column} = ${column} + 1 WHERE key = ?`).run(key);
+    });
   }
 
   /**
@@ -233,8 +243,9 @@ export class PlanCache {
    */
   invalidate(key: string): void {
     if (this._disabled) return;
-    const db = this._open();
-    db.prepare(`DELETE FROM plan_cache WHERE key = ?`).run(key);
+    this._db.run("invalidate", undefined, (db) => {
+      db.prepare(`DELETE FROM plan_cache WHERE key = ?`).run(key);
+    });
   }
 
   /**
@@ -242,12 +253,13 @@ export class PlanCache {
    */
   prune(): number {
     if (this._disabled) return 0;
-    const db = this._open();
-    const result = db.prepare(
-      `DELETE FROM plan_cache
-       WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds`,
-    ).run();
-    return result.changes;
+    return this._db.run("prune", 0, (db) => {
+      const result = db.prepare(
+        `DELETE FROM plan_cache
+         WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds`,
+      ).run();
+      return result.changes;
+    });
   }
 
   /**
@@ -255,16 +267,14 @@ export class PlanCache {
    */
   size(): number {
     if (this._disabled) return 0;
-    const db = this._open();
-    const row = db.prepare(`SELECT COUNT(*) as n FROM plan_cache`).get() as { n: number };
-    return row.n;
+    return this._db.run("size", 0, (db) => {
+      const row = db.prepare(`SELECT COUNT(*) as n FROM plan_cache`).get() as { n: number };
+      return row.n;
+    });
   }
 
   close(): void {
-    if (this._db) {
-      this._db.close();
-      this._db = null;
-    }
+    this._db.close();
   }
 }
 

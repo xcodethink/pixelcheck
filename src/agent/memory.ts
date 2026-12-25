@@ -14,13 +14,19 @@
  * We keep a fact-per-row design rather than blob-per-site so individual
  * facts can age out, be promoted/demoted on confirmation, or be read
  * selectively for the planner context window.
+ *
+ * A file that cannot be opened or read does not fail the audit: a warning
+ * names it and memory behaves as if it were turned off (see
+ * OptionalDatabase).
  */
 
 import * as path from "node:path";
 import * as os from "node:os";
 import * as crypto from "node:crypto";
 import type Database from "better-sqlite3";
-import { openManagedDatabase, type Migration } from "../core/db-migrate.js";
+import type { Migration } from "../core/db-migrate.js";
+import { OptionalDatabase } from "../core/db-fallback.js";
+import { getLogger } from "../core/logger.js";
 
 const MIGRATIONS: Migration[] = [
   {
@@ -86,7 +92,7 @@ export interface RecordOpts {
 }
 
 export class AgentMemory {
-  private _db: Database.Database | null = null;
+  private readonly _db: OptionalDatabase;
   private readonly _dbPath: string;
   private readonly _ttlSeconds: number;
   private readonly _disabled: boolean;
@@ -103,15 +109,12 @@ export class AgentMemory {
           path.join(os.homedir(), ".pixelcheck"),
         "memory.db",
       );
-  }
-
-  private _open(): Database.Database {
-    if (this._db) return this._db;
-    this._db = openManagedDatabase({
+    this._db = new OptionalDatabase({
       dbPath: this._dbPath,
       migrations: MIGRATIONS,
+      log: getLogger("agent-memory"),
+      label: "agent-memory",
     });
-    return this._db;
   }
 
   /**
@@ -126,7 +129,10 @@ export class AgentMemory {
    */
   record(opts: RecordOpts): void {
     if (this._disabled) return;
-    const db = this._open();
+    this._db.run("record", undefined, (db) => this._recordIn(db, opts));
+  }
+
+  private _recordIn(db: Database.Database, opts: RecordOpts): void {
     const hash = factHash(opts.host, opts.persona_class, opts.fact);
 
     db.prepare(
@@ -154,7 +160,10 @@ export class AgentMemory {
    */
   lookup(opts: LookupOpts): MemoryFact[] {
     if (this._disabled) return [];
-    const db = this._open();
+    return this._db.run("lookup", [], (db) => this._lookupIn(db, opts));
+  }
+
+  private _lookupIn(db: Database.Database, opts: LookupOpts): MemoryFact[] {
     const rows = db
       .prepare(
         `SELECT id, host, persona_class, fact, source, confidence,
@@ -190,13 +199,14 @@ export class AgentMemory {
    */
   contradict(factId: number): void {
     if (this._disabled) return;
-    const db = this._open();
-    db.prepare(
-      `UPDATE site_memory
-         SET contradictions = contradictions + 1,
-             confidence = MAX(0.01, confidence - 0.2)
-         WHERE id = ?`,
-    ).run(factId);
+    this._db.run("contradict", undefined, (db) => {
+      db.prepare(
+        `UPDATE site_memory
+           SET contradictions = contradictions + 1,
+               confidence = MAX(0.01, confidence - 0.2)
+           WHERE id = ?`,
+      ).run(factId);
+    });
   }
 
   /**
@@ -204,26 +214,25 @@ export class AgentMemory {
    */
   prune(): number {
     if (this._disabled) return 0;
-    const db = this._open();
-    const r = db.prepare(
-      `DELETE FROM site_memory
-       WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds
-          OR (contradictions > confirmations + 2)`,
-    ).run();
-    return r.changes;
+    return this._db.run("prune", 0, (db) => {
+      const r = db.prepare(
+        `DELETE FROM site_memory
+         WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds
+            OR (contradictions > confirmations + 2)`,
+      ).run();
+      return r.changes;
+    });
   }
 
   size(): number {
     if (this._disabled) return 0;
-    const db = this._open();
-    return (db.prepare(`SELECT COUNT(*) as n FROM site_memory`).get() as { n: number }).n;
+    return this._db.run("size", 0, (db) => {
+      return (db.prepare(`SELECT COUNT(*) as n FROM site_memory`).get() as { n: number }).n;
+    });
   }
 
   close(): void {
-    if (this._db) {
-      this._db.close();
-      this._db = null;
-    }
+    this._db.close();
   }
 
   /**

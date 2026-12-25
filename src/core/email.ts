@@ -7,7 +7,18 @@
  * Docs: https://docs.mail.tm
  */
 
+import { callScopedFetch, callSignal, cancelOr, throwIfCallCancelled } from "./call-scope.js";
+
 const BASE = process.env.MAIL_TM_BASE ?? "https://api.mail.tm";
+
+/**
+ * How long one request to the mail service may take. Without it a service
+ * that does not answer held the step until Node's own limit (5 minutes).
+ */
+export const MAIL_REQUEST_TIMEOUT_MS = 15_000;
+
+/** How often `waitForMessage` looks for a new message. */
+const POLL_INTERVAL_MS = 3000;
 
 export interface TempInbox {
   address: string;
@@ -42,17 +53,49 @@ async function api<T>(
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
 
-  const res = await fetch(`${BASE}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  // Inside a tool call or an audit unit, a cancel or the unit's time limit
+  // also aborts the request (call-scope.ts).
+  try {
+    const res = await callScopedFetch(`${BASE}${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(MAIL_REQUEST_TIMEOUT_MS),
+    });
 
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`mail.tm ${method} ${path} failed: ${res.status} ${text}`);
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`mail.tm ${method} ${path} failed: ${res.status} ${text}`);
+    }
+    return (await res.json()) as T;
+  } catch (err) {
+    // A cancel is reported as the cancel, not as the request it aborted.
+    const failure = cancelOr(err);
+    if (failure === err && err instanceof Error && err.name === "TimeoutError") {
+      throw new Error(
+        `mail.tm ${method} ${path} did not answer within ${MAIL_REQUEST_TIMEOUT_MS / 1000} s`,
+        { cause: err },
+      );
+    }
+    throw failure;
   }
-  return (await res.json()) as T;
+}
+
+/** Wait `ms`, or less when the current call is cancelled meanwhile. */
+function pause(ms: number): Promise<void> {
+  const signal = callSignal();
+  return new Promise<void>((resolve) => {
+    if (signal?.aborted) return resolve();
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**
@@ -137,6 +180,8 @@ export async function getMessage(
 
 /**
  * Wait for a message matching predicate, polling every 3 seconds up to timeoutMs.
+ * A cancel (of the tool call, or the audit unit's time limit) ends the wait
+ * with `CallCancelledError`.
  */
 export async function waitForMessage(
   inbox: TempInbox,
@@ -145,6 +190,7 @@ export async function waitForMessage(
 ): Promise<InboxMessage | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    throwIfCallCancelled();
     try {
       const messages = await listMessages(inbox);
       const match = messages.find(predicate);
@@ -153,9 +199,11 @@ export async function waitForMessage(
         return await getMessage(inbox, match.id);
       }
     } catch {
-      // Network glitch — keep polling
+      // Network glitch — keep polling, unless the call was cancelled.
+      throwIfCallCancelled();
     }
-    await new Promise((r) => setTimeout(r, 3000));
+    await pause(POLL_INTERVAL_MS);
   }
+  throwIfCallCancelled();
   return null;
 }
