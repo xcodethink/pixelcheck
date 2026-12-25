@@ -86,8 +86,8 @@ export interface ToolRequirements {
  */
 export interface ToolCallContext {
   /**
-   * Aborted when the client cancels this call (`notifications/cancelled`)
-   * or the connection to the client closes.
+   * Aborted when the client cancels this call (`notifications/cancelled`),
+   * the connection to the client closes, or the call's time limit passes.
    */
   signal: AbortSignal;
   /**
@@ -105,8 +105,11 @@ export interface ToolCallContext {
   /**
    * When the call must be finished by, on the monotonic clock
    * (`performance.now()` milliseconds), so a sleep or a wall-clock change
-   * does not move it. `Infinity` when no limit is known: MCP clients do not
-   * tell the server how long they will wait.
+   * does not move it: the call's time limit (call-time-limit.ts), for see,
+   * act, extract, judge, compare and diagnose. `Infinity` otherwise, and
+   * when that limit is off (`timeout_ms: 0`): MCP clients do not tell
+   * the server how long they will wait. When the limit passes, `signal`
+   * aborts.
    */
   deadline: number;
 }

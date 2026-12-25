@@ -150,6 +150,14 @@ function asCapture(v: unknown): ExistingCapture | undefined {
   };
 }
 
+/**
+ * Whether a call with `args` opens a page: it has a `url` and no usable
+ * `capture`, since a capture wins over the URL.
+ */
+export function opensPage(args: Record<string, unknown>): boolean {
+  return asString(args.url) !== undefined && asCapture(args.capture) === undefined;
+}
+
 function asRubrics(v: unknown): JudgeRubricKind[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const out: JudgeRubricKind[] = [];

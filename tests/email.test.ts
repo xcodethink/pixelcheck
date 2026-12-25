@@ -9,8 +9,10 @@ import {
   listMessages,
   getMessage,
   waitForMessage,
+  MAIL_REQUEST_TIMEOUT_MS,
   type TempInbox,
 } from "../src/core/email.js";
+import { CallCancelledError, runInCallScope } from "../src/core/call-scope.js";
 
 const realFetch = global.fetch;
 
@@ -249,5 +251,77 @@ describe("waitForMessage", () => {
     await vi.advanceTimersByTimeAsync(3500);
     const result = await promise;
     expect(result?.id).toBe("ok");
+  });
+});
+
+/** A fetch that answers only by failing once its request is aborted, as a service that does not answer. */
+function hangingFetch(): ReturnType<typeof vi.fn> {
+  return vi.fn(
+    (_url: string, init: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        const signal = init.signal!;
+        if (signal.aborted) return reject(signal.reason);
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+  );
+}
+
+describe("a mail service that does not answer", () => {
+  it("fails the request after its time limit, naming the request", async () => {
+    // AbortSignal.timeout runs on Node's own clock, which a fake clock does
+    // not move; stand in for it with a signal the test aborts.
+    const timeout = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal);
+    global.fetch = hangingFetch() as unknown as typeof fetch;
+    const listing = listMessages(inbox);
+    expect(timeoutSpy).toHaveBeenCalledWith(MAIL_REQUEST_TIMEOUT_MS);
+    timeout.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+    await expect(listing).rejects.toThrow(
+      `mail.tm GET /messages did not answer within ${MAIL_REQUEST_TIMEOUT_MS / 1000} s`,
+    );
+  });
+
+  it("stops a request in flight when the call is cancelled, and reports the cancel", async () => {
+    global.fetch = hangingFetch() as unknown as typeof fetch;
+    const controller = new AbortController();
+    const creating = runInCallScope(controller.signal, () => createTempInbox());
+    controller.abort("Unit exceeded the 600s wall-clock deadline and was aborted.");
+    await expect(creating).rejects.toBeInstanceOf(CallCancelledError);
+  });
+
+  it("stops waiting for a message when the call is cancelled", async () => {
+    vi.useFakeTimers();
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    fetchMock.mockResolvedValue(jsonResponse([]));
+    const controller = new AbortController();
+    const waiting = runInCallScope(controller.signal, () => waitForMessage(inbox, () => true, 120_000));
+    const outcome = waiting.then(
+      () => "returned",
+      (err: unknown) => (err instanceof CallCancelledError ? "cancelled" : `failed: ${String(err)}`),
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    controller.abort("user pressed Esc");
+    // Without waiting out the poll interval or the 120 s.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await Promise.race([outcome, Promise.resolve("still waiting")])).toBe("cancelled");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops polling through errors once the call is cancelled", async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    fetchMock.mockImplementation(async () => {
+      controller.abort("user pressed Esc");
+      throw new Error("ECONNRESET");
+    });
+    const waiting = runInCallScope(controller.signal, () => waitForMessage(inbox, () => true, 120_000));
+    const outcome = waiting.then(
+      () => "returned",
+      (err: unknown) => (err instanceof CallCancelledError ? "cancelled" : `failed: ${String(err)}`),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await Promise.race([outcome, Promise.resolve("still waiting")])).toBe("cancelled");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

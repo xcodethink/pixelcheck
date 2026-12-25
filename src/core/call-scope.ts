@@ -59,6 +59,33 @@ export function cancelOr(err: unknown): unknown {
 }
 
 /**
+ * How long work stopped by a cancel or a time limit is waited for. The
+ * cancel closes the browser and aborts PixelCheck's own requests, so the
+ * work normally ends within a few seconds. Stagehand's own model requests
+ * do not see the cancel: work still waiting on one after this long is left
+ * to end in the background.
+ */
+export const STOPPED_WORK_WAIT_MS = 10_000;
+
+/** Whether `work` settles (resolves or rejects) within `ms`. Never throws. */
+export async function settlesWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      work.then(
+        () => true,
+        () => true,
+      ),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * `fetch` that also stops when the current call is cancelled: a request
  * made after the cancel never starts, and one in flight is aborted.
  * Outside a call it is plain `fetch`.
