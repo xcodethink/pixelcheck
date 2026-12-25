@@ -505,6 +505,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     went on for another second and set `may_still_be_loading`, and an audit
     step waited up to 8 seconds. Such an element now counts only when it
     has no text or is animating.
+- **The page summary reports what the page shows, and says when it
+  cannot read it.** Five fixes to `dom` in the results of `see`, `act`
+  and `extract`:
+  - When the page could not be read (it navigated away while being read,
+    for one), `dom` held a summary with no headings, no controls and no
+    text, which reads as an empty page. `dom` is now `null`, as it already
+    was when reading the page took too long.
+  - Text hidden in four more ways no longer counts as visible: clipped by
+    its own `overflow` (text directly in a `height: 0; overflow: hidden`
+    panel), drawn below 0.05 opacity once its ancestors' opacity is
+    multiplied in (inside two boxes at 0.2), `position: fixed` outside the
+    window where scrolling cannot bring it in (no transformed or
+    layout-contained ancestor carries it), and text directly in a closed
+    `<details>` outside its `<summary>`.
+  - A line that appears more than once was listed once with nothing to
+    say so, so three identical errors or two identical rows in a cart read
+    as one. It is still listed once, followed by its count:
+    `Error: invalid (×3)`.
+  - A control inside a disabled `<fieldset>`, or with
+    `aria-disabled="true"`, is marked `[disabled]`; controls inside an
+    `inert` subtree, which cannot be clicked or focused, are no longer
+    listed or counted in `interactive_count`; fields now carry
+    `[readonly]` and `[required]`.
+  - A heading or control with no text is named by the alt text or
+    `aria-label` of the image in it, or by its `title` when it shows no
+    value or placeholder of its own: a logo heading
+    reads `h1: Acme Store`, where it was not listed at all, and an icon
+    button `"Close"`. The `[Not Read]` section also says when the page
+    shows a canvas or `::before`/`::after` text, which the summary does
+    not read.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the

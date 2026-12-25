@@ -99,6 +99,7 @@ export default defineConfig({
       "tests/integration/console-errors-once.test.ts",
       "tests/integration/capture-consistency.test.ts",
       "tests/integration/tool-screenshot-masking.test.ts",
+      "tests/integration/dom-summary-shown.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
     // skip when neither AUDIT_E2E_REPLAY=1 nor AUDIT_E2E_RECORD=1 is

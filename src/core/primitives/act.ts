@@ -43,7 +43,7 @@ import { gotoChecked, isGuardStop, throwIfGuardRefused } from "../net-guard/navi
 import { beginChainFor } from "../net-guard/scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
-import { extractDomSummary, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
+import { readDomSummary, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
 import {
   captureLayout,
   changedSinceCaptureStart,
@@ -462,7 +462,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
 
         if (includeDom) {
           try {
-            const summary = await withinReadLimit(extractDomSummary(page), "summarizing its content");
+            const summary = await withinReadLimit(readDomSummary(page), "summarizing its content");
             dom = {
               interactive_count: summary.totalInteractive,
               headings: summary.headings ?? [],
