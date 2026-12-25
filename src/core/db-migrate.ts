@@ -63,6 +63,8 @@ export interface OpenManagedDatabaseOpts {
   migrations: Migration[];
   /** SQLite busy_timeout in ms. Default 5000. */
   busyTimeoutMs?: number;
+  /** How long to wait for the lock around the switch to WAL, in ms. Default 5000. */
+  lockTimeoutMs?: number;
   /** Set `PRAGMA foreign_keys = ON` after opening. Default false. */
   foreignKeys?: boolean;
   /**
@@ -178,7 +180,8 @@ function createPrivateFileIfMissing(filePath: string): void {
 /**
  * Open a SQLite database file with the project's standard concurrency-safe
  * opening sequence and apply migrations. Throws after closing the handle if
- * any migration fails.
+ * any step after the open fails (a file that is not a database, a lock it
+ * could not get, a migration).
  */
 export function openManagedDatabase(
   opts: OpenManagedDatabaseOpts,
@@ -190,23 +193,27 @@ export function openManagedDatabase(
   fs.mkdirSync(path.dirname(opts.dbPath), { recursive: true, mode: 0o700 });
   createPrivateFileIfMissing(opts.dbPath);
   const db = new Database(opts.dbPath);
-  db.pragma(`busy_timeout = ${opts.busyTimeoutMs ?? 5000}`);
-  if (opts.wal !== false) {
-    // follow-up: WAL transition uses an EXCLUSIVE lock that does NOT
-    // honor busy_timeout (SQLite fast-fails journal-mode changes). Serialise
-    // the one-time WAL switch across processes via an init lockfile; once
-    // WAL is set on the file it persists, so subsequent opens read-and-skip.
-    withFileLockSync(`${opts.dbPath}.init.lock`, () => {
-      const mode = db.pragma("journal_mode", { simple: true }) as string;
-      if (mode !== "wal") {
-        db.pragma("journal_mode = WAL");
-      }
-    });
-  }
-  if (opts.foreignKeys) {
-    db.pragma("foreign_keys = ON");
-  }
   try {
+    db.pragma(`busy_timeout = ${opts.busyTimeoutMs ?? 5000}`);
+    if (opts.wal !== false) {
+      // follow-up: WAL transition uses an EXCLUSIVE lock that does NOT
+      // honor busy_timeout (SQLite fast-fails journal-mode changes). Serialise
+      // the one-time WAL switch across processes via an init lockfile; once
+      // WAL is set on the file it persists, so subsequent opens read-and-skip.
+      withFileLockSync(
+        `${opts.dbPath}.init.lock`,
+        () => {
+          const mode = db.pragma("journal_mode", { simple: true }) as string;
+          if (mode !== "wal") {
+            db.pragma("journal_mode = WAL");
+          }
+        },
+        { timeoutMs: opts.lockTimeoutMs ?? 5000 },
+      );
+    }
+    if (opts.foreignKeys) {
+      db.pragma("foreign_keys = ON");
+    }
     runMigrations(db, opts.migrations);
   } catch (e) {
     try {

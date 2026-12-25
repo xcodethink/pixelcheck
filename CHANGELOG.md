@@ -319,6 +319,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   check the selector against `dom.summary`; it now says the browser did
   not start (or did not start within the launch timeout) and to call the
   `doctor` tool.
+- **A cache file that cannot be used no longer fails the call or the audit.**
+  When `result-cache.db` was not a database, was damaged, or was written
+  by a newer PixelCheck, `see` with a `goal`, `extract`, `judge`,
+  `compare` and `diagnose` failed with an error that did not name the
+  file, and a file another process held locked stalled each call for 5
+  seconds. Now a call whose cache cannot be opened or read runs without
+  it and logs a warning that names the file. The plan cache
+  (`plan-cache.db`) and agent memory (`memory.db`), which failed each
+  autonomous audit unit the same way, now do the same, with one warning
+  per file in a process; a file another process holds is tried again on
+  the next use. A file that is not a readable database, or
+  whose contents are damaged, is renamed to `<file>.corrupt-<time>` and
+  a new one is started (`history.db` when a run is saved). The result
+  cache waits at most 250 ms for a lock instead of 5 s. A `history.db`
+  that cannot be used no longer costs `pixelcheck run` its `audit.html`,
+  which leaves out the trend chart instead, and `history`, `trends`,
+  `diff` and `get_last_report` stop with an error that names the file
+  and says what to do.
 - **An `act` step field its step type does not use is reported.** All
   steps share one schema, so `timeout_ms` on a `press` step or `wait_for`
   on a `click` step passed the argument check and was then dropped: the

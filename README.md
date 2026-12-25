@@ -1059,7 +1059,7 @@ If a process crashes while holding the cost-ledger lock, the lock auto-recovers 
 
 ### SQLite stores share a unified migration runner
 
-PixelCheck uses four local SQLite files (`history.db` / `memory.db` / `plan-cache.db` / `result-cache.db`). They all open through `src/core/db-migrate.ts > openManagedDatabase()`, which handles the parent-directory creation, `busy_timeout` pragma, file-locked WAL transition, and a `PRAGMA user_version`-driven migration walk in one place. Each migration runs in its own `BEGIN IMMEDIATE` / `COMMIT` block so a SQL failure rolls every CREATE / ALTER / INSERT in that step back atomically — partial schema is impossible. Older binaries opening newer DBs fail loudly with `MigrationVersionError` instead of running broken queries against missing columns. See [ADR-026](docs/decisions/ADR-026-unified-db-migrations.md) for design.
+PixelCheck uses four local SQLite files (`history.db` / `memory.db` / `plan-cache.db` / `result-cache.db`). They all open through `src/core/db-migrate.ts > openManagedDatabase()`, which handles the parent-directory creation, `busy_timeout` pragma, file-locked WAL transition, and a `PRAGMA user_version`-driven migration walk in one place. Each migration runs in its own `BEGIN IMMEDIATE` / `COMMIT` block so a SQL failure rolls every CREATE / ALTER / INSERT in that step back atomically — partial schema is impossible. Older binaries opening newer DBs fail loudly with `MigrationVersionError` instead of running broken queries against missing columns. The three caches (`result-cache.db`, `plan-cache.db`, `memory.db`) then run without their file and log a warning naming it, and move a file that is not a readable database aside to `<file>.corrupt-<time>`; a `history.db` that cannot be read stops `history`, `trends`, `diff` and `get_last_report` with an error that names it. See [ADR-026](docs/decisions/ADR-026-unified-db-migrations.md) for design.
 
 ## Result Cache
 
@@ -1100,6 +1100,8 @@ A persistent local cache memoises successful results so repeated identical calls
 - `cache_ttl_ms: number` — override the TTL for this call.
 
 **Schema-version invalidation:** entries written under a different `RESULT_SCHEMA_VERSION` are treated as misses and removed at the next prune. The cache survives additive minor bumps automatically; major bumps invalidate everything.
+
+**A cache file that cannot be used.** When the cache file cannot be opened or read (another process holds a lock on it for more than 250 ms, or a newer PixelCheck wrote it), the call runs without the cache and a warning in the log names the file. A file that is not a readable SQLite database, or whose contents are damaged, is renamed to `<file>.corrupt-<time>` and a new cache is started; delete the old copy once you no longer need it.
 
 See [ADR-015](docs/decisions/ADR-015-result-cache.md) for design.
 

@@ -37,6 +37,7 @@ import {
   loadHistory,
   diffRuns,
   listHistoryProjects,
+  HistoryFileError,
 } from "./core/history.js";
 import { terminalErrorReason } from "./core/retry.js";
 import { writeTrendsDashboard } from "./core/reporter-trends.js";
@@ -415,13 +416,31 @@ function reportNoHistory(reportsDir: string, filter: string | undefined): void {
   console.log(chalk.yellow("No audit history found."));
 }
 
+/**
+ * A command that shows the audit history ends, when history.db cannot be
+ * read, with the error naming the file and what to do, not a stack trace.
+ */
+function exitOnHistoryFileError<A extends unknown[]>(
+  action: (...args: A) => void,
+): (...args: A) => void {
+  return (...args: A) => {
+    try {
+      action(...args);
+    } catch (err) {
+      if (!(err instanceof HistoryFileError)) throw err;
+      console.error(chalk.red(err.message));
+      process.exit(1);
+    }
+  };
+}
+
 program
   .command("history")
   .description("Show audit history and quality trends")
   .option("-o, --out <dir>", "Reports directory", "reports")
   .option("-n, --limit <n>", "Number of recent runs to show", parseIntOpt)
   .option("--project <nameOrDir>", "Filter by project name, or a project directory")
-  .action((histOpts: { out: string; limit?: number; project?: string }) => {
+  .action(exitOnHistoryFileError((histOpts: { out: string; limit?: number; project?: string }) => {
     const reportsDir = path.resolve(histOpts.out);
     const project = resolveProjectFilter(histOpts.project);
     const entries = loadHistory(reportsDir, {
@@ -464,7 +483,7 @@ program
       console.log(chalk.gray(`\n  Score "-": ${NOT_SCORED_TEXT.toLowerCase()} (no unit in the run had a score).`));
     }
     console.log("");
-  });
+  }));
 
 program
   .command("trends")
@@ -480,7 +499,7 @@ program
     "Dashboard language: en | zh-CN | ja | es | de (default: en)",
   )
   .action(
-    (trendsOpts: {
+    exitOnHistoryFileError((trendsOpts: {
       out: string;
       dashboard?: string;
       limit?: number;
@@ -505,7 +524,7 @@ program
       console.log(
         chalk.cyan(`\n[pixelcheck] Trends dashboard written to:\n  ${outPath}\n`),
       );
-    },
+    }),
   );
 
 program
@@ -530,7 +549,7 @@ program
     "Diff language: en | zh-CN | ja | es | de (default: en)",
   )
   .action(
-    (
+    exitOnHistoryFileError((
       runA: string,
       runB: string,
       diffOpts: {
@@ -646,7 +665,7 @@ program
           console.log("");
         }
       }
-    },
+    }),
   );
 
 /**
