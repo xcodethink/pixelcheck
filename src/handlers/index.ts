@@ -99,10 +99,17 @@ export async function executeStep(
     // spend retrying a budget error).
     // The ceiling keeps act at zero even when PIXELCHECK_MAX_RETRIES is set,
     // which otherwise replaces maxRetries for every caller.
-    const maxRetries = step.type === "act" ? 0 : step.retry;
+    //
+    // Steps that act on the page or run user code are not re-run either: a
+    // computer_use task, a custom handler and an assert_visual with
+    // critical_review (which escalates to a computer_use pass) may have
+    // clicked, typed or submitted before failing, and running them again
+    // repeats that and pays for the model calls again.
+    const noRerun = runsOnce(step);
+    const maxRetries = noRerun ? 0 : step.retry;
     result = await withRetry(
       runOnce,
-      { maxRetries, backoffMs: 1000, ...(step.type === "act" ? { maxRetriesCeiling: 0 } : {}) },
+      { maxRetries, backoffMs: 1000, ...(noRerun ? { maxRetriesCeiling: 0 } : {}) },
       step.type,
       {
         onRetry: (_err, retryNumber) => {
@@ -490,14 +497,16 @@ async function handleAct(
       // Use lightweight Sonnet mode for non-critical steps (3 iterations),
       // full Opus mode for critical_review steps (8 iterations).
       const isCritical = step.critical || step.critical_review;
-      const cu = await runComputerUseTask({
-        page: ctx.page,
-        task: instruction,
-        model: isCritical ? ctx.models.computerUse : ctx.models.default,
-        maxIterations: isCritical ? 8 : 3,
-        ...withVariables(variables),
-      });
-      ctx.cost.value += cu.costUsd;
+      const cu = await computerUseCounted(
+        {
+          page: ctx.page,
+          task: instruction,
+          model: isCritical ? ctx.models.computerUse : ctx.models.default,
+          maxIterations: isCritical ? 8 : 3,
+          ...withVariables(variables),
+        },
+        ctx,
+      );
       // A task that used all its turns did not finish: the step is not a
       // pass. No further layer runs, since the page may be part-way through.
       const { reachedLimit, ...cuOutput } = cu;
@@ -650,13 +659,15 @@ async function handleAssertVisual(
       critic.scores.some((s) => s.score < 8))
   ) {
     escalated = true;
-    const cu = await runComputerUseTask({
-      page: ctx.page,
-      task: `Re-review the current page with extra scrutiny. Original concern: ${instruction}. Look for issues a DOM-based check might miss: overlap, truncation, contrast, font sizing, hidden but rendered elements, broken images, layout breakage at this viewport.`,
-      model: ctx.models.computerUse,
-      maxIterations: 8,
-    });
-    ctx.cost.value += cu.costUsd;
+    await computerUseCounted(
+      {
+        page: ctx.page,
+        task: `Re-review the current page with extra scrutiny. Original concern: ${instruction}. Look for issues a DOM-based check might miss: overlap, truncation, contrast, font sizing, hidden but rendered elements, broken images, layout breakage at this viewport.`,
+        model: ctx.models.computerUse,
+        maxIterations: 8,
+      },
+      ctx,
+    );
   }
 
   // Determine pass/warn/fail
@@ -1022,20 +1033,57 @@ async function maybeDiff(
   }
 }
 
+/**
+ * Steps the outer retry does not re-run, since a failed attempt may have
+ * acted on the page: `act` (its own fallback cascade is its recovery),
+ * `computer_use`, `custom`, and `assert_visual` with `critical_review`.
+ */
+function runsOnce(step: Step): boolean {
+  return (
+    step.type === "act" ||
+    step.type === "computer_use" ||
+    step.type === "custom" ||
+    (step.type === "assert_visual" && step.critical_review)
+  );
+}
+
+/**
+ * Run a computer-use task and add its cost to the unit's. When the task
+ * throws part-way through, the model calls it already paid for are added
+ * before the error goes on, so `budget_usd` sees them.
+ */
+async function computerUseCounted(
+  opts: Parameters<typeof runComputerUseTask>[0],
+  ctx: StepContext,
+): Promise<Awaited<ReturnType<typeof runComputerUseTask>>> {
+  const spent = { value: 0 };
+  let result: Awaited<ReturnType<typeof runComputerUseTask>>;
+  try {
+    result = await runComputerUseTask({ ...opts, spent });
+  } catch (err) {
+    ctx.cost.value += spent.value;
+    throw err;
+  }
+  ctx.cost.value += result.costUsd;
+  return result;
+}
+
 async function handleComputerUse(
   step: Extract<Step, { type: "computer_use" }>,
   ctx: StepContext,
   origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
   const { text: task, variables } = modelText(step.task, ctx, origin);
-  const result = await runComputerUseTask({
-    page: ctx.page,
-    task,
-    model: ctx.models.computerUse,
-    maxIterations: step.max_iterations,
-    ...withVariables(variables),
-  });
-  ctx.cost.value += result.costUsd;
+  const result = await computerUseCounted(
+    {
+      page: ctx.page,
+      task,
+      model: ctx.models.computerUse,
+      maxIterations: step.max_iterations,
+      ...withVariables(variables),
+    },
+    ctx,
+  );
   const { reachedLimit, ...output } = result;
   if (reachedLimit) throw new ComputerUseLimitError(task, result.iterations);
   return { status: "pass", output };
