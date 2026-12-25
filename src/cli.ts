@@ -850,7 +850,7 @@ program
   .command("install")
   .description(
     "Download what pixelcheck needs: Chrome Headless Shell, and Playwright's ffmpeg for audit video. " +
-      "Usually automatic via postinstall; run this if either is missing.",
+      "Usually automatic via postinstall; run this if either is missing, or if the browser cannot be run.",
   )
   .option(
     "--headed",
@@ -860,20 +860,21 @@ program
     const progress = (line: string) => console.log(chalk.gray(`  ${line}`));
     let failed = false;
 
-    const existing = resolveHeadlessShell();
-    if (existing?.present) {
+    if (!resolveHeadlessShell()?.present) {
+      console.log("Installing Chrome Headless Shell ...");
+    }
+    // An executable that is there but cannot be run (an install that
+    // stopped part-way) is installed again; one that starts is left alone.
+    const heal = await ensureHeadlessShell({ onProgress: progress, repair: true });
+    if (heal.status === "already-present") {
       console.log(
         chalk.green("[OK] Chrome Headless Shell already installed."),
       );
+    } else if (heal.status === "installed") {
+      console.log(chalk.green(`[OK] ${heal.message}`));
     } else {
-      console.log("Installing Chrome Headless Shell ...");
-      const heal = await ensureHeadlessShell({ onProgress: progress });
-      if (heal.status === "installed" || heal.status === "already-present") {
-        console.log(chalk.green(`[OK] ${heal.message}`));
-      } else {
-        console.log(chalk.red(`[FAIL] ${heal.message}`));
-        failed = true;
-      }
+      console.log(chalk.red(`[FAIL] ${heal.message}`));
+      failed = true;
     }
 
     // Audits record video, which needs Playwright's ffmpeg. Without it they
