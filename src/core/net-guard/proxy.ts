@@ -36,6 +36,7 @@ import type { Duplex } from "node:stream";
 
 import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostOf, judgeHost } from "./judge.js";
+import { isOwnAddress } from "./own-addresses.js";
 import { bypassesUpstream, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
 import { addGuardRecord, clipTarget, newGuardRecords } from "./records.js";
 
@@ -566,9 +567,11 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
 
   // Loopback is always reached directly: an upstream proxy cannot reach
   // this machine's own services, and Chromium itself never proxies loopback.
+  // The same goes for the addresses of this machine's own interfaces.
   const upstreamFor = (tunnel: boolean, host: string, port: number, address?: string): URL | undefined => {
     const cls = address === undefined ? null : classifyHost(hostOf(address));
     if (cls !== null && reachesThisMachine(cls)) return undefined;
+    if (address !== undefined && isOwnAddress(address)) return undefined;
     if (opts.upstream) return opts.upstream;
     const up = tunnel ? (policy.upstream.https ?? policy.upstream.http) : policy.upstream.http;
     if (!up || bypassesUpstream(policy.upstream.noProxy, host, port)) return undefined;
