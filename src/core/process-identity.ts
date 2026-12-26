@@ -10,6 +10,7 @@
  */
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -18,18 +19,43 @@ export interface ProcessIdentity {
   pid: number;
   /**
    * When the process started, comparable only by {@link stillRunning}; null
-   * where it cannot be read (Windows).
+   * where it cannot be read.
    *
    * Linux: `linux/<boot id>/<pid namespace>/<clock ticks since boot>`. The
    * boot tells a restarted machine apart, the namespace another container
    * that shares the folder and has its own pid numbers.
-   * macOS and the rest: `epoch/<milliseconds>`.
+   * macOS, Windows and the rest: `epoch/<milliseconds>`.
    */
   start: string | null;
 }
 
-/** `ps` prints whole seconds, and Node reads its own start a moment after the system does. */
-const START_TOLERANCE_MS = 3_000;
+/**
+ * `ps` prints whole seconds, and Node reads its own start a moment after the
+ * system does: on Windows after a virus scanner has looked at the program.
+ */
+const START_TOLERANCE_MS = process.platform === "win32" ? 10_000 : 3_000;
+
+/** PowerShell takes about a second to start, and more on a busy machine. */
+const WINDOWS_COMMAND_LIMIT_MS = 15_000;
+
+/** A program of Windows itself, by its full path: a bare name is looked up in the current folder first. */
+function windowsProgram(...parts: string[]): string {
+  return path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", ...parts);
+}
+
+async function windowsStart(pid: number): Promise<string | null> {
+  const { stdout } = await execFileAsync(
+    windowsProgram("WindowsPowerShell", "v1.0", "powershell.exe"),
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `[long](((Get-Process -Id ${pid}).StartTime.ToUniversalTime() - [datetime]'1970-01-01').TotalMilliseconds)`,
+    ],
+    { windowsHide: true, timeout: WINDOWS_COMMAND_LIMIT_MS },
+  );
+  return /^\d+$/.test(stdout.trim()) ? `epoch/${stdout.trim()}` : null;
+}
 
 /** Fields of `/proc/<pid>/stat` after the command, which is in brackets and may hold spaces. */
 function linuxStartTicks(pid: number | "self"): string | null {
@@ -72,7 +98,7 @@ export function ownIdentity(): ProcessIdentity {
   if (!own) {
     let start: string | null = null;
     if (process.platform === "linux") start = linuxStart("self");
-    else if (process.platform !== "win32") start = `epoch/${Math.round(performance.timeOrigin)}`;
+    else start = `epoch/${Math.round(performance.timeOrigin)}`;
     own = { pid: process.pid, start };
   }
   return { ...own };
@@ -81,8 +107,9 @@ export function ownIdentity(): ProcessIdentity {
 /** The identity of a running process; `start` is null when it cannot be read. */
 export async function identityOf(pid: number): Promise<ProcessIdentity> {
   if (process.platform === "linux") return { pid, start: linuxStart(pid) };
-  if (process.platform === "win32") return { pid, start: null };
+  if (!Number.isInteger(pid) || pid <= 0) return { pid, start: null };
   try {
+    if (process.platform === "win32") return { pid, start: await windowsStart(pid) };
     // The date is printed in the user's language and time zone unless told otherwise.
     const { stdout } = await execFileAsync("ps", ["-o", "lstart=", "-p", String(pid)], {
       env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
@@ -138,6 +165,24 @@ export async function stillRunning(identity: ProcessIdentity): Promise<"yes" | "
   if (current.start === null) return "unknown";
   const same = sameStart(start, current.start);
   return same === null ? "unknown" : same ? "yes" : "no";
+}
+
+/**
+ * End a process and those it started, at once. The caller must be certain
+ * that the pid still belongs to the process it means. On macOS and Linux
+ * the process has to lead its own group, as a browser started by Playwright
+ * does. Throws when it cannot be ended; the code is ESRCH when it is gone.
+ */
+export async function killTree(pid: number): Promise<void> {
+  if (process.platform !== "win32") {
+    process.kill(-pid, "SIGKILL");
+    return;
+  }
+  if (!pidInUse(pid)) throw Object.assign(new Error(`no process ${pid}`), { code: "ESRCH" });
+  await execFileAsync(windowsProgram("taskkill.exe"), ["/PID", String(pid), "/T", "/F"], {
+    windowsHide: true,
+    timeout: WINDOWS_COMMAND_LIMIT_MS,
+  });
 }
 
 /** The command lines of all running processes, or null where they cannot be listed. */

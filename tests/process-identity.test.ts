@@ -7,7 +7,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { identityOf, ownIdentity, stillRunning, commandLines } from "../src/core/process-identity.js";
+import { commandLines, identityOf, killTree, ownIdentity, stillRunning } from "../src/core/process-identity.js";
 
 const POSIX = process.platform !== "win32";
 const children: ChildProcess[] = [];
@@ -42,7 +42,7 @@ describe("stillRunning", () => {
     expect(await stillRunning({ pid: endedPid(), start: ownIdentity().start })).toBe("no");
   });
 
-  it.skipIf(!POSIX)("says no when the pid now belongs to a process that started at another time", async () => {
+  it("says no when the pid now belongs to a process that started at another time", async () => {
     const child = idle();
     const { start } = await identityOf(child.pid!);
     expect(start).not.toBeNull();
@@ -62,6 +62,23 @@ describe("stillRunning", () => {
     for (const pid of [0, -1, 1.5, Number.NaN]) {
       expect(await stillRunning({ pid, start: null })).toBe("unknown");
     }
+  });
+});
+
+describe("identityOf", () => {
+  it("has no start time for a pid that cannot be one", async () => {
+    for (const pid of [0, -1, 1.5, Number.NaN]) expect(await identityOf(pid)).toEqual({ pid, start: null });
+  });
+
+  it("has no start time for a process that ended", async () => {
+    const pid = endedPid();
+    expect(await identityOf(pid)).toEqual({ pid, start: null });
+  });
+});
+
+describe("killTree", () => {
+  it("says that a process is gone", async () => {
+    await expect(killTree(endedPid())).rejects.toMatchObject({ code: "ESRCH" });
   });
 });
 

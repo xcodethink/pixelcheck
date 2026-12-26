@@ -8,7 +8,7 @@ import { launchWithBrowserAutoInstall } from "../browser-install.js";
 import { killProcessGroup, markerOf } from "../browser/close-on-cancel.js";
 import { settlesWithin } from "../call-scope.js";
 import { getLogger } from "../logger.js";
-import { identityOf, type ProcessIdentity } from "../process-identity.js";
+import { identityOf, killTree, type ProcessIdentity } from "../process-identity.js";
 import type { SessionSettings } from "./options.js";
 
 const log = getLogger("session.launch");
@@ -87,7 +87,7 @@ export const launchSessionBrowser: SessionLauncher = async (opts) => {
       if (await settlesWithin(context.close(), graceMs)) return;
       try {
         const marker = markerOf(context);
-        if (pid !== null && process.platform !== "win32") process.kill(-pid, "SIGKILL");
+        if (pid !== null) await killTree(pid);
         else if (marker) await killProcessGroup(marker);
         log.info({ pid }, "killed a session's browser that did not close");
       } catch (err) {

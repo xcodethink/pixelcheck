@@ -4,19 +4,22 @@
  *
  * Browsers are stand-ins: real processes, each leading its own group as
  * Chromium does, so that what is killed, and what is not, is real.
+ * On Windows every start time read costs a PowerShell start, hence the limit.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { identityOf, ownIdentity, type ProcessIdentity } from "../src/core/process-identity.js";
+import { identityOf, killTree, ownIdentity, type ProcessIdentity } from "../src/core/process-identity.js";
 import { EVICT_AFTER_IDLE_MS, SessionRecords, type SessionRecord } from "../src/core/session/records.js";
 
 const POSIX = process.platform !== "win32";
 const MINUTE = 60_000;
+
+if (!POSIX) vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 let dir: string;
 let clock: number;
@@ -53,7 +56,7 @@ async function standIn(): Promise<{ child: ChildProcess; identity: ProcessIdenti
 /** The identity of a process that has ended. */
 async function deadOwner(): Promise<ProcessIdentity> {
   const { child, identity, gone } = await standIn();
-  process.kill(-child.pid!, "SIGKILL");
+  await killTree(child.pid!);
   await gone;
   return identity;
 }
@@ -142,7 +145,7 @@ describe("the sessions of the machine", () => {
   });
 });
 
-describe.skipIf(!POSIX)("making room", () => {
+describe("making room", () => {
   it("ends the browser unused longest, and its owner can see why", async () => {
     const recent = await standIn();
     const oldest = await standIn();
@@ -168,7 +171,7 @@ describe.skipIf(!POSIX)("making room", () => {
   });
 });
 
-describe.skipIf(!POSIX)("making room, when a browser's number is another program's by now", () => {
+describe("making room, when a browser's number is another program's by now", () => {
   it("takes the place without touching the other program", async () => {
     const other = await standIn();
     const start = other.identity.start!.replace(/\d+$/, (n) => String(Number(n) - 60_000));
@@ -186,17 +189,18 @@ describe.skipIf(!POSIX)("making room, when a browser's number is another program
   });
 });
 
-describe.skipIf(!POSIX)("the browser a killed process left", () => {
+describe("the browser a killed process left", () => {
   it("is ended with its whole group, also when it is stopped, within two seconds", async () => {
     const browser = await standIn();
-    process.kill(-browser.child.pid!, "SIGSTOP");
+    if (POSIX) process.kill(-browser.child.pid!, "SIGSTOP");
     const file = write("ac1", { owner: await deadOwner(), browser: browser.identity });
+    const limit = POSIX ? 2_000 : 15_000;
     const start = Date.now();
     expect(await records.sweep()).toEqual({ ended: 1 });
     await browser.gone;
-    while (alive(browser.helper) && Date.now() - start < 2_000) await new Promise((r) => setTimeout(r, 10));
+    while (alive(browser.helper) && Date.now() - start < limit) await new Promise((r) => setTimeout(r, 10));
     expect(alive(browser.helper)).toBe(false);
-    expect(Date.now() - start).toBeLessThan(2_000);
+    expect(Date.now() - start).toBeLessThan(limit);
     expect(fs.existsSync(file)).toBe(false);
   });
 

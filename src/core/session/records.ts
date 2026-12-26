@@ -17,7 +17,7 @@ import * as path from "node:path";
 
 import { withFileLock } from "../file-lock.js";
 import { getLogger } from "../logger.js";
-import { ownIdentity, stillRunning, type ProcessIdentity } from "../process-identity.js";
+import { killTree, ownIdentity, stillRunning, type ProcessIdentity } from "../process-identity.js";
 import { getPackageVersion } from "../version.js";
 import { howLong, SessionError } from "./errors.js";
 
@@ -45,8 +45,8 @@ export interface SessionRecord {
 export const EVICT_AFTER_IDLE_MS = 5 * 60_000;
 
 /**
- * An owner that cannot be checked (another container's, or any on Windows
- * whose number is in use) is believed for its idle limit and this much
+ * An owner that cannot be checked (another container's, or one whose start
+ * time could not be read) is believed for its idle limit and this much
  * more, the time its last call may have taken.
  */
 const UNKNOWN_OWNER_EXTRA_MS = 60 * 60_000;
@@ -54,17 +54,15 @@ const UNKNOWN_OWNER_EXTRA_MS = 60 * 60_000;
 const FILE = /^session-[0-9a-f]+\.json$/;
 
 /**
- * Kill a recorded browser's process group, only when that process is
+ * Kill a recorded browser and its processes, only when that process is
  * certainly the one recorded: the number is in use and the start time
  * matches. Returns whether the browser is gone or was killed.
  */
 export async function endRecordedBrowser(browser: ProcessIdentity): Promise<boolean> {
   const running = await stillRunning(browser);
   if (running !== "yes") return running === "no";
-  // Windows has no process groups, and no start time to be certain by.
-  if (process.platform === "win32") return false;
   try {
-    process.kill(-browser.pid, "SIGKILL");
+    await killTree(browser.pid);
     return true;
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === "ESRCH";
