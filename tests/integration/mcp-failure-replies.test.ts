@@ -10,7 +10,8 @@
  * reason, and `compare` with about 15,800.
  *
  * ANTHROPIC_API_KEY is removed for the whole file, so no model is called
- * and nothing is spent.
+ * and nothing is spent. PIXELCHECK_JUDGE_BY asks for a model, since without
+ * a key the calling AI would judge and the missing key would be no failure.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -26,6 +27,7 @@ import { textOf } from "../helpers/reply-text.js";
 
 const ENV_KEYS = [
   "ANTHROPIC_API_KEY",
+  "PIXELCHECK_JUDGE_BY",
   "PIXELCHECK_HOME",
   "PIXELCHECK_ALLOW_PRIVATE",
   "PIXELCHECK_UNIT_DEADLINE_MS",
@@ -39,6 +41,7 @@ const closedUrl = `http://127.0.0.1:${CLOSED_PORT}/`;
 beforeAll(async () => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
   delete process.env.ANTHROPIC_API_KEY;
+  process.env.PIXELCHECK_JUDGE_BY = "model";
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-failure-replies-"));
   process.env.PIXELCHECK_HOME = path.join(workspace, "home");
   process.env.PIXELCHECK_ALLOW_PRIVATE = "1";
@@ -135,7 +138,7 @@ describe("URL tools: the page does not open", () => {
   }
 });
 
-describe("URL tools: no API key", () => {
+describe("URL tools: a model asked for, and no API key", () => {
   for (const name of TOOLS) {
     it(`${name} reports isError and names the missing key`, async () => {
       const tool = registry.get(name)!;
