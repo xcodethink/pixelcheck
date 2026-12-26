@@ -204,7 +204,9 @@ step can have:
 A `tab` step has `tabs`, every open tab, with `current: true` on the one in
 use. A `select` step has `selected`, the labels chosen after it, or
 `options`, at most 20 labels of the list, when it failed for want of one. An
-`upload` step has `uploaded`, `{ name, bytes }` for each file.
+`upload` step has `uploaded`, `{ name, bytes }` for each file. A step whose
+`find` fits several elements, or none, has `controls`: at most 10 lines of
+those it may have meant, each as in the list of `see` with `refs`.
 
 The address and title are read just before the screenshot (for `act`, the
 final one), and the text and layout just after it. With the default wait,
@@ -225,6 +227,11 @@ sentence in `error`:
 - `timeout_maybe_applied`, on an `act` step and on its result: the time ran
   out after the click, text or key was sent to the page, so it may have taken
   effect. Look at the page before repeating the step.
+- `covered`, on the same two: something else on the page lies over the
+  element, and `error` says what. Nothing was done.
+- `ref_stale`, on the same two: the number in `ref` stands for no element of
+  the page as it is now. Nothing was done. `see` with `refs: true` gives new
+  numbers.
 - `session_lost`, on the result: the browser of the session went away during
   the call.
 
@@ -248,6 +255,15 @@ all saved profiles, whether a session uses them or not. After `close` the
 result also has the names in `closed` and, in `not_closed`, those it could not
 close and why; the reply is an MCP error when one of these is still open.
 After `forget` it has the name of the deleted profile in `forgotten`.
+
+After `export` it has `exported`: the `folder` the evidence was written to
+(`evidence.md`, `evidence.json`, `document-template.md`, `screenshots/`), the
+number of `steps`, `screenshots` and `network_calls` in it, and in `pages` how
+many pages there are of each level. The level comes from PixelCheck's record
+of the session: `checked` (seen, and the result of something done there was
+waited for and came), `seen` (there are a screenshot and a summary), `tried`
+(opened, but its content was not seen) and `found` (only a link to it).
+`evidence.json` has `format: "pixelcheck-evidence/1"`.
 
 ### The tools `handoff` and `wait_for_human`
 
@@ -362,6 +378,26 @@ close-up, `layout` is absent, and the result has `zoom`:
   "note": "…"             // only when less, or a smaller scale, is shown than asked for
 }
 ```
+
+When `see` was asked to number the page's controls (`refs: true`), the result
+has `refs`, and `dom.summary` leaves the controls out:
+
+```jsonc
+"refs": {
+  "total": 214,           // visible, usable controls, in frames and open shadow roots too
+  "list": "[e3] textbox \"Email\" (empty)\n*[e8] button \"Pay\" (disabled)\n…",
+  "file": "…/refs.txt",   // all of them; only when there are more than 200
+  "frames": ["https://pay.example"]  // other sites whose frames hold some of them
+}
+```
+
+- `list`: one line for each control: its number, role and name, its state in
+  brackets, its `data-testid`, and what is next to it when another control has
+  the same name. `*` before the number means that it was not there when this
+  page was last listed. Of more than 200, the first 160 and the last 40.
+- What is in a field is never given, only `empty` or `filled`.
+- The numbers hold until the next list, or until the page is left.
+- `error`, with `total: 0`: why the controls could not be listed.
 
 ### Saved tests (`save_test`)
 

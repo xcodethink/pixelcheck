@@ -38,6 +38,12 @@
         "error_code": {
           "type": "string"
         },
+        "browser": {
+          "type": "string",
+          "enum": [
+            "firefox"
+          ]
+        },
         "dom": {
           "anyOf": [
             {
@@ -246,6 +252,36 @@
             "width",
             "height",
             "scale"
+          ],
+          "additionalProperties": false
+        },
+        "refs": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "list": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            },
+            "frames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "total",
+            "list"
           ],
           "additionalProperties": false
         },

@@ -17,10 +17,10 @@ type Schema = Record<string, unknown>;
 export const VIEWER_ARGS = {
   persona: {
     type: "string",
-    description: "Persona id, e.g. jp-japanese-pro-desktop: sets viewport, locale, timezone, network speed. Default: 1280x800, en-US, UTC.",
+    description: "Persona id, e.g. jp-japanese-pro-desktop: sets viewport, locale, timezone, network speed; those arguments override it. Default: 1280x800, en-US, UTC.",
   },
   network_profile: NETWORK_PROFILE_PARAM,
-  viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
+  viewport_width: { type: "number", description: "Pixels; needs viewport_height." },
   viewport_height: { type: "number", description: "Needs viewport_width." },
 } as const satisfies Schema;
 
@@ -40,7 +40,7 @@ export const CONTENT_ARGS = {
   full_page: {
     type: "boolean",
     description:
-      "false: a screenshot of the viewport only. Default true. On a page wider than the viewport, `layout.horizontal_overflow` is true, `horizontal_scrollable` says whether a visitor can scroll to the rest, and `viewport_screenshot` shows the viewport.",
+      "false: the viewport only. Default true. When the page is wider, `layout.horizontal_overflow` is true, `horizontal_scrollable` says whether a visitor can scroll to the rest, and `viewport_screenshot` shows the viewport.",
   },
   include_dom: { type: "boolean", description: "The page summary. Default true; false with zoom." },
   include_console: { type: "boolean", description: `The first ${CONSOLE_ERRORS_KEPT} different console errors; errors_count counts all. Default true.` },
@@ -51,9 +51,9 @@ export const CACHE_ARGS = {
   cache: {
     type: "boolean",
     description:
-      "Whether a model's earlier result may be the reply, which then starts with `cache` (age_ms) and shows the page as it was. Default true; for localhost and private addresses false.",
+      "Let a model's earlier result be the reply, which then starts with `cache` (age_ms) and shows the page as it was. Default true; false for localhost and private addresses.",
   },
-  cache_bust: { type: "boolean", description: "true: a fresh result, kept in place of the earlier one." },
+  cache_bust: { type: "boolean", description: "true: a fresh result." },
   cache_ttl_ms: { type: "number", description: "How old that result may be. Default 24 h." },
 } as const satisfies Schema;
 

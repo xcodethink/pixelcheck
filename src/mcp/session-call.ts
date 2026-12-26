@@ -13,13 +13,22 @@
  * A session can belong to an audit the calling AI does (core/caller-audit).
  * It is then opened as the audit's persona and kept to its site, and every
  * call in it is recorded as a step.
+ *
+ * What every session did and saw is recorded in memory, for the `export` of
+ * the tool `session` (core/evidence).
  */
-import { recordStep, type RecordedResult } from "../core/caller-audit/recorder.js";
+import { BROWSER_NAMES, checkBrowser, type BrowserName } from "../core/browser/browser-name.js";
+import { recordStep, type RecordedCall, type RecordedResult } from "../core/caller-audit/recorder.js";
 import { auditForStep, auditIdOf, CallerAuditError, type CallerAudit } from "../core/caller-audit/store.js";
 import { isCallCancelled } from "../core/call-scope.js";
 import { openPageInSession, type OpenedPage, type OpenPageConfig } from "../core/browser/open-page.js";
 import type { ActOptions } from "../core/primitives/act.js";
 import type { SeePersonaHints } from "../core/primitives/see.js";
+import { isSecretField } from "../core/codegen/redact-values.js";
+import { pageAddress } from "../core/evidence/addresses.js";
+import { evidenceFor, type EvidenceResult } from "../core/evidence/record.js";
+import { watchCall } from "../core/evidence/watch.js";
+import { getLogger } from "../core/logger.js";
 import {
   browserSessions,
   checkLocale,
@@ -37,12 +46,19 @@ import { FULL_SPEED, lookUpPersona, personaArg, requireString } from "./helpers.
 import type { TextContent, ToolContent, ToolResult } from "./result.js";
 import { withNotice } from "./startup.js";
 
+const log = getLogger("mcp.session-call");
+
 /** The input-schema entries `see` and `act` share. */
 export const SESSION_ARGS = {
   session: {
     type: "string",
     description:
-      "Name (a-z, 0-9, - and _) of a browser that stays open: the first call opens it, later ones find its page, cookies and sign-ins as left. profile, sites, persona, locale, timezone and headless stay as the first call set them. Closed after 30 minutes unused.",
+      "Name (a-z, 0-9, - and _) of a browser that stays open: the first call opens it, later ones find its page, cookies and sign-ins as left. The first call's browser, profile, sites, persona, locale, timezone and headless stay. Closed after 30 minutes unused.",
+  },
+  browser: {
+    type: "string",
+    enum: BROWSER_NAMES,
+    description: "Default chromium. The user installs the others.",
   },
   profile: {
     type: "string",
@@ -54,15 +70,15 @@ export const SESSION_ARGS = {
     items: { type: "string" },
     maxItems: MAX_SITES,
     description:
-      "With `session`: the only sites its pages may go to: shop.example.com, localhost:3000, *.example.com for subdomains too. Include the one it signs in on. Images and scripts load from any site.",
+      "With `session`: the only sites its pages may go to, e.g. localhost:3000 or *.example.com (subdomains too), with the one it signs in on. Images and scripts load from any.",
   },
   locale: {
     type: "string",
-    description: "E.g. vi-VN. Overrides the persona's.",
+    description: "E.g. vi-VN.",
   },
   timezone: {
     type: "string",
-    description: "E.g. Asia/Ho_Chi_Minh. Overrides the persona's.",
+    description: "E.g. Asia/Tokyo.",
   },
 } as const;
 
@@ -92,16 +108,20 @@ export interface CallPlace {
   url: string;
   persona?: SeePersonaHints;
   headless?: boolean;
+  browser?: BrowserName;
   viewport?: { width: number; height: number };
   /** Set in a session. */
   _open?: (cfg: OpenPageConfig) => Promise<OpenedPage>;
   /** Set in an audit's session: the script errors decide a criterion. */
   includeConsole?: true;
   _settings?: ActOptions["_settings"];
+  _typed?: ActOptions["_typed"];
+  _session?: ActOptions["_session"];
+  _worksOn?: ActOptions["_worksOn"];
 }
 
 /** The parts of a `see` or `act` result that a session can change, or an audit records. */
-interface CallResult extends RecordedResult {
+interface CallResult extends EvidenceResult {
   error_code?: string;
 }
 
@@ -152,20 +172,13 @@ function auditOptions(audit: CallerAudit, args: Record<string, unknown>, sites: 
   return { persona: { id, locale, timezone, viewport, networkProfile }, sites: sites ?? audit.sites };
 }
 
-/** Record the call `tool` made in an audit's session. Returns what the reply says about it. */
-async function recordInAudit(
-  audit: CallerAudit,
-  tool: "see" | "act",
-  args: Record<string, unknown>,
-  result: RecordedResult,
-  lease: SessionLease,
-): Promise<string[]> {
+/** Record a call in an audit's session. Returns what the reply says about it. */
+async function recordInAudit(audit: CallerAudit, call: RecordedCall, result: RecordedResult, lease: SessionLease): Promise<string[]> {
   // The reply of a cancelled call is not sent, so its step would be cited by no one.
   if (isCallCancelled()) return [];
-  const { url, steps, zoom, mocks, offline } = args;
   // The first notice says what became of the browser before, if it did not end at the caller's wish.
   const ended = lease.notices.find((n) => n.code === "session_lost" || n.code === "session_idle_closed" || n.code === "session_evicted");
-  const step = await recordStep(audit, { tool, url, steps, zoom, mocks, offline }, result, {
+  const step = await recordStep(audit, call, result, {
     sites: lease.settings.sites,
     ...(lease.opened && audit.steps.length > 0 ? { interruption: ended?.text ?? "The session was closed and opened again." } : {}),
   });
@@ -185,6 +198,7 @@ export async function runInPlace<R extends CallResult>(
   run: (place: CallPlace) => Promise<R>,
 ): Promise<PlacedCall<R>> {
   const session = sessionArg(args);
+  const browser = checkBrowser(args.browser);
   const headless = typeof args.headless === "boolean" ? args.headless : undefined;
   const viewport = viewportArg(args);
   const locale = stringArg(args.locale);
@@ -197,6 +211,7 @@ export async function runInPlace<R extends CallResult>(
   const auditId = session === undefined ? undefined : auditIdOf(session);
   if (auditId !== undefined) {
     const audit = auditForStep(auditId);
+    if (browser !== undefined && browser !== "chromium") throw new CallerAuditError("This session is an audit, and audits use Chromium. Leave out `browser`.");
     const options: SessionOptions = { ...saved, ...(headless !== undefined ? { headless } : {}), ...auditOptions(audit, args, saved.sites) };
     return runInSession({ tool, args, url, name: session!, options, viewport, auditId, run });
   }
@@ -204,7 +219,7 @@ export async function runInPlace<R extends CallResult>(
 
   if (session === undefined) {
     const persona = hints || Object.keys(own).length > 0 ? { ...hints, ...own } : undefined;
-    const result = await run({ url: requireString(url, "url"), persona, headless, ...(viewport ? { viewport } : {}) });
+    const result = await run({ url: requireString(url, "url"), persona, headless, browser, ...(viewport ? { viewport } : {}) });
     return { result, notices: [] };
   }
 
@@ -215,6 +230,7 @@ export async function runInPlace<R extends CallResult>(
     ...own,
     ...saved,
     ...(headless !== undefined ? { headless } : {}),
+    ...(browser !== undefined ? { browser } : {}),
     ...(hints ? { persona: sessionPersona(hints) } : {}),
   };
   return runInSession({ tool, args, url, name: session, options, viewport, run });
@@ -232,17 +248,55 @@ interface SessionCall<R> {
   run: (place: CallPlace) => Promise<R>;
 }
 
+const samePage = (a: string, b: string): boolean => pageAddress(a) === pageAddress(b);
+
+/** Record a call for the session's evidence. That never makes the call fail. */
+function recordEvidence(lease: SessionLease, call: RecordedCall): Pick<CallPlace, "_typed"> & { end(result: EvidenceResult): Promise<void>; stop(): void } {
+  const quietly = <T>(work: () => T): T | undefined => {
+    try {
+      return work();
+    } catch (err) {
+      log.warn({ err: err instanceof Error ? err.message : String(err) }, "a call is not in the session's evidence");
+      return undefined;
+    }
+  };
+  const evidence = evidenceFor(lease);
+  const watch = quietly(() => watchCall(lease.context, (request) => evidence.knowsAnswerOf(request)));
+  return {
+    _typed: (value, field) => evidence.typed(value, isSecretField(field)),
+    stop: () => watch?.stop(),
+    end: async (result) => {
+      // The reply of a cancelled call is not sent, so nobody knows what it saw.
+      if (!watch || isCallCancelled()) return watch?.stop();
+      // The links are read now: they are those of the page that was captured unless it has moved on since.
+      const captured = (result.screenshot !== null || result.dom !== null) && samePage(lease.page.url(), result.url_final);
+      const seen = await watch.end(captured ? lease.page : undefined);
+      quietly(() => evidence.add(call, result, seen));
+    },
+  };
+}
+
 async function runInSession<R extends CallResult>(call: SessionCall<R>): Promise<PlacedCall<R>> {
   const { tool, args, url, name, options, viewport, auditId, run } = call;
   const fullSpeed = args.network_profile === FULL_SPEED;
   return browserSessions().run({ name, tool, options, viewport, needsPage: url === undefined }, async (lease) => {
     // Read when the call has its turn: the calls before it have added their steps.
     const audit = auditId === undefined ? undefined : auditForStep(auditId);
-    const said = async (result: R): Promise<string[]> => [
-      ...lease.notices.map(noticeText),
-      ...(audit ? await recordInAudit(audit, tool, args, result, lease) : []),
-    ];
-    const result = await run({ ...placeIn(lease, url, fullSpeed), ...(audit ? { includeConsole: true as const } : {}) });
+    const { steps, zoom, mocks, offline } = args;
+    const worksOn = new Map<number, readonly string[]>();
+    const done: RecordedCall = { tool, url, steps, worksOn, zoom, mocks, offline };
+    const evidence = recordEvidence(lease, done);
+    const said = async (result: R): Promise<string[]> => {
+      await evidence.end(result);
+      return [...lease.notices.map(noticeText), ...(audit ? await recordInAudit(audit, done, result, lease) : [])];
+    };
+    let result: R;
+    try {
+      result = await run({ ...placeIn(lease, url, fullSpeed), _typed: evidence._typed, _worksOn: (step, on) => worksOn.set(step, on), ...(audit ? { includeConsole: true as const } : {}) });
+    } catch (err) {
+      evidence.stop();
+      throw err;
+    }
     if (result.status === "error") {
       const lost = await lease.checkAfterFailure();
       if (lost) {
@@ -267,17 +321,20 @@ function sessionPersona(hints: SeePersonaHints): NonNullable<SessionOptions["per
 }
 
 function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolean): CallPlace {
-  const { persona, networkProfile, locale, timezone, userAgent } = lease.settings;
+  const { browser, persona, networkProfile, locale, timezone, userAgent, sites } = lease.settings;
+  const scope = sites && new SiteScope(sites);
   const stay = url === undefined;
   return {
     // The page chose the address it is at; credentials in it are the user's.
     url: url ?? redactUrl(lease.page.url()),
+    browser,
     persona: {
       ...(persona !== undefined ? { id: persona } : {}),
       ...(networkProfile !== undefined && !fullSpeed ? { network_profile: networkProfile } : {}),
     },
     _open: (cfg) => openPageInSession(lease, cfg, stay),
     _settings: { locale, timezone, userAgent },
+    _session: scope ? { mayWorkIn: (address) => scope.allows(address) } : {},
   };
 }
 

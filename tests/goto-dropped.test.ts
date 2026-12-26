@@ -62,6 +62,7 @@ describe("gotoUnlessDropped", () => {
     ["an image", { nav: false }],
     ["a frame's document", { frame: CHILD }],
     ["a request the page gave up", { error: "net::ERR_ABORTED" }],
+    ["a request the page gave up in Firefox", { error: "NS_BINDING_ABORTED" }],
   ])("goes on waiting when %s fails", async (_what, over) => {
     const { page, events, request } = openingPage();
     const opening = gotoUnlessDropped(page, "http://site.example/");

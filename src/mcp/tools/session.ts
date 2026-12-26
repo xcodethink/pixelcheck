@@ -1,11 +1,15 @@
 /**
- * `session` — the browsers that `see` and `act` keep open under a name, and
- * the sign-ins they save.
+ * `session` — the browsers that `see` and `act` keep open under a name, what
+ * was seen in them, and the sign-ins they save.
  *
- * Lists and closes the browsers, and deletes a saved profile. They are opened
+ * Lists and closes the browsers, exports the evidence of one, also after it
+ * was closed, and deletes a saved profile. They are opened
  * by the first `see` or `act` call that uses a name, not here, and close by
  * themselves when they are not used for a while and when the server stops.
  */
+import { exportEvidence } from "../../core/evidence/export.js";
+import { BEFORE_SHARING } from "../../core/evidence/markdown.js";
+import { evidenceOf, recordedSessions } from "../../core/evidence/record.js";
 import { SessionResultSchema, type SessionResult } from "../../core/result-schema.js";
 import { browserSessions, SessionArgumentError, SessionError, savedProfiles, type SessionInfo } from "../../core/session/index.js";
 import { redactUrl } from "../../core/url-redaction.js";
@@ -17,24 +21,26 @@ import { noticeText, withNotices } from "../session-call.js";
 const inputSchema = {
   type: "object",
   properties: {
-    action: { type: "string", enum: ["list", "close", "forget"] },
+    action: { type: "string", enum: ["list", "close", "forget", "export"] },
     session: {
       type: "string",
       description: "Leave it out for all of this server.",
     },
     profile: { type: "string", description: "For forget: the saved profile to delete." },
+    folder: { type: "string", description: "For export: a new folder in the project. Default: one in ~/.pixelcheck/exports." },
   },
   required: ["action"],
 };
 
 function described(info: SessionInfo, marker: PageTextMarker): SessionResult["sessions"][number] {
-  const { name, url, tabs, headless, profile, notSavedMs, sites, busyWith, unusedMs } = info;
+  const { name, url, tabs, headless, browser, profile, notSavedMs, sites, busyWith, unusedMs } = info;
   return {
     name,
     // The page writes its address, so it is fenced like the rest of its text.
     url: url === undefined || url === "about:blank" ? null : marker.wrap(redactUrl(url), url),
     tabs,
     headless,
+    ...(browser !== undefined ? { browser } : {}),
     ...(profile !== undefined ? { profile } : {}),
     ...(notSavedMs !== undefined ? { saved_in_seconds: Math.ceil(notSavedMs / 1000) } : {}),
     ...(sites !== undefined ? { sites } : {}),
@@ -43,7 +49,7 @@ function described(info: SessionInfo, marker: PageTextMarker): SessionResult["se
 }
 
 /** What an action did, and what the reply says after the result. */
-interface Done extends Pick<SessionResult, "closed" | "not_closed" | "forgotten"> {
+interface Done extends Pick<SessionResult, "closed" | "not_closed" | "forgotten" | "exported"> {
   notices: string[];
 }
 
@@ -85,11 +91,28 @@ async function forget(profile: unknown): Promise<Done> {
   return { forgotten: profile, notices: [] };
 }
 
+const HOW_TO_USE =
+  "Read evidence.md. To write about the site, start from document-template.md: say only what the evidence shows, name its source (s3), and list the pages that are not covered. The levels are PixelCheck's own; do not raise one.";
+
+async function exported(name: string | undefined, folder: unknown): Promise<Done> {
+  if (name === undefined) throw new SessionArgumentError("export needs `session`: the name of the session to export.");
+  const evidence = evidenceOf(name);
+  if (!evidence) {
+    const names = recordedSessions();
+    throw new SessionArgumentError(
+      `Nothing is recorded of a session ${name} since this server was started. ${names.length > 0 ? `Recorded are: ${names.join(", ")}.` : "see and act record what they do in a `session`."}`,
+    );
+  }
+  return { exported: await exportEvidence(evidence, typeof folder === "string" ? folder : undefined), notices: [`${HOW_TO_USE} ${BEFORE_SHARING} Tell your user so.`] };
+}
+
 async function act(args: Record<string, unknown>, name: string | undefined): Promise<Done | undefined> {
   if (args.action !== "forget" && (args.profile ?? undefined) !== undefined) {
     // Without this, close would go on to close every session.
     throw new SessionArgumentError(`\`profile\` is only for forget. For ${String(args.action)}, name the session with \`session\`.`);
   }
+  if (args.action !== "export" && (args.folder ?? undefined) !== undefined) throw new SessionArgumentError("`folder` is only for export.");
+  if (args.action === "export") return exported(name, args.folder);
   if (args.action === "close") return close(name === undefined ? browserSessions().list().map((s) => s.name) : [name]);
   if (args.action === "forget") return forget(args.profile);
   return undefined;
@@ -116,12 +139,12 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const sessionTool: ToolDefinition = {
   name: "session",
   description:
-    "The browsers that see and act keep open under a `session` name. list: each one's page, tabs, time unused and whether its sign-ins are saved. close: one, or all; its tabs are gone, and its sign-ins unless saved in a `profile`. forget: delete a saved profile.",
+    "The browsers that see and act keep open under a `session` name. list: each one's page, tabs, time unused and whether its sign-ins are saved. close: one, or all; its tabs are gone, and its sign-ins unless saved in a `profile`. forget: delete a saved profile. export: write what see and act did and saw in one to a folder, as evidence for a document: how far each page was covered, screenshots, actions, network calls without values, and what was not covered.",
   kind: "meta",
   resultSchema: "SessionResult",
   cacheable: false,
   costEstimateUsd: { typical: 0, min: 0, max: 0, unit: "per_call" },
-  sideEffects: ["state_changing"],
+  sideEffects: ["state_changing", "fs_writes_artifacts"],
   // It closes PixelCheck's own browsers and opens no page.
   annotations: { openWorldHint: false },
   requires: { apiKeys: [], browser: false },

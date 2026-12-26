@@ -84,8 +84,9 @@ import {
   SUPPORTED_SHELLS,
   type Shell,
 } from "./commands/completions.js";
-import { INSTALL_COMPONENTS, installComponent } from "./commands/install-components.js";
+import { INSTALL_COMPONENTS, installAll, installComponent, type ComponentInstall } from "./commands/install-components.js";
 import { recordCommand, type RecordCommandOptions } from "./commands/record.js";
+import { secretAddCommand, secretListCommand, secretRemoveCommand, terminalPrompt, type SecretAddOptions } from "./commands/secret.js";
 import { testCommand, type TestCommandOptions } from "./commands/test.js";
 import {
   runInitInteractive,
@@ -956,6 +957,43 @@ program
     process.exit(await recordCommand(url, recordOpts, { out: console.log, err: console.error }));
   });
 
+// ── secret command: passwords that stay in the system's own store ───
+
+const secretIo = () => ({ out: console.log, err: console.error, prompt: terminalPrompt() });
+
+const secret = program
+  .command("secret")
+  .description(
+    "Passwords PixelCheck may type into the sign-in pages of one site each. They stay in the password store of this system " +
+      "(macOS keychain, Windows Credential Manager, Secret Service on Linux); no AI sees them.",
+  );
+
+secret
+  .command("add")
+  .description("Add a password. It is asked for here and not shown while you type")
+  .argument("<name>", "What to call it, such as shop-test")
+  .requiredOption("--site <address>", "The site it is for, such as https://test.example.com. It is typed nowhere else")
+  .option("--keychain <file>", "macOS: keep it in this keychain file in place of your own keychain")
+  .option("--replace", "Put it in the place of the secret of this name")
+  .action(async (name: string, addOpts: SecretAddOptions) => {
+    process.exit(await secretAddCommand(name, addOpts, secretIo()));
+  });
+
+secret
+  .command("list")
+  .description("Show the names and sites, never a password")
+  .action(async () => {
+    process.exit(await secretListCommand(secretIo()));
+  });
+
+secret
+  .command("remove")
+  .description("Delete a password from the store, and its name here")
+  .argument("<name>", "Its name")
+  .action(async (name: string) => {
+    process.exit(await secretRemoveCommand(name, secretIo()));
+  });
+
 // ── install command: download the browser binary pixelcheck needs ───
 
 program
@@ -973,17 +1011,28 @@ program
     "--headed",
     "Also install full Chromium (only needed for `--headed` runs and `pixelcheck record`)",
   )
-  .action(async (component: string | undefined, installOpts: { headed?: boolean }) => {
+  .option("--all", "Install every browser (both kinds of Chromium, and Firefox for `browser: \"firefox\"` in see and act) and ffmpeg")
+  .action(async (component: string | undefined, installOpts: { headed?: boolean; all?: boolean }) => {
     const progress = (line: string) => console.log(chalk.gray(`  ${line}`));
     if (component !== undefined) {
-      const r = installOpts.headed
-        ? { ok: false, exitCode: 2, message: "Name a component or pass --headed, not both. `pixelcheck install chromium` installs full Chromium alone." }
+      const option = installOpts.all ? "--all" : installOpts.headed ? "--headed" : undefined;
+      const r = option
+        ? { ok: false, exitCode: 2, message: `Name a component or pass ${option}, not both. \`pixelcheck install chromium\` installs full Chromium alone.` }
         : await installComponent(component, { onProgress: progress });
       if (r.ok) console.log(chalk.green(`[OK] ${r.message}`));
       else console.error(chalk.red(`[FAIL] ${r.message}`));
       process.exit(r.exitCode);
     }
     let failed = false;
+    if (installOpts.all) {
+      const onResult = ({ ok, message }: ComponentInstall): void => {
+        failed ||= !ok;
+        console.log(ok ? chalk.green(`[OK] ${message}`) : chalk.red(`[FAIL] ${message}`));
+      };
+      await installAll({ onProgress: progress, onResult });
+      finishInstall(failed);
+      return;
+    }
 
     if (!resolveHeadlessShell()?.present) {
       console.log("Installing Chrome Headless Shell ...");
@@ -1026,18 +1075,23 @@ program
       }
     }
 
-    console.log("");
-    if (failed) {
-      console.log(
-        chalk.yellow(
-          "Some installs failed. Re-run `pixelcheck install`, or see " +
-            "docs/INSTALLATION.md for offline / proxy setups.",
-        ),
-      );
-      process.exit(1);
-    }
-    console.log("Run `pixelcheck doctor` to verify your environment.");
+    finishInstall(failed);
   });
+
+/** The last lines of `install`, and its exit code when something is missing. */
+function finishInstall(failed: boolean): void {
+  console.log("");
+  if (failed) {
+    console.log(
+      chalk.yellow(
+        "Some installs failed. Re-run `pixelcheck install`, or see " +
+          "docs/INSTALLATION.md for offline / proxy setups.",
+      ),
+    );
+    process.exit(1);
+  }
+  console.log("Run `pixelcheck doctor` to verify your environment.");
+}
 
 // ── explain command: explain audit issues ───────────────────────────
 

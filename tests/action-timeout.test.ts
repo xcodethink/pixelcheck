@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { sentBeforeTimeout, UnconfirmedKeyError } from "../src/core/action-timeout.js";
+import { sentBeforeClosing, sentBeforeTimeout, UnconfirmedKeyError } from "../src/core/action-timeout.js";
 import { describeError, ERROR_LINE_MAX } from "../src/core/error-text.js";
 import { PageNotAnsweringError } from "../src/core/page-read-limit.js";
 
@@ -176,5 +176,24 @@ describe("an action whose time ran out", () => {
       "    - element is not stable",
     );
     expect(sentBeforeTimeout(err)).toBe(false);
+  });
+});
+
+describe("sentBeforeClosing", () => {
+  const CLOSED = "Target page, context or browser has been closed";
+  const LOOKED = "    - waiting for element to be visible, enabled and stable";
+
+  it("is a click, or a key, that closed the tab it was sent to", () => {
+    expect(sentBeforeClosing(pw(`page.click: ${CLOSED}`, ...FOUND, "  - attempting click action", LOOKED, ...READY, "    - performing click action"))).toBe(true);
+    expect(sentBeforeClosing(pw(`locator.press: ${CLOSED}`, ...FOUND, '  - elementHandle.press("Enter")'))).toBe(true);
+    expect(sentBeforeClosing(new Error(`keyboard.press: ${CLOSED}`))).toBe(true);
+  });
+
+  it("is not one of a tab that closed before", () => {
+    expect(sentBeforeClosing(pw(`page.click: ${CLOSED}`, ...FOUND, "  - attempting click action", LOOKED))).toBe(false);
+    expect(sentBeforeClosing(pw(`page.click: ${CLOSED}`, "  - waiting for locator('#order')"))).toBe(false);
+    expect(sentBeforeClosing(pw("page.click: Timeout 1500ms exceeded.", ...FOUND, "  - attempting click action", ...READY, "    - performing click action"))).toBe(false);
+    expect(sentBeforeClosing(new Error(`page.title: ${CLOSED}`))).toBe(false);
+    expect(sentBeforeClosing("closed")).toBe(false);
   });
 });

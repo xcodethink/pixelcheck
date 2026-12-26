@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the test files have fewer assertions than at the last run. It has no way to
   change a test or a baseline image. It runs the project's own code, to which
   the network guard does not apply.
+- **`see` and `act` can open a page in Firefox**, with `browser: "firefox"`,
+  to find what differs there. The result has the same fields, and names a
+  page's problems in the same words, as in Chromium, which stays the default.
+  `pixelcheck install firefox` installs it once, `pixelcheck install --all`
+  every browser; a call never downloads one, and the reply says at once what
+  to run. `pixelcheck doctor` lists the browsers. The network guard covers
+  Firefox too. Natural-language steps, a persona's network speed, and
+  `profile` and `sites` of a session work only in Chromium, and are refused
+  with the reason. Not tried on Windows yet.
 - **Long calls no longer get lost when the client stops waiting.** `run_tests`,
   and `audit_url`, `explore_url` and `diagnose` with a model, reply after 45
   seconds with a `job_id` if they are not done, and go on. The new tool
@@ -71,6 +80,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   walk did not show is listed instead of scored, and script errors are
   decided by what the browser recorded. The steps are kept in
   `~/.pixelcheck/audits` (`AUDIT_AUDITS_RETENTION_DAYS`).
+- **`session` can `export` what was seen in a session**, for an AI to write a
+  document from. The folder has the pages with how far each was covered
+  (`found`, `tried`, `seen`, `checked`), their screenshots, what was done, the
+  network calls with the names of their fields and no values, what was not
+  covered and why, and a template for the document. PixelCheck works the
+  levels out from its own record; the AI cannot set them. What was typed is
+  not in it.
+- **`pixelcheck secret add <name> --site <address>`** puts a password into the
+  password store of your system (macOS keychain, Windows Credential Manager,
+  Secret Service on Linux) for PixelCheck to use on that one site. It asks
+  for it at the terminal. PixelCheck itself keeps only the name and the site.
+  `secret list` and `secret remove` do the rest.
 - **The interactive report shows the picture next to each issue**, of the step
   it was seen at, and opens it at full size. A run with one unit is shown
   expanded. A report by the calling AI says so at the top, gives the reason
@@ -84,6 +105,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read. It works in a `session` too, and the page does not notice. The result
   says in `zoom` what is shown. An element that is not there and one that is
   not visible are told apart.
+- **`see` can number the controls of a page.** With `refs: true` in a
+  `session`, `refs.list` has one line for each button, link and field a person
+  could see and use, such as `[e8] button "Pay" (disabled)`, those in frames
+  and open shadow roots included. A field is `empty` or `filled`, never with
+  what is in it. `*` marks what is new since the last list, and controls of
+  the same name are told apart by what is next to them.
+- **A step of `act` can name its element by that number, or by what it is.**
+  `ref: "e8"` takes a number from the list, in a session, and
+  `find: {"role": "button", "name": "Save"}` works without one. Both reach
+  into frames and open shadow roots, and `drag` takes them for either end.
+  `find` works on one element or on none: when several fit, or none does,
+  nothing is done, and the step lists those it may have meant. A number whose
+  element is gone fails within a second with `error_code: "ref_stale"`. A
+  checkbox the page draws itself is clicked on its label. In a session with
+  `sites`, frames of other sites can be seen and not used.
+- `error_code: "covered"` on an `act` step whose element something else on the
+  page lies over. The error named what it is before, and still does.
 - **A CAPTCHA is no longer reviewed as if it were the page.** When a site
   answers with a CAPTCHA, a check of the browser or a refusal, `see`, `act`,
   `extract`, `judge`, `compare` and `diagnose` say so at the end of the
@@ -296,8 +334,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PIXELCHECK_REPLY=v4` in the server's environment brings all of it back,
   with full page diagnostics; it goes away in 6.0. The library's results and
   report files are unchanged. [MIGRATION.md](MIGRATION.md) names every field.
-- **The descriptions of the MCP tools are shorter**: 28,000 characters for the
-  20 tools, where the 14 tools of 4.0.1 took 30,500; `core` alone takes 13,600.
+- **The descriptions of the MCP tools are shorter**: 28,600 characters for the
+  20 tools, where the 14 tools of 4.0.1 took 30,500; `core` alone takes 14,200.
   Arguments that several tools take are described once, in `see`, `judge` or
   `audit_url`; the other tools say which. The descriptions also say now that
   steps in words, `audit_url` and `explore_url` with a model need
@@ -364,6 +402,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A key that closes the tab it was sent to counts as done, as a click did.
+  The step failed with "The browser closed during the call".
 - **PDF reports no longer claim an accuracy that was not measured.** The
   "within ±1 point of human review" line is gone from every language; the page
   now says what the scores are and what they cannot tell. The methodology page

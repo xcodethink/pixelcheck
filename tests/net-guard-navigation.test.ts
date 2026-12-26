@@ -118,21 +118,23 @@ describe("gotoChecked", () => {
     expect(err.message.split("\n")[1]).toBe("Detail: the guard answered 403 in its place.");
   });
 
-  it("explains a refused https document from the tunnel the guard refused", async () => {
+  it.each([
+    "net::ERR_TUNNEL_CONNECTION_FAILED",
+    // Firefox: the guard answered 403, and closed a tunnel it had opened to look at it.
+    "NS_ERROR_PROXY_FORBIDDEN",
+    "NS_ERROR_NET_RESET",
+  ])("explains a refused https document from the tunnel the guard refused: %s", async (failure) => {
     const { page, visited } = fakePage({
       blocks: [{ target: "10.0.0.1:443", cls: "private" }],
-      hops: [
-        { url: "https://127.0.0.1:3000/go" },
-        { url: "https://10.0.0.1/", redirected: true, failure: "net::ERR_TUNNEL_CONNECTION_FAILED" },
-      ],
-      error: new Error("page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://127.0.0.1:3000/go\nCall log:\n  - navigating"),
+      hops: [{ url: "https://127.0.0.1:3000/go" }, { url: "https://10.0.0.1/", redirected: true, failure }],
+      error: new Error(`page.goto: ${failure} at https://127.0.0.1:3000/go\nCall log:\n  - navigating`),
     });
     const err = (await inScope(() => gotoChecked(page, "https://127.0.0.1:3000/go")).catch((e: unknown) => e)) as Error;
     expect(err).toBeInstanceOf(GuardRefusedPageError);
     expect(err.message.split("\n")).toEqual([
       "Could not open https://127.0.0.1:3000/go: PixelCheck's network guard refused 10.0.0.1:443 " +
         "(a private network address), so there is no page to read. Retrying will not help.",
-      "Detail: page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://127.0.0.1:3000/go",
+      `Detail: page.goto: ${failure} at https://127.0.0.1:3000/go`,
     ]);
     expect(visited.at(-1)).toBe("about:blank");
   });

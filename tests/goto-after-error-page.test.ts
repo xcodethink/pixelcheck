@@ -80,14 +80,33 @@ for (const [where, run] of [
       }
     });
 
-    it("throws a failure once the browser shows its error page, and stops watching", async () => {
-      const { page, listeners } = fakePage([new Error("page.goto: net::ERR_NAME_NOT_RESOLVED at http://site.example/")]);
+    it.each([
+      "net::ERR_NAME_NOT_RESOLVED",
+      "NS_ERROR_UNKNOWN_HOST",
+      "SSL_ERROR_UNKNOWN",
+      "SEC_ERROR_UNKNOWN_ISSUER",
+    ])("throws a failure once the browser shows its error page, and stops watching: %s", async (reason) => {
+      const { page, listeners } = fakePage([new Error(`page.goto: ${reason} at http://site.example/`)]);
       const started = performance.now();
-      await expect(run(() => gotoChecked(page, URL_))).rejects.toThrow("ERR_NAME_NOT_RESOLVED");
+      await expect(run(() => gotoChecked(page, URL_))).rejects.toThrow(reason);
       const took = performance.now() - started;
       expect(took).toBeGreaterThan(15);
       expect(took).toBeLessThan(1000);
       expect(listeners.size).toBe(0);
+    });
+
+    it("says that Firefox refuses the port, where Playwright says the address got in its own way", async () => {
+      const firefox = { browser: () => ({ browserType: () => ({ name: () => "firefox" }) }) };
+      const itself = (documentUri: string): never =>
+        Object.assign(fakePage([interruptedBy(URL_)]).page as object, {
+          context: () => firefox,
+          url: () => URL_,
+          evaluate: async () => documentUri,
+        }) as never;
+      const denied = itself("about:neterror?e=deniedPortAccess&u=http%3A//site.example/");
+      await expect(run(() => gotoChecked(denied, URL_))).rejects.toThrow(/^page\.goto: NS_ERROR_PORT_ACCESS_NOT_ALLOWED at http:\/\/site\.example\/$/);
+      // A page that loads itself again.
+      await expect(run(() => gotoChecked(itself(URL_), URL_))).rejects.toThrow("interrupted by another navigation");
     });
 
     it("gives the second try only the time that is left", async () => {

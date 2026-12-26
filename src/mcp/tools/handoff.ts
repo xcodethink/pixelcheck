@@ -7,6 +7,7 @@
  * is back, so that the AI can tell its user what it is waiting for. What
  * happens in between is in src/core/session/handoff.ts.
  */
+import { evidenceOf } from "../../core/evidence/record.js";
 import { HandoffResultSchema, type HandoffResult } from "../../core/result-schema.js";
 import { browserSessions, DONE_TAB, type HandedOver, type HandoffState } from "../../core/session/index.js";
 import type { ToolDefinition } from "../registry.js";
@@ -71,6 +72,7 @@ export const handoffTool: ToolDefinition = {
   requires: { apiKeys: [], browser: true },
   handler: async (args) => {
     const handed = await browserSessions().handOver(name(args));
+    evidenceOf(name(args))?.interrupted("A person had the browser. What they did in it is not recorded.");
     return reply(name(args), handed.state, handedOverText(handed));
   },
 };

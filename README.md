@@ -458,6 +458,8 @@ box, or `PIXELCHECK_SKIP_BROWSER_DOWNLOAD=1` — fetch them on demand with:
 npx pixelcheck install            # headless audits (default)
 npx pixelcheck install --headed   # also fetch full Chromium for --headed runs and `record`
 npx pixelcheck install ffmpeg     # only this one: headless-shell, ffmpeg or chromium
+npx pixelcheck install firefox    # for see and act with browser: "firefox"
+npx pixelcheck install --all      # all of the above
 ```
 
 Natural-language steps (`act`, `extract` and `observe` in a scenario) and
@@ -805,7 +807,7 @@ When it connects, the server sends the client a short set of instructions (what 
 | `explore_url` | preset | You have a goal in your own words ("find the cheapest plan") and want to know which of your criteria were met. No API key needed. |
 | `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), and the screenshot itself when you ask for it. No API key needed. |
 | `act` | primitive | You want to drive an action sequence (click / fill / scroll / screenshot / natural-language `act` / vision `note`) and get back per-step status + final DOM + screenshot. |
-| `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused, whether the sign-in is saved), close one or all of them, or delete a saved profile. |
+| `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused, whether the sign-in is saved), close one or all of them, delete a saved profile, or export what was seen in one to a folder, to write a document from. |
 | `handoff` | meta | A page needs a person: a CAPTCHA, a password you should not see, an approval. It gives the window of a session to your user. No API key needed. |
 | `wait_for_human` | meta | You handed a window over and want to know when they are done. One call waits at most 45 seconds. |
 | `extract` | primitive | You want a typed payload back from a URL — pricing tiers, feature lists, FAQ entries — shaped exactly the way you asked for. Hand the tool a JSON Schema; your agent finds the data in the page's text and the tool checks it against the schema. No API key needed. |
@@ -824,7 +826,7 @@ When it connects, the server sends the client a short set of instructions (what 
 
 #### Fewer tools
 
-`PIXELCHECK_TOOLS` in the server's environment names the groups of tools to offer. All are on by default. A client that shows its model every tool at the start of a conversation spends about 28,000 characters on them, and about 14,000 on `core` alone.
+`PIXELCHECK_TOOLS` in the server's environment names the groups of tools to offer. All are on by default. A client that shows its model every tool at the start of a conversation spends about 28,600 characters on them, and about 14,200 on `core` alone.
 
 | Group | Tools |
 |---|---|
@@ -928,6 +930,17 @@ With `inline_image: true`, a `see` or `act` reply also holds the screenshot as a
 
 The part is an element, of which the first visible match is taken, or an area in page pixels from the top left. `scale` is 2 unless you pass another, from 1 to 4. The image is at most 1,568 px a side: a larger part is shown at a smaller scale, or cut, and `zoom.note` in the result says so. The page is not told, so its layout stays as it is; a photo on it has no more detail than the page loaded. The image is in the reply, and the page summary is left out unless `include_dom` is `true`. When no element matches the selector, or none of the matches is visible, the call fails and says which.
 
+**The controls by number.** With `refs: true` in a `session`, `see` lists every button, link and field a person could see and use, in frames and open shadow roots too:
+
+```text
+[e3] textbox "Email" (filled)
+[e5] button "Edit" near "Ana Lopez"
+*[e8] button "Pay" (disabled) testid=pay
+[f1e2] textbox "Card number" (empty) (in frame pay.example)
+```
+
+What is in a field is never listed, only whether it is `empty` or `filled`. `*` marks a control that was not there when the page was last listed, such as the buttons of a dialog a click opened. Of more than 200 controls, the reply has the first 160 and the last 40, and `refs.file` has all of them. The numbers hold until the next list, or until the page is left. `act` takes them as `ref`: see [which element](#act-elements).
+
 In a `see` or `act` reply, `diagnostics` is short:
 
 ```jsonc
@@ -978,11 +991,11 @@ Each step kind:
 | Kind | Cost | Notes |
 |---|---|---|
 | `goto` | 0 | Re-navigate. Supports `wait_for` (load / domcontentloaded / networkidle / CSS selector). |
-| `click` / `fill` / `press` / `wait` / `wait_for` / `scroll` | 0 | Direct Playwright. No LLM. |
-| `hover` | 0 | Puts the pointer over `selector` and gives a menu 0.3 s to open. |
+| `click` / `fill` / `press` / `wait` / `wait_for` / `scroll` | 0 | Direct Playwright. No LLM. [Which element](#act-elements): below. |
+| `hover` | 0 | Puts the pointer over the element and gives a menu 0.3 s to open. |
 | `select` | 0 | Chooses in a `<select>` by one of `label`, `value` and `index` (from 0); an array chooses several. `output.selected` says what is chosen then, `output.options` which options there are when the asked one is not. |
 | `upload` | 0 | Gives a file field, or the button that opens one, up to 10 `files`. See [which files](#uploads) below. |
-| `drag` | 0 | Drags what the selector `from` matches onto what `to` matches. |
+| `drag` | 0 | Drags the element `from` onto the element `to`: a selector, or an object with `find` or `ref`. |
 | `tab` | 0 | `do`: `list`, `switch` or `close`, with the tab's number in `index`. After a switch the steps, the final screenshot and the page fields are that tab's. |
 | `back` | 0 | Goes back one page. Fails when there is none. |
 | `offline` | 0 | Cut the network, or give it back with `offline: false`. See [below](#simulating-the-network-mocks-and-offline). |
@@ -991,6 +1004,23 @@ Each step kind:
 | `note` | ~$0.005 | One vision call against the current page. Works on either engine. |
 
 Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas/act-result.schema.json)) with `engine` (`"playwright"` | `"stagehand"`), `steps[]` (each with `status`, `duration_ms`, `cost_usd`, optional `screenshot` / `note` / `output` / `error`, and `navigated_to` when the page's address changed), final `dom` / `console` / `screenshot`, and total `cost_usd`. Failure semantics: `stop_on_error: true` (default) skips remaining steps after the first failure (recorded as `status: "skipped"`); `false` runs them all and the top-level `status` is `"error"` if any failed. Artefacts land under `$AUDIT_ACTS_DIR` or `~/.pixelcheck/acts/<UTC-iso>-<rand6>/`. See [ADR-012](./docs/decisions/ADR-012-act-primitive.md) for design rationale.
+
+<a id="act-elements"></a>**Which element.** A step names the element it works on in one of three ways:
+
+```jsonc
+{ "type": "click", "selector": "button[type=submit]" }                    // CSS, or any other Playwright selector
+{ "type": "click", "find": { "role": "button", "name": "Save" } }         // what it is, and what it is called
+{ "type": "click", "ref": "e8" }                                          // its number in the list of `see` with `refs: true`, in a session
+{ "type": "drag", "from": { "ref": "e12" }, "to": { "find": { "role": "region", "name": "Done" } } }
+```
+
+- `find` and `ref` also reach into frames and open shadow roots.
+- **`find` works on one element, or on none.** The `name` can be a part of the whole one, in upper or lower case; an element with exactly that name goes before those that only have it in theirs. When several fit, nothing is done, and `output.controls` lists them with their numbers. When none does, it waits up to 5 seconds (or `timeout_ms`), and then lists those closest to it.
+- **A number is good for the page it was given for.** When the element was removed or drawn again, or another page is open, the step fails within a second with `error_code: "ref_stale"`, and nothing is done. Ask `see` for new numbers.
+- A click that something else on the page lies over, such as a cookie banner, fails with `error_code: "covered"`, and the error says what it is.
+- A checkbox, radio button or switch that the page draws itself, over a hidden one, is clicked on its label with `find` and `ref`, as a person would.
+- In a session with `sites`, what is in a frame of another site can be seen, and not used.
+- A [saved test](#save-test) has neither numbers nor the way they were found: it finds each element by its role and name, or as Playwright's recorder would.
 
 **Dialogs.** An `alert`, `confirm` or `prompt` the page opens is dismissed, as if the visitor pressed Cancel, and the step says so. To press OK, put `"on_dialog": "accept"` on the step that opens it, with `"prompt_text"` for what to enter in a prompt. It holds for that step only. `output.dialogs` lists what each dialog said and how it was answered.
 
@@ -1046,7 +1076,7 @@ Without `session`, each `see` and `act` call opens a browser and closes it again
 { "session": "shop", "url": "http://localhost:3000/orders" }
 ```
 
-The tool `session` lists the open ones, closes them, and deletes a saved profile (see below):
+The tool `session` lists the open ones, closes them, deletes a saved profile, and exports what was seen (both below):
 
 ```jsonc
 // MCP tools/call arguments
@@ -1058,7 +1088,7 @@ The tool `session` lists the open ones, closes them, and deletes a saved profile
 ```
 
 - **Name**: up to 32 characters: `a` to `z`, digits, `-` and `_`.
-- **Fixed when it opens**: `persona`, `locale`, `timezone`, `profile`, `sites` and `headless` (`true` unless you pass `false`). A later call may leave them out or repeat them; with another value it is refused, since a page read in the wrong language looks like a finding. Use another session name for that. The viewport can change with every call.
+- **Fixed when it opens**: `browser`, `persona`, `locale`, `timezone`, `profile`, `sites` and `headless` (`true` unless you pass `false`). A later call may leave them out or repeat them; with another value it is refused, since a page read in the wrong language looks like a finding. Use another session name for that. The viewport can change with every call.
 - **One call at a time**: a second call waits for the first, up to 30 seconds, then fails with `session_busy`.
 - **How long it lasts**: until you close it, until it was unused for 30 minutes (`PIXELCHECK_SESSION_IDLE_MINUTES`), or until the MCP server stops. Then its cookies and sign-ins are deleted, unless it has a `profile`.
 - **How many**: 3 for one server (`PIXELCHECK_MAX_SESSIONS`), 6 on the machine, 10 tabs in each. When the machine is full, the session that was unused the longest is closed, if that is more than 5 minutes; otherwise the call fails with `session_limit` and lists those in use.
@@ -1081,6 +1111,48 @@ The tool `session` lists the open ones, closes them, and deletes a saved profile
 - It needs `sites`, so that a browser with your sign-ins does not end up somewhere else.
 - `see` and `act` record no video and no copy of the network traffic, in any session.
 - On Windows it has not been tried with a real browser yet.
+
+**Passwords your agent does not see.** You add a password once, in a terminal of your own. It goes into the password store of your system, and PixelCheck keeps only its name and the site it is for:
+
+```bash
+pixelcheck secret add shop-test --site https://test.example.com
+```
+
+- **It asks for the user name and the password**, and shows nothing of the password while you type. It takes none as an option or from a pipe, since your agent, your shell's history and other programs could read it there.
+- **Where it is kept**: in the macOS keychain, in the Windows Credential Manager, or on a Linux desktop in the Secret Service (GNOME Keyring, KWallet), which needs `secret-tool` (package `libsecret-tools`). When that store cannot be used, the command fails; the password is not kept anywhere else instead. On macOS, `--keychain <file>` keeps it in a keychain file other than your own.
+- **`--site`** is one address: protocol, name and port. `http://` works only for this machine.
+- `pixelcheck secret list` shows names and sites. `pixelcheck secret remove <name>` deletes the password from the store too. `--replace` puts a new one in the place of the old.
+- **What it does not protect from**: a program that runs as you can ask the store for the password, as PixelCheck does. That includes an agent with a shell. Use test accounts.
+
+**Export what was seen, to write a document from.** After your agent has walked through a site in a session, the action `export` writes the evidence to a folder. PixelCheck gives the evidence only; your agent writes the document.
+
+```jsonc
+// tool: session
+{ "action": "export", "session": "shop", "folder": "docs/evidence/shop" }
+```
+
+| File | What it is |
+|---|---|
+| `evidence.md` | Each page with its level, headings, links, what was done there, its screenshots and the steps they come from; what was not covered; the network calls; every step |
+| `evidence.json` | The same, for programs |
+| `screenshots/` | The pictures `see` and `act` took |
+| `document-template.md` | A template for the document, with rules for what each level allows it to say |
+
+PixelCheck works out the level of a page from its own record. No argument changes it:
+
+| Level | When |
+|---|---|
+| `checked` | It was seen, something was done on it (a click, a fill), and a `wait_for` step after that in the same call found the result |
+| `seen` | It was opened, and there is a screenshot and a summary of it |
+| `tried` | It was opened, but there was an error, a CAPTCHA or a sign-in page in its place, or no screenshot with a summary was taken |
+| `found` | A page links to it, and it was not opened |
+
+Pages that are `tried` or `found` are listed as not covered, with the reason: not opened, needs a sign-in, blocked, did not work, or no evidence of its content.
+
+- **Network calls** are listed with method, path, status and the names of the fields. Their values are not kept. A part of a path that looks like a value, such as an order number, becomes `{id}`; a plain word is kept.
+- **Left out**: what was typed, passwords and tokens, the full text of the pages, and what a person did after a `handoff`. The screenshots show what the pages showed, and headings and links are the page's own words, so look through the folder before you pass it on.
+- **`folder`** has to be a new one in the project the MCP server was started in. Without it, the export goes to `~/.pixelcheck/exports/`, where it stays until you delete it.
+- **Every session is recorded**, in the server's memory: up to 500 calls, 2,000 links and 1,000 different network calls for each of the last 10 sessions. An export also works after the session was closed, but not after the server has stopped. Calls without a `session` are not recorded.
 
 **Keep a session to certain sites.** With `sites`, its tabs open only these, whether the call, a link, a script, a form, a redirect or a new tab leads elsewhere. It works without a `profile` too.
 
@@ -1166,6 +1238,27 @@ A call takes up to 20 rules, and the first one that matches a request answers it
 - **Service workers are off while there are rules**, since they could answer from their own store. Without rules they work as usual, also offline.
 - **Not simulated**: WebSockets, requests of a shared worker, and the address a redirect leads to, which the browser asks the server for. While there are rules, the browser's question whether another site allows a request (CORS preflight) is always answered with yes.
 - **Only in `see` and `act`.** A call to another tool, or a scenario file, that has `mocks` or `offline` is refused: reviews and audits are about the real site. The result cache is not used either.
+
+#### Other browsers: `browser`
+
+`see` and `act` open pages in Chromium. With `browser: "firefox"` they use Firefox, to find what looks or works differently there:
+
+```jsonc
+{ "url": "http://localhost:3000/checkout", "browser": "firefox" }
+```
+
+Install it once, in a terminal: `npx pixelcheck install firefox`. A call never downloads it: while it is missing, the reply says so at once and names that command. `pixelcheck doctor` lists which browsers are installed.
+
+The result has the same fields as in Chromium, with `browser` added, and names the page's problems in the same words. The network guard works as in Chromium. `mocks`, `offline`, `zoom` and `session` work too. What is different:
+
+- **Refused, with the reason**: natural-language `act` steps, a persona's network speed (pass `network_profile: "none"`), and `profile` and `sites` of a session. Leaving one of them out silently would make the result about something else than you asked for.
+- **`diagnostics` has no layout shift** (`cls` is `null`), which only Chromium measures.
+- **A `zoom` is drawn at the page's own size**, and `zoom.note` says so.
+- **In a session**, the browser is chosen when the session opens. A service worker that a page started before can still answer in place of a rule of `mocks`.
+- **A page has no WebRTC**, which would go around the network guard.
+- A call takes one to two seconds longer, and Firefox needs about 1 GB of memory while it is open, three times as much as Chromium.
+
+The other tools, audits and scenarios use Chromium only, and a call that asks them for another browser is refused.
 
 #### `extract` — schema-bound structured extraction
 

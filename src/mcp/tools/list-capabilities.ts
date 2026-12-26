@@ -433,7 +433,7 @@ async function handler(_args: Record<string, unknown>): Promise<ToolResult> {
 export const listCapabilitiesTool: ToolDefinition = {
   name: "list_capabilities",
   description:
-    "Every tool that is on: its kind, what it needs (API keys, a browser, project folders), result schema and cost per call; the tool groups that are off; the environment variables PixelCheck reads (restart the MCP server after changing one); the result cache. No model, no browser, no secret values.",
+    "The tools that are on: kind, needs, result schema and cost per call of each; the tool groups that are off; the environment variables PixelCheck reads (restart the MCP server after changing one); the result cache. No secret values.",
   kind: "meta",
   resultSchema: "ListCapabilitiesResult",
   cacheable: false,

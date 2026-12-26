@@ -148,6 +148,15 @@ function addressParts(address: string): AddressPart[] {
   return parts;
 }
 
+/** The secrets in an address, decoded: what {@link redactUrl} takes out of it. */
+export function secretsInAddress(address: string): string[] {
+  try {
+    return addressParts(address).flatMap((part) => (typeof part === "object" ? [part.value] : []));
+  } catch {
+    return [];
+  }
+}
+
 const inAddress = (hint: string, address: string): string => `${stringCode(hint)} in ${address}`;
 
 /** The secrets of one test, the variables they are read from, and the search for them. */

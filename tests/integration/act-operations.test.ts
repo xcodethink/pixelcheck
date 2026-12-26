@@ -255,7 +255,7 @@ describe("drag", () => {
   it("names the element in the way, and does not ask for a second try when the drop froze the page", async () => {
     const covered = await run("/drag?covered", [{ type: "drag", from: "#card", to: "#done", timeout_ms: 1_000 }]);
     expect(failed(covered)).toMatch(/^Drag on #done did not happen: <div id="over"><\/div> is covering it\./);
-    expect(covered.error_code).toBeUndefined();
+    expect(covered.error_code).toBe("covered");
     const frozen = await run("/drag?frozen", [{ type: "drag", from: "#card", to: "#done", timeout_ms: 1_000 }]);
     expect(failed(frozen)).toContain("it may have taken effect");
     expect(frozen.error_code).toBe("timeout_maybe_applied");

@@ -31,7 +31,7 @@ const inputSchema = {
     skip_network: {
       type: "boolean",
       description:
-        "Do not ask the Anthropic API about the key.",
+        "Do not check the key online.",
     },
   },
 };
@@ -64,9 +64,9 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const doctorTool: ToolDefinition = {
   name: "doctor",
   description:
-    "Check what PixelCheck needs: the page tools (Node, the browser, a real launch; no API key needed) and calls to a model (ANTHROPIC_API_KEY, checked at no cost; project config). " +
+    "Check the page tools (Node, the browser, a real launch; no API key needed) and calls to a model (ANTHROPIC_API_KEY, checked at no cost; project config). " +
     "The reply is an error only when the page tools are not ready. " +
-    "Call it when a browser tool fails to launch, with fix: true to download a missing browser; it is not needed before other calls.",
+    "Call it when a browser tool fails to launch, with fix: true to download a missing browser; not needed before other calls.",
   kind: "meta",
   cacheable: false,
   costEstimateUsd: { typical: 0, min: 0, max: 0, unit: "per_call" },

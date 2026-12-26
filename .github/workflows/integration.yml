@@ -67,13 +67,13 @@ jobs:
       - name: npm ci
         run: npm ci
 
-      - name: Install Chromium (with deps)
+      - name: Install the browsers (with deps)
         # `--with-deps` installs the Linux libraries Chromium needs
         # (libgbm, libxshmfence, etc) — ubuntu-latest does NOT have
         # them by default. Without this Playwright Test fails on
         # `chromium.launch()` with cryptic "browserType.launch:
         # Failed to launch chromium ..." errors.
-        run: npx playwright install chromium --with-deps
+        run: npx playwright install chromium firefox --with-deps
 
       - name: Build (tests start the built server and dist/core/file-lock.js)
         run: npm run build
@@ -100,8 +100,8 @@ jobs:
       - name: npm ci
         run: npm ci
 
-      - name: Install Chromium (with deps)
-        run: npx playwright install chromium --with-deps
+      - name: Install the browsers (with deps)
+        run: npx playwright install chromium firefox --with-deps
 
       - name: Build (tests start the built server)
         run: npm run build
@@ -178,14 +178,20 @@ jobs:
       - name: npm ci
         run: npm ci
 
-      - name: Install Chromium
-        run: npx playwright install chromium
+      - name: Install the browsers
+        run: npx playwright install chromium firefox
 
       - name: Smoke and network guard tests (Playwright)
         run: npx playwright test smoke guard-
 
       - name: Network guard tests (vitest)
         run: npx vitest run --config vitest.integration.config.ts tests/integration/net-guard
+
+      - name: Build (the next tests start the built MCP server)
+        run: npm run build
+
+      - name: Other browsers than Chromium (vitest)
+        run: npx vitest run --config vitest.integration.config.ts tests/integration/other-browsers.test.ts
 
       - name: Upload Playwright report on failure
         if: failure()

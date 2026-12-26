@@ -21,6 +21,7 @@ import {
   type ActStep,
 } from "../../core/primitives/act.js";
 import type { DialogAnswer } from "../../core/dialogs.js";
+import { checkTargets, type DragEnd, type ElementTarget, type FindBy, type PossibleTarget } from "../../core/refs/target.js";
 import type { OptionChoice } from "../../core/page-operations.js";
 import type { WaitFor } from "../../core/primitives/see.js";
 import { checkSaveTest, savedTestText, type SaveTest } from "../../core/codegen/save-test.js";
@@ -79,7 +80,18 @@ export const stepShape = {
     selector: {
       type: "string",
       description:
-        "[click/fill/hover/select/upload/wait_for/scroll] CSS selector. [press] Optional; without it the key goes to the page.",
+        "[click/fill/press/hover/select/upload/wait_for/scroll] CSS selector. A press without one goes to the page.",
+    },
+    find: {
+      type: "object",
+      properties: { role: { type: "string" }, name: { type: "string" } },
+      required: ["role"],
+      description:
+        "[click/fill/press/hover/select/upload/scroll] Instead of selector: {role: 'button', name: 'Save'}. Fails with a list when several fit.",
+    },
+    ref: {
+      type: "string",
+      description: "[click/fill/press/hover/select/upload/scroll] In a `session`, instead of selector: 'e8', from see's last refs.list.",
     },
     value: {
       ...ONE_OR_SEVERAL("string"),
@@ -113,8 +125,8 @@ export const stepShape = {
       maxItems: MAX_UPLOAD_FILES,
       description: "[upload] Paths of files in the project folder.",
     },
-    from: { type: "string", description: "[drag] What to drag: a selector." },
-    to: { type: "string", description: "[drag] Where to drop it: a selector." },
+    from: { type: ["string", "object"], description: "[drag] What to drag: a selector, {ref} or {find}." },
+    to: { type: ["string", "object"], description: "[drag] Where to drop it." },
     do: {
       type: "string",
       enum: ["list", "switch", "close"],
@@ -133,7 +145,7 @@ export const stepShape = {
     instruction: {
       type: "string",
       description:
-        "[act] What to do, in words, e.g. 'Click Sign up in the navigation'.",
+        "[act] In words, e.g. 'Click Sign up in the navigation'.",
     },
     goal: {
       type: "string",
@@ -148,7 +160,7 @@ export const stepShape = {
     wait_for: {
       type: "string",
       description:
-        "[goto] load, domcontentloaded, networkidle or a CSS selector. Default load.",
+        "[goto] What to wait for, as in `see`. Default load.",
     },
     on_dialog: {
       type: "string",
@@ -170,7 +182,7 @@ export const MAX_ACT_STEPS = 100;
 const inputSchema = {
   type: "object",
   properties: {
-    url: { type: "string", description: "The page to start on. Leave out in a `session` to go on with the page it has open." },
+    url: { type: "string", description: "Leave out in a `session` to go on with the page it has open." },
     ...undescribedArgs(SESSION_ARGS),
     steps: { type: "array", description: `In order, at most ${MAX_ACT_STEPS}.`, maxItems: MAX_ACT_STEPS, items: stepShape },
     ...undescribedArgs(VIEWER_ARGS),
@@ -179,13 +191,13 @@ const inputSchema = {
     wait_for: {
       type: "string",
       description:
-        "For the first page, as in `see`. By default the page also settles before a capture that follows a click, fill, press or act step; with a value of yours no step is waited for.",
+        "For the first page, as in `see`. Only without it does the page also settle before a capture that follows a click, fill, press or act step.",
     },
     ...undescribedArgs({ ...CONTENT_ARGS, ...INLINE_IMAGE_ARGS, diagnostics: DIAGNOSTICS_ARG, ...SIMULATION_ARGS }),
     save_test: {
       type: "object",
       description:
-        'When every step worked, write them to the project as a Playwright test: {"file": "tests/e2e/checkout.spec.ts", "name": "checkout works"}. Secrets become environment variables. overwrite: true replaces the file.',
+        "When every step worked, write them to the project as a Playwright test: {file: 'tests/checkout.spec.ts', name: 'checkout works'}. Secrets become environment variables. overwrite: true replaces the file.",
       properties: { file: { type: "string" }, name: { type: "string" }, overwrite: { type: "boolean" } },
       required: ["file"],
     },
@@ -193,7 +205,7 @@ const inputSchema = {
     engine: {
       type: "string",
       enum: ["playwright", "stagehand"],
-      description: "Default: stagehand when there is an `act` step, else playwright.",
+      description: "By default the steps decide.",
     },
   },
   required: ["steps"],
@@ -270,7 +282,30 @@ function tabNumber(s: Record<string, unknown>, i: number): number | undefined {
   throw new Error(`steps[${i}].index must be the number of a tab, from 0`);
 }
 
+/** How a step, or one end of a drag, names its element. That it does so in one way is checked with the whole list ({@link checkTargets}). */
+function target(s: Record<string, unknown>, at: string): PossibleTarget {
+  // Some callers fill in every field: an empty one says nothing.
+  const given = (value: unknown): boolean => value !== undefined && value !== null && value !== "";
+  return {
+    ...(given(s.selector) ? { selector: requireString(s.selector, `${at}.selector`) } : {}),
+    ...(given(s.ref) ? { ref: requireString(s.ref, `${at}.ref`) } : {}),
+    ...(given(s.find) ? { find: findBy(s.find, `${at}.find`) } : {}),
+  };
+}
+
+function findBy(value: unknown, at: string): FindBy {
+  const find = asObject(value);
+  if (!find) throw new Error(`${at} must be an object such as {"role": "button", "name": "Save"}`);
+  return { role: requireString(find.role, `${at}.role`), ...(find.name !== undefined && find.name !== null ? { name: requireString(find.name, `${at}.name`) } : {}) };
+}
+
+function dragEnd(value: unknown, at: string): DragEnd {
+  const end = asObject(value);
+  return end ? (target(end, at) as Exclude<DragEnd, string>) : requireString(value, at);
+}
+
 function coerceStep(s: Record<string, unknown>, i: number): ActStep {
+  const on = (): ElementTarget => target(s, `steps[${i}]`) as ElementTarget;
   const t = s.type as string;
   switch (t) {
     case "goto":
@@ -283,13 +318,13 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
     case "click":
       return {
         type: "click",
-        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...on(),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "fill":
       return {
         type: "fill",
-        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...on(),
         value: requireString(s.value, `steps[${i}].value`),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
@@ -297,19 +332,19 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
       return {
         type: "press",
         key: requireString(s.key, `steps[${i}].key`),
-        selector: typeof s.selector === "string" ? s.selector : undefined,
+        ...target(s, `steps[${i}]`),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "hover":
       return {
         type: "hover",
-        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...on(),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "select":
       return {
         type: "select",
-        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...on(),
         ...optionChoice(s, i),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
@@ -320,7 +355,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
       }
       return {
         type: "upload",
-        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...on(),
         files,
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
@@ -328,8 +363,8 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
     case "drag":
       return {
         type: "drag",
-        from: requireString(s.from, `steps[${i}].from`),
-        to: requireString(s.to, `steps[${i}].to`),
+        from: dragEnd(s.from, `steps[${i}].from`),
+        to: dragEnd(s.to, `steps[${i}].to`),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "tab":
@@ -359,7 +394,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
     case "scroll":
       return {
         type: "scroll",
-        selector: typeof s.selector === "string" ? s.selector : undefined,
+        ...target(s, `steps[${i}]`),
         delta_y: typeof s.delta_y === "number" ? s.delta_y : undefined,
         to_bottom: typeof s.to_bottom === "boolean" ? s.to_bottom : undefined,
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
@@ -400,6 +435,7 @@ function saveTestArg(args: Record<string, unknown>, url: string | undefined): Sa
 async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
   const url = await urlArg(args);
   const steps = coerceSteps(args.steps);
+  checkTargets(steps, { inSession: sessionArg(args) !== undefined });
   const simulated = simulationArgs(args);
   // What a step may not open or send is refused before anything has run.
   const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
@@ -456,7 +492,7 @@ function refuseStagehand(steps: ActStep[], engine: unknown): void {
 export const actTool: ToolDefinition<ToolContent> = {
   name: "act",
   description:
-    "Open a URL and run steps on the page: click, fill, choose in a list, upload, drag, go back, switch tabs, wait, screenshot and more. Returns the status of each step, and then the page as `see` does. Fixed steps need no API key. Two need ANTHROPIC_API_KEY: `act`, an instruction in words, which also needs `pixelcheck install agent`, and `note`, a question to a vision model. Each call opens a new browser and keeps no cookies, logins or page state, unless it names a `session`." +
+    "Open a URL and run steps on the page, such as click, fill, select, upload, drag, tab and screenshot. Returns each step's status, then the page as `see` does. Fixed steps need no API key. Two need ANTHROPIC_API_KEY: `act`, an instruction in words, which also needs `pixelcheck install agent`, and `note`, a question to a vision model. A call keeps no cookies, logins or page state, unless it names a `session`." +
     DESCRIBED_IN("see"),
   kind: "primitive",
   resultSchema: "ActResult",

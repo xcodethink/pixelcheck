@@ -1,5 +1,6 @@
 /**
- * Records each `see` or `act` call in an audit's session as a step.
+ * Records each `see` or `act` call in an audit's session as a step. The
+ * evidence of any session (core/evidence) is made of the same steps.
  *
  * What is kept is what the browser gave, not what the AI says about it: the
  * address, the errors, and a copy of the screenshot. What was typed into a
@@ -10,6 +11,7 @@ import * as path from "node:path";
 
 import type { PageProblem } from "../block-page.js";
 import { clipText } from "../error-text.js";
+import { inWords } from "../refs/target.js";
 import type { ConsoleError } from "../types.js";
 import { redactUrl } from "../url-redaction.js";
 import { auditDir, readAudit, saveAudit, type AuditStep, type CallerAudit } from "./store.js";
@@ -38,6 +40,8 @@ export interface RecordedCall {
   tool: "see" | "act";
   url?: unknown;
   steps?: unknown;
+  /** The elements a step named by number or by role and name, as the page calls them. */
+  worksOn?: ReadonlyMap<number, readonly string[]>;
   zoom?: unknown;
   mocks?: unknown;
   offline?: unknown;
@@ -45,18 +49,27 @@ export interface RecordedCall {
 
 const text = (value: unknown): string => (typeof value === "string" ? clipText(value, TEXT_MAX) : "");
 
-/** One action of `act`, without what it typed. */
-function described(step: unknown): string {
+/** An element as a step names it. One that has only a number is called by what the page calls it, with the number after that. */
+function element(given: unknown, asFound: string | undefined): string {
+  if (given === null || typeof given !== "object") return text(given);
+  const { selector, ref, find } = given as Record<string, unknown>;
+  if (typeof ref === "string") return [text(asFound), `[${text(ref)}]`].filter(Boolean).join(" ");
+  const { role, name } = (find ?? {}) as Record<string, unknown>;
+  return typeof role === "string" ? inWords({ role: text(role), ...(typeof name === "string" ? { name } : {}) }) : text(selector);
+}
+
+/** One action of `act`, without what it typed. `found` has the elements it worked on, as the page calls them. */
+export function described(step: unknown, found: readonly string[] = []): string {
   if (step === null || typeof step !== "object") return "";
   const s = step as Record<string, unknown>;
-  const on = text(s.selector);
+  const on = element(s, found[0]);
   switch (s.type) {
     case "goto":
       return `goto ${typeof s.url === "string" ? clipText(redactUrl(s.url), TEXT_MAX) : ""}`;
     case "press":
       return `press ${text(s.key)}${on ? ` in ${on}` : ""}`;
     case "drag":
-      return `drag ${text(s.from)} to ${text(s.to)}`;
+      return `drag ${element(s.from, found[0])} to ${element(s.to, found[1])}`;
     case "tab":
       return `tab ${text(s.do)}${typeof s.index === "number" ? ` ${s.index}` : ""}`;
     case "wait":
@@ -68,9 +81,14 @@ function described(step: unknown): string {
   }
 }
 
+/** What {@link described} says, for a reply: without what a page calls its elements. */
+export function inOwnWords(did: string): string {
+  return did.replace(/ \S+(?: "(?:[^"\\]|\\.)*")? (?=\[(?:f\d+)?e\d+\])/g, " ");
+}
+
 function whatWasDone(call: RecordedCall): string[] {
   const opened = typeof call.url === "string" ? [`open ${clipText(redactUrl(call.url), TEXT_MAX)}`] : [];
-  const actions = Array.isArray(call.steps) ? call.steps.map(described).filter(Boolean) : [];
+  const actions = Array.isArray(call.steps) ? call.steps.map((step, i) => described(step, call.worksOn?.get(i))).filter(Boolean) : [];
   return [
     ...opened,
     ...actions,
@@ -84,6 +102,25 @@ function failedRequests(result: RecordedResult): number {
   const network = result.diagnostics?.network;
   if (!network) return 0;
   return network.failure_count + network.requests.filter((r) => r.status !== null && r.status >= 400).length;
+}
+
+/** A finished call as a step: all but its number and its picture, which whoever keeps the step gives it. */
+export function stepOf(call: RecordedCall, result: RecordedResult, now: Date): Omit<AuditStep, "id" | "screenshot" | "screenshot_sha256"> {
+  const errors = result.console?.errors ?? [];
+  return {
+    tool: call.tool,
+    did: whatWasDone(call),
+    status: result.status,
+    ...(result.error !== undefined ? { error: result.error } : {}),
+    url: redactUrl(result.url_final),
+    title: result.title,
+    at: now.toISOString(),
+    duration_ms: result.duration_ms,
+    console_errors: errors.slice(0, ERRORS_KEPT),
+    page_errors: errors.filter((e) => e.type === "pageerror").length,
+    failed_requests: failedRequests(result),
+    ...(result.page_problem ? { page_problem: result.page_problem.kind } : {}),
+  };
 }
 
 /** What the session had to say that belongs in the report. */
@@ -112,23 +149,7 @@ export async function recordStep(
     await fs.promises.copyFile(result.screenshot.path, path.join(auditDir(audit.id), file), fs.constants.COPYFILE_FICLONE);
     screenshot = { screenshot: file, screenshot_sha256: result.screenshot.sha256 };
   }
-  const errors = result.console?.errors ?? [];
-  const step: AuditStep = {
-    id,
-    tool: call.tool,
-    did: whatWasDone(call),
-    status: result.status,
-    ...(result.error !== undefined ? { error: result.error } : {}),
-    url: redactUrl(result.url_final),
-    title: result.title,
-    at: now.toISOString(),
-    duration_ms: result.duration_ms,
-    ...screenshot,
-    console_errors: errors.slice(0, ERRORS_KEPT),
-    page_errors: errors.filter((e) => e.type === "pageerror").length,
-    failed_requests: failedRequests(result),
-    ...(result.page_problem ? { page_problem: result.page_problem.kind } : {}),
-  };
+  const step: AuditStep = { id, ...stepOf(call, result, now), ...screenshot };
   // Read again: the verdict may have come while this call ran.
   const current = readAudit(audit.id);
   if (current.reported) return undefined;

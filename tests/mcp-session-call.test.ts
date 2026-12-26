@@ -4,6 +4,10 @@
  * registry are stand-ins; tests/integration/mcp-sessions.test.ts runs the
  * same calls with Chromium.
  */
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/core/primitives/see.js", async (original) => ({
@@ -20,9 +24,15 @@ vi.mock("../src/core/session/index.js", async (original) => ({
   browserSessions: () => registry,
 }));
 
+import { BrowserArgumentError } from "../src/core/browser/browser-name.js";
+import { beginAudit } from "../src/core/caller-audit/brief.js";
+import { sessionOf } from "../src/core/caller-audit/store.js";
+import { runInCallScope } from "../src/core/call-scope.js";
+import { evidenceOf, forgetEvidence } from "../src/core/evidence/record.js";
 import { act } from "../src/core/primitives/act.js";
 import { see } from "../src/core/primitives/see.js";
 import { SessionArgumentError, SessionError, type SessionUse } from "../src/core/session/index.js";
+import { PersonaSchema } from "../src/core/types.js";
 import { CALL_TIME_MARGIN_MS, callTimeLimit, CallTimeLimitError } from "../src/mcp/call-time-limit.js";
 import { thrownToolError } from "../src/mcp/server.js";
 import { actTool } from "../src/mcp/tools/act.js";
@@ -89,6 +99,49 @@ describe("a call without a session", () => {
     await actTool.handler({ url: URL_A, steps: [], persona: PERSONA, timezone: "UTC" });
     expect(acted().persona).toMatchObject({ id: PERSONA, locale: "vi-VN", timezone: "UTC" });
     await expect(seeTool.handler({ url: URL_A, locale: "Portuguese!" })).rejects.toThrow("is not a language tag");
+  });
+});
+
+describe("a call that names a browser", () => {
+  it("works in that one, alone and in a session", async () => {
+    await seeTool.handler({ url: URL_A, browser: "firefox" });
+    expect(seen().browser).toBe("firefox");
+    await actTool.handler({ url: URL_A, steps: [], browser: "firefox", session: "shop" });
+    expect(asked().options).toEqual({ browser: "firefox" });
+  });
+
+  it("is told which one a session is in", async () => {
+    lease.settings = { ...lease.settings, browser: "firefox" };
+    await seeTool.handler({ session: "shop" });
+    expect(asked().options).toEqual({});
+    expect(seen().browser).toBe("firefox");
+  });
+
+  it("is refused for a name that is not one, before anything opens", async () => {
+    for (const args of [{ browser: "safari" }, { browser: "Firefox", session: "shop" }]) {
+      await expect(seeTool.handler({ url: URL_A, ...args })).rejects.toThrow("`browser` must be one of chromium, firefox");
+    }
+    expect(see).not.toHaveBeenCalled();
+    expect(registry.run).not.toHaveBeenCalled();
+  });
+
+  it("is refused in an audit, which works in Chromium", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "session-call-"));
+    vi.stubEnv("PIXELCHECK_HOME", home);
+    try {
+      const persona = PersonaSchema.parse({
+        id: "us-desktop", display_name: "US desktop", country: "US", language: "en", locale: "en-US", timezone: "UTC",
+        device_class: "desktop", viewport: { width: 1280, height: 800 }, payment_tier: "free", mental_model: "Wants the price first.", critical_concerns: ["price"],
+      });
+      const session = sessionOf(beginAudit({ tool: "audit_url", url: URL_A, persona }).id);
+      await expect(seeTool.handler({ url: URL_A, session, browser: "firefox" })).rejects.toThrow("This session is an audit, and audits use Chromium. Leave out `browser`.");
+      expect(registry.run).not.toHaveBeenCalled();
+      await seeTool.handler({ url: URL_A, session, browser: "chromium" });
+      expect(registry.run).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 
@@ -229,6 +282,68 @@ describe("a session that keeps its sign-ins", () => {
     lease.checkAfterFailure.mockResolvedValueOnce(new SessionError("session_lost", "The browser ended."));
     vi.mocked(see).mockResolvedValueOnce(result({ loaded_at: "", status: "error", error: "Target closed" }) as never);
     expect((await seeTool.handler(args)).content).toHaveLength(1);
+  });
+});
+
+it("a browser that cannot do what is asked is refused with the whole reason", () => {
+  const long = `The persona's network speed can be imitated only in Chromium. ${"Pass another one. ".repeat(12)}`;
+  const reply = thrownToolError("see", new BrowserArgumentError(long));
+  expect(reply.isError).toBe(true);
+  expect(textOf(reply.content[0]!)).toBe(`see failed: ${long}`);
+});
+
+describe("the evidence of a session", () => {
+  const steps = [{ type: "fill", selector: "#password", value: "plain words 1" }];
+  let context: EventEmitter;
+  const listening = () => context.eventNames();
+
+  beforeEach(() => {
+    forgetEvidence();
+    context = new EventEmitter();
+    Object.assign(lease, { session: "shop", opened: true, context });
+  });
+
+  it("has every call, and nothing is listened to between two of them", async () => {
+    vi.mocked(act).mockImplementationOnce(async (options) => {
+      expect(listening()).toContain("request");
+      // A field that could not be read counts as a secret one.
+      options._typed!("plain words 1", undefined);
+      return result({ steps: [{ type: "fill", status: "ok" }], url_final: `${URL_A}welcome`, dom: { headings: ["plain words 1"], summary: "" } }) as never;
+    });
+    await actTool.handler({ session: "shop", url: URL_A, steps });
+    expect(listening()).toEqual([]);
+    Object.assign(lease, { opened: false });
+    await seeTool.handler({ session: "shop" });
+    expect(listening()).toEqual([]);
+
+    const evidence = evidenceOf("shop")!;
+    expect(evidence.steps.map((s) => [s.id, s.tool])).toEqual([["s1", "act"], ["s2", "see"]]);
+    expect(evidence.steps[0]!.asked).toEqual([URL_A]);
+    // What was typed into a password field is known, to be taken out of the export.
+    expect(evidence.mask()("Hello plain words 1")).not.toContain("plain words 1");
+  });
+
+  it("has no call that was cancelled or thrown out of, and none without a session", async () => {
+    vi.mocked(see).mockRejectedValueOnce(new Error("broken"));
+    await expect(seeTool.handler({ session: "shop", url: URL_A })).rejects.toThrow("broken");
+    expect(listening()).toEqual([]);
+
+    const cancel = new AbortController();
+    vi.mocked(see).mockImplementationOnce(async () => {
+      cancel.abort();
+      return result({ loaded_at: "" }) as never;
+    });
+    await runInCallScope(cancel.signal, () => seeTool.handler({ session: "shop", url: URL_A }));
+    expect(listening()).toEqual([]);
+    await seeTool.handler({ url: URL_A });
+    expect(evidenceOf("shop")!.steps).toEqual([]);
+  });
+
+  it("never makes a call fail", async () => {
+    Object.assign(lease, { context: {} });
+    const reply = await seeTool.handler({ session: "shop", url: URL_A });
+    expect(reply.isError).toBeUndefined();
+    expect(evidenceOf("shop")!.steps).toEqual([]);
   });
 });
 

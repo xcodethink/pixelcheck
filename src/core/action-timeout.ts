@@ -1,5 +1,5 @@
 /**
- * Whether an action that ran out of time may have taken effect.
+ * Whether an action that failed may have taken effect all the same.
  *
  * Playwright waits for the page to confirm a click, a fill, a key, a choice,
  * a drop or an upload. A page
@@ -54,15 +54,20 @@ function afterLast(text: string, pattern: RegExp): string {
   return rest;
 }
 
-/** True when the time ran out after the action was sent to the page, or may have been. */
-export function sentBeforeTimeout(err: unknown): boolean {
-  if (err instanceof UnconfirmedKeyError) return true;
-  if (!(err instanceof Error)) return false;
+/** Playwright's message without its colours, and where its call log starts; undefined for one without. */
+function withLog(err: Error): { text: string; log: string } | undefined {
   // eslint-disable-next-line no-control-regex
   const text = err.message.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
   const at = text.search(/^\s*Call log:\s*$/m);
-  if (at === -1 || !/^\w+\.\w+: Timeout \d+ms exceeded/.test(text)) return false;
-  const log = text.slice(at);
+  return at === -1 ? undefined : { text, log: text.slice(at) };
+}
+
+/** True when the time ran out after the action was sent to the page, or may have been. */
+export function sentBeforeTimeout(err: unknown): boolean {
+  if (err instanceof UnconfirmedKeyError) return true;
+  const said = err instanceof Error ? withLog(err) : undefined;
+  if (!said || !/^\w+\.\w+: Timeout \d+ms exceeded/.test(said.text)) return false;
+  const { text, log } = said;
   if (KEY_SENT.test(log)) return true;
   // Each attempt starts over; only the last one can have been cut short.
   const last = afterLast(log, ATTEMPT);
@@ -72,4 +77,16 @@ export function sentBeforeTimeout(err: unknown): boolean {
   if (call === "page.setInputFiles") return UPLOAD_SENT.test(log);
   if (call === "page.selectOption") return SELECT_SENT.test(last) && !NOT_SELECTABLE.test(afterLast(last, SELECT_SENT));
   return FILL_SENT.test(last) && !NOT_USABLE.test(afterLast(last, FILL_SENT));
+}
+
+/**
+ * True for a click or a key that was sent to a tab which closed before it
+ * was confirmed, as when a button closes its own window. Firefox reports
+ * such a click as failed, and every browser such a key.
+ */
+export function sentBeforeClosing(err: unknown): boolean {
+  if (!(err instanceof Error) || !/^\S+: Target page, context or browser has been closed/.test(err.message)) return false;
+  if (err.message.startsWith("keyboard.press:")) return true;
+  const log = withLog(err)?.log ?? "";
+  return KEY_SENT.test(log) || POINTER_SENT.test(afterLast(log, ATTEMPT));
 }

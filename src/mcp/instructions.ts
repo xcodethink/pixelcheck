@@ -18,7 +18,7 @@ type Line = [group: ToolGroup, text: string];
 const TOOLS: Line[] = [
   ["core", "see: open a URL; returns a screenshot path, the page summary (dom.summary, dom.text_excerpt), console errors and layout."],
   ["core", 'act: open a URL and run steps on the page. Deterministic steps need no API key; "act" (natural-language) and "note" steps need ANTHROPIC_API_KEY.'],
-  ["core", "session: list or close the browsers see and act keep open; delete saved sign-ins."],
+  ["core", "session: list, close or export the browsers see and act keep open; delete saved sign-ins."],
   ["core", "handoff, wait_for_human: have your user pass a CAPTCHA or sign in, in a session's window."],
   [
     "review",

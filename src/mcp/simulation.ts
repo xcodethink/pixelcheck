@@ -12,7 +12,7 @@ export const SIMULATION_ARGS = {
     type: "array",
     items: { type: "object" },
     description:
-      'Rules that answer requests in place of the server: [{"url": "**/api/orders", "status": 500}]. Also method, headers, json or body or body_file, delay_ms, fail: true. The first match counts. A session keeps them until others or [].',
+      "Rules that answer requests in place of the server: [{url: '**/api/orders', status: 500}]. Also method, headers, json or body or body_file, delay_ms, fail: true. The first match counts. A session keeps them until others or [].",
   },
   offline: {
     type: "boolean",
@@ -28,15 +28,20 @@ export function simulationArgs(args: Record<string, unknown>): { mocks?: Checked
   };
 }
 
+/** What a call gives for `name`: itself, and in each page of a `compare`. */
+export function valuesGiven(args: Record<string, unknown>, name: string): unknown[] {
+  // compare takes one page in `a` and one in `b`.
+  const places = [args, args.a, args.b].map((place) => (place ?? {}) as Record<string, unknown>);
+  return places.map((place) => place[name]).filter((value) => value !== undefined && value !== null);
+}
+
 /**
  * Why a tool that takes neither argument is not run with one: it would
  * report on the real site what the caller takes for a simulation.
  */
 export function simulationRefusal(tool: { name: string; inputSchema: unknown }, args: Record<string, unknown>): string | null {
   if ("mocks" in propertiesOf(tool.inputSchema)) return null;
-  // compare takes one page in `a` and one in `b`.
-  const places = [args, args.a, args.b].map((place) => (place ?? {}) as Record<string, unknown>);
-  const given = Object.keys(SIMULATION_ARGS).find((name) => places.some((place) => place[name] !== undefined && place[name] !== null));
+  const given = Object.keys(SIMULATION_ARGS).find((name) => valuesGiven(args, name).length > 0);
   if (given === undefined) return null;
   return `${tool.name} was not run: it does not take \`${given}\`, so its result would be about the real site. see and act simulate the network.`;
 }

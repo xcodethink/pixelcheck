@@ -44,7 +44,7 @@ const inputSchema = {
     goal: {
       type: "string",
       description:
-        "A question about the page. No API key: it is for you, and the reply has it in `goal_for_caller`. With a key a model answers in `note`, and fills `visual_state` and `key_elements`; about $0.015, more for a long page.",
+        "A question about the page. No API key: it is for you, in `goal_for_caller`. With a key a model answers in `note` and fills `visual_state` and `key_elements`; about $0.015, more for a long page.",
     },
     ...VIEWER_ARGS,
     ...LOADING_ARGS,
@@ -61,6 +61,11 @@ const inputSchema = {
         },
         scale: { type: "number", minimum: 1, maximum: ZOOM_MAX_SCALE, description: "Default 2." },
       },
+    },
+    refs: {
+      type: "boolean",
+      description:
+        'In a `session`: number the visible controls, also in frames and shadow DOM: `[e8] button "Pay"`, `*` when new since the last list. Valid until the next list or page.',
     },
     ...INLINE_IMAGE_ARGS,
     diagnostics: DIAGNOSTICS_ARG,
@@ -103,12 +108,18 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
   const simulated = simulationArgs(args);
   const goal = typeof args.goal === "string" && args.goal.length > 0 ? args.goal : undefined;
   const zoom = parseZoom(args.zoom);
+  if (args.refs === true && args.session === undefined) {
+    throw new Error(
+      "Invalid arguments: `refs` needs a `session`. A call without one closes its browser, and the numbers would stand for nothing. Fix the call; sending it again unchanged fails the same way.",
+    );
+  }
 
   const opts: Omit<SeeOptions, "url"> = {
     goal,
     waitFor: parseWaitFor(args.wait_for),
     fullPage: typeof args.full_page === "boolean" ? args.full_page : undefined,
     ...(zoom ? { zoom } : {}),
+    ...(args.refs === true ? { refs: true } : {}),
     includeDom: typeof args.include_dom === "boolean" ? args.include_dom : undefined,
     includeConsole:
       typeof args.include_console === "boolean" ? args.include_console : undefined,
@@ -146,7 +157,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
 export const seeTool: ToolDefinition<ToolContent> = {
   name: "see",
   description:
-    "Open a URL and look at it: the page summary (headings, controls, visible text), a screenshot file, console errors, layout, and a line on network, cookies, storage, performance and pop-ups. No API key needed. Each call opens a new browser and keeps no cookies, logins or page state, unless it names a `session`.",
+    "Open a URL and look at it: the page summary (headings, controls, visible text), a screenshot file, console errors, layout, and a line on network, cookies, storage, performance and pop-ups. No API key needed. A call keeps no cookies, logins or page state, unless it names a `session`.",
   kind: "primitive",
   resultSchema: "SeeResult",
   cacheable: true,

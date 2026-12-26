@@ -10,6 +10,7 @@
 import { secretValues } from "../test-runner/secret-values.js";
 import { NotWritableError, playwrightTest, type RecordedRun } from "./playwright-test.js";
 import { checkTestFile, TestFileError, testTitle, writeTestFile, type TestFileTarget } from "./test-file.js";
+import { TIMEOUT_MAYBE_APPLIED } from "../action-timeout.js";
 import type { ActStep } from "../primitives/act.js";
 import type { PageProblem } from "../block-page.js";
 import type { TestVariable } from "./redact-values.js";
@@ -70,7 +71,7 @@ const NOT_THE_SITE: Partial<Record<PageProblem["kind"], string>> = {
 function whyNot({ results, problem }: FinishedRun): string | undefined {
   const failed = results.find((r) => r.status !== "ok");
   if (failed) {
-    const what = failed.error_code === undefined ? "did not work" : "may or may not have worked";
+    const what = failed.error_code === TIMEOUT_MAYBE_APPLIED ? "may or may not have worked" : "did not work";
     return `steps[${failed.index}] (${failed.type}) ${what}, and a test is saved only when every step did.`;
   }
   const instead = problem && NOT_THE_SITE[problem.kind];

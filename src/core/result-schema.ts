@@ -30,6 +30,7 @@
  */
 
 import { z } from "zod";
+import { OTHER_BROWSERS, type OtherBrowser } from "./browser/browser-name.js";
 import { ProjectConfigSchema } from "./types.js";
 import { getLogger } from "./logger.js";
 
@@ -1089,6 +1090,24 @@ export const MocksReportSchema = z.object({
 /** Added in 3.0.0. Set when the browser had no network connection at the end of the call. */
 const OfflineField = z.literal(true).optional();
 
+/** Added in 3.0.0. The page's controls by number, asked for with `refs`. */
+export const SeeRefsSchema = z.object({
+  /** Visible, usable controls found, in frames and open shadow roots too. */
+  total: z.number().int().nonnegative(),
+  /** One per line: `[e3] textbox "Email" (empty)`, `*` before a new one's
+   *  number. Past 200, the first 160 and the last 40. Never a field's value. */
+  list: z.string(),
+  /** All of them, when `list` leaves some out. */
+  file: z.string().optional(),
+  /** Origins of other sites whose frames hold some of them. */
+  frames: z.array(z.string()).optional(),
+  /** Why there is no list. */
+  error: z.string().optional(),
+});
+
+/** Added in 3.0.0. The browser the page was opened in. Absent for Chromium. */
+const BrowserField = z.enum(OTHER_BROWSERS as [OtherBrowser, ...OtherBrowser[]]).optional();
+
 export const SeeResultSchema = z.object({
   schema_version: SchemaVersionField,
   url_input: z.string().optional(),
@@ -1098,13 +1117,15 @@ export const SeeResultSchema = z.object({
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
   error_code: ErrorCodeField,
+  browser: BrowserField,
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
   /** Added in 3.0.0. In an MCP reply that holds the screenshot as an image. */
   inline_image: InlineImageSchema.optional(),
-  /** Added in 5.0.0. What the screenshot shows, when `see` was asked for a close-up. */
+  /** Added in 3.0.0. What the screenshot shows, when `see` was asked for a close-up. */
   zoom: ZoomSchema.optional(),
+  refs: SeeRefsSchema.optional(),
   layout: PageLayoutSchema.optional(),
   mocks: MocksReportSchema.optional(),
   offline: OfflineField,
@@ -1305,6 +1326,7 @@ export const ActResultSchema = z.object({
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
   error_code: ErrorCodeField,
+  browser: BrowserField,
   engine: z.enum(["playwright", "stagehand"]),
   steps: z.array(ActStepResultSchema),
   dom: SeeDomSchema.nullable(),
@@ -1809,6 +1831,29 @@ export const SessionResultSchema = z.object({
   closed: z.array(z.string()).optional(),
   /** The saved profile this call deleted. Only after a `forget`. */
   forgotten: z.string().optional(),
+  /** The evidence this call wrote. Only after an `export`. */
+  exported: z
+    .object({
+      session: z.string(),
+      /** Holds `evidence.md`, `evidence.json`, `document-template.md` and `screenshots/`. */
+      folder: z.string(),
+      /** The calls to `see` and `act` it is about. */
+      steps: z.number().int().positive(),
+      /** How many pages of each level there are. PixelCheck works the level out from its own record. */
+      pages: z.object({
+        /** Seen, and something was done there whose result a `wait_for` step showed. */
+        checked: z.number().int().nonnegative(),
+        /** There are a screenshot and a summary. */
+        seen: z.number().int().nonnegative(),
+        /** Opened, and its content was not seen. */
+        tried: z.number().int().nonnegative(),
+        /** Only a link to it was seen. */
+        found: z.number().int().nonnegative(),
+      }),
+      screenshots: z.number().int().nonnegative(),
+      network_calls: z.number().int().nonnegative(),
+    })
+    .optional(),
   /** Sessions this call did not close, and why. `error_code` is set when one is still open. */
   not_closed: z.array(z.object({ name: z.string(), error: z.string(), error_code: z.string().optional() })).optional(),
   /** The open sessions of this server, oldest first; after a `close`, those that are left. */
@@ -1819,6 +1864,7 @@ export const SessionResultSchema = z.object({
       url: z.string().nullable(),
       tabs: z.number().int().nonnegative(),
       headless: z.boolean(),
+      browser: BrowserField,
       /** Where its cookies and localStorage are saved. Absent when they go with the session. */
       profile: z.string().optional(),
       /** Seconds until what has changed in them is saved. Absent when it is. */
