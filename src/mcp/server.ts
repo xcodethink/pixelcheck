@@ -308,10 +308,14 @@ export function makeCallToolHandler(
         // then runs under its time limit (call-time-limit.ts), which aborts
         // that signal too.
         return tool
-          ? await pageCalls.run(tool, ctx.signal, () =>
-              runWithinCallLimit(callTimeLimit(tool, args), ctx, (callCtx) =>
-                runInCallScope(callCtx.signal, () => tool.handler(args, callCtx)),
-              ),
+          ? await pageCalls.run(
+              tool,
+              ctx.signal,
+              () =>
+                runWithinCallLimit(callTimeLimit(tool, args), ctx, (callCtx) =>
+                  runInCallScope(callCtx.signal, () => tool.handler(args, callCtx)),
+                ),
+              args,
             )
           : errorResult(`unknown tool: ${name}`);
       });

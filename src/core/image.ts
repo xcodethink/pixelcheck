@@ -350,6 +350,12 @@ export interface InlineImageInfo {
   height: number;
 }
 
+/**
+ * The largest image a tool reply holds, in bytes. Claude Code passed images
+ * of twice this size on whole.
+ */
+export const REPLY_IMAGE_MAX_BYTES = 1_000_000;
+
 /** Parts a screenshot is cut into at most. 20 cover 22,680 px at full size. */
 const MAX_PARTS = 20;
 

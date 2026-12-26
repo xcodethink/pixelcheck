@@ -21,6 +21,7 @@ import {
   type SeeOptions,
   type WaitFor,
 } from "../../core/primitives/see.js";
+import { whoJudges } from "../../core/judgement/request.js";
 import { SeeResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import { pageStatusNotice } from "../page-status-notice.js";
@@ -38,7 +39,7 @@ const inputSchema = {
     goal: {
       type: "string",
       description:
-        "Optional natural-language question. When set, one vision call answers it from the screenshot in `note`, and a second reads `visual_state` and `key_elements`. About $0.015 for a short page; a long page costs more.",
+        "A question about the page. Without an API key it is for you: the reply has it in `goal_for_caller`, with the screenshot. With one, a vision call answers it in `note` and another reads `visual_state` and `key_elements`; about $0.015, more for a long page.",
     },
     persona: {
       type: "string",
@@ -139,9 +140,17 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
   const h = typeof args.viewport_height === "number" ? args.viewport_height : undefined;
   if (w && h) opts.viewport = { width: w, height: h };
 
-  const result = await see(opts);
-  const image = await inlineImage(result, wantedPart(args.inline_image, args.image_part));
-  const reply = pageReply(image.result, diagnosticsMode(args.diagnostics));
+  // Without a model the question is the caller's to answer, from the image.
+  const forCaller = goal !== undefined && whoJudges(undefined) === "caller" ? goal : undefined;
+  const result = await see(forCaller === undefined ? opts : { ...opts, goal: undefined });
+  const noImage = process.env.PIXELCHECK_INLINE_IMAGE === "0";
+  const part = wantedPart(args.inline_image ?? (forCaller !== undefined && !noImage ? true : undefined), args.image_part);
+  const image = await inlineImage(result, part);
+  const asked =
+    forCaller === undefined || result.status !== "ok"
+      ? image.result
+      : { ...image.result, goal_for_caller: `PixelCheck did not answer this; answer it yourself from the screenshot: ${forCaller}` };
+  const reply = pageReply(asked, diagnosticsMode(args.diagnostics));
   const text = stampedTextResult("SeeResult", SeeResultSchema, reply.result);
   const stamped = withNotice(withInlineImage(text, image.blocks), reply.notice);
   return withNotice(stamped, pageStatusNotice(result));
@@ -150,7 +159,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
 export const seeTool: ToolDefinition<ToolContent> = {
   name: "see",
   description:
-    "Look at a URL once and return a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, 2 vision calls when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser: cookies, logins and page state are not kept between calls.",
+    "Look at a URL once and return a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups). No API key needed. Faster than audit_url / explore_url for one-shot inspection. Each call opens a new browser: cookies, logins and page state are not kept between calls.",
   kind: "primitive",
   resultSchema: "SeeResult",
   cacheable: true,
@@ -160,10 +169,10 @@ export const seeTool: ToolDefinition<ToolContent> = {
     max: 0.06,
     unit: "per_call",
     notes:
-      "Free without `goal`. With `goal`: 2 vision calls with Sonnet 4.6, one answering the goal and one reading the page state, about $0.015 for a page that fits one screenshot. A long page is sent to the goal call as up to 9 images, about $0.06 at most. `visual_scoring` adds its own calls. The result cache is engaged only when `goal` is set.",
+      "Free without `goal`, and without an API key. With both: 2 vision calls with Sonnet 4.6, one answering the goal and one reading the page state, about $0.015 for a page that fits one screenshot. A long page is sent to the goal call as up to 9 images, about $0.06 at most. `visual_scoring` adds its own calls. The result cache is engaged only when `goal` is set.",
   },
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
-  requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
+  requires: { apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
   handler: withPersonaNotice(handler),
 };

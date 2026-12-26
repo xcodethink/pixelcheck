@@ -1,4 +1,4 @@
-import { vi, describe, it, expect, beforeEach } from "vitest";
+import { vi, describe, it, expect, afterEach, beforeEach } from "vitest";
 
 // Mock the heavy core primitive + the persona loader so we can unit-test the
 // MCP `see` wrapper's arg->options mapping and persona resolution without a
@@ -28,6 +28,12 @@ describe("MCP see — arg mapping + persona resolution", () => {
     mockSee.mockClear();
     mockLoadPersonas.mockReset();
     mockLoadPersonas.mockResolvedValue(new Map());
+    // With a key a model answers the goal, so the goal reaches the primitive.
+    vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("maps a minimal {url} and leaves optionals undefined", async () => {

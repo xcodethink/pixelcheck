@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`, work
+  without an API key.** The AI that calls them does the judging. The first
+  call opens the page and replies with `status: "awaiting_judgement"`: the
+  page's image or text, what to judge and by which criteria, and the format
+  of the answer. A second call to the same tool with `judgement_id` and
+  `answer` opens no page: it checks the answer, names every problem in one it
+  cannot use, works out the scores or winners and saves the result. `see`
+  replies with its picture and gives the question back. `judge_by`, or
+  `PIXELCHECK_JUDGE_BY` for the server, chooses between `caller` and `model`.
+  Judgements are kept in `~/.pixelcheck/judgements` and pruned like other
+  artifacts (`AUDIT_JUDGEMENTS_RETENTION_DAYS`).
+- `extract` needs no optional component when the caller finds the data. The
+  reply holds all of the page's visible text, links and controls up to 20,000
+  characters, and names a file with the rest.
+- `not_scored` in the results of `judge` and `compare` and in visual scoring:
+  the criteria the caller could not tell from the page, with the reason. They
+  do not count in the total.
+- `dropped_findings` in `diagnose`'s result: the findings that were left out
+  because they cite nothing that was measured. They used to disappear without
+  a word.
 - **The screenshot can be in the reply.** `see` and `act` take
   `inline_image: true` and put it in the reply as a JPEG, so its file need
   not be opened in a second call. A page taller than about 1,700 px is cut
@@ -35,6 +55,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Without an API key, `judge`, `compare`, `diagnose` and `extract` no
+  longer fail; their first reply is a request to judge.** A script that calls
+  them without a key must handle `status: "awaiting_judgement"`, or pass
+  `judge_by: "model"` to get the error as before. With a key nothing changes.
+- **`compare`'s overall winner is the side that won more criteria.** The
+  model's own choice was used, which could contradict the list above it: five
+  criteria for B, one for A, winner A. When the two differ, `summary` now
+  says so. When both sides won as many, the model's choice still decides.
+- **`pixelcheck doctor` does not count a missing API key as a failure.** It
+  is shown as skipped with what needs it, audits are reported as not ready,
+  and the exit code is 0. A script that used the exit code to check for the
+  key must check the variable itself.
 - **The accessibility table is complete for WCAG 2.1 A and AA and for the
   criteria 2.2 adds.** 3.2.3, 3.2.4, 3.3.3, 3.3.4, 2.4.12, 2.4.13 and 3.3.9
   were missing, so an issue under one of them was counted as unmapped.

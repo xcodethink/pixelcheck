@@ -61,8 +61,7 @@ const inputSchema = {
  * — NEVER list values, only names + scope + default.
  *
  * Anthropic / OpenAI etc. live under `auth`. A row with `default: ""`
- * means there is no built-in fallback (e.g. ANTHROPIC_API_KEY must be
- * set for any LLM-using tool). Cost-guard knobs land under
+ * means there is no built-in fallback (e.g. ANTHROPIC_API_KEY). Cost-guard knobs land under
  * `cost_guard` so AI agents can filter to one subsystem.
  *
  * IMPORTANT: callers may NOT use `required: true` to determine
@@ -91,7 +90,15 @@ function envTable(): Array<{
     {
       name: "ANTHROPIC_API_KEY",
       description:
-        "Anthropic API key, for the tools that call a model: audit_url, explore_url, judge, compare, extract, diagnose, calibrate_critic, see with a goal, and the act and note steps of act. Without it, see without a goal, act with fixed steps, doctor and the list and report tools still work.",
+        "Anthropic API key. Needed by audit_url, explore_url, calibrate_critic, and the act and note steps of act. With it, a model instead of the calling AI does judge, compare, diagnose, extract, and see with a goal.",
+      scope: "auth",
+      default: "",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_JUDGE_BY",
+      description:
+        "Who judges: caller (the AI that calls the tool, at no cost) or model. Default: a model when the key is set. A call's `judge_by` wins.",
       scope: "auth",
       default: "",
       required: false,
@@ -148,7 +155,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_HOME",
       description:
-        "Folder for PixelCheck's own files: caches, the cost ledger, per-call screenshots and notices.",
+        "PixelCheck's own files: caches, the cost ledger, screenshots and notices.",
       scope: "artifacts",
       default: "~/.pixelcheck",
       required: false,
@@ -156,7 +163,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_DIAGNOSTICS",
       description:
-        "Set to full to get all page diagnostics in `see` and `act` replies, not a one-line summary and a file. A call's `diagnostics` argument wins.",
+        "full: all page diagnostics in `see` and `act` replies, not a one-line summary and a file. A call's `diagnostics` argument wins.",
       scope: "artifacts",
       default: "summary",
       required: false,
@@ -204,14 +211,14 @@ function envTable(): Array<{
     },
     {
       name: "AUDIT_COST_MAX_RUN_USD",
-      description: "Per-run USD cap enforced inside withCostRun(). Default $5.",
+      description: "USD cap per run.",
       scope: "cost_guard",
       default: "5",
       required: false,
     },
     {
       name: "AUDIT_COST_MAX_DAILY_USD",
-      description: "Per-day (UTC) USD cap enforced via the ledger. Default $50.",
+      description: "USD cap per day (UTC).",
       scope: "cost_guard",
       default: "50",
       required: false,
@@ -226,43 +233,42 @@ function envTable(): Array<{
     // ── artifacts (per-primitive) ────────────────────────────────
     {
       name: "AUDIT_SEES_DIR",
-      description: "Artifacts of `see`, a folder per call. Use a folder of its own; prune deletes old ones.",
+      description: "Artifacts of `see`, a folder per call. Give it its own folder: prune deletes old ones.",
       scope: "artifacts",
       default: "~/.pixelcheck/sees",
       required: false,
     },
     {
       name: "AUDIT_ACTS_DIR",
-      description: "Artifacts of `act`, a folder per call. Use a folder of its own; prune deletes old ones.",
+      description: "Artifacts of `act`; see AUDIT_SEES_DIR.",
       scope: "artifacts",
       default: "~/.pixelcheck/acts",
       required: false,
     },
     {
       name: "AUDIT_EXTRACTS_DIR",
-      description:
-        "Artifacts of `extract` (data.json too), a folder per call. Use a folder of its own; prune deletes old ones.",
+      description: "Artifacts of `extract` (data.json too); see AUDIT_SEES_DIR.",
       scope: "artifacts",
       default: "~/.pixelcheck/extracts",
       required: false,
     },
     {
       name: "AUDIT_JUDGES_DIR",
-      description: "Artifacts of `judge`, a folder per call. Use a folder of its own; prune deletes old ones.",
+      description: "Artifacts of `judge`; see AUDIT_SEES_DIR.",
       scope: "artifacts",
       default: "~/.pixelcheck/judges",
       required: false,
     },
     {
       name: "AUDIT_COMPARES_DIR",
-      description: "Artifacts of `compare`, a folder per call. Use a folder of its own; prune deletes old ones.",
+      description: "Artifacts of `compare`; see AUDIT_SEES_DIR.",
       scope: "artifacts",
       default: "~/.pixelcheck/compares",
       required: false,
     },
     {
       name: "AUDIT_DIAGNOSE_DIR",
-      description: "Artifacts of `diagnose`, a folder per call. Use a folder of its own; prune deletes old ones.",
+      description: "Artifacts of `diagnose`; see AUDIT_SEES_DIR.",
       scope: "artifacts",
       default: "~/.pixelcheck/diagnoses",
       required: false,
@@ -270,7 +276,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_WHITEBOX_RAW_VALUES",
       description:
-        "Debugging only. Set to 1 to include cookie and storage values in page diagnostics; by default they are [REDACTED] and [REDACTED:<length>]. Values under names such as session, token or password stay redacted either way.",
+        "Debugging only. 1: page diagnostics include cookie and storage values; those under names such as session, token or password stay [REDACTED].",
       scope: "artifacts",
       default: "",
       required: false,
@@ -307,7 +313,7 @@ function envTable(): Array<{
     // ── logging ───────────────────────────────────────────
     {
       name: "LOG_LEVEL",
-      description: "pino log level: trace | debug | info | warn | error | fatal. Default info.",
+      description: "pino log level: trace | debug | info | warn | error | fatal.",
       scope: "logging",
       default: "info",
       required: false,
@@ -385,6 +391,7 @@ function describeTool(def: ToolDefinition<ToolContent>): Record<string, unknown>
     },
     requires: {
       api_keys: [...def.requires.apiKeys],
+      ...(def.requires.optionalApiKeys ? { optional_api_keys: [...def.requires.optionalApiKeys] } : {}),
       browser: def.requires.browser,
       ...(def.requires.personasDir !== undefined
         ? { personas_dir: def.requires.personasDir }

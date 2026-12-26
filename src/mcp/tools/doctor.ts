@@ -8,16 +8,16 @@
  * and hits a raw "Executable doesn't exist" crash with no recourse from inside
  * the agent. Now the agent can call `doctor { fix: true }` and continue.
  *
- * The report has two parts: what the page tools need (Node, the browser, a
- * real launch that opens a page) and what audits and model calls also need
- * (the API key, checked against the Models API, which costs nothing). The
- * reply is an error only when the page tools are not ready: a missing key
- * is not an error for a client that only looks at pages. It does not start
- * a second MCP server; the CLI's `pixelcheck doctor` does that check.
+ * The report has two parts: what the page tools and reviews need (Node, the
+ * browser, a real launch that opens a page) and what audits and model calls
+ * also need (the API key, checked against the Models API, which costs
+ * nothing). The reply is an error only when the page tools are not ready.
+ * It does not start a second MCP server; the CLI's `pixelcheck doctor` does
+ * that check.
  */
 
 import { runDoctor, renderDoctorReport } from "../../commands/doctor.js";
-import { exitCodeFor, sectionFailures } from "../../commands/doctor-sections.js";
+import { auditsReady, exitCodeFor } from "../../commands/doctor-sections.js";
 import { textResult, type ToolResult } from "../result.js";
 import type { ToolDefinition } from "../registry.js";
 
@@ -50,12 +50,11 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   });
   const pageToolsCode = exitCodeFor(report.checks, "mcp");
   const pageToolsReady = pageToolsCode === 0;
-  const auditsReady = sectionFailures(report.checks, "audit") === 0;
   const body = [
     ...(progress.length > 0 ? [...progress, ""] : []),
     ...renderDoctorReport(report),
     "",
-    `Page tools ready: ${pageToolsReady ? "yes" : "no"}. Audits and model calls ready: ${auditsReady ? "yes" : "no"}.`,
+    `Page tools and reviews ready: ${pageToolsReady ? "yes" : "no"}. Audits and model calls ready: ${auditsReady(report.checks) ? "yes" : "no"}.`,
     `exitCode: ${report.exitCode} for everything (\`pixelcheck doctor\`), ${pageToolsCode} for the page tools ` +
       "alone (`pixelcheck doctor --for mcp`); 0 = ready, 1 = a blocking failure",
   ].join("\n");
@@ -66,7 +65,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const doctorTool: ToolDefinition = {
   name: "doctor",
   description:
-    "Check what PixelCheck needs, in two parts: the page tools (Node, the browser, a real launch; no API key needed) " +
+    "Check what PixelCheck needs, in two parts: the page tools and reviews (Node, the browser, a real launch; no API key needed) " +
     "and audits and model calls (ANTHROPIC_API_KEY, checked with the Anthropic API at no cost; project config). " +
     "The reply is an error only when the page tools are not ready. Pass { fix: true } to download a missing browser. " +
     "Call it when a browser tool fails to launch; it is not needed before other calls.",

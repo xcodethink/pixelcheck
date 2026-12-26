@@ -49,12 +49,17 @@ describe("tool descriptions state the limits", () => {
   });
 
   it("say which calls need ANTHROPIC_API_KEY", () => {
-    expect(tool("see").description).toContain("goal needs ANTHROPIC_API_KEY; without it no key is needed.");
+    expect(tool("see").description).toContain("No API key needed.");
     expect(tool("act").description).toContain(
       "The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key.",
     );
+    // Without a key the AI that calls these does the judging.
     for (const name of ["extract", "judge", "compare", "diagnose"]) {
-      expect(tool(name).description).toContain("Needs ANTHROPIC_API_KEY.");
+      expect(tool(name).description, name).toMatch(/\bWithout an API key you\b/);
+      expect(tool(name).requires, name).toMatchObject({ apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"] });
+    }
+    for (const name of ["audit_url", "explore_url"]) {
+      expect(tool(name).requires.apiKeys, name).toEqual(["ANTHROPIC_API_KEY"]);
     }
   });
 
@@ -80,9 +85,9 @@ describe("tool descriptions state the limits", () => {
 });
 
 describe("modelToolNames", () => {
-  it("is every tool that declares ANTHROPIC_API_KEY, and no other", () => {
+  it("is every tool that needs or can use ANTHROPIC_API_KEY, and no other", () => {
     expect([...MODEL].sort()).toEqual(
-      ALL_TOOLS.filter((t) => t.requires.apiKeys.includes("ANTHROPIC_API_KEY"))
+      ALL_TOOLS.filter((t) => [...t.requires.apiKeys, ...(t.requires.optionalApiKeys ?? [])].includes("ANTHROPIC_API_KEY"))
         .map((t) => t.name)
         .sort(),
     );

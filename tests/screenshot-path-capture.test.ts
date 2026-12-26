@@ -25,7 +25,8 @@ import type { VisionRequest } from "../src/core/llm.js";
 const POSIX = process.platform !== "win32";
 const REPO = path.resolve(__dirname, "..");
 const SECRET = "private-line-that-must-not-reach-the-model";
-const NOT_AN_IMAGE = /not a PNG, JPEG or WebP image/;
+/** What every unusable path is told, whatever is there. */
+const NOT_AN_IMAGE = /as a screenshot: it must be a readable PNG, JPEG or WebP file of at most 64 MiB\.$/;
 
 let workspace: string;
 
@@ -157,7 +158,7 @@ describe("judge and compare refuse a screenshot_path that is not an image", () =
     fs.truncateSync(p, 64 * 1024 * 1024 + 1);
     const { r, requests } = await judgeCapture(p);
     expect(r.status).toBe("error");
-    expect(r.error).toMatch(/too large|over the \d+-byte limit/);
+    expect(r.error).toMatch(NOT_AN_IMAGE);
     expect(requests).toHaveLength(0);
   });
 
@@ -221,7 +222,7 @@ describe.skipIf(!POSIX)("a named pipe as screenshot_path", () => {
       const { r, reply } = runProbe(mode, pipe);
       expect(r.signal, `the call waited on the pipe until it was ended\n${r.stderr}`).toBeNull();
       expect(reply.status).toBe("error");
-      expect(reply.error).toMatch(/named pipe, not a regular file/);
+      expect(reply.error).toMatch(NOT_AN_IMAGE);
       expect(reply.visionCalls).toBe(0);
     });
   }

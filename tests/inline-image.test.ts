@@ -8,8 +8,8 @@ import * as path from "node:path";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { screenshotParts } from "../src/core/image.js";
-import { INLINE_IMAGE_MAX_BYTES, inlineImage, wantedPart, withInlineImage } from "../src/mcp/inline-image.js";
+import { REPLY_IMAGE_MAX_BYTES, screenshotParts } from "../src/core/image.js";
+import { inlineImage, wantedPart, withInlineImage } from "../src/mcp/inline-image.js";
 import { textResult, type ToolContent } from "../src/mcp/result.js";
 import { textOf } from "./helpers/reply-text.js";
 
@@ -188,8 +188,8 @@ describe("keeping a part small", () => {
   });
 
   it("the worst image there can be ends up below the limit", async () => {
-    const { parts } = await screenshotParts(await noise(1500, 1650), INLINE_IMAGE_MAX_BYTES);
-    expect(parts.map((p) => p.jpeg.length <= INLINE_IMAGE_MAX_BYTES)).toEqual([true]);
+    const { parts } = await screenshotParts(await noise(1500, 1650), REPLY_IMAGE_MAX_BYTES);
+    expect(parts.map((p) => p.jpeg.length <= REPLY_IMAGE_MAX_BYTES)).toEqual([true]);
   });
 });
 

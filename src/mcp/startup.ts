@@ -41,7 +41,8 @@ Options:
   --help      print this help and exit
 
 Environment:
-  ANTHROPIC_API_KEY            enables the tools that use a model
+  ANTHROPIC_API_KEY            enables audits; a model then also does the reviews
+  PIXELCHECK_JUDGE_BY=caller   has the client's AI do the reviews even with a key
   PIXELCHECK_ALLOW_PRIVATE=1   lets it open private network addresses
   PIXELCHECK_ALLOW_HOSTS       hosts it may open even when private (host or host:port)
   PIXELCHECK_BLOCK_LOOPBACK=1  refuses localhost and the rest of this machine's addresses
