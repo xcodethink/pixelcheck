@@ -162,6 +162,18 @@ interface RawControl {
 export const SENSITIVE_FIELD_HINT =
   "pass|pwd|otp|2fa|mfa|cvc|cvv|card|cc[-_]?num|ssn|secret|token|auth|session|(?:^|[^a-z])pin(?:[^a-z]|$)|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number|api[-_]?key|access[-_]?key|aws[-_]?(?:access|secret)|private[-_]?key|recovery[-_]?code|backup[-_]?code|social[-_]?security";
 
+/**
+ * Words that contain one of the terms above and name nothing secret:
+ * "author" holds "auth", "passenger" and "compass" hold "pass", "discard"
+ * holds "card". Readers take them out of a name before they look for the
+ * terms, so `article_author` is shown and `author_token` is not. Only as
+ * words of their own: next to another letter ("encompass") they stay.
+ *
+ * Every reader looks at a name twice: split at each lowercase-to-uppercase
+ * step (`userPin` as `user_Pin`) and as it is written.
+ */
+export const SAFE_FIELD_WORDS = "(?<![a-z])(?:authors?|passengers?|discard|compass)(?![a-z])";
+
 /** How much of a control's own text its line shows. */
 const CONTROL_TEXT_MAX = 60;
 /** How much of a field's value its line shows. */
@@ -267,6 +279,7 @@ export async function readDomSummary(
         brokenMax,
         altMax,
         sensitiveHint,
+        safeWords,
       }) => {
         const root = document.body;
         const SKIP = "script,style,noscript,template,textarea,select,datalist,svg title,svg desc";
@@ -832,6 +845,7 @@ export async function readDomSummary(
         // text path must too, or a typed password/OTP/token/server-reflected
         // secret leaks even with --redact-inputs on.
         const SENSITIVE_HINT = new RegExp(sensitiveHint, "i");
+        const SAFE_WORDS = new RegExp(safeWords, "gi");
         for (const el of controls) {
           if (!usable.has(el)) continue;
           totalInteractive++;
@@ -851,9 +865,8 @@ export async function readDomSummary(
               absHref = "";
             }
           }
-          // Each name is also read split at every lowercase-to-uppercase
-          // step, so `userPin` is read as `user_Pin`. A loop, not a helper
-          // function: see the note on `__name` in src/core/recorder.ts.
+          // See SAFE_FIELD_WORDS. A loop, not a helper function: see the
+          // note on `__name` in src/core/recorder.ts.
           let namedSensitive = false;
           for (const raw of [
             el.getAttribute("name") ?? "",
@@ -862,7 +875,8 @@ export async function readDomSummary(
             placeholder,
             ariaLabel,
           ]) {
-            if (SENSITIVE_HINT.test(raw) || SENSITIVE_HINT.test(raw.replace(/([a-z])([A-Z])/g, "$1_$2"))) {
+            const split = raw.replace(/([a-z])([A-Z])/g, "$1\n$2").replace(SAFE_WORDS, "");
+            if (SENSITIVE_HINT.test(split.replace(/\n/g, "_")) || SENSITIVE_HINT.test(split.replace(/\n/g, ""))) {
               namedSensitive = true;
               break;
             }
@@ -1341,6 +1355,7 @@ export async function readDomSummary(
         brokenMax: BROKEN_IMAGES_MAX,
         altMax: ALT_TEXT_MAX,
         sensitiveHint: SENSITIVE_FIELD_HINT,
+        safeWords: SAFE_FIELD_WORDS,
         minFontPx: MIN_FONT_PX,
         minContrast: MIN_CONTRAST,
         minChromaGap: MIN_CHROMA_GAP,

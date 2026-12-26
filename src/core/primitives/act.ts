@@ -43,7 +43,7 @@ import { gotoChecked, isGuardStop, throwIfGuardRefused } from "../net-guard/navi
 import { beginChainFor } from "../net-guard/scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
-import { readDomSummary, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
+import { readDomSummary, SAFE_FIELD_WORDS, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
 import {
   captureLayout,
   changedSinceCaptureStart,
@@ -920,20 +920,22 @@ async function describeFill(
           (el, arg) => {
             // A field of another document says nothing about this fill.
             if (arg.root !== null && el.ownerDocument.documentElement !== arg.root) return null;
-            const hint = arg.hint;
             const field = el as HTMLInputElement;
             const hasValue = typeof field.value === "string";
             const editable = !hasValue && (el as HTMLElement).isContentEditable;
             const value = hasValue ? field.value : editable ? ((el as HTMLElement).innerText ?? "") : null;
-            const re = new RegExp(hint, "i");
+            // Names are read as in the page summary: see SAFE_FIELD_WORDS.
+            const terms = new RegExp(arg.hint, "i");
+            const safe = new RegExp(arg.safeWords, "gi");
             const sensitive =
               field.type === "password" ||
-              ["name", "id", "autocomplete", "placeholder", "aria-label"].some((a) =>
-                re.test(el.getAttribute(a) ?? ""),
-              );
+              ["name", "id", "autocomplete", "placeholder", "aria-label"].some((a) => {
+                const split = (el.getAttribute(a) ?? "").replace(/([a-z])([A-Z])/g, "$1\n$2").replace(safe, "");
+                return terms.test(split.replace(/\n/g, "_")) || terms.test(split.replace(/\n/g, ""));
+              });
             return { value, sensitive, editable };
           },
-          { hint: SENSITIVE_FIELD_HINT, root: compareWith },
+          { hint: SENSITIVE_FIELD_HINT, safeWords: SAFE_FIELD_WORDS, root: compareWith },
           { timeout: FILL_READBACK_TIMEOUT_MS },
         ), "reading the filled field back");
     }

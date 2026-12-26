@@ -61,6 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An image that did not load is mentioned in the page text**, as
   `[image not loaded: "alt text"]` at its place. Nothing in the summary said
   so before. At most 20 are listed, then their total.
+- **Fields named `author`, `passenger`, `discard` or `compass` are no longer
+  treated as secret.** Those words contain "auth", "pass" and "card", so the
+  value of such a field came back as `[redacted]` and was masked in
+  screenshots. `author_token`, `authorization` and `passport` still are.
 
 ### Known limits
 
