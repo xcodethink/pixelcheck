@@ -37,6 +37,7 @@ import * as net from "node:net";
 import type { Duplex } from "node:stream";
 
 import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
+import { PROXY_CHALLENGE } from "./challenge.js";
 import { hostOf, judgeHost, type Verdict } from "./judge.js";
 import { HostLookups } from "./lookups.js";
 import { isOwnAddress } from "./own-addresses.js";
@@ -577,8 +578,15 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   // Loopback origins ("scheme:port") the caller gave in the current chain.
   // localhost, 127.0.0.0/8 and [::1] count as the same host.
   let chain = new Set<string>();
+  // The places on this machine where a top-level navigation was refused in
+  // the current chain. What the browser shows there is its own page or the
+  // refusal, not one of theirs.
+  let notOpened = new Set<string>();
+  const placeOf = (scheme: "http" | "https", host: string, port: number): string =>
+    `${scheme}:${isExplicitLoopback(host) ? "" : host.toLowerCase()}:${port}`;
   const beginChain = (raw: string): void => {
     chain = new Set();
+    notOpened = new Set();
     seen?.forgetTunnels();
     try {
       const u = new URL(raw);
@@ -618,16 +626,26 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
    * cross-site) passes only back to a loopback origin the caller gave in
    * this chain. Anything else, including a request without Fetch Metadata,
    * is refused.
+   *
+   * A request of the same origin as an address that was refused is not the
+   * page's own: Firefox shows the refusal at that address, and asks it for
+   * an icon.
    */
   const loopbackRequestAllowed = (headers: Headers, scheme: "http" | "https", host: string, port: number): boolean => {
     const site = header(headers, "sec-fetch-site");
+    const place = placeOf(scheme, host, port);
+    if (site === "same-origin" && notOpened.has(place)) return false;
     if (site === "same-origin" || site === "same-site") return true;
     if (site === "cross-site" && originIsLoopback(headers, localOrigin(host, port))) return true;
     // Over plain http to a name, or to this machine's network address, the
     // browser sends no Fetch Metadata; the Origin alone says it for a run.
     if (site === "" && policy.run && originIsLoopback(headers, localOrigin(host, port))) return true;
     const topLevel = header(headers, "sec-fetch-mode") === "navigate" && header(headers, "sec-fetch-dest") === "document";
-    return (site === "none" || site === "cross-site") && topLevel && navigableBack(scheme, host, port);
+    if (!topLevel) return false;
+    const opens = (site === "none" || site === "cross-site") && navigableBack(scheme, host, port);
+    if (opens) notOpened.delete(place);
+    else notOpened.add(place);
+    return opens;
   };
 
   /**
@@ -667,7 +685,9 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   const openedFromHere = (scheme: "http" | "https", host: string, port: number, headers?: Headers): void => {
     if (!policy.run) return;
     localNames.add(host.toLowerCase());
-    if (headers && header(headers, "sec-fetch-dest") === "document") chain.add(`${scheme}:${port}`);
+    if (!headers || header(headers, "sec-fetch-dest") !== "document") return;
+    chain.add(`${scheme}:${port}`);
+    notOpened.delete(placeOf(scheme, host, port));
   };
 
   /** What a tunnel to this machine carries decides it: TLS by chain, or by what a run's pages here called; a WebSocket by its Origin. */
@@ -760,7 +780,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   server.on("request", (req: http.IncomingMessage, res: http.ServerResponse) => {
     void (async () => {
       if (!authorized(req)) {
-        res.writeHead(407, { "proxy-authenticate": 'Basic realm="pixelcheck"' }).end();
+        res.writeHead(407, { "proxy-authenticate": PROXY_CHALLENGE }).end();
         return;
       }
       let url: URL;
@@ -995,7 +1015,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     socket.on("error", () => socket.destroy());
     void (async () => {
       if (!authorized(req)) {
-        socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="pixelcheck"\r\n\r\n');
+        socket.end(`HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: ${PROXY_CHALLENGE}\r\n\r\n`);
         return;
       }
       let url: URL;

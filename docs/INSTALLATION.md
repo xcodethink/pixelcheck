@@ -122,6 +122,29 @@ differ from the one `pixelcheck install agent` installs.
 
 ---
 
+## Other browsers
+
+PixelCheck drives Chromium, and downloads no other browser by itself. To open
+pages in Firefox as well (`browser: "firefox"` in the MCP tools `see` and
+`act`), install it once:
+
+```bash
+npx pixelcheck install firefox    # about 300 MB on disk
+npx pixelcheck install --all      # every browser, and ffmpeg
+npx pixelcheck doctor             # says which browsers are installed
+```
+
+It is the build made for the Playwright version PixelCheck uses, not the
+Firefox you may have, and it goes into Playwright's browser folder
+(`PLAYWRIGHT_BROWSERS_PATH` moves it). Your own Firefox and its settings are
+not touched: each start gets a new profile and home folder, deleted
+afterwards. On Linux, `npx playwright install-deps firefox` adds the system
+libraries it needs.
+
+On Windows it has not been tried yet.
+
+---
+
 ## Per-platform prereqs
 
 ### macOS (Intel + Apple Silicon)
@@ -483,6 +506,7 @@ know the constraint.
 | `node-gyp rebuild` failure on Alpine | Missing python3 / make / g++ | `apk add --no-cache python3 make g++` |
 | `Cannot find module 'better-sqlite3'` after Node major upgrade | Stale native binding from old Node ABI | `npm rebuild better-sqlite3` (or `npm rebuild` for everything) |
 | `Error: ENOENT: no such file or directory ... chromium` | `npm install` skipped the browser download | `npx pixelcheck install` (or `pixelcheck doctor --fix`) |
+| `Firefox is not installed` in a reply | A call asked for `browser: "firefox"`, which PixelCheck never downloads by itself | `npx pixelcheck install firefox` |
 | `Stagehand not installed` | A natural-language step, or a run the model drives, without the optional component | `npx pixelcheck install agent`. In CI, run it before `pixelcheck run` |
 | `Video was not recorded: ffmpeg is missing` in a report or reply | Only the browser was downloaded (older installs, or a cache copied without `ffmpeg-<rev>/`) | `npx pixelcheck install` (or `pixelcheck doctor --fix`) |
 | `request to https://api.anthropic.com failed, reason: self-signed certificate in certificate chain` | Corporate MITM proxy without trusted CA | Set `NODE_EXTRA_CA_CERTS=/path/to/corp-ca.pem` |

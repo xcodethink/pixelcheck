@@ -312,6 +312,36 @@ describe("chain rules: plain requests to this machine", () => {
     expect(t.paths).toEqual(["/start", "/callback", "/same-port"]);
   });
 
+  it("refuses what the browser's page for a refused address asks of that address, such as its icon", async () => {
+    // Firefox shows the refusal at the address that was refused, so that the
+    // icon it then asks for is a request of the same origin.
+    g = await startGuardProxy({ policy: policy() });
+    g.beginChain("https://public.test/");
+    const icon = (host: string): Promise<{ status: number }> =>
+      request(g!, `http://${host}:${t.port}/favicon.ico`, { site: "same-origin", mode: "no-cors", dest: "image" });
+    expect((await icon("127.0.0.1")).status).toBe(200);
+    expect((await request(g, `http://127.0.0.1:${t.port}/admin`, { site: "cross-site", ...NAVIGATE })).status).toBe(403);
+    expect((await icon("127.0.0.1")).status).toBe(403);
+    // One host under three names, as for the chain.
+    expect((await icon("localhost")).status).toBe(403);
+    // Another port was not refused.
+    const other = await httpTarget();
+    expect((await request(g, `http://127.0.0.1:${other.port}/own`, { site: "same-origin", mode: "cors", dest: "empty" })).status).toBe(200);
+    await other.close();
+    expect(t.paths).toEqual(["/favicon.ico"]);
+  });
+
+  it("lets a page's own requests through again once the address has opened, or a new one is asked for", async () => {
+    g = await startGuardProxy({ policy: policy() });
+    const own = async (): Promise<number> =>
+      (await request(g!, `http://localhost:${t.port}/own`, { site: "same-origin", mode: "cors", dest: "empty" })).status;
+    const go = async (): Promise<number> => (await request(g!, `http://localhost:${t.port}/page`, { site: "none", ...NAVIGATE })).status;
+    g.beginChain("https://public.test/");
+    expect([await go(), await own()]).toEqual([403, 403]);
+    g.beginChain(`http://localhost:${t.port}/page`);
+    expect([await own(), await go(), await own()]).toEqual([200, 200, 200]);
+  });
+
   it("remembers only the scheme and port of the latest explicit navigation", async () => {
     g = await startGuardProxy({ policy: policy() });
     g.beginChain(`https://localhost:${t.port}/`);

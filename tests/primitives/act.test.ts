@@ -589,6 +589,74 @@ describe("act — stagehand path", () => {
 // Error semantics
 // ─────────────────────────────────────────────────────────────
 
+describe("act — which browser", () => {
+  it("opens the page in the one asked for, and names it unless it is Chromium", async () => {
+    const asked: unknown[] = [];
+    const open: PlaywrightOpenFn = async (cfg) => {
+      asked.push(cfg.browser);
+      return fakeOpen().open(cfg);
+    };
+    const base = { url: "https://target.example/", steps: [], artifactsRoot: workspace, _open: open };
+    expect((await act({ ...base, browser: "firefox" })).browser).toBe("firefox");
+    expect(await act(base)).not.toHaveProperty("browser");
+    expect(asked).toEqual(["firefox", undefined]);
+  });
+
+  it("runs no natural-language step in another one than Chromium, and says so", async () => {
+    const { open, actCalls } = fakeOpenStagehand();
+    const opened: unknown[] = [];
+    const r = await act({
+      url: "https://target.example/",
+      steps: [{ type: "act", instruction: "buy" }],
+      browser: "firefox",
+      artifactsRoot: workspace,
+      _openStagehand: (cfg) => {
+        opened.push(cfg);
+        return open(cfg);
+      },
+    });
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/^Natural-language steps work only in Chromium, not in Firefox\. Nothing was run\./);
+    expect(opened).toEqual([]);
+    expect(actCalls).toEqual([]);
+  });
+
+  it("does not take Firefox's own page for one that did not load as where a step led", async () => {
+    const { open } = fakeOpen();
+    const inFirefox: PlaywrightOpenFn = async (cfg) => {
+      const opened = await open(cfg);
+      const { page } = opened;
+      const { goto, evaluate } = page;
+      let failed = false;
+      return Object.assign(opened, {
+        page: Object.assign(page, {
+          context: () => ({ browser: () => ({ browserType: () => ({ name: () => "firefox" }) }) }),
+          goto: async (url: string) => {
+            await goto.call(page, url);
+            failed = url.includes("down");
+            if (failed) throw new Error("page.goto: NS_ERROR_CONNECTION_REFUSED");
+          },
+          evaluate: async (fn: unknown, arg?: unknown) =>
+            String(fn).includes("documentURI") ? (failed ? "about:neterror?e=connectionFailure" : page.url()) : evaluate.call(page, fn as never, arg),
+        }),
+      });
+    };
+    const r = await act({
+      url: "https://target.example/",
+      steps: [
+        { type: "goto", url: "https://down.example/" },
+        { type: "goto", url: "https://up.example/" },
+      ],
+      stopOnError: false,
+      browser: "firefox",
+      artifactsRoot: workspace,
+      _open: inFirefox,
+    });
+    expect(r.steps.map((s) => s.status)).toEqual(["error", "ok"]);
+    expect(r.steps.map((s) => s.navigated_to)).toEqual([undefined, "https://up.example/"]);
+  });
+});
+
 describe("act — error semantics", () => {
   it("stop_on_error=true (default): subsequent steps are skipped, status='error'", async () => {
     const { open } = fakeOpen({ errorSelectors: ["#bad"] });

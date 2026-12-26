@@ -70,6 +70,17 @@ multiple licenses:
 - Upstream: https://chromium.googlesource.com/chromium/src
 - License: https://chromium.googlesource.com/chromium/src/+/main/LICENSE
 
+### Firefox (MPL-2.0), downloaded on request
+
+`pixelcheck install firefox` has Playwright download its build of
+**Firefox**, which is under the Mozilla Public License 2.0, with components
+under other licenses. Nothing downloads it without that command, and we do
+not redistribute it.
+
+**Firefox source + license**:
+- Upstream: https://github.com/mozilla-firefox/firefox
+- License: https://www.mozilla.org/en-US/MPL/2.0/
+
 ### axe-core (MPL-2.0)
 
 `axe-core@^4.11.2` is **Mozilla Public License 2.0**. MPL is "weak

@@ -51,6 +51,13 @@ describe("session list", () => {
     expect(sessions[0]!.url).not.toContain("abc123secret");
   });
 
+  it("names the browser of one that is not in Chromium", async () => {
+    open = [{ ...SHOP, browser: "firefox" } as typeof SHOP, MAIL];
+    const { sessions } = await call({ action: "list" });
+    expect(sessions[0]!.browser).toBe("firefox");
+    expect(sessions[1]).not.toHaveProperty("browser");
+  });
+
   it("gives one session when it is named, and none when there is none", async () => {
     expect((await call({ action: "list", session: "mail" })).sessions.map((s) => s.name)).toEqual(["mail"]);
     expect((await call({ action: "list", session: "nope" })).sessions).toEqual([]);

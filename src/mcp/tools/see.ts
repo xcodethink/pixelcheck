@@ -108,7 +108,7 @@ const inputSchema = {
     headless: {
       type: "boolean",
       description:
-        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+        "Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
     },
     cache: {
       type: "boolean",

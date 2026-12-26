@@ -28,13 +28,14 @@ const inputSchema = {
 };
 
 function described(info: SessionInfo, marker: PageTextMarker): SessionResult["sessions"][number] {
-  const { name, url, tabs, headless, profile, notSavedMs, sites, busyWith, unusedMs } = info;
+  const { name, url, tabs, headless, browser, profile, notSavedMs, sites, busyWith, unusedMs } = info;
   return {
     name,
     // The page writes its address, so it is fenced like the rest of its text.
     url: url === undefined || url === "about:blank" ? null : marker.wrap(redactUrl(url), url),
     tabs,
     headless,
+    ...(browser !== undefined ? { browser } : {}),
     ...(profile !== undefined ? { profile } : {}),
     ...(notSavedMs !== undefined ? { saved_in_seconds: Math.ceil(notSavedMs / 1000) } : {}),
     ...(sites !== undefined ? { sites } : {}),

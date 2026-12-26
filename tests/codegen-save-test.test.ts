@@ -51,6 +51,12 @@ describe("a test is written", () => {
     expect(code).not.toContain("localhost:3000/a");
     expect(code).toContain("localhost:3000/c");
   });
+
+  it("with the browser the steps ran in when that was another one", () => {
+    expect(saveTest(target, finished([], { browser: "Firefox" })).notes).toEqual([
+      "The steps ran in Firefox; the test runs in the browsers of the project's Playwright config.",
+    ]);
+  });
 });
 
 describe("no test is written", () => {

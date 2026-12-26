@@ -84,7 +84,7 @@ import {
   SUPPORTED_SHELLS,
   type Shell,
 } from "./commands/completions.js";
-import { INSTALL_COMPONENTS, installComponent } from "./commands/install-components.js";
+import { INSTALL_COMPONENTS, installAll, installComponent, type ComponentInstall } from "./commands/install-components.js";
 import { recordCommand, type RecordCommandOptions } from "./commands/record.js";
 import { testCommand, type TestCommandOptions } from "./commands/test.js";
 import {
@@ -973,17 +973,28 @@ program
     "--headed",
     "Also install full Chromium (only needed for `--headed` runs and `pixelcheck record`)",
   )
-  .action(async (component: string | undefined, installOpts: { headed?: boolean }) => {
+  .option("--all", "Install every browser (both kinds of Chromium, and Firefox for `browser: \"firefox\"` in see and act) and ffmpeg")
+  .action(async (component: string | undefined, installOpts: { headed?: boolean; all?: boolean }) => {
     const progress = (line: string) => console.log(chalk.gray(`  ${line}`));
     if (component !== undefined) {
-      const r = installOpts.headed
-        ? { ok: false, exitCode: 2, message: "Name a component or pass --headed, not both. `pixelcheck install chromium` installs full Chromium alone." }
+      const option = installOpts.all ? "--all" : installOpts.headed ? "--headed" : undefined;
+      const r = option
+        ? { ok: false, exitCode: 2, message: `Name a component or pass ${option}, not both. \`pixelcheck install chromium\` installs full Chromium alone.` }
         : await installComponent(component, { onProgress: progress });
       if (r.ok) console.log(chalk.green(`[OK] ${r.message}`));
       else console.error(chalk.red(`[FAIL] ${r.message}`));
       process.exit(r.exitCode);
     }
     let failed = false;
+    if (installOpts.all) {
+      const onResult = ({ ok, message }: ComponentInstall): void => {
+        failed ||= !ok;
+        console.log(ok ? chalk.green(`[OK] ${message}`) : chalk.red(`[FAIL] ${message}`));
+      };
+      await installAll({ onProgress: progress, onResult });
+      finishInstall(failed);
+      return;
+    }
 
     if (!resolveHeadlessShell()?.present) {
       console.log("Installing Chrome Headless Shell ...");
@@ -1026,18 +1037,23 @@ program
       }
     }
 
-    console.log("");
-    if (failed) {
-      console.log(
-        chalk.yellow(
-          "Some installs failed. Re-run `pixelcheck install`, or see " +
-            "docs/INSTALLATION.md for offline / proxy setups.",
-        ),
-      );
-      process.exit(1);
-    }
-    console.log("Run `pixelcheck doctor` to verify your environment.");
+    finishInstall(failed);
   });
+
+/** The last lines of `install`, and its exit code when something is missing. */
+function finishInstall(failed: boolean): void {
+  console.log("");
+  if (failed) {
+    console.log(
+      chalk.yellow(
+        "Some installs failed. Re-run `pixelcheck install`, or see " +
+          "docs/INSTALLATION.md for offline / proxy setups.",
+      ),
+    );
+    process.exit(1);
+  }
+  console.log("Run `pixelcheck doctor` to verify your environment.");
+}
 
 // ── explain command: explain audit issues ───────────────────────────
 

@@ -189,6 +189,16 @@ describe("launchWithBrowserAutoInstall", () => {
     expect(heal).toHaveBeenCalledTimes(1);
   });
 
+  it("downloads nothing for a browser other than Chromium", async () => {
+    const heal = vi.fn();
+    _setEnsureHeadlessShellForTests(heal as never);
+    const missing = new Error("Executable doesn't exist at /x/firefox-1/firefox");
+    const launch = vi.fn().mockRejectedValue(missing);
+    await expect(launchWithBrowserAutoInstall(launch, { browser: "firefox" })).rejects.toBe(missing);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(heal).not.toHaveBeenCalled();
+  });
+
   it("surfaces an actionable error when the heal itself fails", async () => {
     const heal = vi.fn().mockResolvedValue({
       status: "error",

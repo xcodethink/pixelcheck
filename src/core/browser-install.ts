@@ -32,6 +32,7 @@ import { getLogger } from "./logger.js";
 import { withFileLock } from "./file-lock.js";
 import { createOwnedTempDir, markBrowserTempDirs } from "./temp-dir.js";
 import { CallCancelledError, callSignal, throwIfCallCancelled } from "./call-scope.js";
+import type { BrowserName } from "./browser/browser-name.js";
 import { closeOnCallCancel, killProcessGroup, launchMarkerArg } from "./browser/close-on-cancel.js";
 import { guardLaunchArgs } from "./net-guard/launch-args.js";
 import { partialDir, removeAbandonedPartials, unpackZip } from "./unpack-zip.js";
@@ -895,16 +896,26 @@ const KILL_RETRY_MS = 100;
  * launched is closed the moment it is. `launch` receives extra Chromium
  * arguments to add (a switch that lets the browser's process be found and
  * killed); a launch that ignores them still gets the close.
+ *
+ * A `browser` other than Chromium is tied to the call in the same way, but
+ * is neither downloaded (other-browsers.ts says how to install it) nor given
+ * Chromium's own arguments.
  */
 export async function launchWithBrowserAutoInstall<T>(
   launch: (extraArgs: string[]) => Promise<T>,
-  opts: { onProgress?: (line: string) => void; headless?: boolean } = {},
+  opts: { onProgress?: (line: string) => void; headless?: boolean; browser?: BrowserName } = {},
 ): Promise<T> {
   throwIfCallCancelled();
+  const isChromium = (opts.browser ?? "chromium") === "chromium";
   const signal = callSignal();
   const marker = signal ? launchMarkerArg() : undefined;
-  const extraArgs = [...(marker ? [marker] : []), ...guardLaunchArgs()];
-  // Cancelled while Chromium is still starting: kill it, so the pending
+  const extraArgs = [...(marker ? [marker] : []), ...(isChromium ? guardLaunchArgs() : [])];
+  const start = (): Promise<T> => {
+    // Checked again before the retry that follows an install.
+    throwIfCallCancelled();
+    return launch(extraArgs);
+  };
+  // Cancelled while the browser is still starting: kill it, so the pending
   // launch fails now. The browser may not have been spawned yet when the
   // cancel lands, so look again every 100 ms until it is killed or the
   // launch has settled. Windows has no process groups; there the browser
@@ -922,11 +933,7 @@ export async function launchWithBrowserAutoInstall<T>(
   signal?.addEventListener("abort", killWhileStarting, { once: true });
   let launched: T;
   try {
-    // Checked again before the retry that follows an install.
-    launched = await launchHealing(() => {
-      throwIfCallCancelled();
-      return launch(extraArgs);
-    }, opts);
+    launched = await (isChromium ? launchHealing(start, opts) : start());
   } catch (err) {
     if (signal?.aborted) throw new CallCancelledError(signal.reason);
     throw err;
@@ -1017,40 +1024,41 @@ function healReason(heal: HealResult): string {
 }
 
 /**
- * Install the FULL Chromium build (not headless-shell) via the bundled
- * playwright-core CLI, guaranteeing the revision matches the playwright the
- * package actually launches. Only needed for `--headed` runs; headless audits
- * use the headless-shell that {@link ensureHeadlessShell} provides.
+ * Download one browser with the bundled playwright-core CLI, so that its
+ * revision is the one the package launches. Throws when that fails.
  *
  * We route through the BUNDLED `playwright-core/cli.js` (resolved from this
  * package's node_modules) rather than a bare `npx playwright install`: npx
  * resolves whatever playwright version is latest on the registry, which can
- * pin a DIFFERENT chromium revision than the one we launch — the exact
- * version-skew trap that leaves a user "installed but still broken".
+ * pin a DIFFERENT revision than the one we launch, the exact version-skew
+ * trap that leaves a user "installed but still broken".
+ *
+ * Playwright then deletes the browsers in the shared folder that no project
+ * it knows of still asks for. An install of one browser is not to change
+ * what else is on the machine, so it is told not to.
+ */
+export function runPlaywrightInstall(browser: BrowserName): void {
+  const cliPath = path.join(path.dirname(esmRequire.resolve("playwright-core")), "cli.js");
+  if (!fs.existsSync(cliPath)) {
+    throw new Error(`playwright-core cli.js not found at ${cliPath}; run \`npx playwright install ${browser}\` instead`);
+  }
+  execFileSync(process.execPath, [cliPath, "install", browser], {
+    stdio: "inherit",
+    env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_GC: "1" },
+  });
+}
+
+/**
+ * Install the FULL Chromium build (not headless-shell). Only needed for
+ * `--headed` runs; headless audits use the headless-shell that
+ * {@link ensureHeadlessShell} provides.
  */
 export function installFullChromium(
   opts: { onProgress?: (line: string) => void } = {},
 ): HealResult {
-  const progress = opts.onProgress ?? (() => {});
   try {
-    const cliPath = path.join(
-      path.dirname(esmRequire.resolve("playwright-core")),
-      "cli.js",
-    );
-    if (!fs.existsSync(cliPath)) {
-      return {
-        status: "error",
-        message:
-          `playwright-core cli.js not found at ${cliPath} — ` +
-          "run `npx playwright install chromium` manually.",
-      };
-    }
-    progress(
-      "Installing full Chromium via bundled Playwright (for --headed runs) ...",
-    );
-    execFileSync(process.execPath, [cliPath, "install", "chromium"], {
-      stdio: "inherit",
-    });
+    opts.onProgress?.("Installing full Chromium via bundled Playwright (for --headed runs) ...");
+    runPlaywrightInstall("chromium");
     return { status: "installed", message: "full Chromium installed" };
   } catch (err) {
     return {

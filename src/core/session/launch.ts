@@ -3,10 +3,11 @@
  * {@link SessionBrowser}, so its tests run without one.
  */
 import { existsSync } from "node:fs";
-import { chromium, type BrowserContext, type Page } from "playwright";
+import { chromium, type BrowserContext, type BrowserType, type LaunchOptions, type Page } from "playwright";
 
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
 import { killProcessGroup, markerOf } from "../browser/close-on-cancel.js";
+import { browserProcess, homeCleared, launchOther } from "../browser/other-browsers.js";
 import { settlesWithin } from "../call-scope.js";
 import { getLogger } from "../logger.js";
 import { identityOf, killTree, type ProcessIdentity } from "../process-identity.js";
@@ -53,8 +54,9 @@ export interface SessionLaunch extends SessionSettings {
  */
 export type SessionLauncher = (opts: SessionLaunch) => Promise<SessionBrowser>;
 
-/** The pid of the browser's main process, asked of the browser itself. */
-async function browserPid(context: BrowserContext): Promise<number | null> {
+/** The pid of the browser's main process; Chromium is asked for it. */
+async function browserPid(context: BrowserContext, browser: SessionSettings["browser"]): Promise<number | null> {
+  if (browser !== undefined) return browserProcess(context, markerOf(context));
   try {
     const cdp = await context.browser()!.newBrowserCDPSession();
     const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
@@ -72,37 +74,40 @@ export function fullBrowserInstalled(): boolean {
 }
 
 export const launchSessionBrowser: SessionLauncher = async (opts) => {
-  // The two browsers encrypt cookies with keys of their own, and each deletes
-  // from a profile what it cannot read. So a saved profile is opened with one
-  // of them, window or not: the one that can do both, if it is there.
+  const { browser, headless } = opts;
+  // Chromium's two builds encrypt cookies with keys of their own, and each
+  // deletes from a profile what it cannot read. So a saved profile is opened
+  // with one of them, window or not: the one that can do both, if it is there.
   const channel = opts.profile !== undefined && fullBrowserInstalled() ? "chromium" : undefined;
-  const context = await launchWithBrowserAutoInstall(
-    (args) =>
-      chromium.launchPersistentContext(opts.userDataDir, {
-        headless: opts.headless,
-        channel,
-        args,
-        viewport: opts.viewport,
-        locale: opts.locale,
-        timezoneId: opts.timezone,
-        userAgent: opts.userAgent,
-        proxy: opts.proxy,
-        // A download is told, not saved.
-        acceptDownloads: false,
-        // The server closes its sessions itself when a signal ends it.
-        handleSIGINT: false,
-        handleSIGTERM: false,
-        handleSIGHUP: false,
-      }),
-    { headless: opts.headless },
-  );
+  const open = (type: BrowserType, options: LaunchOptions): Promise<BrowserContext> =>
+    type.launchPersistentContext(opts.userDataDir, {
+      ...options,
+      headless,
+      channel,
+      viewport: opts.viewport,
+      locale: opts.locale,
+      timezoneId: opts.timezone,
+      userAgent: opts.userAgent,
+      proxy: opts.proxy,
+      // A download is told, not saved.
+      acceptDownloads: false,
+      // The server closes its sessions itself when a signal ends it.
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+    });
+  const context =
+    browser === undefined
+      ? await launchWithBrowserAutoInstall((args) => open(chromium, { args }), { headless })
+      : await launchOther(browser, { headless }, open);
   try {
+    // Only Chromium can: the registry opens no other browser with a list of sites.
     if (opts.siteScope) await keepToSites(context, opts.siteScope);
   } catch (err) {
     await context.close().catch(() => undefined);
     throw new Error("The browser could not be told which sites it may open, so it was closed.", { cause: err });
   }
-  const pid = await browserPid(context);
+  const pid = await browserPid(context, browser);
   const identity = pid === null ? null : await identityOf(pid);
   const gone = new Promise<void>((resolve) => context.once("close", () => resolve()));
   return {
@@ -114,7 +119,10 @@ export const launchSessionBrowser: SessionLauncher = async (opts) => {
     },
     watchStorage: (page, changed) => watchStorage(context, page, changed),
     close: async (graceMs) => {
-      if (await settlesWithin(context.close(), graceMs)) return true;
+      if (await settlesWithin(context.close(), graceMs)) {
+        await homeCleared(context);
+        return true;
+      }
       try {
         const marker = markerOf(context);
         if (pid !== null) await killTree(pid);
@@ -124,6 +132,7 @@ export const launchSessionBrowser: SessionLauncher = async (opts) => {
         log.warn({ pid, err: err instanceof Error ? err.message : String(err) }, "could not kill a session's browser");
       }
       await settlesWithin(gone, KILLED_LIMIT_MS);
+      await homeCleared(context);
       return false;
     },
     onGone: (listener) => void gone.then(listener),

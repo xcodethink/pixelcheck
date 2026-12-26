@@ -30,6 +30,7 @@
  */
 
 import { z } from "zod";
+import { OTHER_BROWSERS, type OtherBrowser } from "./browser/browser-name.js";
 import { ProjectConfigSchema } from "./types.js";
 import { getLogger } from "./logger.js";
 
@@ -1099,6 +1100,9 @@ export const SeeRefsSchema = z.object({
   error: z.string().optional(),
 });
 
+/** Added in 3.0.0. The browser the page was opened in. Absent for Chromium. */
+const BrowserField = z.enum(OTHER_BROWSERS as [OtherBrowser, ...OtherBrowser[]]).optional();
+
 export const SeeResultSchema = z.object({
   schema_version: SchemaVersionField,
   url_input: z.string(),
@@ -1108,6 +1112,7 @@ export const SeeResultSchema = z.object({
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
   error_code: ErrorCodeField,
+  browser: BrowserField,
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
@@ -1316,6 +1321,7 @@ export const ActResultSchema = z.object({
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
   error_code: ErrorCodeField,
+  browser: BrowserField,
   engine: z.enum(["playwright", "stagehand"]),
   steps: z.array(ActStepResultSchema),
   dom: SeeDomSchema.nullable(),
@@ -1829,6 +1835,7 @@ export const SessionResultSchema = z.object({
       url: z.string().nullable(),
       tabs: z.number().int().nonnegative(),
       headless: z.boolean(),
+      browser: BrowserField,
       /** Where its cookies and localStorage are saved. Absent when they go with the session. */
       profile: z.string().optional(),
       /** Seconds until what has changed in them is saved. Absent when it is. */

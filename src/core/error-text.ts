@@ -96,9 +96,28 @@ const NET_REASONS: Array<[RegExp, string]> = [
   [/^(EMPTY_RESPONSE|CONNECTION_RESET|CONNECTION_CLOSED)$/, "the server closed the connection without a page. Retry once; if it fails again, check the server."],
 ];
 
-function netReason(code: string): string {
-  for (const [pattern, reason] of NET_REASONS) if (pattern.test(code)) return reason;
-  return `the browser could not load it (net::ERR_${code}). Retry once; if it fails again, check the address.`;
+/** Firefox's names for failures Chromium names in {@link NET_REASONS}. */
+const FIREFOX_CODES: Array<[RegExp, string]> = [
+  [/^NS_ERROR_UNKNOWN_HOST$/, "NAME_NOT_RESOLVED"],
+  [/^NS_ERROR_CONNECTION_REFUSED$/, "CONNECTION_REFUSED"],
+  [/^NS_ERROR_PORT_ACCESS_NOT_ALLOWED$/, "UNSAFE_PORT"],
+  [/^NS_ERROR_NET_TIMEOUT$/, "TIMED_OUT"],
+  [/^(SSL|SEC|MOZILLA_PKIX)_ERROR_/, "CERT_INVALID"],
+  [/^NS_ERROR_OFFLINE$/, "INTERNET_DISCONNECTED"],
+  [/^NS_ERROR_REDIRECT_LOOP$/, "TOO_MANY_REDIRECTS"],
+  [/^NS_BINDING_ABORTED$/, "ABORTED"],
+  [/^NS_ERROR_NET_PARTIAL_TRANSFER$/, "INCOMPLETE_CHUNKED_ENCODING"],
+  [/^NS_ERROR_NET_(RESET|INTERRUPT|EMPTY_RESPONSE)$/, "EMPTY_RESPONSE"],
+];
+
+/** How a page that did not open is named: by Chromium anywhere in the message, by Firefox right after the action. */
+const LOAD_ERROR = /(net::ERR_[A-Z0-9_]+)(?: at (\S+))?|^\S+: ((?:NS|SSL|SEC|MOZILLA_PKIX)_[A-Z0-9_]+)(?: at (\S+))?/;
+
+/** `name` is what the browser calls the failure, such as net::ERR_ABORTED or NS_BINDING_ABORTED. */
+function netReason(name: string): string {
+  const code = name.startsWith("net::ERR_") ? name.slice("net::ERR_".length) : FIREFOX_CODES.find(([pattern]) => pattern.test(name))?.[1];
+  for (const [pattern, reason] of NET_REASONS) if (code !== undefined && pattern.test(code)) return reason;
+  return `the browser could not load it (${name}). Retry once; if it fails again, check the address.`;
 }
 
 /** What to do about each error type the Anthropic API returns. */
@@ -187,6 +206,10 @@ function summarize(message: string, log: string, ctx: ErrorContext, sent: boolea
       : "The visible browser (full Chromium) is not installed. Ask the user to run `pixelcheck install --headed` in a terminal, or retry with headless: true.";
   }
 
+  if (/Host system is missing dependencies to run browsers/.test(message)) {
+    return "The browser cannot start: this system lacks libraries it needs. Ask the user to run `npx playwright install-deps` in a terminal, then retry.";
+  }
+
   // The browser itself did not start (it crashed, hung, or could not be
   // run): no page was opened, so nothing about the page or a selector applies.
   const launch = /^browserType\.launch\w*:(?: Timeout (\d+)ms exceeded)?/.exec(firstLine(message));
@@ -200,10 +223,15 @@ function summarize(message: string, log: string, ctx: ErrorContext, sent: boolea
     return `${url ?? "The address"} is a file to download, not a page, and PixelCheck saves no files. Open the page that links to it instead.`;
   }
 
-  const net = /net::ERR_([A-Z0-9_]+)(?: at (\S+))?/.exec(message);
+  const net = LOAD_ERROR.exec(message);
   if (net) {
-    const where = url ?? (net[2] ? clipText(net[2], 80) : "the page");
-    return `Could not open ${where}: ${netReason(net[1]!)}`;
+    const at = net[2] ?? net[4];
+    const where = url ?? (at ? clipText(at, 80) : "the page");
+    return `Could not open ${where}: ${netReason((net[1] ?? net[3])!)}`;
+  }
+
+  if (/Cannot take screenshot larger than/.test(firstLine(message))) {
+    return "The page is too long for one screenshot in Firefox (over 32767 px). Pass full_page: false, or zoom on a part of it, or leave out `browser`.";
   }
 
   if (/Emulation\.setDeviceMetricsOverride|width and height values must be positive/i.test(message)) {

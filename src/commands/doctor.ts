@@ -34,6 +34,8 @@ import { createRequire } from "node:module";
 import { request } from "node:https";
 import { URL, fileURLToPath } from "node:url";
 import { AGENT_INSTALL_COMMAND, findAgentComponent, type AgentLookup } from "../core/agent-component.js";
+import { BROWSER_TITLE, OTHER_BROWSERS, type OtherBrowser } from "../core/browser/browser-name.js";
+import { findBrowser } from "../core/browser/other-browsers.js";
 import { pixelcheckHome } from "../core/home-dir.js";
 import { redactText } from "../core/url-redaction.js";
 import { proxyVariable } from "../core/net-guard/policy.js";
@@ -948,6 +950,23 @@ function checkHeadlessShellBinary(): DoctorCheck {
 }
 
 /**
+ * A browser that only a call that names it needs, so not having it is
+ * neither a failure nor a warning, and --fix leaves it alone.
+ */
+function checkOtherBrowser(name: OtherBrowser): DoctorCheck {
+  const label = `${BROWSER_TITLE[name]} binary`;
+  const found = findBrowser(name);
+  if (!found) return { name: label, status: "skip", message: "Playwright has no build of it for this system" };
+  if (found.present) return { name: label, status: "ok", message: `${BROWSER_TITLE[name]} found`, detail: `Path: ${found.executablePath}` };
+  return {
+    name: label,
+    status: "skip",
+    message: `not installed (optional, for \`browser: "${name}"\`; \`pixelcheck install ${name}\` adds it)`,
+    detail: `Would launch from: ${found.executablePath}`,
+  };
+}
+
+/**
  * The optional natural-language component. Not having it is neither a failure
  * nor a warning: everything else works without it. A copy that cannot be
  * used, or that is not the one this release installs, is a warning.
@@ -1059,6 +1078,7 @@ export async function runDoctor(
       }
     }
     mcp(headlessCheck);
+    for (const name of OTHER_BROWSERS) mcp(checkOtherBrowser(name));
     if (opts.launchBrowser) {
       if (headlessCheck.status === "fail") {
         mcp({

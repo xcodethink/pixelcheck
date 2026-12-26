@@ -22,7 +22,10 @@
 
 import type { Frame, Page, Request } from "playwright";
 
+import { browserNameOf, isAborted } from "./browser/browser-name.js";
 import { redactConsoleError } from "./console-redaction.js";
+import { isProxyChallenge } from "./net-guard/challenge.js";
+import { isAboutIcon, ownMessage, readArguments, ReportedFailures, statusMessage, unreadArguments } from "./firefox-console.js";
 import { removableListeners } from "./removable-listeners.js";
 import type { ConsoleError } from "./types.js";
 
@@ -52,27 +55,57 @@ export class ConsoleErrorLog {
     return this.total;
   }
 
-  add(entry: ConsoleError): void {
+  /**
+   * Add an error. When its text does not say yet what the error is, it is
+   * kept even beside one that reads the same. Returns what puts the text that
+   * does in its place, once that is known; an entry that then turns out to
+   * repeat another one is taken out again.
+   */
+  add(entry: ConsoleError, textIsFinal = true): CorrectText {
     this.total++;
-    if (this.entries.length >= CONSOLE_ERRORS_KEPT) return;
-    // A repeat is recognised by its own text, before redaction; only a
-    // kept entry is redacted, so a flood costs one lookup per error.
+    if (this.entries.length >= CONSOLE_ERRORS_KEPT) return () => undefined;
+    if (textIsFinal && !this.isNew(entry)) return () => undefined;
+    const kept = shown(entry);
+    this.entries.push(kept);
+    return (text) => {
+      const corrected = { ...entry, text };
+      if (this.isNew(corrected)) Object.assign(kept, shown(corrected));
+      else if (this.entries.includes(kept)) this.entries.splice(this.entries.indexOf(kept), 1);
+    };
+  }
+
+  /**
+   * A repeat is recognised by its own text, before redaction; only a kept
+   * entry is redacted, so a flood costs one lookup per error.
+   */
+  private isNew(entry: ConsoleError): boolean {
     const key = [
       entry.type,
       entry.text.slice(0, CONSOLE_ERROR_MAX_CHARS * 4),
       (entry.location ?? "").slice(0, CONSOLE_ERROR_MAX_CHARS * 4),
     ].join("\u0000");
-    if (this.seen.has(key)) return;
+    if (this.seen.has(key)) return false;
     this.seen.add(key);
-    // Redact the whole text, then cut it: a cut first could leave part of
-    // a credential that no longer matches the redaction patterns.
-    const redacted = redactConsoleError(entry);
-    this.entries.push({
-      ...redacted,
-      text: clip(redacted.text),
-      ...(redacted.location === undefined ? {} : { location: clip(redacted.location) }),
-    });
+    return true;
   }
+}
+
+/** Puts another text in place of the one an error was added with. */
+export type CorrectText = (text: string) => void;
+
+/** What {@link listenForConsoleErrors} passes each error to: {@link ConsoleErrorLog.add}, or what does as much. */
+export type AddError = (entry: ConsoleError, textIsFinal?: boolean) => CorrectText | void;
+
+/** `entry` as it is kept. */
+function shown(entry: ConsoleError): ConsoleError {
+  // Redact the whole text, then cut it: a cut first could leave part of
+  // a credential that no longer matches the redaction patterns.
+  const redacted = redactConsoleError(entry);
+  return {
+    ...redacted,
+    text: clip(redacted.text),
+    ...(redacted.location === undefined ? {} : { location: clip(redacted.location) }),
+  };
 }
 
 const logs = new WeakMap<ConsoleError[], ConsoleErrorLog>();
@@ -131,17 +164,41 @@ export function consoleErrorCount(list: ConsoleError[]): number {
  * request cancelled while such a navigation still waits for its response is
  * dropped all the same: until then, it cannot be told from one that will.
  *
+ * Firefox reports other things, in another way (firefox-console.ts).
+ *
  * Returns a function that stops listening.
  */
-export function listenForConsoleErrors(target: Pick<Page, "on">, add: (entry: ConsoleError) => void): () => void {
+export function listenForConsoleErrors(target: Pick<Page, "on">, add: AddError): () => void {
   const page = removableListeners(target);
   const reports = new FailureReports();
   const navigations = new Navigations();
+  const firefox = browserNameOf(target as Partial<Page>) === "firefox" ? new ReportedFailures() : undefined;
+  let reads = 0;
   page.on("console", (msg) => {
     const type = msg.type();
     if (type !== "error" && type !== "assert") return;
-    const text = msg.text();
-    const location = msg.location()?.url;
+    let text = msg.text();
+    let location = msg.location()?.url;
+    if (firefox) {
+      const own = ownMessage(text);
+      if (own) {
+        if (isAboutIcon(own) || firefox.covers(own.text)) return;
+        text = own.text;
+        location = own.file ?? location;
+      } else if (reads < OBJECTS_READ) {
+        const args = unreadArguments(msg);
+        if (args) {
+          reads++;
+          const prefix = type === "assert" ? "Assertion failed: " : "";
+          const correct = add({ type: "console", text: prefix + text, location, timestamp: new Date().toISOString() }, false);
+          void readArguments(args).then(
+            (read) => correct?.(prefix + read),
+            () => undefined,
+          );
+          return;
+        }
+      }
+    }
     const failed = type === "error" ? failedAddress(text, location) : undefined;
     if (failed && reports.further(failed.url, failed.kind, failed.error)) return;
     add({
@@ -165,27 +222,38 @@ export function listenForConsoleErrors(target: Pick<Page, "on">, add: (entry: Co
     navigations.sent(req);
   });
   page.on("response", (res) => {
+    if (res.status() < 400 || (firefox && isProxyChallenge(res))) return;
     // Chromium writes "the server responded with a status of …" for each of these.
-    if (res.status() >= 400) reports.answered(res.request());
+    const request = res.request();
+    reports.answered(request);
+    if (!firefox) return;
+    const location = request.url();
+    reports.further(location, LOAD_MESSAGE, HTTP_STATUS, request);
+    const correct = add({ type: "console", text: statusMessage(res), location, timestamp: new Date().toISOString() });
+    firefox.add(location, correct ?? undefined);
   });
   page.on("requestfinished", (req) => reports.finished(req));
   page.on("requestfailed", (req) => {
     const errorText = req.failure()?.errorText ?? "unknown";
     const url = req.url();
-    const aborted = errorText === ABORTED;
+    const aborted = isAborted(errorText);
     if (aborted) navigations.abandoned(req);
     // Aborted after an error status, the request was reported by the status
     // message; aborted otherwise, it has no other report.
     if (reports.further(url, FAILED_REQUEST, aborted ? HTTP_STATUS : errorText, req)) return;
     if (aborted && navigations.left(req)) return;
-    add({
+    const correct = add({
       type: "requestfailed",
       text: `${errorText} ${url}`,
       timestamp: new Date().toISOString(),
     });
+    firefox?.add(url, correct ?? undefined);
   });
   return page.removeAll;
 }
+
+/** How many logged objects are read from a page of Firefox. One in an error loop logs thousands a second. */
+const OBJECTS_READ = 200;
 
 /** The kinds of report Chromium gives for one failed request, one bit each. */
 const FAILED_REQUEST = 1;
@@ -196,7 +264,6 @@ const LAST_REPORTS = FAILED_REQUEST | LOAD_MESSAGE;
 
 /** How a failure failed: the network error, as Chromium names it, or this. */
 const HTTP_STATUS = "HTTP error status";
-const ABORTED = "net::ERR_ABORTED";
 
 const LOAD_FAILED = "Failed to load resource: ";
 const STATUS_FAILED = `${LOAD_FAILED}the server responded with a status of `;

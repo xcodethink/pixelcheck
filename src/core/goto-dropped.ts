@@ -11,6 +11,8 @@
  */
 import type { Page, Request, Response } from "playwright";
 
+import { isAborted } from "./browser/browser-name.js";
+
 /** How long `page.goto` may still end by itself after the page's request failed. */
 const GRACE_MS = 500;
 
@@ -52,7 +54,7 @@ export async function gotoUnlessDropped(
   const onFailed = (req: Request): void => {
     if (!isDocument(req)) return;
     const reason = req.failure()?.errorText ?? "";
-    if (reason === "" || reason === "net::ERR_ABORTED") return;
+    if (reason === "" || isAborted(reason)) return;
     clearTimeout(timer);
     timer = setTimeout(() => fail(new DroppedPageError(`page.goto: ${reason} at ${req.url()}`)), GRACE_MS);
   };

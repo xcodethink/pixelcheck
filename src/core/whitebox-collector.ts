@@ -56,6 +56,7 @@
 
 import type { BrowserContext, Page, Request } from "playwright";
 import { isMocked } from "./mocks.js";
+import { isProxyChallenge } from "./net-guard/challenge.js";
 import {
   DEFAULT_SENSITIVE_KEY_PATTERNS,
   isSensitiveKey,
@@ -294,6 +295,11 @@ export class WhiteboxCollector {
     mainPage.on("response", (resp) => {
       const rec = this.requests.get(resp.request());
       if (!rec) return;
+      if (isProxyChallenge(resp)) {
+        this.requests.delete(resp.request());
+        this.requestCount--;
+        return;
+      }
       rec.status = resp.status();
       rec.end_ms = Date.now();
       // Best-effort cache signal: Playwright surfaces service-worker

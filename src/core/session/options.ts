@@ -5,6 +5,7 @@
  * asks for another value is refused instead of being given the session as it
  * is: a page read in the wrong language looks like a finding about the page.
  */
+import { browserField, type BrowserName, type OtherBrowser } from "../browser/browser-name.js";
 import { SessionArgumentError } from "./errors.js";
 
 export interface Viewport {
@@ -30,6 +31,7 @@ export interface SessionOptions {
   persona?: SessionPersona;
   /** Without a window unless false. */
   headless?: boolean;
+  browser?: BrowserName;
   /** Keep cookies and sign-ins under this name. Without one they are deleted with the session. */
   profile?: string;
   /** The only sites its pages may go to, as `checkSites` returns them. A session with a profile has to have them. */
@@ -41,6 +43,8 @@ export interface SessionSettings {
   locale: string;
   timezone: string;
   headless: boolean;
+  /** Absent for Chromium. */
+  browser?: OtherBrowser;
   persona?: string;
   profile?: string;
   sites?: string[];
@@ -106,6 +110,7 @@ export function settingsFor(given: SessionOptions): SessionSettings {
     locale: given.locale ?? persona?.locale ?? DEFAULT_LOCALE,
     timezone: given.timezone ?? persona?.timezone ?? DEFAULT_TIMEZONE,
     headless: given.headless ?? true,
+    ...browserField(given.browser),
     ...(persona ? { persona: persona.id } : {}),
     ...(given.profile !== undefined ? { profile: given.profile } : {}),
     ...(given.sites !== undefined ? { sites: given.sites } : {}),
@@ -122,10 +127,11 @@ export function checkUnchanged(name: string, now: SessionSettings, given: Sessio
     timezone: given.timezone,
     persona: given.persona?.id,
     headless: given.headless,
+    browser: given.browser,
     profile: given.profile,
     sites: given.sites,
   };
-  const current: Record<string, string | boolean | string[] | undefined> = { ...now, viewport: undefined };
+  const current: Record<string, string | boolean | string[] | undefined> = { browser: "chromium", ...now, viewport: undefined };
   for (const [key, value] of Object.entries(asked)) {
     if (value === undefined || sameSetting(key, value, current[key])) continue;
     const has = current[key] === undefined ? `no ${key}` : `${key} ${JSON.stringify(current[key])}`;

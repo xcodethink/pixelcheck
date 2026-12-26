@@ -57,6 +57,7 @@ import {
   compressForVisionMulti,
   MULTI_IMAGE_PROMPT_NOTE,
 } from "../image.js";
+import { browserField, type BrowserName, type OtherBrowser } from "../browser/browser-name.js";
 import type { ConsoleError } from "../types.js";
 import { RESULT_SCHEMA_VERSION, type ResultCacheMeta } from "../result-schema.js";
 import { cacheEnabledFor, withResultCache } from "../result-cache.js";
@@ -128,6 +129,8 @@ export interface SeeOptions {
   timeoutMs?: number;
   /** Run headless. Default true. */
   headless?: boolean;
+  /** Which browser to open the page in. Default Chromium; another one has to be installed (`pixelcheck install firefox`). */
+  browser?: BrowserName;
   /** Where to write per-call artifacts (one subdir per `see`). Default: `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/`. */
   artifactsRoot?: string;
   /** Critic model id. Default `"claude-sonnet-4-6"`. */
@@ -223,6 +226,8 @@ export interface SeeResult extends SimulationReport {
   error?: string;
   /** Set when a browser session failed the call, such as `session_lost`. */
   error_code?: string;
+  /** The browser the page was opened in. Absent for Chromium. */
+  browser?: OtherBrowser;
   dom: {
     /** Visible, usable controls on the page. */
     interactive_count: number;
@@ -302,6 +307,7 @@ export type OpenFn = (cfg: {
   userAgent?: string;
   networkProfile?: string;
   headless: boolean;
+  browser?: BrowserName;
   timeoutMs: number;
   waitFor: WaitFor;
   /** Wait for the page to settle after `load` (the default wait). */
@@ -380,6 +386,7 @@ function seeCacheKeyInputs(opts: CheckedSeeOptions): unknown {
     network_profile: persona.network_profile,
     user_agent: persona.user_agent,
     persona_id: persona.id,
+    ...browserField(opts.browser),
     critic_model: opts.criticModel ?? DEFAULT_CRITIC_MODEL,
     // PR-D / ADR-034: visual scoring inputs alter the result envelope
     // (diagnostics.visual changes verdicts/findings) so they must be
@@ -469,6 +476,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
       userAgent,
       networkProfile: persona.network_profile,
       headless,
+      browser: opts.browser,
       timeoutMs,
       waitFor,
       settle,
@@ -700,6 +708,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
     loaded_at: startedAt,
     status,
     error: errorMsg,
+    ...browserField(opts.browser),
     dom,
     console: consoleSection,
     screenshot,

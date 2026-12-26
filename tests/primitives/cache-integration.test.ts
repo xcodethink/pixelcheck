@@ -265,6 +265,25 @@ describe("see — cache integration", () => {
     expect(again.cache!.hit).toBe(true);
     expect(again.cache!.key).toBe(fast.cache!.key);
   });
+
+  it("what one browser showed is not given for another", async () => {
+    const base = {
+      url: "https://fixture.example/",
+      goal: "What is the headline?",
+      includeDom: false,
+      includeConsole: false,
+      artifactsRoot,
+      _open: fakeOpen(),
+      _callVision: fakeVision("note"),
+    };
+    const chromium = await see(base);
+    const firefox = await see({ ...base, browser: "firefox" });
+    expect(firefox.cache!.hit).toBe(false);
+    expect(firefox.cache!.key).not.toBe(chromium.cache!.key);
+    expect((await see({ ...base, browser: "firefox" })).cache!.hit).toBe(true);
+    // Naming the default changes nothing.
+    expect((await see({ ...base, browser: "chromium" })).cache!.key).toBe(chromium.cache!.key);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────
