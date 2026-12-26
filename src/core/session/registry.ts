@@ -69,7 +69,8 @@ interface Ended {
 /** A session that a person has now. */
 export interface HandedOver {
   state: HandoffState;
-  sites?: string[];
+  /** The only sites its tabs may go to. */
+  sites?: readonly string[];
   /** Set when it had no window and was opened again with one, and what that cost. */
   reopened?: {
     /** Tabs besides the one that was opened again. */
@@ -198,7 +199,7 @@ export class BrowserSessionRegistry {
     const reopened = moving && (await this.reopen(moving, request));
     const now = this.sessions.get(name);
     if (!now) throw noPage(name, this.whatBecameOf(name));
-    const { sites } = now.settings;
+    const { sites } = now;
     return { state: now.handoffState(), ...(sites ? { sites } : {}), ...(reopened ? { reopened } : {}) };
   }
 

@@ -34,6 +34,7 @@ const PROFILE_PREFIXES = [
   "pixelcheck-home-",
   "playwright_chromiumdev_profile-",
   "playwright_firefoxdev_profile-",
+  "playwright_webkitdev_profile-",
 ] as const;
 
 /** How the names of these folders start. */

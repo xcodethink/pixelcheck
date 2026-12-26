@@ -125,23 +125,32 @@ differ from the one `pixelcheck install agent` installs.
 ## Other browsers
 
 PixelCheck drives Chromium, and downloads no other browser by itself. To open
-pages in Firefox as well (`browser: "firefox"` in the MCP tools `see` and
-`act`), install it once:
+pages in Firefox or WebKit as well (`browser: "firefox"` or
+`browser: "webkit"` in the MCP tools `see` and `act`), install them once:
 
 ```bash
 npx pixelcheck install firefox    # about 300 MB on disk
+npx pixelcheck install webkit     # about 300 MB on disk
 npx pixelcheck install --all      # every browser, and ffmpeg
 npx pixelcheck doctor             # says which browsers are installed
 ```
 
-It is the build made for the Playwright version PixelCheck uses, not the
-Firefox you may have, and it goes into Playwright's browser folder
-(`PLAYWRIGHT_BROWSERS_PATH` moves it). Your own Firefox and its settings are
-not touched: each start gets a new profile and home folder, deleted
-afterwards. On Linux, `npx playwright install-deps firefox` adds the system
-libraries it needs.
+They are the builds made for the Playwright version PixelCheck uses, not the
+Firefox or Safari you may have, and they go into Playwright's browser folder
+(`PLAYWRIGHT_BROWSERS_PATH` moves it). Your own browsers and their settings
+are not touched: each start gets a new profile and home folder, deleted
+afterwards. On Linux, `npx playwright install-deps firefox webkit` adds the
+system libraries they need.
 
-On Windows it has not been tried yet.
+WebKit opens only pages on `localhost` and on hosts named in
+`PIXELCHECK_ALLOW_HOSTS`; [SECURITY.md](../SECURITY.md) says why. It is the
+engine of Safari, but not the same as Safari on a real iPhone.
+
+Neither has been tried on Windows yet.
+
+PixelCheck needs Playwright 1.66.1 or later in the 1.x line. If your project
+has an older one, npm installs a second copy for PixelCheck and leaves yours
+as it is. Each copy has browsers of its own.
 
 ---
 
@@ -269,7 +278,7 @@ COPY . .
 RUN npm run build
 
 # Stage 2: runtime (Playwright official image)
-FROM mcr.microsoft.com/playwright:v1.49.0-jammy
+FROM mcr.microsoft.com/playwright:v1.66.1-noble
 WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/node_modules ./node_modules
@@ -506,7 +515,7 @@ know the constraint.
 | `node-gyp rebuild` failure on Alpine | Missing python3 / make / g++ | `apk add --no-cache python3 make g++` |
 | `Cannot find module 'better-sqlite3'` after Node major upgrade | Stale native binding from old Node ABI | `npm rebuild better-sqlite3` (or `npm rebuild` for everything) |
 | `Error: ENOENT: no such file or directory ... chromium` | `npm install` skipped the browser download | `npx pixelcheck install` (or `pixelcheck doctor --fix`) |
-| `Firefox is not installed` in a reply | A call asked for `browser: "firefox"`, which PixelCheck never downloads by itself | `npx pixelcheck install firefox` |
+| `Firefox is not installed` or `WebKit is not installed` in a reply | A call asked for that `browser`, which PixelCheck never downloads by itself | `npx pixelcheck install firefox`, or `webkit` |
 | `Stagehand not installed` | A natural-language step, or a run the model drives, without the optional component | `npx pixelcheck install agent`. In CI, run it before `pixelcheck run` |
 | `Video was not recorded: ffmpeg is missing` in a report or reply | Only the browser was downloaded (older installs, or a cache copied without `ffmpeg-<rev>/`) | `npx pixelcheck install` (or `pixelcheck doctor --fix`) |
 | `request to https://api.anthropic.com failed, reason: self-signed certificate in certificate chain` | Corporate MITM proxy without trusted CA | Set `NODE_EXTRA_CA_CERTS=/path/to/corp-ca.pem` |

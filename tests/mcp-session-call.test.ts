@@ -26,6 +26,9 @@ vi.mock("../src/core/session/index.js", async (original) => ({
 import { BrowserArgumentError } from "../src/core/browser/browser-name.js";
 import { beginAudit } from "../src/core/caller-audit/brief.js";
 import { sessionOf } from "../src/core/caller-audit/store.js";
+import { LocalPages } from "../src/core/net-guard/local-pages.js";
+import { policyFromEnv } from "../src/core/net-guard/policy.js";
+import { currentNetGuard, runWithNetGuard } from "../src/core/net-guard/scope.js";
 import { act } from "../src/core/primitives/act.js";
 import { see } from "../src/core/primitives/see.js";
 import { SessionArgumentError, SessionError, type SessionUse } from "../src/core/session/index.js";
@@ -120,6 +123,41 @@ describe("a call that names a browser", () => {
     }
     expect(see).not.toHaveBeenCalled();
     expect(registry.run).not.toHaveBeenCalled();
+  });
+
+  describe("and names WebKit, which opens only local pages behind the network guard", () => {
+    const inCall = <T>(work: () => Promise<T>): Promise<T> => runWithNetGuard(policyFromEnv(), work).result;
+
+    it.each([{}, { session: "shop" }])("is refused for any other address, before anything opens: %j", async (args) => {
+      for (const tool of [seeTool, actTool]) {
+        const refused = inCall(() => tool.handler({ url: URL_A, steps: [], browser: "webkit", ...args }));
+        await expect(refused).rejects.toThrow(BrowserArgumentError);
+        await expect(refused).rejects.toThrow(/^WebKit opens only pages on localhost/);
+      }
+      expect(see).not.toHaveBeenCalled();
+      expect(act).not.toHaveBeenCalled();
+      expect(registry.run).not.toHaveBeenCalled();
+    });
+
+    it("works for a local one, and for a session that is open already", async () => {
+      await inCall(() => seeTool.handler({ url: "http://localhost:3000/", browser: "webkit" }));
+      expect(seen()).toMatchObject({ browser: "webkit", url: "http://localhost:3000/" });
+      await inCall(() => seeTool.handler({ session: "shop", browser: "webkit" }));
+      expect(asked().options).toEqual({ browser: "webkit" });
+    });
+
+    it("says which sites its page was kept from, in a browser of its own too", async () => {
+      vi.mocked(see).mockImplementation(async () => {
+        const scope = currentNetGuard()!;
+        scope.sites = new LocalPages(scope.policy);
+        scope.sites.refuse({ url: `${URL_A}ad?x=1`, newTab: true });
+        return result({ loaded_at: "" }) as never;
+      });
+      const reply = await inCall(() => seeTool.handler({ url: "http://localhost:3000/", browser: "webkit" }));
+      const said = textOf(reply.content.at(-1));
+      expect(said).toContain("site_refused: A page tried to go to a site that WebKit does not open, and was stopped: https://shop.example, in a new tab. ");
+      expect(said).not.toContain("x=1");
+    });
   });
 
   it("is refused in an audit, which works in Chromium", async () => {

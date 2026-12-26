@@ -73,7 +73,7 @@ jobs:
         # them by default. Without this Playwright Test fails on
         # `chromium.launch()` with cryptic "browserType.launch:
         # Failed to launch chromium ..." errors.
-        run: npx playwright install chromium firefox --with-deps
+        run: npx playwright install chromium firefox webkit --with-deps
 
       - name: Build (tests start the built server and dist/core/file-lock.js)
         run: npm run build
@@ -101,7 +101,7 @@ jobs:
         run: npm ci
 
       - name: Install the browsers (with deps)
-        run: npx playwright install chromium firefox --with-deps
+        run: npx playwright install chromium firefox webkit --with-deps
 
       - name: Build (tests start the built server)
         run: npm run build
@@ -179,7 +179,7 @@ jobs:
         run: npm ci
 
       - name: Install the browsers
-        run: npx playwright install chromium firefox
+        run: npx playwright install chromium firefox webkit
 
       - name: Smoke and network guard tests (Playwright)
         run: npx playwright test smoke guard-

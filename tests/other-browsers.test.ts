@@ -1,5 +1,5 @@
 /**
- * Starting Firefox (src/core/browser/other-browsers.ts): it is never
+ * Starting Firefox and WebKit (src/core/browser/other-browsers.ts): it is never
  * downloaded by a call, and it runs with a home folder of its own that is
  * gone when it is.
  */
@@ -11,6 +11,7 @@ import * as path from "node:path";
 import type { Browser, LaunchOptions } from "playwright";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { OtherBrowser } from "../src/core/browser/browser-name.js";
 import { findBrowser, homeCleared, launchOther } from "../src/core/browser/other-browsers.js";
 import { runInCallScope } from "../src/core/call-scope.js";
 import { policyFromEnv } from "../src/core/net-guard/policy.js";
@@ -40,8 +41,8 @@ afterEach(() => {
 });
 
 /** Put a file where the browser's executable belongs. */
-function plant(): string {
-  const { executablePath } = findBrowser("firefox")!;
+function plant(name: OtherBrowser = "firefox"): string {
+  const { executablePath } = findBrowser(name)!;
   fs.mkdirSync(path.dirname(executablePath), { recursive: true });
   fs.writeFileSync(executablePath, "");
   return executablePath;
@@ -49,19 +50,22 @@ function plant(): string {
 
 /** A browser that has started, and says when it ends. `pid` is its process, where Playwright keeps it. */
 class Started extends EventEmitter {
+  /** Its process as Node has it, which says "close" once nothing holds its pipes any more. */
+  readonly child: EventEmitter;
   constructor(pid: number | undefined) {
     super();
-    if (pid !== undefined) Object.assign(this, { _connection: { toImpl: () => ({ options: { browserProcess: { process: { pid } } } }) } });
+    this.child = Object.assign(new EventEmitter(), { pid });
+    if (pid !== undefined) Object.assign(this, { _connection: { toImpl: () => ({ options: { browserProcess: { process: this.child } } }) } });
   }
   newContext = (): void => undefined;
   close = async (): Promise<void> => void this.emit("disconnected");
 }
 
 /** Start one; returns what it was started with. */
-async function start(options: LaunchOptions = {}, pid?: number): Promise<{ given: LaunchOptions; browser: Started }> {
+async function start(options: LaunchOptions = {}, pid?: number, name: OtherBrowser = "firefox"): Promise<{ given: LaunchOptions; browser: Started }> {
   const browser = new Started(pid);
   let given: LaunchOptions = {};
-  await launchOther("firefox", options, async (_type, opts) => {
+  await launchOther(name, options, async (_type, opts) => {
     given = opts;
     return browser as unknown as Browser;
   });
@@ -126,12 +130,26 @@ describe("launchOther", () => {
       browser.emit("disconnected");
       await new Promise((r) => setTimeout(r, 300));
       expect(fs.existsSync(given.env!.HOME!)).toBe(true);
+      child.once("close", () => browser.child.emit("close"));
       child.kill("SIGKILL");
       await homeCleared(browser);
       expect(fs.existsSync(given.env!.HOME!)).toBe(false);
     } finally {
       child.kill("SIGKILL");
     }
+  });
+
+  it("waits for the browser's other processes too, which WebKit has outside of its group", async () => {
+    plant("webkit");
+    const child = spawn(process.execPath, ["-e", ""], { detached: true, stdio: "ignore" });
+    await new Promise((ended) => child.once("close", ended));
+    const { given, browser } = await start({}, child.pid, "webkit");
+    browser.emit("disconnected");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(fs.existsSync(given.env!.HOME!)).toBe(true);
+    browser.child.emit("close");
+    await homeCleared(browser);
+    expect(fs.existsSync(given.env!.HOME!)).toBe(false);
   });
 
   it("deletes the folder when the browser does not start", async () => {
@@ -172,6 +190,22 @@ describe("launchOther", () => {
     expect(given.firefoxUserPrefs).toMatchObject(off);
     // Chromium's switch for the same.
     expect(given.args!.join(" ")).not.toContain("force-webrtc");
+    await browser.close();
+    await closeScope(guarded.scope);
+  });
+
+  it("switches the same off in WebKit, and gives it none of Firefox's settings", async () => {
+    plant("webkit");
+    const settings = (given: LaunchOptions) => given.args!.find((a) => a.startsWith("--webkit-settings="));
+    const outside = await start({}, undefined, "webkit");
+    expect(settings(outside.given)).toBeUndefined();
+    await outside.browser.close();
+
+    const guarded = runWithNetGuard(policyFromEnv(), () => start({}, undefined, "webkit"));
+    const { given, browser } = await guarded.result;
+    expect(JSON.parse(settings(given)!.split("=")[1]!)).toEqual({ PeerConnectionEnabled: false, WebTransportEnabled: false });
+    expect(given.firefoxUserPrefs).toBeUndefined();
+    expect(given.env!.HOME).toContain("pixelcheck-home-");
     await browser.close();
     await closeScope(guarded.scope);
   });

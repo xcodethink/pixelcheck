@@ -17,6 +17,8 @@ vi.mock("playwright", async (original) => ({
 vi.mock("../src/core/browser/other-browsers.js", () => ({ launchOther, homeCleared }));
 
 import { launchAndOpenPage, openPageInSession, type OpenPageConfig } from "../src/core/browser/open-page.js";
+import { policyFromEnv } from "../src/core/net-guard/policy.js";
+import { closeScope, runWithNetGuard } from "../src/core/net-guard/scope.js";
 
 const CONFIG: OpenPageConfig & { headless: boolean } = {
   url: "https://example.com/",
@@ -61,6 +63,26 @@ describe("launchAndOpenPage", () => {
     // Closed before the failure is told, and what it kept on disk is gone.
     expect(closed()).toBe(true);
     expect(homeCleared).toHaveBeenCalledWith(browser);
+  });
+
+  it("holds WebKit to its pages before there is one", async () => {
+    const did: string[] = [];
+    const context = {
+      browser: () => ({ browserType: () => ({ name: () => "webkit" }) }),
+      on: () => undefined,
+      addInitScript: async () => void did.push("script"),
+      route: async () => void did.push("route"),
+      newPage: async () => {
+        did.push("page");
+        throw new Error("no page today");
+      },
+    };
+    launchOther.mockResolvedValue({ ...broken().browser, newContext: async () => context });
+    const { scope, result } = runWithNetGuard(policyFromEnv(), () => launchAndOpenPage({ ...CONFIG, url: "http://localhost/", browser: "webkit" }));
+    await expect(result).rejects.toThrow("no page today");
+    await closeScope(scope);
+    expect(did).toEqual(["script", "route", "page"]);
+    expect(scope.sites!.allows("https://example.com/")).toBe(false);
   });
 
   it.each([undefined, "chromium"] as const)("starts Chromium for %s", async (browser) => {

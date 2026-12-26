@@ -18,7 +18,7 @@ import { CallCancelledError, runInCallScope, settlesWithin } from "../call-scope
 import { deleteAtExit, keepAtExit } from "../delete-at-exit.js";
 import { getLogger } from "../logger.js";
 import { takeSimulation } from "../mocks.js";
-import { followPage, passOverRefusedSite, placeOf } from "../net-guard/navigation.js";
+import { followPage, passOverRefusedSite, untoldRefusals } from "../net-guard/navigation.js";
 import { PageNotAnsweringError, withinReadLimit } from "../page-read-limit.js";
 import type { NetGuardPolicy } from "../net-guard/policy.js";
 import {
@@ -125,7 +125,8 @@ export class BrowserSession {
   readonly id = `session-${randomBytes(8).toString("hex")}`;
   readonly turns: Turns;
   private readonly scope: NetGuardScope;
-  private readonly sites: SiteScope | undefined;
+  /** The list it was opened with. What its tabs are held to is in `scope.sites`: this, or what WebKit opens. */
+  private readonly listed: SiteScope | undefined;
   private readonly login: SavedLogin | undefined;
   /** Ends a launch that is under way. Not aborted once the browser is there, which has its own close. */
   private readonly launching = new AbortController();
@@ -143,7 +144,7 @@ export class BrowserSession {
   private notices: SessionNotice[] = [];
   /** The last time a person had the browser, or has it now. */
   private handoff: Handoff | undefined;
-  /** During it a page tried to go to a site that is not on the list. */
+  /** During it a page tried to go to a site that it may not open. */
   private siteMissed = false;
   /** How it ended has been said. */
   private handoffTold = false;
@@ -162,8 +163,8 @@ export class BrowserSession {
     this.turns = new Turns(name, deps.turnWaitMs);
     this.scope = newNetGuardScope(deps.policy());
     const { sites, profile } = settings;
-    if (sites) this.sites = this.scope.sites = new SiteScope(sites);
-    if (profile !== undefined && this.sites) this.login = new SavedLogin(profile, this.sites);
+    if (sites) this.scope.sites = this.listed = new SiteScope(sites);
+    if (profile !== undefined && this.listed) this.login = new SavedLogin(profile, this.listed);
   }
 
   get over(): boolean {
@@ -176,6 +177,11 @@ export class BrowserSession {
 
   get url(): string {
     return this.current?.url() ?? "about:blank";
+  }
+
+  /** The only sites its tabs may go to: those it was opened with, or what WebKit opens. */
+  get sites(): readonly string[] | undefined {
+    return this.scope.sites?.names;
   }
 
   /** How many there are, without PixelCheck's own during a handoff. */
@@ -223,7 +229,7 @@ export class BrowserSession {
     const browser = await this.deps.launch({
       ...this.settings,
       userDataDir: this.profileFolder(),
-      siteScope: this.sites,
+      siteScope: this.listed,
       proxy: guard.proxy,
     });
     this.browser = browser;
@@ -319,7 +325,7 @@ export class BrowserSession {
     this.handoff = await Handoff.begin({
       context,
       page: this.current!,
-      sites: this.sites?.sites,
+      sites: this.sites,
       times: this.deps.handoff,
       openTab: () => this.openTab(),
       takeBack: (how) => this.takeBack(how),
@@ -344,7 +350,7 @@ export class BrowserSession {
     const { newTabs } = handoff!;
     return {
       status: ended,
-      text: afterHandoff(ended, { limitMs: deps.handoff.limitMs, newTabs, ...(this.siteMissed ? { sites: this.sites!.sites } : {}) }),
+      text: afterHandoff(ended, { limitMs: deps.handoff.limitMs, newTabs, ...(this.siteMissed ? { missed: this.scope.sites!.missedByPerson } : {}) }),
     };
   }
 
@@ -362,7 +368,7 @@ export class BrowserSession {
     if (this.over) return;
     takeSimulation(this.browser!.context);
     // Only that it happened, which can be why the person got no further.
-    this.siteMissed = (this.sites?.takeUntold() ?? []).length > 0;
+    this.siteMissed = (this.scope.sites?.takeUntold() ?? []).length > 0;
     this.notices = [];
     await this.unused();
   }
@@ -370,7 +376,7 @@ export class BrowserSession {
   /** Run one call's work in the browser. The caller has the turn and has claimed the session. */
   async use<T>(request: LeaseRequest, opened: boolean, before: SessionNotice[], work: (lease: SessionLease) => Promise<T>): Promise<T> {
     const { signal, tool } = request;
-    this.sites?.beginCall();
+    this.scope.sites?.beginCall();
     const notices = [...before, ...this.handoffNotice(), ...this.notices];
     this.notices = notices;
     const call = currentNetGuard();
@@ -445,21 +451,7 @@ export class BrowserSession {
 
   /** The sites its tabs were kept from that the call's own error does not name. */
   private refusedSites(): SessionNotice[] {
-    const refused = this.sites?.takeUntold() ?? [];
-    return [false, true].flatMap((opened) => {
-      // Named by their address without the path, which the page chose.
-      const places = refused
-        .filter((r) => (r.opened === true) === opened)
-        .map(({ url, newTab }) => `${placeOf(url)}${newTab ? ", in a new tab" : ""}`);
-      if (places.length === 0) return [];
-      const [went, was] = opened ? ["went", "closed again"] : ["tried to go", "stopped"];
-      return {
-        code: "site_refused" as const,
-        text:
-          `A page ${went} to a site that is not one of this session's, and was ${was}: ${[...new Set(places)].join("; ")}. ` +
-          `The sites are ${this.sites!.sites.join(", ")}.`,
-      };
-    });
+    return untoldRefusals(this.scope.sites).map((text) => ({ code: "site_refused", text }));
   }
 
   private async loginNotices(): Promise<SessionNotice[]> {

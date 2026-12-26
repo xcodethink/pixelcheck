@@ -138,6 +138,27 @@ describe("a site's answer that breaks part-way through", () => {
     expect(second).toMatchObject({ kind: "complete", status: 200, body: "ok" });
   });
 
+  it("resets the browser's connection when told to, for WebKit, which takes one that is only closed for the end of the answer", async () => {
+    const port = await rawServer(CASES[2]![1]);
+    _setDialForTests((address) => (address === SITE ? "127.0.0.1" : address));
+    g = await startGuardProxy({ policy: policy() });
+    const { proxy } = g;
+    /** How the connection ends for the browser. */
+    const ends = (): Promise<string> =>
+      new Promise((resolve) => {
+        const { hostname, port: proxyPort } = new URL(proxy.server);
+        const auth = Buffer.from(`${proxy.username}:${proxy.password}`).toString("base64");
+        const socket = net.connect(Number(proxyPort), hostname);
+        socket.on("error", (err: NodeJS.ErrnoException) => resolve(err.code!));
+        socket.on("end", () => resolve("closed"));
+        socket.resume();
+        socket.write(`GET http://${SITE}:${port}/x HTTP/1.1\r\nHost: ${SITE}:${port}\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`);
+      });
+    expect(await ends()).toBe("closed");
+    g.resetWhenCut();
+    expect(await ends()).toBe("ECONNRESET");
+  });
+
   it("still passes a whole chunked answer on as complete", async () => {
     const port = await rawServer(
       "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-T\r\n\r\n2\r\nok\r\n0\r\nX-T: fine\r\n\r\n",

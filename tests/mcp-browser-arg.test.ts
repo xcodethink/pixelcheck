@@ -52,7 +52,7 @@ describe("see and act", () => {
   it.each(["see", "act"])("%s takes it, and says which there are", async (name) => {
     const tool = ALL_TOOLS.find((t) => t.name === name)!;
     const { browser } = (tool.inputSchema as { properties: Record<string, { enum?: string[]; description?: string }> }).properties;
-    expect(browser!.enum).toEqual(["chromium", "firefox"]);
-    expect((await call(name, { ...PAGE, steps: [], browser: "firefox" })).ran).toBe(true);
+    expect(browser!.enum).toEqual(["chromium", "firefox", "webkit"]);
+    for (const other of ["firefox", "webkit"]) expect((await call(name, { ...PAGE, steps: [], browser: other })).ran).toBe(true);
   });
 });

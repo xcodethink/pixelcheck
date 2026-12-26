@@ -218,14 +218,14 @@ describe("runDoctor — individual checks", () => {
     }
   });
 
-  it("lists Firefox when it is installed", async () => {
+  it.each([["firefox", "Firefox"], ["webkit", "WebKit"]] as const)("lists %s when it is installed", async (name, title) => {
     const cache = fs.mkdtempSync(path.join(os.tmpdir(), "pw-firefox-"));
     vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", cache);
     try {
-      const { executablePath } = findBrowser("firefox")!;
+      const { executablePath } = findBrowser(name)!;
       fs.mkdirSync(path.dirname(executablePath), { recursive: true });
       fs.writeFileSync(executablePath, "");
-      const c = findCheck(await runDoctor({ projectDir: tmpRoot, skipNetwork: true }), "Firefox binary");
+      const c = findCheck(await runDoctor({ projectDir: tmpRoot, skipNetwork: true }), `${title} binary`);
       expect(c).toMatchObject({ status: "ok", section: "mcp", detail: `Path: ${executablePath}` });
     } finally {
       vi.unstubAllEnvs();
@@ -258,6 +258,7 @@ describe("runDoctor — individual checks", () => {
       expect(firefox.status).toBe("skip");
       expect(firefox.message).toMatch(/not installed.*optional.*`pixelcheck install firefox`/);
       expect(firefox.detail).toContain(emptyCache);
+      expect(findCheck(r, "WebKit binary").message).toMatch(/not installed.*optional.*`pixelcheck install webkit`/);
 
       // The aggregate must be blocking, and the rendered summary must NOT
       // claim audits will work — the core lie this fix removes.
