@@ -107,7 +107,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_PRIVATE",
       description:
-        "1: the tools may open private network addresses, which are blocked otherwise. Link-local ones (169.254.0.0/16) stay blocked unless PIXELCHECK_ALLOW_HOSTS names them. localhost, 127.0.0.1 and [::1] open without it; other spellings such as 0.0.0.0 stay closed.",
+        "1: the tools may open private network addresses, except link-local ones (169.254.0.0/16), which PIXELCHECK_ALLOW_HOSTS must name. localhost, 127.0.0.1 and [::1] open without it; other spellings such as 0.0.0.0 stay closed.",
       scope: "network",
       default: "",
       required: false,
@@ -115,7 +115,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_HOSTS",
       description:
-        "Hosts the tools may open, and pages may reach, even when private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked.",
+        "Hosts the tools may open, and pages may reach, even when private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address needs an entry with the address itself. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked.",
       scope: "network",
       default: "",
       required: false,
@@ -131,7 +131,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_BLOCK_LOOPBACK",
       description:
-        "1: refuse localhost, 127.0.0.1, [::1] and every other address of this machine, whatever else is set.",
+        "1: refuse every address of this machine, localhost included, whatever else is set.",
       scope: "network",
       default: "",
       required: false,
@@ -139,7 +139,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_SKIP_BROWSER_DOWNLOAD",
       description:
-        "1: do not download the browser when the package is installed (PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 works too). Install it later with `pixelcheck install`.",
+        "1: installing the package does not download the browser (PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 works too); `pixelcheck install` does.",
       scope: "browser",
       default: "",
       required: false,
@@ -147,7 +147,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_STEALTH",
       description:
-        "1: audits hide that the browser is automated (webdriver, plugins, WebGL, canvas and audio noise).",
+        "1: audits hide that the browser is automated (webdriver, plugins, WebGL, canvas, audio).",
       scope: "browser",
       default: "",
       required: false,
@@ -176,7 +176,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_HOME",
       description:
-        "PixelCheck's own files: caches, the cost ledger, screenshots and notices.",
+        "PixelCheck's own files: caches, cost ledger, screenshots, notices.",
       scope: "artifacts",
       default: "~/.pixelcheck",
       required: false,
@@ -200,7 +200,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_RESULT_CACHE_PATH",
       description:
-        "SQLite file backing the result cache.",
+        "The result cache (SQLite file).",
       scope: "cache",
       default: "~/.pixelcheck/result-cache.db",
       required: false,
@@ -225,7 +225,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_COST_LEDGER_PATH",
       description:
-        "JSON ledger backing the per-day USD cap.",
+        "JSON ledger for the daily USD cap.",
       scope: "cost_guard",
       default: "~/.pixelcheck/cost-ledger.json",
       required: false,
@@ -261,35 +261,35 @@ function envTable(): Array<{
     },
     {
       name: "AUDIT_ACTS_DIR",
-      description: "Artifacts of `act`; see AUDIT_SEES_DIR.",
+      description: "As AUDIT_SEES_DIR, for `act`.",
       scope: "artifacts",
       default: "~/.pixelcheck/acts",
       required: false,
     },
     {
       name: "AUDIT_EXTRACTS_DIR",
-      description: "Artifacts of `extract` (data.json too); see AUDIT_SEES_DIR.",
+      description: "As AUDIT_SEES_DIR, for `extract` (data.json too).",
       scope: "artifacts",
       default: "~/.pixelcheck/extracts",
       required: false,
     },
     {
       name: "AUDIT_JUDGES_DIR",
-      description: "Artifacts of `judge`; see AUDIT_SEES_DIR.",
+      description: "As AUDIT_SEES_DIR, for `judge`.",
       scope: "artifacts",
       default: "~/.pixelcheck/judges",
       required: false,
     },
     {
       name: "AUDIT_COMPARES_DIR",
-      description: "Artifacts of `compare`; see AUDIT_SEES_DIR.",
+      description: "As AUDIT_SEES_DIR, for `compare`.",
       scope: "artifacts",
       default: "~/.pixelcheck/compares",
       required: false,
     },
     {
       name: "AUDIT_DIAGNOSE_DIR",
-      description: "Artifacts of `diagnose`; see AUDIT_SEES_DIR.",
+      description: "As AUDIT_SEES_DIR, for `diagnose`.",
       scope: "artifacts",
       default: "~/.pixelcheck/diagnoses",
       required: false,
@@ -305,7 +305,7 @@ function envTable(): Array<{
     // ── memory / plan cache ──────────────────────────────────────
     {
       name: "AUDIT_MEMORY_PATH",
-      description: "SQLite file backing the agent memory store.",
+      description: "Agent memory (SQLite file).",
       scope: "memory",
       default: "~/.pixelcheck/memory.db",
       required: false,
@@ -319,7 +319,7 @@ function envTable(): Array<{
     },
     {
       name: "AUDIT_PLAN_CACHE_PATH",
-      description: "SQLite file backing the planner's cache.",
+      description: "The planner's cache (SQLite file).",
       scope: "memory",
       default: "~/.pixelcheck/plan-cache.db",
       required: false,
@@ -341,14 +341,14 @@ function envTable(): Array<{
     },
     {
       name: "LOG_PRETTY",
-      description: "Force pretty-printed logs (1) vs JSON (0). Default: TTY-aware.",
+      description: "1: readable logs, 0: JSON. Default: readable on a terminal.",
       scope: "logging",
       default: "",
       required: false,
     },
     {
       name: "LOG_FILE",
-      description: "Append all log lines to this file as well as stderr.",
+      description: "Also write the log to this file.",
       scope: "logging",
       default: "",
       required: false,

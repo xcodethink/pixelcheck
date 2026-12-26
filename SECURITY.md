@@ -343,6 +343,13 @@ the library run without it:
   changes in between reaches what the second answer says.
 - The library's `see`, `act`, `extract`, `judge`, `compare` and `diagnose`
   open the address they are given without a check.
+- `pixelcheck test` runs the project's own Playwright tests. So does the MCP
+  tool `run_tests`, the one tool whose browser is not behind the guard: test
+  files are code that runs with your user's rights, and a guard on their
+  browser would not contain them. The tool runs only tests of the folder the
+  server was started in, and its annotations tell the client that it can
+  change things, so that the client can ask you first. Read the tests of a
+  project you did not write before you let anything run them.
 
 So a page opened from the command line or the library can reach a service
 on this machine or your network, and show it to the model or put it in a

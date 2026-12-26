@@ -25,7 +25,7 @@ export const WAIT_MS: NumberRange = { min: 0, max: 60_000 };
 /** One side of the browser window, in CSS pixels. */
 export const SCREEN_PX: NumberRange = { min: 200, max: 4_000 };
 
-/** The arguments that have a range, by name, wherever a tool's schema has them. */
+/** The arguments that have a range, by name, wherever a tool's schema has them without a range of its own. */
 const RANGES = new Map<string, NumberRange>([
   ["timeout_ms", TIMEOUT_MS],
   ["ms", WAIT_MS],
@@ -70,6 +70,13 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** The range an argument's own schema gives, for a tool that accepts other values than the rest. */
+function ownRange(schema: unknown): NumberRange | undefined {
+  if (!isRecord(schema)) return undefined;
+  const { minimum: min, maximum: max } = schema;
+  return typeof min === "number" && typeof max === "number" ? { min, max } : undefined;
+}
+
 /** Follows the schema, so a field of another tool's result (`capture`) that has the same name is left alone. */
 function bounded(schema: unknown, value: unknown, path: string, notes: string[]): unknown {
   if (!isRecord(schema)) return value;
@@ -83,7 +90,7 @@ function bounded(schema: unknown, value: unknown, path: string, notes: string[])
     const given = value[key];
     if (given === undefined) continue;
     const name = path ? `${path}.${key}` : key;
-    const range = RANGES.get(key);
+    const range = RANGES.has(key) ? (ownRange(sub) ?? RANGES.get(key)) : undefined;
     const used = range && typeof given === "number" ? boundedNumber(given, range) : bounded(sub, given, name, notes);
     if (Object.is(used, given)) continue;
     if (out === value) out = { ...value };

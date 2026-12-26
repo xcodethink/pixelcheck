@@ -98,6 +98,8 @@ export default defineConfig({
         "tests/integration/scripted-without-agent.test.ts",
         "tests/integration/act-step-once.test.ts",
         "tests/integration/mcp-sessions.test.ts",
+        "tests/integration/test-runner.test.ts",
+        "tests/integration/mcp-run-tests.test.ts",
     ],
     // Forks pool — fresh Node process per file.
     // vitest 4+ moved poolOptions to top-level `forks` / `threads` keys.

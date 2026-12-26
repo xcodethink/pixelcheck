@@ -36,6 +36,8 @@ const EXPECTED: Record<
   act: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   audit_url: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   explore_url: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  // Runs the project's own code, which may do anything its user may.
+  run_tests: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 };
 
 describe("tools/list annotations", () => {

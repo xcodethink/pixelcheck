@@ -589,6 +589,29 @@ const minimalListCapabilities = {
   cache: { enabled: true, ttl_ms_default: 86400000, path: "/tmp/cache.db" },
 };
 
+const minimalRunTestsResult = {
+  schema_version: "3.0.0",
+  status: "failed",
+  error: null,
+  detail: null,
+  passed: 11,
+  failed: 1,
+  flaky: 0,
+  skipped: 0,
+  did_not_run: 0,
+  assertions: 31,
+  new_baselines: 0,
+  duration_ms: 18400,
+  artifacts_dir: "reports/tests/2026-12-26/test-results",
+  failures: [
+    { file: "tests/e2e/checkout.spec.ts", line: 14, title: "checkout works", error: "x", trace: "a/trace.zip", screenshot: null, diff: null },
+  ],
+  notes: [],
+  playwright: { version: "1.66.1", from: "pixelcheck" },
+  report: "reports/tests/2026-12-26/report/index.html",
+  results: null,
+};
+
 const minimalHistoryEntry = {
   schema_version: SV,
   id: "20260430_120000_smoke",
@@ -846,6 +869,11 @@ const SAMPLES: SamplePair[] = [
     slug: "history-entry",
     valid: minimalHistoryEntry,
     invalid: { ...minimalHistoryEntry, durationMs: -1 }, // minimum 0
+  },
+  {
+    slug: "run-tests-result",
+    valid: minimalRunTestsResult,
+    invalid: { ...minimalRunTestsResult, status: "green" }, // bad enum
   },
   {
     slug: "critic-result",

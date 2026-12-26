@@ -38,6 +38,7 @@ import {
   ListScenariosResultSchema,
   SessionResultSchema,
   HistoryEntrySchema,
+  RunTestsResultSchema,
   PersonaSummarySchema,
   ConsoleErrorSchema,
   SeeResultSchema,
@@ -231,6 +232,13 @@ const ENTRIES: SchemaEntry[] = [
     title: "HistoryEntry",
     description: "Compact summary of a historical audit run as returned by get_last_report.",
     schema: HistoryEntrySchema,
+  },
+  {
+    slug: "run-tests-result",
+    title: "RunTestsResult",
+    description:
+      "MCP tool envelope returned by `run_tests`: how a run of the project's Playwright tests went, with the failures, the number of assertions in the test files, and the Playwright that ran them.",
+    schema: RunTestsResultSchema,
   },
   {
     slug: "persona-summary",

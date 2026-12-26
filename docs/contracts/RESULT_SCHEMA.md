@@ -279,8 +279,8 @@ A page that cannot be opened is an ordinary result with `status: "error"`.
 
 ### Page text in MCP replies is fenced
 
-In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
-`diagnose`, each string the page wrote is wrapped in a fence:
+In the MCP replies of `see`, `act`, `extract`, `judge`, `compare`,
+`diagnose` and `run_tests`, each string the page wrote is wrapped in a fence:
 
 ```
 <<<UNTRUSTED:3f9a2c1d from https://example.com>>>Pricing<<<END:3f9a2c1d>>>
@@ -304,6 +304,9 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
   steps in `act`, and the verdicts, findings and summaries of `judge`,
   `compare`, `diagnose` and visual scoring. `compare`'s verdicts on the pair
   name both sites.
+- **What Playwright said** in a `run_tests` reply (`detail`, and `error` of
+  each failure) is fenced as a whole, since it quotes the page. The header
+  says `from tests:`.
 - **In an error message** only the part the page or a model wrote is fenced
   (a covering element, a script error, a model reply PixelCheck could not
   read); PixelCheck's own words stay outside the fence. An `act` result's
@@ -527,6 +530,7 @@ Generated JSON Schemas live at [`docs/schemas/`](../schemas/). Index: [`docs/sch
 | ListPersonasResult        | `list-personas-result.schema.json`         | MCP `list_personas`                               |
 | ListScenariosResult       | `list-scenarios-result.schema.json`        | MCP `list_scenarios`                              |
 | HistoryEntry              | `history-entry.schema.json`                | `loadHistory` / MCP `get_last_report`             |
+| RunTestsResult            | `run-tests-result.schema.json`             | MCP `run_tests`                                   |
 | PersonaSummary            | `persona-summary.schema.json`              | nested under ListPersonasResult                   |
 | JudgementRequest          | `judgement-request.schema.json`            | MCP `judge`, `compare`, `diagnose`, `extract`, when the caller judges |
 

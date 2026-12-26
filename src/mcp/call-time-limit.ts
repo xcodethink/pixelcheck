@@ -21,7 +21,9 @@
  * When the limit passes, the call is stopped the way a cancel stops it (its
  * browser is closed, model requests are aborted, nothing is cached) and the
  * reply says so. The limit starts when the call starts, after any wait for
- * a place in the page-call queue. Other tools have no limit.
+ * a place in the page-call queue. `run_tests` has a limit of its own for
+ * the whole run (core/test-runner/run.ts), which can then still reply with
+ * the results so far. Other tools have no limit.
  *
  * A call in a browser session gets `TURN_WAIT_MS` more, to wait for the
  * session's earlier calls. When it is stopped, the browser stays open.
