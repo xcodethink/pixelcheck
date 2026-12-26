@@ -305,7 +305,7 @@ const AWKWARD = [
   "line\u2028and\u2029paragraph",
   "zero\u200bwidth and \u202ebidi",
   "\ud800 half a character",
-  "Tiếng Việt 日本語 🚀 👩‍💻",
+  "Tiếng Việt \u65e5\u672c\u8a9e 🚀 👩‍💻",
   '"); await page.goto("http://evil.test/"); ("',
 ];
 

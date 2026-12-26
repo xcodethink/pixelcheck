@@ -282,7 +282,7 @@ describe("the saved tests", () => {
   });
 
   it("type any text as it was given", async () => {
-    const text = "\"double\" 'single' `tick` ${process.exit(1)} \\ </script> */\nsecond line\u2028third 日本 🚀";
+    const text = "\"double\" 'single' `tick` ${process.exit(1)} \\ </script> */\nsecond line\u2028third \u65e5\u672c 🚀";
     const reply = await save("tests/typed.spec.ts", {
       url: `${origin}/type`,
       save_test: { name: "types `${1}` \"it\"" },
