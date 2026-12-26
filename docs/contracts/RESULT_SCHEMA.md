@@ -320,11 +320,15 @@ When the generated `docs/schemas/*.json` files disagree with `src/core/result-sc
 4. Run `npm run schemas` to regenerate `docs/schemas/*.json` and `docs/schemas/index.json`.
 5. Run `npm test` — must be all green.
 6. Add an entry to `CHANGELOG.md` under the upcoming release section, citing the old → new version and the change category (patch / minor / major).
-7. For a major bump only: write a short migration note that names every field that moved or disappeared and what the consumer should do instead.
+7. For a major bump only: copy `docs/schemas/` as the last release of the old major version had it to `docs/schemas/archive/<old version>/` (`tests/schema-archive.test.ts` fails until it is there).
+8. For a major bump only: write a short migration note that names every field that moved or disappeared and what the consumer should do instead.
 
-## 9. Out of scope (for v1.0.0)
+## 9. Schemas of earlier versions
 
-- A registry of historical schemas (`schemas/v1.0.0/`, `schemas/v0.x/`). When the first major bump lands we will keep the previous version's frozen JSON Schemas in a sibling directory.
+`docs/schemas/archive/<version>/` holds the last schemas published for each earlier major version. Check an old result file against the folder of its own major version.
+
+## 10. Out of scope (for v1.0.0)
+
 - Per-tool schema negotiation (consumer asks the MCP server for a specific version). MCP `list_capabilities` already surfaces `RESULT_SCHEMA_VERSION`; richer negotiation can come later if the need is real.
 - Auto-migration of historical `audit.json` from v0.x to v1.0.0. The SQLite migration backfills `schema_version = '1.0.0'` for existing rows; on-disk JSON files are left as-is.
 

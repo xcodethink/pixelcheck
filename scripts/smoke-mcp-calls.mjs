@@ -43,7 +43,8 @@ function listen(server) {
 
 /** Start `pixelcheck-mcp` from PATH and speak newline-delimited JSON-RPC to it. */
 function startServer(env) {
-  const child = spawn("pixelcheck-mcp", [], { env, stdio: ["pipe", "pipe", "pipe"] });
+  // On Windows the command is a .cmd file, which only a shell starts.
+  const child = spawn("pixelcheck-mcp", [], { env, stdio: ["pipe", "pipe", "pipe"], shell: process.platform === "win32" });
   let stderr = "";
   child.stderr.on("data", (d) => {
     stderr += d;

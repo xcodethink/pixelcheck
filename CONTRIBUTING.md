@@ -75,6 +75,7 @@ workflows fail rather than report a pass.
 
 ```bash
 npm run build                   # tsc — check types + emit dist/
+npm run dev:refresh             # after a pull: install the locked dependencies, then build
 npm run typecheck               # tsc --noEmit (faster, no emit)
 npm run typecheck:tests         # type-check tests/ against tests/typecheck-baseline.json (part of npm test)
 npm test                        # full vitest unit suite (4200+ tests)

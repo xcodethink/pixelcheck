@@ -244,3 +244,37 @@ jobs:
           echo "Common causes: dep added to package.json without sync, file:"
           echo "deps re-introduced, files: [] excludes something dist needs,"
           echo "postinstall script fails on clean dir."
+
+  # The same fresh install on the other two systems people use. A separate
+  # job, so the check main requires (`dogfood`) keeps its name and its time;
+  # this one reports and is not required yet.
+  fresh-install:
+    name: Fresh install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dev dependencies
+        run: npm ci
+
+      - name: Build and pack
+        run: |
+          npm run build
+          npm pack
+
+      - name: Fresh-install smoke (empty HOME, global install, first page)
+        run: scripts/smoke-fresh-home.sh "$(ls pixelcheck-*.tgz | head -1)"
