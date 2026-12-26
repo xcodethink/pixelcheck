@@ -483,6 +483,32 @@ const minimalJudgementRequest = {
   cost_usd: 0,
 };
 
+const minimalAuditBrief = {
+  schema_version: RESULT_SCHEMA_VERSION,
+  schema: "AuditBrief",
+  status: "awaiting_walkthrough",
+  audit_id: "0123456789abcdef",
+  session: "audit-0123456789abcdef",
+  url: "https://example.com/",
+  goal: "Evaluate the page",
+  how_to: "Walk the site.",
+  persona: {
+    id: "us-desktop",
+    display_name: "US desktop",
+    locale: "en-US",
+    timezone: "America/New_York",
+    device: "desktop",
+    mental_model: "Wants to see the price first.",
+    critical_concerns: ["price"],
+  },
+  sites: ["*.example.com"],
+  dimensions: [{ id: "completion", what_to_look_for: "Can the task be done?", "0": "No.", "10": "Yes." }],
+  criteria: [{ id: "page_loads", description: "Page loads without errors", decided_by: "pixelcheck" }],
+  verdict_format: { type: "object" },
+  limits: { min_steps: 2, max_steps: 40, expires_at: "2026-01-02T00:00:00.000Z" },
+  cost_usd: 0,
+};
+
 const minimalCompare = {
   schema_version: SV,
   mode: "double_blind" as const,
@@ -514,6 +540,20 @@ const minimalCompare = {
   model: "claude-sonnet-4-6",
   cost_usd: 0,
   duration_ms: 5000,
+};
+
+const minimalJob = {
+  schema_version: "3.0.0",
+  status: "running",
+  job_id: "j-9f2c4a1be07d",
+  tool: "run_tests",
+  done: 12,
+  total: 40,
+  started_at: "2026-12-26T10:00:00.000Z",
+  updated_at: "2026-12-26T10:00:45.000Z",
+  cost_usd: 0,
+  partial: { passed: 11, failed: 1 },
+  message: "Not done yet.",
 };
 
 const minimalDiagnose = {
@@ -796,6 +836,16 @@ const SAMPLES: SamplePair[] = [
     invalid: { schema_version: "3.0.0", sessions: [{ name: "mail", url: null, tabs: -1, headless: true }], saved_profiles: [] },
   },
   {
+    slug: "handoff-result",
+    valid: { schema_version: "3.0.0", session: "shop", status: "with_person", seconds_left: 840, message: "Still waiting." },
+    invalid: { schema_version: "3.0.0", session: "shop", status: "solved", message: "x" },
+  },
+  {
+    slug: "job-result",
+    valid: minimalJob,
+    invalid: { ...minimalJob, status: "done" },
+  },
+  {
     slug: "scenario-run-result",
     valid: scenarioRunResult,
     invalid: { ...scenarioRunResult, status: "exploded" }, // bad enum
@@ -829,6 +879,11 @@ const SAMPLES: SamplePair[] = [
     slug: "judgement-request",
     valid: minimalJudgementRequest,
     invalid: { ...minimalJudgementRequest, judgement_id: "../../etc/passwd" },
+  },
+  {
+    slug: "audit-brief",
+    valid: minimalAuditBrief,
+    invalid: { ...minimalAuditBrief, audit_id: "../../etc/passwd" },
   },
   {
     slug: "compare-result",

@@ -51,21 +51,12 @@ import { DroppedPageError, gotoUnlessDropped } from "../goto-dropped.js";
 import {
   CLASS_TEXT,
   NO_ANSWER_HEADER,
-  FETCHED_BY_NAME_FIX,
-  fetchedByName,
-  REFUSED_BY_NAME_FIX,
-  refusedByName,
-  refusedTunnel,
-  UNREADABLE_UPSTREAM,
-  UNREADABLE_UPSTREAM_FIX,
   UNRESOLVED_HEADER,
-  UNRESOLVED_HERE,
-  UNRESOLVED_HERE_FIX,
   UNSUPPORTED_UPSTREAM,
-  UPSTREAM_RESOLVES_HINT,
   type BlockedRequest,
   type FailedRequest,
 } from "./proxy.js";
+import { upstreamFix, whereSet } from "./upstream-fix.js";
 import {
   clipTarget,
   guardRecordLatest,
@@ -281,21 +272,11 @@ function pushedOut(url: string, target: string, detail: string): GuardRefusedPag
 
 function proxyFailure(url: string, entry: FailedRequest, detail: string): UpstreamProxyError {
   const head = `Could not open ${clip(url, MAX_URL_CHARS)}: the proxy ${entry.via} ${entry.reason}.`;
-  const setBy = entry.from === "persona" ? "the persona's proxy" : "HTTPS_PROXY, HTTP_PROXY or ALL_PROXY";
+  const setBy = whereSet(entry, "HTTPS_PROXY, HTTP_PROXY or ALL_PROXY");
   const fix =
     entry.reason === UNSUPPORTED_UPSTREAM
-      ? `Set ${setBy} to an http:// proxy${entry.from === "persona" ? ", or none" : ", or name the host in NO_PROXY"}.`
-      : entry.reason === UNREADABLE_UPSTREAM
-        ? UNREADABLE_UPSTREAM_FIX
-        : entry.reason === UNRESOLVED_HERE
-        ? UNRESOLVED_HERE_FIX
-        : fetchedByName(entry.reason)
-        ? FETCHED_BY_NAME_FIX
-        : refusedByName(entry.reason)
-        ? REFUSED_BY_NAME_FIX
-        : refusedTunnel(entry.reason)
-          ? `The network guard opens a tunnel to the address it checked, and this proxy may allow tunnels only to names or to port 443. ${UPSTREAM_RESOLVES_HINT}`
-          : `Check that the proxy (${setBy}) is running and reachable from this machine, then retry.`;
+      ? `Set ${setBy} to an http:// or socks5:// proxy${entry.from === "persona" ? ", or none" : ", or name the host in NO_PROXY"}.`
+      : (upstreamFix(entry) ?? `Check that the proxy (${setBy}) is running and reachable from this machine, then retry.`);
   return new UpstreamProxyError(`${head}\nDetail: ${fix} ${detail}`.trimEnd());
 }
 
@@ -484,9 +465,11 @@ function watch(page: WatchedPage, scope: NetGuardScope): void {
   if (watched.has(page)) return;
   watched.add(page);
   page.on("request", (req) => {
-    const landing = landings.get(page);
+    let landing = landings.get(page);
     if (!landing || !isTopLevel(page, req)) return;
     const url = req.url();
+    // Where a person went is not kept, and an address they left again does not fail the next call.
+    if (landing.scope.withPerson && !req.redirectedFrom()) landings.set(page, (landing = newLanding(landing.scope, url)));
     if (landing.hops.length < MAX_HOPS) landing.hops.push(url);
     if (landing.scope.sites?.allows(url) === false) landing.stop ??= { kind: "site", url };
   });

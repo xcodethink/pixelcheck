@@ -9,9 +9,17 @@
  * `see` does not use the result cache: what is cached is another browser's
  * page. What the session has to say (its browser had gone, its tab was
  * replaced) follows the result, each as `<code>: <text>`.
+ *
+ * A session can belong to an audit the calling AI does (core/caller-audit).
+ * It is then opened as the audit's persona and kept to its site, and every
+ * call in it is recorded as a step.
  */
 import { BROWSER_NAMES, checkBrowser, type BrowserName } from "../core/browser/browser-name.js";
+import { recordStep, type RecordedResult } from "../core/caller-audit/recorder.js";
+import { auditForStep, auditIdOf, CallerAuditError, type CallerAudit } from "../core/caller-audit/store.js";
+import { isCallCancelled } from "../core/call-scope.js";
 import { openPageInSession, type OpenedPage, type OpenPageConfig } from "../core/browser/open-page.js";
+import type { ActOptions } from "../core/primitives/act.js";
 import type { SeePersonaHints } from "../core/primitives/see.js";
 import {
   browserSessions,
@@ -35,17 +43,17 @@ export const SESSION_ARGS = {
   session: {
     type: "string",
     description:
-      "Name (a-z, 0-9, - and _) of a browser that stays open between calls, with its page, cookies and sign-ins. The first call opens it: browser, profile, sites, persona, locale, timezone and headless stay as it set them. Closed after 30 minutes unused.",
+      "Name (a-z, 0-9, - and _) of a browser that stays open between calls, with its page, cookies and sign-ins. The first call opens it and fixes browser, profile, sites, persona, locale, timezone and headless. Closed after 30 minutes unused.",
   },
   browser: {
     type: "string",
     enum: BROWSER_NAMES,
-    description: "Default chromium. The user adds others: pixelcheck install firefox.",
+    description: "Default chromium. The user installs the others.",
   },
   profile: {
     type: "string",
     description:
-      "With `session` and `sites`: save its cookies and localStorage under this name, so that a later session with it is still signed in. Test accounts only.",
+      "With `session` and `sites`: save its cookies and localStorage under this name, so a later session with it is still signed in. Test accounts only.",
   },
   sites: {
     type: "array",
@@ -60,7 +68,7 @@ export const SESSION_ARGS = {
   },
   timezone: {
     type: "string",
-    description: "Such as Asia/Ho_Chi_Minh. Overrides the persona's.",
+    description: "Such as Asia/Tokyo. Overrides the persona's.",
   },
 } as const;
 
@@ -94,12 +102,13 @@ export interface CallPlace {
   viewport?: { width: number; height: number };
   /** Set in a session. */
   _open?: (cfg: OpenPageConfig) => Promise<OpenedPage>;
+  /** Set in an audit's session: the script errors decide a criterion. */
+  includeConsole?: true;
+  _settings?: ActOptions["_settings"];
 }
 
-/** The parts of a `see` or `act` result that a session can change. */
-interface CallResult {
-  status: "ok" | "error";
-  error?: string;
+/** The parts of a `see` or `act` result that a session can change, or an audit records. */
+interface CallResult extends RecordedResult {
   error_code?: string;
 }
 
@@ -134,6 +143,47 @@ function viewportArg(args: Record<string, unknown>): { width: number; height: nu
   return typeof width === "number" && typeof height === "number" && width && height ? { width, height } : undefined;
 }
 
+/** What an audit gives its session. The call may say the same, or open more sites; it is refused when it asks for another persona. */
+function auditOptions(audit: CallerAudit, args: Record<string, unknown>, sites: string[] | undefined): SessionOptions {
+  for (const name of ["persona", "locale", "timezone"] as const) {
+    const value = stringArg(args[name]);
+    const has = name === "persona" ? audit.persona.id : audit.persona[name];
+    if (value !== undefined && value !== has) {
+      throw new CallerAuditError(`This session is an audit as ${audit.persona.id} (${name} ${has}). Leave ${name} out, or start another audit for ${JSON.stringify(value.slice(0, 80))}.`);
+    }
+  }
+  if (sites && !new SiteScope(sites).allows(audit.url)) {
+    throw new CallerAuditError(`\`sites\` has to include the audited site as well: ${audit.sites.join(", ")}.`);
+  }
+  const { id, locale, timezone, viewport, network_profile: networkProfile } = audit.persona;
+  return { persona: { id, locale, timezone, viewport, networkProfile }, sites: sites ?? audit.sites };
+}
+
+/** Record the call `tool` made in an audit's session. Returns what the reply says about it. */
+async function recordInAudit(
+  audit: CallerAudit,
+  tool: "see" | "act",
+  args: Record<string, unknown>,
+  result: RecordedResult,
+  lease: SessionLease,
+): Promise<string[]> {
+  // The reply of a cancelled call is not sent, so its step would be cited by no one.
+  if (isCallCancelled()) return [];
+  const { url, steps, zoom, mocks, offline } = args;
+  // The first notice says what became of the browser before, if it did not end at the caller's wish.
+  const ended = lease.notices.find((n) => n.code === "session_lost" || n.code === "session_idle_closed" || n.code === "session_evicted");
+  const step = await recordStep(audit, { tool, url, steps, zoom, mocks, offline }, result, {
+    sites: lease.settings.sites,
+    ...(lease.opened && audit.steps.length > 0 ? { interruption: ended?.text ?? "The session was closed and opened again." } : {}),
+  });
+  if (!step) return [];
+  const left = audit.max_steps - audit.steps.length - 1;
+  return [
+    `audit_step: recorded as ${step.id}${step.screenshot === undefined ? ", without a screenshot, so no issue can name it" : ""}. ` +
+      `${left === 0 ? "That was the last step" : `${left} left`}; then call ${audit.tool} with audit_id ${audit.id} and your verdict.`,
+  ];
+}
+
 /** Run one call of `tool` in the browser its arguments ask for. `url` is what {@link urlArg} returned. */
 export async function runInPlace<R extends CallResult>(
   tool: "see" | "act",
@@ -152,6 +202,13 @@ export async function runInPlace<R extends CallResult>(
     ...(timezone !== undefined ? { timezone: checkTimezone(timezone) } : {}),
   };
   const saved = savedLoginArgs(args, url);
+  const auditId = session === undefined ? undefined : auditIdOf(session);
+  if (auditId !== undefined) {
+    const audit = auditForStep(auditId);
+    if (browser !== undefined && browser !== "chromium") throw new CallerAuditError("This session is an audit, and audits use Chromium. Leave out `browser`.");
+    const options: SessionOptions = { ...saved, ...(headless !== undefined ? { headless } : {}), ...auditOptions(audit, args, saved.sites) };
+    return runInSession({ tool, args, url, name: session!, options, viewport, auditId, run });
+  }
   const { hints, ...missing } = await lookUpPersona(personaArg(args), args.network_profile);
 
   if (session === undefined) {
@@ -170,18 +227,41 @@ export async function runInPlace<R extends CallResult>(
     ...(browser !== undefined ? { browser } : {}),
     ...(hints ? { persona: sessionPersona(hints) } : {}),
   };
+  return runInSession({ tool, args, url, name: session, options, viewport, run });
+}
+
+interface SessionCall<R> {
+  tool: "see" | "act";
+  args: Record<string, unknown>;
+  url: string | undefined;
+  name: string;
+  options: SessionOptions;
+  viewport: { width: number; height: number } | undefined;
+  /** The audit the session belongs to. */
+  auditId?: string;
+  run: (place: CallPlace) => Promise<R>;
+}
+
+async function runInSession<R extends CallResult>(call: SessionCall<R>): Promise<PlacedCall<R>> {
+  const { tool, args, url, name, options, viewport, auditId, run } = call;
   const fullSpeed = args.network_profile === FULL_SPEED;
-  return browserSessions().run({ name: session, tool, options, viewport, needsPage: url === undefined }, async (lease) => {
-    const result = await run(placeIn(lease, url, fullSpeed));
+  return browserSessions().run({ name, tool, options, viewport, needsPage: url === undefined }, async (lease) => {
+    // Read when the call has its turn: the calls before it have added their steps.
+    const audit = auditId === undefined ? undefined : auditForStep(auditId);
+    const said = async (result: R): Promise<string[]> => [
+      ...lease.notices.map(noticeText),
+      ...(audit ? await recordInAudit(audit, tool, args, result, lease) : []),
+    ];
+    const result = await run({ ...placeIn(lease, url, fullSpeed), ...(audit ? { includeConsole: true as const } : {}) });
     if (result.status === "error") {
       const lost = await lease.checkAfterFailure();
       if (lost) {
         Object.assign(result, { error: lost.message, error_code: lost.code });
-        return { result, notices: lease.notices.map(noticeText) };
+        return { result, notices: await said(result) };
       }
     }
     await lease.addClosingNotices();
-    return { result, notices: lease.notices.map(noticeText) };
+    return { result, notices: await said(result) };
   });
 }
 
@@ -197,7 +277,7 @@ function sessionPersona(hints: SeePersonaHints): NonNullable<SessionOptions["per
 }
 
 function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolean): CallPlace {
-  const { browser, persona, networkProfile } = lease.settings;
+  const { browser, persona, networkProfile, locale, timezone, userAgent } = lease.settings;
   const stay = url === undefined;
   return {
     // The page chose the address it is at; credentials in it are the user's.
@@ -208,6 +288,7 @@ function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolea
       ...(networkProfile !== undefined && !fullSpeed ? { network_profile: networkProfile } : {}),
     },
     _open: (cfg) => openPageInSession(lease, cfg, stay),
+    _settings: { locale, timezone, userAgent },
   };
 }
 

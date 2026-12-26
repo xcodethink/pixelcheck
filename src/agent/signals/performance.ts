@@ -16,6 +16,7 @@
 
 import type { Disposable, Page } from "playwright";
 
+import type { LcpBreakdown } from "../../core/lcp-breakdown.js";
 import { withinReadLimit } from "../../core/page-read-limit.js";
 
 export interface PerformanceSignal {
@@ -38,6 +39,8 @@ export interface PerformanceSignal {
   transfer_bytes: number;
   /** Collection window (ms since attach) */
   window_ms: number;
+  /** Where the time to the largest paint went. Only in a `diagnose` result. */
+  lcp_breakdown?: LcpBreakdown;
 }
 
 /**

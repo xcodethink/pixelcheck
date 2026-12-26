@@ -1,5 +1,8 @@
 // Service worker — collects actions across tabs and handles export.
 
+import "./privacy.js";
+
+const { cleanUrl } = globalThis.recorderPrivacy;
 const ACTIONS_KEY = "__AV_ACTIONS__";
 const RECORDING_KEY = "__AV_RECORDING__";
 
@@ -48,9 +51,10 @@ chrome.webNavigation?.onCommitted?.addListener(async (details) => {
   if (details.frameId !== 0) return;
   const v = await chrome.storage.local.get([RECORDING_KEY]);
   if (!v[RECORDING_KEY]) return;
+  const url = cleanUrl(details.url);
   const list = await getActions();
   const last = list[list.length - 1];
-  if (last && last.url === details.url && last.kind === "navigation") return;
-  list.push({ kind: "navigation", timestamp: Date.now(), url: details.url });
+  if (last && last.url === url && last.kind === "navigation") return;
+  list.push({ kind: "navigation", timestamp: Date.now(), url });
   await setActions(list);
 });

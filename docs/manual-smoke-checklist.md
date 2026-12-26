@@ -160,6 +160,7 @@ pixelcheck persona list-countries
 - [ ] **Export YAML** downloads a syntactically valid scenario file
 - [ ] File parses through `ScenarioSchema` when loaded with `pixelcheck run --scenario <file>`
 - [ ] Password fields were NOT captured (inspect the YAML)
+- [ ] Nothing you typed is in the YAML: each field has a `${env.TEST_…}` in its place
 
 ## Rollback check
 

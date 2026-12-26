@@ -83,6 +83,12 @@ breaking changes only land in major version bumps.
   reply, pass `diagnostics: "full"` on the call, or set
   `PIXELCHECK_DIAGNOSTICS=full` in the MCP server's environment. The result
   contract is 3.0.0. The library and the command line are not affected.
+- **Long MCP calls reply after 45 seconds, before they are done.**
+  `audit_url`, `explore_url` and `diagnose` with an API key then reply with
+  `status: "running"` and a `job_id`, and `job_status` has the result later.
+  The replies tell an AI agent what to do. A script that calls these tools
+  must do the same, or pass `wait: true` to get one reply at the end, as
+  before.
 - **MCP replies are JSON without indentation.** Code that parses them needs
   no change.
 - **`timeout_ms: 0` no longer means "no limit".** The page tools keep

@@ -229,8 +229,9 @@ it("lets a page on this machine load from a second local server, under another n
     ["localhost", "127.0.0.1"],
     ["127.0.0.1", "localhost"],
     ["app.localhost", "api.localhost"],
-    ["0.0.0.0", "127.0.0.1"],
-    ["localhost", "0.0.0.0"],
+    // On Windows no program can connect to 0.0.0.0, so without the guard
+    // there is nothing to compare with.
+    ...(process.platform === "win32" ? [] : [["0.0.0.0", "127.0.0.1"], ["localhost", "0.0.0.0"]]),
   ];
   const { received } = await both(
     pairs.map(([page, other]) =>

@@ -12,11 +12,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { filesIn, findSecret, PASSWORD } from "../helpers/find-secret.js";
 import { startRealServer, waitUntil, type RealServer, type Reply } from "../helpers/real-server.js";
 
 const POSIX = process.platform !== "win32";
-/** Reads differently in each of the encodings it is looked for in. */
-const PASSWORD = 'Wd7 "k\\q&é+9';
 
 let site: http.Server;
 let origin: string;
@@ -177,27 +176,10 @@ describe.skipIf(!POSIX)("a sign-in kept in a profile", () => {
     await server.call("session", { action: "close" });
     await server.close();
 
-    const bytes = Buffer.from(PASSWORD);
-    // Base64 reads differently at each of three offsets; the ends depend on what is next to it.
-    const base64 = [0, 1, 2].map((pad) => Buffer.concat([Buffer.alloc(pad), bytes]).toString("base64").slice(pad === 0 ? 0 : 4, -4));
-    const forms = [
-      PASSWORD,
-      JSON.stringify(PASSWORD).slice(1, -1),
-      JSON.stringify(JSON.stringify(PASSWORD)).slice(3, -3),
-      encodeURIComponent(PASSWORD),
-      new URLSearchParams({ p: PASSWORD }).toString().slice(2),
-      ...base64,
-    ];
-    const found: string[] = [];
-    const look = (where: string, content: Buffer): void => {
-      for (const form of forms) if (content.includes(form)) found.push(`${where}: ${form}`);
-    };
-    replies.forEach((r, i) => look(`reply ${i}`, Buffer.from(r.texts.join("\n"))));
-    look("log", Buffer.from(server.log()));
-    const files = fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
-    for (const f of files) look(path.join(f.parentPath, f.name), fs.readFileSync(path.join(f.parentPath, f.name)));
+    const files = filesIn(home);
+    const found = findSecret(PASSWORD, { replies: replies.flatMap((r) => r.texts).join("\n"), log: server.log() }, home);
     expect(found).toEqual([]);
     expect(files.length).toBeGreaterThan(20);
-    expect(files.filter((f) => /\.(webm|mp4|har|zip)$/.test(f.name))).toEqual([]);
+    expect(files.filter((f) => /\.(webm|mp4|har|zip)$/.test(f))).toEqual([]);
   }, 120_000);
 });

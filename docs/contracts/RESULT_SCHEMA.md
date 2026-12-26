@@ -4,7 +4,7 @@
 > **Source of truth**: [`src/core/result-schema.ts`](../../src/core/result-schema.ts)
 > **Generated artefacts**: [`docs/schemas/`](../schemas/) (Draft-7 JSON Schema files, regenerable via `npm run schemas`)
 > **Related ADRs**: [ADR-007](../decisions/ADR-007-result-schema-versioning.md), [ADR-015](../decisions/ADR-015-result-cache.md), [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md)
-> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult` · 3.0.0 made `diagnostics` in the MCP replies of `see` and `act` a summary and a file, and added the `JudgementRequest`
+> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult` · 3.0.0 made `diagnostics` in the MCP replies of `see` and `act` a summary and a file, and added the `JudgementRequest`, the `AuditBrief` and the `JobResult`
 
 This document is the long-form spec for the `RESULT_SCHEMA_VERSION` SemVer string and the rules for evolving it. The TL;DR lives in `result-schema.ts`; everything below is binding.
 
@@ -199,22 +199,63 @@ sentence in `error`:
 
 A call that a session refuses before it starts has no result. Its reply is an
 MCP error whose text is `<tool> failed: <code>: <what happened>`, with
-`session_busy`, `session_limit`, `session_lost` or `profile_busy` (another
-session, of this server or another one, uses the same saved profile).
+`session_busy`, `session_limit`, `session_lost`, `profile_busy` (another
+session, of this server or another one, uses the same saved profile) or
+`handed_over` (a person has the session's browser, see `HandoffResult`).
 
 ### The `session` tool
 
 `SessionResult` has `sessions`, the open browser sessions of this server: the
 `name`, the `url` of the current tab (`null` before a page was opened, fenced
 like other page text), the number of `tabs`, `headless`, and `unused_seconds`,
-or `busy_with` while a call is using it. A session with a saved profile has
-its name in `profile` and, while a change to its cookies or storage is not on
-disk yet, the time that is left in `saved_in_seconds`; `sites` are the only
-sites its tabs open. `saved_profiles` has the names of all saved profiles,
-whether a session uses them or not. After `close` the result also has the
-names in `closed` and, in `not_closed`, those it could not close and why; the
-reply is an MCP error when one of these is still open. After `forget` it has
-the name of the deleted profile in `forgotten`.
+or `busy_with` while a call is using it. While a person has it, `busy_with` is
+`a person`, and `url` is `null`: where they are is not told. A session with a
+saved profile has its name in `profile` and, while a change to its cookies or
+storage is not on disk yet, the time that is left in `saved_in_seconds`;
+`sites` are the only sites its tabs open. `saved_profiles` has the names of
+all saved profiles, whether a session uses them or not. After `close` the
+result also has the names in `closed` and, in `not_closed`, those it could not
+close and why; the reply is an MCP error when one of these is still open.
+After `forget` it has the name of the deleted profile in `forgotten`.
+
+### The tools `handoff` and `wait_for_human`
+
+Both return a `HandoffResult`: the `session`, a `status`, and a `message` with
+what to do next and what to tell the user. `status` is one of:
+
+- `with_person`: they have the browser. `seconds_left` is the time until it
+  is taken back.
+- `done`: they said that they are done.
+- `block_page_gone`: it began on a page that stood in the way, such as a
+  CAPTCHA, and that page is gone.
+- `timed_out`: nobody finished within 15 minutes.
+
+After any but the first the browser can be used again. If no `wait_for_human`
+call has said how it ended, the reply of the next call that uses the session
+does, in a line that starts with `handoff_over`. A tab the person opened has
+`opened_by: "person"` in the `tabs` of an `act` `tab` step.
+
+### Calls that reply before they are done
+
+`run_tests`, and `audit_url`, `explore_url` and `diagnose` when a model does
+the work, reply with a `JobResult` when they are not done after 45 seconds
+and `wait` is not `true`. `job_status` and `job_cancel` always do. Its
+`status` is one of:
+
+- `queued`, `running`: ask `job_status` again. `done` and `total` count tests,
+  the actions of an audit (`total` is then the most it can take), or the loads
+  and the review of a page. `total` is `null` until it is known.
+- `completed`, `failed`: the call has ended. Its own reply follows the
+  `JobResult`, block for block as the call would have sent it, and `isError`
+  is that of the call.
+- `cancelled`, `interrupted`: it was stopped by `job_cancel`, or its server
+  ended. There is no reply of the call.
+
+The last four never change. `partial` has what there is so far: `passed`,
+`failed`, `flaky`, `skipped` and `failures` for `run_tests`, `files` and
+`actions` for an audit, `screenshot` and `loads` for `diagnose`. More fields
+can be added to it. It is absent once the call's own reply is there.
+`cost_usd` counts the model calls that have ended.
 
 ### Visual state and key elements on `see`
 
@@ -291,6 +332,22 @@ close-up, `layout` is absent, and the result has `zoom`:
 }
 ```
 
+### Saved tests (`save_test`)
+
+`saved_test` on `ActResult` says what became of `save_test`; it is absent
+when the call did not ask for a test.
+
+- `saved`: whether the file was written. `false` does not change `status`:
+  the steps may all have worked.
+- `file`: from the project folder.
+- `reason`: why there is no file. Only with `saved: false`.
+- `env`: `{ name, value }` for each environment variable the test reads in
+  place of a secret; `value` says in words what to set, never the secret.
+- `fixme`: why the test is marked `test.fixme`, so that it is not run.
+- `notes`: anything else to know about the test.
+
+All of it is PixelCheck's words and the caller's, none the page's.
+
 ### Simulated answers (`mocks` and `offline`)
 
 `see` and `act` can answer a page's requests by rules, in place of the server,
@@ -328,6 +385,29 @@ that names each problem; a second answer to the same judgement gets the first
 result again.
 
 A page that cannot be opened is an ordinary result with `status: "error"`.
+
+### Audits the caller does
+
+Under the same conditions the first reply of `audit_url` and `explore_url` is
+an `AuditBrief`:
+
+- `schema` is `"AuditBrief"` and `status` is `"awaiting_walkthrough"`.
+- `audit_id` names it; `limits.expires_at` moves on with every call.
+- `session` is the browser session to call `see` and `act` with. The notice
+  after each of those replies starts with `audit_step:` and names the step.
+- `persona`, `goal`, `sites`, `dimensions` (each with `what_to_look_for`,
+  `"0"` and `"10"`) and `criteria` say how to go about it; `decided_by:
+  "pixelcheck"` marks a criterion the verdict cannot change. `verdict_format`
+  is the JSON Schema of `verdict`.
+- `steps` lists what was recorded so far, once there is something.
+
+The call with `audit_id` and `verdict` replies with the tool's own result:
+`judged_by` is `"caller"`, `cost_usd` is 0, and `not_scored` lists the
+dimensions that could not be told, with the reason. The audit report has the
+same two fields, and each issue has a `step_id` and a `screenshot`. A verdict
+that cannot be used is an MCP error that names each problem; a second verdict
+gets the first report again. Reports of audits by a model have no
+`judged_by`.
 
 ### Page text in MCP replies is fenced
 
@@ -446,16 +526,21 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   there by default; `summary`, `failures` and `file` stand for them (see
   "Diagnostics in the replies of `see` and `act`" above). The published
   schemas otherwise gained a `JudgementRequest` (see "Reviews the caller
-  judges" above), a `SessionResult` (for the `session` tool), values and
+  judges" above), an `AuditBrief` (see "Audits the caller does" above), a
+  `SessionResult` (for the `session` tool), a `JobResult` (see "Calls that
+  reply before they are done" above), values and
   optional fields: `error_code` on `see` and `act` results and on an `act`
   step, `summary`, `failures` and
   `file` in `diagnostics`, `inline_image` and `goal_for_caller` on
   `SeeResult`, `navigated_to` on an `act` step, `horizontal_scrollable` in
   `layout`, `not_scored` on `JudgeResult`, `CompareResult` and visual
-  scoring, `first_side` and the mode `single_pass` on `CompareResult`,
-  `dropped_findings` on `DiagnoseResult`, the engine `caller` on
+  scoring, `judged_by` and `not_scored` on audits, `first_side` and the mode `single_pass` on `CompareResult`,
+  `dropped_findings` on `DiagnoseResult` and `lcp_breakdown` in its
+  `diagnostics.performance`, whose times are then those of the middle one of
+  several loads, the engine `caller` on
   `ExtractResult`, `mocks`, `offline` and `mocked` (see "Simulated answers"
-  above), and `optional_api_keys` in a tool's requirements.
+  above), `saved_test` on `ActResult` (see "Saved tests" above), and `optional_api_keys` in a tool's requirements. `EnvVarDoc.required` is
+  optional: a row without it is an optional variable.
   `CompareResult.overall_winner` is now always the side that won more
   criteria. The library's results have `diagnostics` as in 2.x.
   **Migration**: a consumer that reads those four fields from
@@ -584,7 +669,9 @@ Generated JSON Schemas live at [`docs/schemas/`](../schemas/). Index: [`docs/sch
 | ListScenariosResult       | `list-scenarios-result.schema.json`        | MCP `list_scenarios`                              |
 | HistoryEntry              | `history-entry.schema.json`                | `loadHistory` / MCP `get_last_report`             |
 | RunTestsResult            | `run-tests-result.schema.json`             | MCP `run_tests`                                   |
+| JobResult                 | `job-result.schema.json`                   | MCP `job_status`, `job_cancel`; `run_tests`, `audit_url`, `explore_url`, `diagnose`, when not done in time |
 | PersonaSummary            | `persona-summary.schema.json`              | nested under ListPersonasResult                   |
 | JudgementRequest          | `judgement-request.schema.json`            | MCP `judge`, `compare`, `diagnose`, `extract`, when the caller judges |
+| AuditBrief                | `audit-brief.schema.json`                  | MCP `audit_url`, `explore_url`, when the caller does the audit |
 
 When the next schema lands, add a row here.

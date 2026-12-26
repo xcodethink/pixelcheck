@@ -4,7 +4,21 @@
  *
  * Extracted from the DOM-bound content/background scripts so it can be
  * unit-tested directly in Node.
+ *
+ * What someone typed, the credentials in an address and long page texts do
+ * not get into the scenario: ../privacy.js, which the extension's scripts
+ * load too, takes them out.
  */
+import "../privacy.js";
+
+interface RecorderPrivacy {
+  cleanUrl(address: string): string;
+  shortText(text: string): string;
+  selectorText(text: string, max?: number): string;
+  fieldVariables(): (label: string, selector: string | undefined) => string;
+}
+
+const { cleanUrl, shortText, selectorText, fieldVariables } = (globalThis as unknown as { recorderPrivacy: RecorderPrivacy }).recorderPrivacy;
 
 export type ActionKind =
   | "visit"
@@ -25,7 +39,7 @@ export interface RecordedAction {
   selector?: string;
   /** Visible text on the clicked element — used to build natural-language instructions */
   label?: string;
-  /** Input value (sanitized by the caller to strip PII before storage) */
+  /** Input value, which older versions of the extension stored. It does not get into a scenario. */
   value?: string;
   /** Key pressed, for key events */
   key?: string;
@@ -72,23 +86,25 @@ export function toSteps(actions: RecordedAction[]): Array<Record<string, unknown
   let stepIdx = 0;
   const nextId = (prefix: string): string => `${prefix}-${++stepIdx}`;
   const seenUrls = new Set<string>();
+  const variableOf = fieldVariables();
 
   for (const a of actions) {
     if (a.kind === "visit" || a.kind === "navigation") {
-      if (!seenUrls.has(a.url)) {
+      const url = cleanUrl(a.url);
+      if (!seenUrls.has(url)) {
         steps.push({
           id: nextId("visit"),
           type: "visit",
-          url: a.url,
+          url,
           wait_until: "domcontentloaded",
         });
-        seenUrls.add(a.url);
+        seenUrls.add(url);
       }
       continue;
     }
 
     if (a.kind === "click") {
-      const label = a.label?.trim() || a.role || "element";
+      const label = shortText(a.label || a.role || "element");
       steps.push({
         id: nextId("act"),
         type: "act",
@@ -99,12 +115,11 @@ export function toSteps(actions: RecordedAction[]): Array<Record<string, unknown
     }
 
     if (a.kind === "fill" || a.kind === "change") {
-      const label = a.label?.trim() || a.role || "field";
-      const value = a.value ?? "";
+      const label = shortText(a.label || a.role || "field");
       steps.push({
         id: nextId("act"),
         type: "act",
-        instruction: `Type "${value}" into the ${label} field`,
+        instruction: `Type "${variableOf(label, a.selector)}" into the ${label} field`,
         selector_hint: a.selector,
       });
       continue;
@@ -165,8 +180,7 @@ export function dedupeConsecutive(actions: RecordedAction[]): RecordedAction[] {
     if (
       prev &&
       prev.kind === a.kind &&
-      prev.selector === a.selector &&
-      prev.value === a.value
+      prev.selector === a.selector
     ) {
       continue;
     }
@@ -196,19 +210,22 @@ export interface MinimalElement {
   id?: string;
   getAttribute(name: string): string | null;
   textContent?: string;
+  /** What an editor holds was typed. */
+  isContentEditable?: boolean;
   parentElement?: MinimalElement | null;
   children?: MinimalElement[];
 }
 
 export function deriveSelector(el: MinimalElement): string {
   const testId = el.getAttribute("data-testid") ?? el.getAttribute("data-test-id");
-  if (testId) return `[data-testid="${testId}"]`;
+  if (testId && selectorText(testId, testId.length) === testId) return `[data-testid="${testId}"]`;
   if (el.id && /^[a-z][a-z0-9_-]{1,30}$/i.test(el.id) && !/\d{3,}/.test(el.id)) {
     return `#${el.id}`;
   }
-  const aria = el.getAttribute("aria-label");
-  if (aria) return `${el.tagName.toLowerCase()}[aria-label="${escapeAttr(aria)}"]`;
-  const text = (el.textContent ?? "").trim().slice(0, 40);
+  const aria = el.getAttribute("aria-label") ?? "";
+  const start = selectorText(aria);
+  if (start) return `${el.tagName.toLowerCase()}[aria-label${start === aria ? "" : "^"}="${escapeAttr(start)}"]`;
+  const text = selectorText(el.isContentEditable ? "" : (el.textContent ?? "").trim(), 40);
   if (text) {
     return `${el.tagName.toLowerCase()}:has-text("${escapeAttr(text)}")`;
   }

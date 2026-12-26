@@ -37,6 +37,14 @@ export class SelectorError extends Error {
   }
 }
 
+/** What an operation can tell of how it went, besides its output. */
+export interface OperationFacts {
+  /** How many elements each selector matched. */
+  matched?: Array<number | undefined>;
+  /** Set when an upload went through a button that asked for files. */
+  chooser?: boolean;
+}
+
 /** What an operation adds to its step's `output`; nothing when it went as asked. */
 export type OperationOutput = Record<string, unknown> | undefined;
 
@@ -53,8 +61,9 @@ function timer(limitMs: number): () => number {
 /** How long a menu gets to open under the pointer. */
 const HOVER_WAIT_MS = 300;
 
-export async function hoverOver(page: Page, selector: string, limitMs: number): Promise<OperationOutput> {
+export async function hoverOver(page: Page, selector: string, limitMs: number, facts: OperationFacts = {}): Promise<OperationOutput> {
   const matched = await actOnFirstMatch(limitMs, (opts) => page.hover(selector, opts));
+  facts.matched = [matched];
   await orCancelled(page.waitForTimeout(HOVER_WAIT_MS));
   return matched > 1 ? { matched, warning: severalMatched(matched, "hovered over") } : undefined;
 }
@@ -145,7 +154,7 @@ async function readList(field: Locator, limitMs: number): Promise<OptionList | s
  * appears, so a missing one is waited for, but not for the whole time
  * limit: a list that has its options and not this one will not get it.
  */
-export async function selectOptions(page: Page, selector: string, choice: OptionChoice, limitMs: number): Promise<OperationOutput> {
+export async function selectOptions(page: Page, selector: string, choice: OptionChoice, limitMs: number, facts: OperationFacts = {}): Promise<OperationOutput> {
   const wanted = wantedOptions(choice);
   const left = timer(limitMs);
   const field = page.locator(selector).first();
@@ -193,6 +202,7 @@ export async function selectOptions(page: Page, selector: string, choice: Option
       });
       return page.selectOption(selector, exact, opts);
     });
+    facts.matched = [matched];
     const now = await handle
       ?.evaluate((el) => {
         const target = el instanceof HTMLLabelElement && el.control ? el.control : el;
@@ -222,7 +232,7 @@ export async function selectOptions(page: Page, selector: string, choice: Option
 const CHOOSER_WAIT_MS = 5_000;
 
 /** Put files of the project into a file field, or into what a button that asks for files opens. */
-export async function uploadFiles(page: Page, selector: string, given: readonly string[], limitMs: number): Promise<OperationOutput> {
+export async function uploadFiles(page: Page, selector: string, given: readonly string[], limitMs: number, facts: OperationFacts = {}): Promise<OperationOutput> {
   const files = checkUploads(given);
   const paths = files.map((f) => f.path);
   const left = timer(limitMs);
@@ -259,7 +269,9 @@ export async function uploadFiles(page: Page, selector: string, given: readonly 
     }
     if (files.length > 1 && !chooser.isMultiple()) throw tooMany();
     await chooser.setFiles(paths, { timeout: left() });
+    facts.chooser = true;
   }
+  facts.matched = [matched];
   return {
     uploaded: files.map(({ name, bytes }) => ({ name, bytes })),
     ...(matched > 1 ? { matched, warning: severalMatched(matched, "used") } : {}),
@@ -277,7 +289,7 @@ const RELEASE_LIMIT_MS = 1_000;
  * presses the button on the first before it looks for the second, and a
  * button that stays down spoils every step after it.
  */
-export async function dragOnto(page: Page, from: string, to: string, limitMs: number): Promise<OperationOutput> {
+export async function dragOnto(page: Page, from: string, to: string, limitMs: number, facts: OperationFacts = {}): Promise<OperationOutput> {
   const left = timer(limitMs);
   const counts: number[] = [];
   for (const selector of [from, to]) {
@@ -296,6 +308,7 @@ export async function dragOnto(page: Page, from: string, to: string, limitMs: nu
     const dropping = err instanceof Error && /attempting move and up action/.test(err.message);
     throw new SelectorError(err, dropping ? to : from);
   }
+  facts.matched = counts;
   const warning = [from, to]
     .map((selector, i) => (counts[i]! > 1 ? `${clipText(selector, 50)} matched ${counts[i]} elements; the first one was used.` : ""))
     .filter(Boolean)

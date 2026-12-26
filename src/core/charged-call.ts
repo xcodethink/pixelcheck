@@ -14,6 +14,7 @@
 
 import { callSignal } from "./call-scope.js";
 import { BudgetExceededError, getCostGuard, type PlannedCall } from "./cost-guard.js";
+import { reportSpent } from "./jobs/progress.js";
 import { estimateCost } from "./llm.js";
 import { asTokenCount } from "./token-count.js";
 
@@ -74,7 +75,9 @@ export function chargeCompleted(model: string, input: number, output: number): n
   } catch (err) {
     if (!(err instanceof BudgetExceededError)) throw err;
   }
-  return estimateCost(model, input, output);
+  const usd = estimateCost(model, input, output);
+  reportSpent(usd);
+  return usd;
 }
 
 /**

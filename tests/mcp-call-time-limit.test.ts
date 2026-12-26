@@ -270,7 +270,7 @@ function pageTool(
 
 /** A tool without a time limit that also opens pages, as audit_url does. */
 function auditLikeTool(handler: ToolDefinition<ToolContent>["handler"]): ToolDefinition<ToolContent> {
-  return { ...pageTool(handler, "audit_url"), inputSchema: { type: "object", properties: {} } };
+  return { ...pageTool(handler, "audit_url"), inputSchema: { type: "object", properties: { wait: { type: "boolean" } } } };
 }
 
 type Reply = { isError?: boolean; content: Array<{ type: string; text: string }> };
@@ -406,7 +406,8 @@ describe("a call through the server", () => {
         return { content: [{ type: "text", text: "audited" }] };
       }),
     ]);
-    const reply = track(call("audit_url", {}));
+    // With `wait` it replies when it is done; without, a job goes on after the first reply (mcp-jobs.test.ts).
+    const reply = track(call("audit_url", { wait: true }));
     await vi.advanceTimersByTimeAsync(30 * 60_000 - 1);
     expect(scopeSignal!.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);

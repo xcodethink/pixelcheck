@@ -93,7 +93,9 @@ export interface ToolRequirements {
 export interface ToolCallContext {
   /**
    * Aborted when the client cancels this call (`notifications/cancelled`),
-   * the connection to the client closes, or the call's time limit passes.
+   * the connection to the client closes, or the call's time limit passes. In
+   * a call that has replied and goes on as a job (job-calls.ts), `job_cancel`
+   * takes the place of the client's cancel.
    */
   signal: AbortSignal;
   /**
@@ -102,6 +104,8 @@ export interface ToolCallContext {
    * and does nothing otherwise. `progress` must grow from one report to
    * the next, as MCP requires; a report that does not grow is dropped. A
    * report that cannot be sent is dropped too: progress never fails a call.
+   * So is one after the call has replied and goes on as a job; what a job
+   * says about itself it reports through core/jobs/progress.ts.
    */
   sendProgress: (progress: number, total?: number, message?: string) => Promise<void>;
   /** The client's name and version from `initialize`, when it sent them. */

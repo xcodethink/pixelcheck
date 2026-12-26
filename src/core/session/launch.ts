@@ -2,6 +2,7 @@
  * The real browser of a session. The rest of the session code sees only
  * {@link SessionBrowser}, so its tests run without one.
  */
+import { existsSync } from "node:fs";
 import { chromium, type BrowserContext, type BrowserType, type LaunchOptions, type Page } from "playwright";
 
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
@@ -67,12 +68,22 @@ async function browserPid(context: BrowserContext, browser: SessionSettings["bro
   }
 }
 
+/** Whether the browser that can show a window is installed, next to the smaller one that cannot. */
+export function fullBrowserInstalled(): boolean {
+  return existsSync(chromium.executablePath());
+}
+
 export const launchSessionBrowser: SessionLauncher = async (opts) => {
   const { browser, headless } = opts;
+  // Chromium's two builds encrypt cookies with keys of their own, and each
+  // deletes from a profile what it cannot read. So a saved profile is opened
+  // with one of them, window or not: the one that can do both, if it is there.
+  const channel = opts.profile !== undefined && fullBrowserInstalled() ? "chromium" : undefined;
   const open = (type: BrowserType, options: LaunchOptions): Promise<BrowserContext> =>
     type.launchPersistentContext(opts.userDataDir, {
       ...options,
       headless,
+      channel,
       viewport: opts.viewport,
       locale: opts.locale,
       timezoneId: opts.timezone,

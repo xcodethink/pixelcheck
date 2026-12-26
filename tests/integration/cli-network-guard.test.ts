@@ -168,13 +168,13 @@ describe("pixelcheck run and the network guard", () => {
   }, 180_000);
 
   it("with --guard, does not run where the guard cannot be used", async () => {
-    const env = { HTTPS_PROXY: "socks5://127.0.0.1:9" };
+    const env = { HTTPS_PROXY: "https://127.0.0.1:9" };
     const { code, out } = await run("/plain", ["--guard", "--no-preflight"], env);
     expect(code, out).toBe(1);
-    expect(out).toContain("The network guard cannot be used: HTTPS_PROXY names a socks5:// proxy");
+    expect(out).toContain("The network guard cannot be used: HTTPS_PROXY names a https:// proxy");
     expect(hits).toEqual([]);
     const auto = await run("/plain", ["--no-preflight"], env);
-    expect(auto.out).toContain("Pages were opened without the network guard: HTTPS_PROXY names a socks5:// proxy");
+    expect(auto.out).toContain("Pages were opened without the network guard: HTTPS_PROXY names a https:// proxy");
     expect(auto.report!.network_guard).toMatchObject({ status: "off" });
   }, 180_000);
 });

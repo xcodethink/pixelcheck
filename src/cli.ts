@@ -5,13 +5,14 @@
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 import chalk from "chalk";
 import { loadProjectConfig, validateEnv } from "./core/config.js";
 import { ScenarioSchema, type NetworkGuardSummary } from "./core/types.js";
 import { loadPersonas } from "./core/persona.js";
 import { loadScenarios, buildExecutionMatrix, fillMatrixStartUrls } from "./core/scenario.js";
 import { runAudit } from "./core/runner.js";
+import { checkedTag } from "./core/run-dir.js";
 import {
   writeJsonReport,
   writeHtmlReport,
@@ -38,11 +39,13 @@ import {
   saveAuditToHistory,
   loadHistory,
   diffRuns,
+  listHistoryPersonas,
   listHistoryProjects,
   HistoryFileError,
 } from "./core/history.js";
 import { terminalErrorReason } from "./core/retry.js";
 import { writeTrendsDashboard } from "./core/reporter-trends.js";
+import { EXPORT_FORMATS, exportTrends } from "./core/trends-export.js";
 import {
   averageUnitScore,
   isRunScored,
@@ -82,6 +85,7 @@ import {
   type Shell,
 } from "./commands/completions.js";
 import { INSTALL_COMPONENTS, installAll, installComponent, type ComponentInstall } from "./commands/install-components.js";
+import { recordCommand, type RecordCommandOptions } from "./commands/record.js";
 import { testCommand, type TestCommandOptions } from "./commands/test.js";
 import {
   runInitInteractive,
@@ -223,7 +227,7 @@ program
     parseFloatOpt,
   )
   .option("--headed", "Visible browser (debug)", false)
-  .option("--tag <tag>", "Tag for this run", "manual")
+  .option("--tag <tag>", "Tag for this run", runTagOpt, "manual")
   .option("--baseline <dir>", "Visual regression baseline directory", "baselines")
   .option("--no-baseline", "Disable visual regression diff")
   .option("--trace", "Record Playwright trace for each unit", false)
@@ -506,12 +510,15 @@ program
 program
   .command("trends")
   .description(
-    "Generate a long-running quality trends dashboard (HTML) from history.db",
+    "Generate a long-running quality trends dashboard (HTML) from history.db, or export the history as CSV or JSON",
   )
   .option("-o, --out <dir>", "Reports directory containing history.db", "reports")
   .option("--dashboard <path>", "Output path for the HTML file (default: <reports>/trends.html)")
-  .option("-n, --limit <n>", "Cap on history rows used for charts", parseIntOpt)
+  .option("-f, --format <format>", "html, or csv or json for one row per run (default: html)")
+  .option("--output <path>", "Write to this file (default: <reports>/trends.html for html, standard output for csv and json)")
+  .option("-n, --limit <n>", "Only the latest <n> runs (default: 100 for html, all for csv and json)", parseIntOpt)
   .option("--project <nameOrDir>", "Filter by project name, or a project directory")
+  .option("--persona <id>", "Only the scores of this persona")
   .option(
     "--locale <code>",
     "Dashboard language: en | zh-CN | ja | es | de (default: en)",
@@ -520,23 +527,56 @@ program
     exitOnHistoryFileError((trendsOpts: {
       out: string;
       dashboard?: string;
+      format?: string;
+      output?: string;
       limit?: number;
       project?: string;
+      persona?: string;
       locale?: string;
     }) => {
       const reportsDir = path.resolve(trendsOpts.out);
       const project = resolveProjectFilter(trendsOpts.project);
+      const { persona, format = "html" } = trendsOpts;
+      const refuse = (why: string): never => {
+        console.error(chalk.red(why));
+        process.exit(1);
+      };
+      const exported = EXPORT_FORMATS.find((f) => f === format);
+      if (!exported && format !== "html") refuse(`trends: --format is html, csv or json, not "${format}".`);
+      if (exported && trendsOpts.dashboard) refuse(`trends: --dashboard is for the HTML page. Use --output <path> with --format ${exported}.`);
+      if (persona !== undefined) {
+        const known = listHistoryPersonas(reportsDir, project);
+        if (known.length > 0 && !known.includes(persona)) {
+          refuse(`trends: no run scored a persona "${persona}". Personas with scores: ${known.join(", ")}.`);
+        }
+      }
+      if (exported) {
+        const entries = loadHistory(reportsDir, { limit: trendsOpts.limit ?? -1, project, persona });
+        // On the error output, so that a file or a program that takes the
+        // rows gets only rows.
+        if (entries.length === 0) console.error(chalk.yellow(`No audit history found in ${reportsDir}${project ? ` for project "${project}"` : ""}.`));
+        const text = exportTrends(entries, exported, persona);
+        if (!trendsOpts.output) {
+          process.stdout.write(text);
+          return;
+        }
+        const file = path.resolve(trendsOpts.output);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+        console.log(chalk.cyan(`\n[pixelcheck] ${entries.length} run${entries.length === 1 ? "" : "s"} written to:\n  ${file}\n`));
+        return;
+      }
       // A dashboard reporting "0 runs" looks like a finished artefact, so say
       // so on the way out rather than letting the file be the only signal.
       if (loadHistory(reportsDir, { limit: 1, project }).length === 0) {
         reportNoHistory(reportsDir, project);
       }
+      const page = trendsOpts.output ?? trendsOpts.dashboard;
       const outPath = writeTrendsDashboard(reportsDir, {
-        outPath: trendsOpts.dashboard
-          ? path.resolve(trendsOpts.dashboard)
-          : undefined,
+        outPath: page ? path.resolve(page) : undefined,
         limit: trendsOpts.limit,
         project,
+        persona,
         locale: trendsOpts.locale ? normaliseLocale(trendsOpts.locale) : undefined,
       });
       console.log(
@@ -900,6 +940,22 @@ program
     process.exit(await testCommand(files, testOpts, { out: console.log, err: console.error }));
   });
 
+// ── record command: a test out of what a person does ────────────────
+
+program
+  .command("record")
+  .description(
+    "Open Playwright's recorder on a page, and save what you do there as a Playwright test of this project. " +
+      "What you type is not saved: the test reads it from environment variables. Needs `pixelcheck install --headed`.",
+  )
+  .argument("<url>", "The page to begin at, such as http://localhost:3000/login")
+  .requiredOption("--output <file>", "The test to write, in this project, such as tests/e2e/login.spec.ts")
+  .option("--keep-values", "Save what is typed into ordinary fields, such as an email address or a city, in the test. Passwords, codes, card numbers and tokens are never saved")
+  .option("--overwrite", "Replace the file when it is there")
+  .action(async (url: string, recordOpts: RecordCommandOptions) => {
+    process.exit(await recordCommand(url, recordOpts, { out: console.log, err: console.error }));
+  });
+
 // ── install command: download the browser binary pixelcheck needs ───
 
 program
@@ -915,7 +971,7 @@ program
   )
   .option(
     "--headed",
-    "Also install full Chromium (only needed for `--headed` runs)",
+    "Also install full Chromium (only needed for `--headed` runs and `pixelcheck record`)",
   )
   .option("--all", "Install every browser (both kinds of Chromium, and Firefox for `browser: \"firefox\"` in see and act) and ffmpeg")
   .action(async (component: string | undefined, installOpts: { headed?: boolean; all?: boolean }) => {
@@ -2088,6 +2144,16 @@ function collect(value: string, prev: string[]): string[] {
 
 function parseIntOpt(value: string): number {
   return parseInt(value, 10);
+}
+
+/** Refused here, before anything runs, as `runAudit` would later. */
+function runTagOpt(value: string): string {
+  try {
+    checkedTag(value);
+  } catch (err) {
+    throw new InvalidArgumentError((err as Error).message);
+  }
+  return value;
 }
 
 function parseFloatOpt(value: string): number {

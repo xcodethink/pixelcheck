@@ -16,13 +16,15 @@
  *   and goes by the rules for this machine; one without a port, or naming
  *   0.0.0.0 or [::], is ignored and named in refusals.
  * - `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (either case) name the proxy
- *   the guard forwards through, as most command-line tools read them. The
- *   guard opens a tunnel through it to the address it judged, so the proxy
- *   never looks a name up again.
+ *   the guard forwards through, as most command-line tools read them: an
+ *   `http://` or `socks5://` one. The guard opens a tunnel through it to the
+ *   address it judged, so the proxy never looks a name up again.
  * - `PIXELCHECK_UPSTREAM_RESOLVES=1` hands that proxy the name instead, so
  *   it looks the name up itself: for a proxy that allows tunnels only to
  *   names or to port 443, or a machine that cannot look names up. The
  *   proxy must then refuse private and local addresses itself.
+ * - `PIXELCHECK_USE_SYSTEM_PROXY=1` takes the proxy from the network
+ *   settings of macOS or Windows when no proxy variable is set.
  *
  * Cloud metadata endpoints stay blocked under every setting.
  */
@@ -59,6 +61,11 @@ export interface NetGuardPolicy {
    * judged, and does not send a name this machine could not look up.
    */
   upstreamResolves?: boolean;
+  /**
+   * PIXELCHECK_USE_SYSTEM_PROXY=1: with no proxy variable set, use the proxy
+   * of the system's network settings (macOS and Windows; system-proxy.ts).
+   */
+  useSystemProxy?: boolean;
   /**
    * The addresses the user wrote for a run ({@link writtenRules}): open to
    * every request of the run, on their port, whatever kind they are.
@@ -207,6 +214,11 @@ export function proxyUrl(value: string | undefined): URL | undefined {
  */
 export const UNREADABLE_PROXY_SCHEME = "pixelcheck-unreadable:";
 
+/** Whether the guard can forward through this proxy. */
+export function chainable(proxy: URL): boolean {
+  return proxy.protocol === "http:" || proxy.protocol === "socks5:";
+}
+
 /**
  * A proxy variable as it is set: the upper-case name first, then the
  * lower-case one. A variable set to an empty or blank string counts as not
@@ -319,6 +331,7 @@ export function policyFromEnv(): NetGuardPolicy & { invalidHosts: string[] } {
     allowHosts: rules,
     upstream: upstreamFromEnv(process.env),
     upstreamResolves: process.env.PIXELCHECK_UPSTREAM_RESOLVES === "1",
+    useSystemProxy: process.env.PIXELCHECK_USE_SYSTEM_PROXY === "1",
     invalidHosts: invalid,
   };
 }

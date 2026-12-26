@@ -16,9 +16,11 @@ import type { AddressInfo } from "node:net";
 
 import { act, type ActStep } from "../../src/core/primitives/act.js";
 
+// The page stops answering a moment after the click: Playwright asks it once
+// more when it has clicked, and would sometimes wait out the whole 4 seconds.
 const PAGE = `<!doctype html><title>t</title><body>
   <p>Top</p><div style="height:3000px"></div><p id="below">Below</p>
-  <button id="freeze" type="button" onclick="setTimeout(() => { const end = Date.now() + 4000; while (Date.now() < end); }, 0)">Freeze</button>
+  <button id="freeze" type="button" onclick="setTimeout(() => { const end = Date.now() + 4000; while (Date.now() < end); }, 300)">Freeze</button>
 </body>`;
 
 let server: http.Server;
@@ -69,7 +71,7 @@ describe("a step's time limit", () => {
   it("ends a scroll by pixels on a page that does not answer", async () => {
     const steps = await run([
       { type: "click", selector: "#freeze" },
-      { type: "wait", ms: 100 },
+      { type: "wait", ms: 500 },
       { type: "scroll", delta_y: 100, timeout_ms: 500 },
     ]);
     expect(steps.map((s) => s.status)).toEqual(["ok", "ok", "error"]);

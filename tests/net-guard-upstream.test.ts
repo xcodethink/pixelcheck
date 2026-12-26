@@ -2,7 +2,7 @@
  * The network guard and the upstream proxy (HTTPS_PROXY / HTTP_PROXY /
  * ALL_PROXY, or a persona's proxy).
  *
- * An upstream the guard cannot chain (socks5://, https://) used to stop the
+ * An upstream the guard cannot chain (https://, socks4://) used to stop the
  * guard from starting, so every tool call failed, even for a page on this
  * machine, which never goes through the upstream. Now the guard starts; a
  * request that would need that upstream is refused and recorded, never sent
@@ -37,7 +37,7 @@ const policy = (over: Partial<NetGuardPolicy> = {}): NetGuardPolicy => ({
   ...over,
 });
 
-const SOCKS = new URL("socks5://127.0.0.1:1080");
+const OTHER_KIND = new URL("https://127.0.0.1:1080");
 
 beforeEach(() => {
   _setResolverForTests(async (host) => {
@@ -107,7 +107,7 @@ describe("an upstream the guard cannot chain", () => {
     const local = http.createServer((req, res) => res.writeHead(200).end(`hello ${req.url}`));
     const port = await listen(local);
     try {
-      g = await startGuardProxy({ policy: policy({ upstream: { https: SOCKS, http: SOCKS, noProxy: [] } }) });
+      g = await startGuardProxy({ policy: policy({ upstream: { https: OTHER_KIND, http: OTHER_KIND, noProxy: [] } }) });
       expect((await viaProxy(g, `http://localhost:${port}/dev`, OWN)).body).toBe("hello /dev");
       const { status, socket } = await connectVia(g, `127.0.0.1:${port}`);
       socket.destroy();
@@ -120,7 +120,7 @@ describe("an upstream the guard cannot chain", () => {
 
   it("refuses a request to another machine instead of going around the proxy, and records it", async () => {
     const seen: FailedRequest[] = [];
-    g = await startGuardProxy({ policy: policy({ upstream: { https: SOCKS, http: SOCKS, noProxy: [] } }), onFail: (f) => seen.push(f) });
+    g = await startGuardProxy({ policy: policy({ upstream: { https: OTHER_KIND, http: OTHER_KIND, noProxy: [] } }), onFail: (f) => seen.push(f) });
     const plain = await viaProxy(g, "http://public.test/page?q=1");
     expect(plain.status).toBe(502);
     expect(plain.headers["x-pixelcheck-failed"]).toBe("upstream");
@@ -129,8 +129,8 @@ describe("an upstream the guard cannot chain", () => {
     tunnel.socket.destroy();
     expect(tunnel.status).toBe(502);
     const expected: FailedRequest[] = [
-      { target: "http://public.test/page", via: "socks5://127.0.0.1:1080", from: "environment", reason: UNSUPPORTED_UPSTREAM },
-      { target: "public.test:443", via: "socks5://127.0.0.1:1080", from: "environment", reason: UNSUPPORTED_UPSTREAM },
+      { target: "http://public.test/page", via: "https://127.0.0.1:1080", from: "environment", reason: UNSUPPORTED_UPSTREAM },
+      { target: "public.test:443", via: "https://127.0.0.1:1080", from: "environment", reason: UNSUPPORTED_UPSTREAM },
     ];
     expect(g.failed).toEqual(expected);
     expect(seen).toEqual(expected);
@@ -283,7 +283,7 @@ describe("an upstream that fails", () => {
 describe("failedNotice", () => {
   const entry = (target: string, over: Partial<FailedRequest> = {}): FailedRequest => ({
     target,
-    via: "socks5://127.0.0.1:1080",
+    via: "https://127.0.0.1:1080",
     from: "environment",
     reason: UNSUPPORTED_UPSTREAM,
     ...over,
@@ -295,11 +295,11 @@ describe("failedNotice", () => {
 
   it("names the proxy, where it was set, each place once, and what to do", () => {
     expect(failedNotice([entry("https-host.test:443"), entry("http://a.test/x"), entry("http://a.test/y")])).toBe(
-      "Network guard: requests to other machines go through the proxy socks5://127.0.0.1:1080 " +
+      "Network guard: requests to other machines go through the proxy https://127.0.0.1:1080 " +
         "(set by HTTPS_PROXY, HTTP_PROXY or ALL_PROXY in the PixelCheck MCP server's environment), " +
         `and it ${UNSUPPORTED_UPSTREAM}, so these addresses were not reached:\n` +
         "- https-host.test:443\n- http://a.test\n" +
-        "Set those to an http:// proxy, or name hosts to reach directly in NO_PROXY, and restart the server. " +
+        "Set those to an http:// or socks5:// proxy, or name hosts to reach directly in NO_PROXY, and restart the server. " +
         "Pages on this machine do not go through it.",
     );
   });
@@ -311,7 +311,7 @@ describe("failedNotice", () => {
     ])!;
     const [persona, down] = text.split("\nNetwork guard: ");
     expect(persona).toContain("the proxy https://p.example:8443 (the persona's proxy)");
-    expect(persona).toContain("so this address was not reached:\n- x.test:443\nGive the persona an http:// proxy, or none.");
+    expect(persona).toContain("so this address was not reached:\n- x.test:443\nGive the persona an http:// or socks5:// proxy, or none.");
     expect(down).toContain("the proxy http://127.0.0.1:9 (set by HTTPS_PROXY");
     expect(down).toContain("and it did not answer, so this address was not reached:\n- y.test:443\n");
     expect(down).toContain("Check that the proxy is running and reachable from this machine, then retry.");
@@ -331,7 +331,7 @@ describe("a tool call through the server", () => {
     for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "all_proxy"]) {
       vi.stubEnv(name, "");
     }
-    vi.stubEnv("ALL_PROXY", "socks5://127.0.0.1:1080");
+    vi.stubEnv("ALL_PROXY", "https://127.0.0.1:1080");
     const tool = {
       name: "probe",
       handler: async () => {
@@ -354,13 +354,13 @@ describe("a tool call through the server", () => {
     } as never)) as { content: Array<{ type: string; text: string }> };
     expect(reply.content[0]!.text).toBe("done");
     const text = reply.content.map((c) => c.text).join("\n");
-    expect(text).toContain("Network guard: requests to other machines go through the proxy socks5://127.0.0.1:1080");
+    expect(text).toContain("Network guard: requests to other machines go through the proxy https://127.0.0.1:1080");
     expect(text).toContain("so this address was not reached:\n- http://public.test\n");
   });
 });
 
 describe("opening a page the upstream proxy could not carry", () => {
-  const SOCKS_FAIL: FailedRequest = { target: "example.test:443", via: "socks5://127.0.0.1:1080", from: "environment", reason: UNSUPPORTED_UPSTREAM };
+  const OTHER_KIND_FAIL: FailedRequest = { target: "example.test:443", via: "https://127.0.0.1:1080", from: "environment", reason: UNSUPPORTED_UPSTREAM };
   const DOWN: FailedRequest = {
     target: "http://example.test/",
     via: "http://127.0.0.1:3128",
@@ -397,12 +397,12 @@ describe("opening a page the upstream proxy could not carry", () => {
   const tunnelError = new Error("page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://example.test/");
 
   it("names a proxy the guard cannot chain instead of the browser's tunnel error", async () => {
-    const { page, visited } = fakePage({ failed: [SOCKS_FAIL], error: tunnelError });
+    const { page, visited } = fakePage({ failed: [OTHER_KIND_FAIL], error: tunnelError });
     const err = (await inScope(() => gotoChecked(page, "https://example.test/")).catch((e: unknown) => e)) as Error;
     expect(err).toBeInstanceOf(UpstreamProxyError);
     expect(err.message.split("\n")).toEqual([
-      `Could not open https://example.test/: the proxy socks5://127.0.0.1:1080 ${UNSUPPORTED_UPSTREAM}.`,
-      "Detail: Set HTTPS_PROXY, HTTP_PROXY or ALL_PROXY to an http:// proxy, or name the host in NO_PROXY. " +
+      `Could not open https://example.test/: the proxy https://127.0.0.1:1080 ${UNSUPPORTED_UPSTREAM}.`,
+      "Detail: Set HTTPS_PROXY, HTTP_PROXY or ALL_PROXY to an http:// or socks5:// proxy, or name the host in NO_PROXY. " +
         "page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://example.test/",
     ]);
     expect(visited).toEqual(["https://example.test/", "about:blank"]);
@@ -420,23 +420,23 @@ describe("opening a page the upstream proxy could not carry", () => {
   });
 
   it("tells the persona's proxy apart", async () => {
-    const { page } = fakePage({ failed: [{ ...SOCKS_FAIL, from: "persona" }], error: tunnelError });
+    const { page } = fakePage({ failed: [{ ...OTHER_KIND_FAIL, from: "persona" }], error: tunnelError });
     const err = (await inScope(() => gotoChecked(page, "https://example.test/")).catch((e: unknown) => e)) as Error;
-    expect(err.message).toContain("Detail: Set the persona's proxy to an http:// proxy, or none.");
+    expect(err.message).toContain("Detail: Set the persona's proxy to an http:// or socks5:// proxy, or none.");
   });
 
   it("says the guard refused the page when it did, even if the proxy also failed", async () => {
-    const { page } = fakePage({ failed: [SOCKS_FAIL], blocked: [{ target: "example.test:443", cls: "private", address: "10.0.0.1" }], error: tunnelError });
+    const { page } = fakePage({ failed: [OTHER_KIND_FAIL], blocked: [{ target: "example.test:443", cls: "private", address: "10.0.0.1" }], error: tunnelError });
     await expect(inScope(() => gotoChecked(page, "https://example.test/"))).rejects.toBeInstanceOf(GuardRefusedPageError);
   });
 
   it("does not blame the page on another request the guard refused", async () => {
-    const { page } = fakePage({ failed: [SOCKS_FAIL], blocked: [{ target: "10.0.0.1:443", cls: "private" }], error: tunnelError });
+    const { page } = fakePage({ failed: [OTHER_KIND_FAIL], blocked: [{ target: "10.0.0.1:443", cls: "private" }], error: tunnelError });
     await expect(inScope(() => gotoChecked(page, "https://example.test/"))).rejects.toBeInstanceOf(UpstreamProxyError);
   });
 
   it("does not blame the page on another request the proxy could not carry", async () => {
-    const elsewhere: FailedRequest = { ...SOCKS_FAIL, target: "cdn.example.test:443" };
+    const elsewhere: FailedRequest = { ...OTHER_KIND_FAIL, target: "cdn.example.test:443" };
     const { page } = fakePage({ failed: [elsewhere], error: tunnelError });
     await expect(inScope(() => gotoChecked(page, "https://example.test/"))).rejects.toBe(tunnelError);
   });
@@ -457,7 +457,7 @@ describe("opening a page the upstream proxy could not carry", () => {
     const { page } = fakePage({ error: tunnelError });
     await expect(
       inScope(async () => {
-        currentNetGuard()?.failed.push(SOCKS_FAIL);
+        currentNetGuard()?.failed.push(OTHER_KIND_FAIL);
         return gotoChecked(page, "https://example.test/");
       }),
     ).rejects.toBe(tunnelError);

@@ -45,13 +45,13 @@ function parsed(text: string | undefined): unknown {
   }
 }
 
-/** Start a server that keeps its files in `home`. No key: nothing here can reach a model. */
-export async function startRealServer(home: string, env: Record<string, string> = {}): Promise<RealServer> {
+/** Start a server that keeps its files in `home`, in the project `cwd`. No key: nothing here can reach a model. */
+export async function startRealServer(home: string, env: Record<string, string> = {}, cwd?: string): Promise<RealServer> {
   if (!fs.existsSync(SERVER)) throw new Error(`Missing ${SERVER}. Run \`npm run build\` before this test.`);
   const all: Record<string, string> = { ...(process.env as Record<string, string>), PIXELCHECK_HOME: home, ...env };
   delete all.ANTHROPIC_API_KEY;
   delete all.ANTHROPIC_BASE_URL;
-  const transport = new StdioClientTransport({ command: process.execPath, args: [SERVER], env: all, stderr: "pipe" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [SERVER], env: all, stderr: "pipe", cwd });
   let log = "";
   transport.stderr?.on("data", (chunk) => (log += String(chunk)));
   const client = new Client({ name: "real-server", version: "1.0.0" });

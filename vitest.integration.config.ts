@@ -32,6 +32,8 @@ export default defineConfig({
     // workflow installs chromium once on Ubuntu before invoking this config.
     include: [
       "tests/integration/file-lock-race.test.ts",
+      "tests/integration/jobs-killed-writer.test.ts",
+      "tests/integration/jobs.test.ts",
       "tests/integration/agent-loop-e2e.test.ts",
       "tests/integration/signals-e2e.test.ts",
       "tests/integration/whitebox-collector.test.ts",
@@ -60,6 +62,7 @@ export default defineConfig({
         "tests/integration/act-step-timeouts.test.ts",
         "tests/integration/goto-after-error-page.test.ts",
         "tests/integration/sensitive-field-names.test.ts",
+        "tests/integration/lcp-breakdown.test.ts",
         "tests/integration/persona-network-speed.test.ts",
         "tests/integration/har-scrub.test.ts",
         "tests/integration/screenshot-size.test.ts",
@@ -96,6 +99,7 @@ export default defineConfig({
         "tests/integration/console-errors-once.test.ts",
         "tests/integration/capture-consistency.test.ts",
         "tests/integration/inline-image.test.ts",
+        "tests/integration/caller-audit.test.ts",
         "tests/integration/caller-judged.test.ts",
         "tests/integration/temp-dirs-after-kill.test.ts",
         "tests/integration/mcp-client-gone.test.ts",
@@ -108,16 +112,13 @@ export default defineConfig({
         "tests/integration/mcp-run-tests.test.ts",
         "tests/integration/session-sites.test.ts",
         "tests/integration/saved-login.test.ts",
+        "tests/integration/handoff.test.ts",
         "tests/integration/mocks.test.ts",
+        "tests/integration/record.test.ts",
+        "tests/integration/save-test.test.ts",
     ],
-    // Forks pool — fresh Node process per file.
-    // vitest 4+ moved poolOptions to top-level `forks` / `threads` keys.
+    // Forks pool — fresh Node process per file, one file at a time.
     pool: "forks",
-    forks: {
-      isolate: true,
-      singleFork: true,
-    },
-    // Belt-and-suspenders: also disable parallel file execution.
     fileParallelism: false,
     // Generous timeout: cross-process tests spawn ~3 children each running
     // 20-25 iterations with ~1-2 ms hold per iteration; combined with

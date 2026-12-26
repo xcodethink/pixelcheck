@@ -47,9 +47,9 @@ const SEE_RESULT = {
 };
 
 describe("argProblems on the real tools", () => {
-  it("finds nothing in valid calls to each of the 16 tools", () => {
+  it("finds nothing in valid calls to each of the 20 tools", () => {
     const valid: Record<string, Record<string, unknown>> = {
-      audit_url: { url: "https://example.com", persona: "x", budget_usd: 1, cost_mode: "economy" },
+      audit_url: { url: "https://example.com", persona: "x", budget_usd: 1, cost_mode: "economy", wait: true },
       explore_url: { url: "https://example.com", goal: "find pricing", success_criteria: ["sees a price"], max_actions: 5 },
       see: {
         url: "https://example.com",
@@ -83,6 +83,8 @@ describe("argProblems on the real tools", () => {
         stop_on_error: false,
       },
       session: { action: "close", session: "shop" },
+      handoff: { session: "shop" },
+      wait_for_human: { session: "shop" },
       extract: { url: "https://example.com", schema: { type: "object", anything: true }, instruction: "x", selector: "main" },
       judge: { capture: SEE_RESULT, rubrics: ["aesthetic", "custom"], custom_criteria: [{ id: "a", label: "A", description: "d" }] },
       compare: { a: { url: "https://example.com", viewport_width: 390, viewport_height: 844 }, b: { capture: SEE_RESULT }, mode: "fast" },
@@ -93,7 +95,9 @@ describe("argProblems on the real tools", () => {
       calibrate_critic: { fixtures_dir: "/tmp/f" },
       get_last_report: { reports_root: "/tmp/r" },
       doctor: { fix: false, skip_network: true },
-      run_tests: { files: ["tests/e2e/login.spec.ts:12"], grep: "login", workers: 2, retries: 1, timeout_ms: 1_800_000 },
+      run_tests: { files: ["tests/e2e/login.spec.ts:12"], grep: "login", workers: 2, retries: 1, timeout_ms: 1_800_000, wait: false },
+      job_status: { job_id: "j-9f2c4a1be07d", wait_ms: 45_000 },
+      job_cancel: { job_id: "j-9f2c4a1be07d" },
     };
     expect(Object.keys(valid).sort()).toEqual(ALL_TOOLS.map((t) => t.name).sort());
     for (const [name, args] of Object.entries(valid)) {
@@ -152,12 +156,13 @@ describe("argProblems on the real tools", () => {
   it("offers no argument that the tool does not read", () => {
     // audit_url offered `scenario`, a path to a scenario file, and ignored it.
     const read = (file: string) => fs.readFileSync(new URL(`../src/mcp/${file}`, import.meta.url), "utf-8");
-    // Code that reads arguments for several tools: a judgement's, those that say where see and act work, and what they simulate.
-    const shared = ["judgement-reply", "session-call", "simulation"];
+    // Code that reads arguments for several tools: a judgement's, an audit's, those that say where see and act work, and what they simulate, and whether a long call may reply before it is done.
+    const shared = ["judgement-reply", "caller-audit", "session-call", "simulation", "job-calls"];
     // `args.url`, `const { url } = args` or `urlArg(args)`.
     const reads = (arg: string): RegExp => new RegExp(`\\bargs\\.${arg}\\b|\\{[^{}]*\\b${arg}\\b[^{}]*\\} = args\\b|\\b${arg}Arg\\(args\\)`);
     for (const tool of ALL_TOOLS) {
-      const own = read(`tools/${tool.name.replaceAll("_", "-")}.ts`);
+      const file = { wait_for_human: "handoff", job_status: "job", job_cancel: "job" }[tool.name] ?? tool.name.replaceAll("_", "-");
+      const own = read(`tools/${file}.ts`);
       const source = own + shared.filter((file) => own.includes(`${file}.js`)).map((file) => read(`${file}.ts`)).join("");
       const offered = Object.keys((tool.inputSchema.properties ?? {}) as Record<string, unknown>);
       expect({ [tool.name]: offered.filter((arg) => !reads(arg).test(source)) }).toEqual({ [tool.name]: [] });

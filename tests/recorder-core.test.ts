@@ -75,7 +75,8 @@ describe("toSteps", () => {
       "assert_visual",
     ]);
     expect((steps[1] as Record<string, unknown>).instruction).toMatch(/Submit.*button/);
-    expect((steps[2] as Record<string, unknown>).instruction).toMatch(/alice@example/);
+    // What was typed is read from the environment when the scenario runs.
+    expect((steps[2] as Record<string, unknown>).instruction).toBe('Type "${env.TEST_EMAIL}" into the Email field');
     expect((steps[3] as Record<string, unknown>).instruction).toBe("Submit the form");
   });
 

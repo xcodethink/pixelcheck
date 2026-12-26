@@ -54,7 +54,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     ...(progress.length > 0 ? [...progress, ""] : []),
     ...renderDoctorReport(report),
     "",
-    `Page tools and reviews ready: ${pageToolsReady ? "yes" : "no"}. Audits and model calls ready: ${auditsReady(report.checks) ? "yes" : "no"}.`,
+    `Page tools, and reviews and audits you do, ready: ${pageToolsReady ? "yes" : "no"}. Model calls ready: ${auditsReady(report.checks) ? "yes" : "no"}.`,
     `exitCode: ${report.exitCode} for everything (\`pixelcheck doctor\`), ${pageToolsCode} for the page tools ` +
       "alone (`pixelcheck doctor --for mcp`); 0 = ready, 1 = a blocking failure",
   ].join("\n");
@@ -65,8 +65,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const doctorTool: ToolDefinition = {
   name: "doctor",
   description:
-    "Check what PixelCheck needs, in two parts: the page tools and reviews (Node, the browser, a real launch; no API key needed) " +
-    "and audits and model calls (ANTHROPIC_API_KEY, checked with the Anthropic API at no cost; project config). " +
+    "Check what PixelCheck needs, in two parts: the page tools, reviews and audits (Node, the browser, a real launch; no API key needed) " +
+    "and calls to a model (ANTHROPIC_API_KEY, checked with the Anthropic API at no cost; project config). " +
     "The reply is an error only when the page tools are not ready. Pass { fix: true } to download a missing browser. " +
     "Call it when a browser tool fails to launch; it is not needed before other calls.",
   kind: "meta",

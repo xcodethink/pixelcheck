@@ -7,6 +7,7 @@
  *   - Step timing "gantt" bar (duration distribution per unit)
  *   - Issue browser grouped by dimension/severity
  *   - Cost breakdown (per unit + overall)
+ *   - Next to an issue, the picture of the step it was seen at
  *
  * Emits audit-explorer.html alongside audit.html. The full audit object is
  * inlined as JSON so the file is self-contained (no HTTP fetches required).
@@ -20,9 +21,12 @@ import { redactDeep } from "./secrets.js";
 import { escapeHtml, ESCAPE_HTML_BROWSER_SOURCE } from "./html-escape.js";
 import { renderRunWarnings } from "./reporter.js";
 import { networkGuardLines } from "./net-guard/run-guard.js";
+import { reportLink } from "./report-links.js";
+import { t } from "./i18n.js";
 import {
   SPA_I18N,
   SPA_DEFAULT_LOCALE,
+  SPA_LOCALES,
   type SpaLocale,
 } from "./reporter-spa-i18n.js";
 
@@ -34,9 +38,34 @@ export function writeSpaReport(
   const filePath = path.join(runDir, "audit-explorer.html");
   const patterns = audit.redact_patterns ?? [];
   const safe = patterns.length > 0 ? redactDeep(audit, patterns) : audit;
-  const html = renderSpa(safe, opts.warnings ?? []);
+  const html = renderSpa(withLinks(safe, runDir), opts.warnings ?? []);
   fs.writeFileSync(filePath, html);
   return filePath;
+}
+
+/** The audit with each screenshot as a link the page can follow, and each issue with the picture of its step. */
+function withLinks(audit: AuditRun, runDir: string): AuditRun {
+  const link = (file: string | undefined): string | undefined => (file === undefined ? undefined : reportLink(runDir, file));
+  return {
+    ...audit,
+    results: audit.results.map((r) => {
+      const steps = r.steps.map((s) => ({ ...s, screenshot: link(s.screenshot) }));
+      const issues = r.issues.map((i) => ({
+        ...i,
+        screenshot: link(i.screenshot) ?? steps.find((s) => s.step_id === i.step_id)?.screenshot,
+      }));
+      return { ...r, steps, issues };
+    }),
+  };
+}
+
+/** The badges' words come from the dictionary of the other reports. */
+const BADGES = ["critical", "high", "medium", "low", "pass", "pass_with_issues", "fail"] as const;
+
+function dictionaries(): Record<string, Record<string, string>> {
+  return Object.fromEntries(
+    SPA_LOCALES.map((l) => [l, { ...SPA_I18N[l], ...Object.fromEntries(BADGES.map((b) => [`value_${b}`, t(b, l)])) }]),
+  );
 }
 
 function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
@@ -47,7 +76,7 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   const jsonSafe = JSON.stringify(audit)
     .replace(/</g, "\\u003C")
     .replace(/>/g, "\\u003E");
-  const i18nJson = JSON.stringify(SPA_I18N)
+  const i18nJson = JSON.stringify(dictionaries())
     .replace(/</g, "\\u003C")
     .replace(/>/g, "\\u003E");
   const defaultLocale: SpaLocale = SPA_DEFAULT_LOCALE;
@@ -71,7 +100,7 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   header h1 { margin: 0; font-size: 15px; font-weight: 600; }
   header .meta { color: var(--fg-dim); font-size: 12px; }
   .container { max-width: 1400px; margin: 0 auto; padding: 16px 24px; }
-  .summary { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 14px; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-bottom: 14px; }
   .summary .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
   .summary .label { color: var(--fg-dim); font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px; }
   .summary .value { font-size: 20px; font-weight: 600; }
@@ -82,6 +111,7 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
     background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px;
     flex-wrap: wrap; align-items: center;
   }
+  .filter-bar .field { display: inline-flex; align-items: center; gap: 10px; }
   .filter-bar label { font-size: 11px; color: var(--fg-dim); text-transform: uppercase; letter-spacing: 0.5px; }
   .filter-bar select, .filter-bar input {
     background: var(--bg-el); border: 1px solid var(--border); color: var(--fg);
@@ -140,6 +170,27 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   .issue.low { border-left-color: var(--fg-dim); }
   .issue .sev { font-size: 10px; font-weight: 600; text-transform: uppercase; margin-right: 6px; }
   .issue .rec { color: var(--fg-dim); font-size: 11px; margin-top: 3px; }
+  .issue.pictured { display: flex; gap: 12px; }
+  .issue .text { flex: 1; min-width: 0; }
+  .shot { flex: none; display: block; width: 180px; color: var(--fg-dim); font-size: 11px; text-decoration: none; }
+  .shot img { display: block; width: 100%; height: 112px; object-fit: cover; object-position: top;
+    border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+  .shot:hover img, .shot:focus-visible img { border-color: var(--accent); }
+  .dim .why { clear: both; color: var(--fg-dim); margin-top: 4px; }
+  .steps-table a { color: var(--accent); }
+  .steps-table .did { color: var(--fg-dim); overflow-wrap: anywhere; }
+  .notes { max-width: 1400px; margin: 0 auto; padding: 12px 24px 0; font-size: 12px; color: var(--fg-dim); }
+  .notes p { margin: 0 0 4px; }
+  .notes .judge { color: var(--fg); }
+
+  @media (max-width: 600px) {
+    header, .unit-hdr { flex-wrap: wrap; }
+    .container { padding: 16px 12px; }
+    .unit-hdr h3 { flex-basis: 100%; }
+    .steps-table th:nth-child(5), .steps-table .bar-cell { display: none; }
+    .steps-table td { overflow-wrap: anywhere; }
+    .issue.pictured { flex-direction: column; }
+  }
 
   .empty { padding: 40px; text-align: center; color: var(--fg-dim); }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -154,33 +205,47 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   <span class="meta" id="metaProject"></span>
   <span class="meta" id="metaRun"></span>
 </header>
+<div class="notes">
+  ${audit.judged_by === "caller" ? `<p class="judge" data-i18n="judged_by_caller">${escapeHtml(SPA_I18N[defaultLocale].judged_by_caller)}</p>` : ""}
+  <p data-i18n="before_sharing">${escapeHtml(SPA_I18N[defaultLocale].before_sharing)}</p>
+</div>
 ${renderRunWarnings([...networkGuardLines(audit.network_guard), ...warnings])}
 
 <div class="container">
   <div class="summary" id="summary"></div>
 
   <div class="filter-bar">
-    <label for="fPersona" data-i18n="filter_persona">persona</label>
-    <select id="fPersona"><option value="" data-i18n="filter_all">all</option></select>
-    <label for="fScenario" data-i18n="filter_scenario">scenario</label>
-    <select id="fScenario"><option value="" data-i18n="filter_all">all</option></select>
-    <label for="fStatus" data-i18n="filter_status">status</label>
-    <select id="fStatus">
-      <option value="" data-i18n="filter_all">all</option>
-      <option value="pass">pass</option>
-      <option value="pass_with_issues">warn</option>
-      <option value="fail">fail</option>
-    </select>
-    <label for="fDimMax" data-i18n="filter_dim_max">dim ≤</label>
-    <input id="fDimMax" type="number" min="0" max="10" step="0.5" placeholder="10" />
-    <label for="fSeverity" data-i18n="filter_issue">issue</label>
-    <select id="fSeverity">
-      <option value="" data-i18n="filter_any">any</option>
-      <option value="critical">critical</option>
-      <option value="high">high</option>
-      <option value="medium">medium</option>
-      <option value="low">low</option>
-    </select>
+    <div class="field">
+      <label for="fPersona" data-i18n="filter_persona">persona</label>
+      <select id="fPersona"><option value="" data-i18n="filter_all">all</option></select>
+    </div>
+    <div class="field">
+      <label for="fScenario" data-i18n="filter_scenario">scenario</label>
+      <select id="fScenario"><option value="" data-i18n="filter_all">all</option></select>
+    </div>
+    <div class="field">
+      <label for="fStatus" data-i18n="filter_status">status</label>
+      <select id="fStatus">
+        <option value="" data-i18n="filter_all">all</option>
+        <option value="pass" data-i18n="value_pass">pass</option>
+        <option value="pass_with_issues" data-i18n="value_pass_with_issues">pass with issues</option>
+        <option value="fail" data-i18n="value_fail">fail</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="fDimMax" data-i18n="filter_dim_max">dim ≤</label>
+      <input id="fDimMax" type="number" min="0" max="10" step="0.5" placeholder="10" />
+    </div>
+    <div class="field">
+      <label for="fSeverity" data-i18n="filter_issue">issue</label>
+      <select id="fSeverity">
+        <option value="" data-i18n="filter_any">any</option>
+        <option value="critical" data-i18n="value_critical">critical</option>
+        <option value="high" data-i18n="value_high">high</option>
+        <option value="medium" data-i18n="value_medium">medium</option>
+        <option value="low" data-i18n="value_low">low</option>
+      </select>
+    </div>
     <button onclick="expandAll()" data-i18n="btn_expand_all">Expand all</button>
     <button onclick="collapseAll()" data-i18n="btn_collapse">Collapse</button>
     <span class="count" id="count">0 of 0</span>
@@ -228,6 +293,12 @@ function t(key, vars) {
     });
   }
   return s;
+}
+
+// A status or severity in words; one without a translation as it is.
+function word(value) {
+  const dict = I18N[LOCALE] || I18N[DEFAULT_LOCALE];
+  return dict['value_' + value] || String(value).replace(/_/g, ' ');
 }
 
 function applyStaticI18n() {
@@ -303,25 +374,37 @@ function renderUnits() {
   for (const hdr of container.querySelectorAll('.unit-hdr')) {
     hdr.onclick = () => hdr.parentElement.classList.toggle('expanded');
   }
+  // Nothing to choose from: show it.
+  if (audit.results.length === 1) expandAll();
 }
 
 function renderUnit(r, globalMax) {
   const status = r.status;
-  const dims = r.scores.map(s => '<div class="dim"><span class="name">' + esc(s.dimension) +
-    '</span><span class="score">' + s.score.toFixed(1) + '</span></div>').join('');
+  const byCaller = audit.judged_by === 'caller';
+  const dim = (name, score, why) => '<div class="dim"><span class="name">' + esc(name) + '</span><span class="score">' + esc(score) + '</span>' +
+    (why ? '<div class="why">' + esc(why) + '</div>' : '') + '</div>';
+  const dims = r.scores.map(s => dim(s.dimension, s.score.toFixed(1), byCaller && s.justification)).join('') +
+    (r.not_scored || []).map(s => dim(s.dimension, t('not_scored'), s.reason)).join('');
+  const pictured = (id, href, inner) => '<a class="shot" href="' + esc(href) + '" target="_blank" rel="noopener"><img loading="lazy" src="' + esc(href) +
+    '" alt="' + esc(t('step_picture', { id: id })) + '" />' + inner + '</a>';
   const steps = r.steps.map(s => {
     const width = Math.max(4, Math.round(((s.duration_ms || 0) / globalMax) * 100));
     const cls = s.status === 'pass' ? '' : s.status;
-    return '<tr><td>' + esc(s.step_id) + '</td>' +
-      '<td>' + esc(s.step_type) + '</td>' +
-      '<td class="status-' + esc(s.status) + '">' + esc(s.status) + '</td>' +
+    // What the calling AI did there, and the address it ended at when that says more.
+    const out = s.output && Array.isArray(s.output.did) ? s.output : { did: [] };
+    const did = out.did.concat(out.url && !out.did.includes('open ' + out.url) ? out.url : []);
+    return '<tr><td>' + (s.screenshot ? '<a href="' + esc(s.screenshot) + '" target="_blank" rel="noopener">' + esc(s.step_id) + '</a>' : esc(s.step_id)) + '</td>' +
+      '<td>' + esc(s.step_type) + did.map(d => '<div class="did">' + esc(d) + '</div>').join('') + '</td>' +
+      '<td class="status-' + esc(s.status) + '">' + esc(word(s.status)) + '</td>' +
       '<td>' + (s.duration_ms || 0) + 'ms</td>' +
       '<td class="bar-cell"><div class="bar"><div class="bar-fill ' + esc(cls) + '" style="width:' + width + '%"></div></div></td>' +
       '<td>' + esc(s.execution_method || '') + '</td></tr>';
   }).join('');
   const issues = r.issues.map(i =>
-    '<div class="issue ' + esc(i.severity) + '"><span class="sev">' + esc(i.severity) + '</span>' + esc(i.description) +
-    (i.recommendation ? '<div class="rec">→ ' + esc(i.recommendation) + '</div>' : '') + '</div>'
+    '<div class="issue ' + esc(i.severity) + (i.screenshot ? ' pictured' : '') + '">' +
+    (i.screenshot ? pictured(i.step_id || '', i.screenshot, i.step_id ? esc(t('step_picture', { id: i.step_id })) : '') : '') +
+    '<div class="text"><span class="sev">' + esc(word(i.severity)) + '</span>' + esc(i.description) +
+    (i.recommendation ? '<div class="rec">→ ' + esc(i.recommendation) + '</div>' : '') + '</div></div>'
   ).join('');
 
   const stepHeader = '<tr>' +
@@ -336,7 +419,7 @@ function renderUnit(r, globalMax) {
     '<div class="unit-hdr">' +
       '<h3>' + esc(r.scenario_name) + ' × ' + esc(r.persona_display_name) + '</h3>' +
       '<span class="score-pill">' + ((r.scores || []).length > 0 ? r.overall_score.toFixed(1) + '/10' : esc(t('not_scored'))) + ' · $' + r.cost_usd.toFixed(3) + ' · ' + (r.duration_ms/1000).toFixed(1) + 's</span>' +
-      '<span class="status-badge status-' + esc(status) + '">' + esc(status.replace(/_/g, ' ')) + '</span>' +
+      '<span class="status-badge status-' + esc(status) + '">' + esc(word(status)) + '</span>' +
     '</div>' +
     '<div class="unit-body">' +
       (dims ? '<h4>' + esc(t('section_dimensions')) + '</h4><div class="dims">' + dims + '</div>' : '') +

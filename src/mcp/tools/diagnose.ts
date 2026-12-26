@@ -48,6 +48,7 @@ import {
   savedAs,
   withoutPage,
 } from "../judgement-reply.js";
+import { WAIT_ARG } from "../job-calls.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
@@ -127,6 +128,7 @@ const inputSchema = {
       description:
         "Per-call cache TTL override (ms). Default: AUDIT_RESULT_CACHE_TTL_MS env or 24h.",
     },
+    ...WAIT_ARG,
   },
 };
 
@@ -225,7 +227,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
 export const diagnoseTool: ToolDefinition<ToolContent> = {
   name: "diagnose",
   description:
-    "What is wrong with one page, why, and how to fix it: findings with severity, evidence and the standard they break (Core Web Vitals, WCAG, OWASP, GDPR), from its speed, network, cookies, storage and looks, and a health score from 0 to 100. Without an API key you are the judge: the reply has status awaiting_judgement, the page's images, its measurements and an answer_format; look, then tell your user, or call again with judgement_id and answer for a checked, scored and saved report. With ANTHROPIC_API_KEY 2 vision calls judge instead.",
+    "What is wrong with one page, why, and how to fix it: findings with severity, evidence and the standard they break (Core Web Vitals, WCAG, OWASP, GDPR), from its speed, network, cookies, storage and looks, and a health score from 0 to 100. Loads the page 3 times, to time it. Without an API key you are the judge: the reply has status awaiting_judgement, the page's images, its measurements and an answer_format; look, then tell your user, or call again with judgement_id and answer for a checked, scored and saved report. With ANTHROPIC_API_KEY 2 vision calls judge instead.",
   kind: "preset",
   resultSchema: "DiagnoseResult",
   cacheable: true,

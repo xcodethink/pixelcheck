@@ -61,6 +61,7 @@ import { takeSnapshot, type PageSnapshot } from "./signals/interaction.js";
 import { getLogger } from "../core/logger.js";
 import { describeError } from "../core/error-text.js";
 import { visitFromModel } from "../core/model-text.js";
+import { reportProgress } from "../core/jobs/progress.js";
 
 const log = getLogger("agent.loop");
 
@@ -453,6 +454,13 @@ export async function runAutonomousLoop(
           duration_ms: result.duration_ms,
         });
       }
+      reportProgress({
+        done: convergence.totalActions,
+        total: agentConfig.max_actions,
+        doing: "walking the site",
+        // What kind of action, not its words: a model wrote those about the page.
+        partial: { actions: stepResults.map((s) => ({ type: s.step_type, status: s.status })) },
+      });
 
       // Handle convergence signals
       if (signal.type === "no_progress") {

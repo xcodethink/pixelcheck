@@ -253,7 +253,7 @@ describe("audit_url and explore_url say which persona they used instead", () => 
     ["audit_url", auditUrlTool.handler],
     ["explore_url", exploreUrlTool.handler],
   ])("%s", async (_name, handler) => {
-    const args = { url: "https://example.com", goal: "sign up" };
+    const args = { url: "https://example.com", goal: "sign up", judge_by: "model" };
     const res = await handler({ ...args, persona: "ghost" });
     expect(runAudit.mock.calls.at(-1)![0].matrix[0].personaId).toBe(JP.id);
     expect(res.content.at(-1)!.text).toBe(fellBack);

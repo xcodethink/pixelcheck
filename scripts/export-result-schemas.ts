@@ -36,6 +36,8 @@ import {
   CalibrateCriticResultSchema,
   ListPersonasResultSchema,
   ListScenariosResultSchema,
+  HandoffResultSchema,
+  JobResultSchema,
   SessionResultSchema,
   HistoryEntrySchema,
   RunTestsResultSchema,
@@ -44,6 +46,7 @@ import {
   SeeResultSchema,
   ActResultSchema,
   ExtractResultSchema,
+  AuditBriefSchema,
   JudgementRequestSchema,
   JudgeResultSchema,
   CompareResultSchema,
@@ -195,6 +198,13 @@ const ENTRIES: SchemaEntry[] = [
     schema: JudgementRequestSchema,
   },
   {
+    slug: "audit-brief",
+    title: "AuditBrief",
+    description:
+      "First reply of `audit_url` and `explore_url` when the AI that called does the audit instead of a model: who to be, what to try, the browser session to do it in, what to score, and the format of the verdict to send back with `audit_id`.",
+    schema: AuditBriefSchema,
+  },
+  {
     slug: "compare-result",
     title: "CompareResult",
     description:
@@ -226,6 +236,19 @@ const ENTRIES: SchemaEntry[] = [
     description:
       "MCP tool envelope returned by `session`: the browsers that `see` and `act` keep open under a name, and which of them the call closed.",
     schema: SessionResultSchema,
+  },
+  {
+    slug: "handoff-result",
+    title: "HandoffResult",
+    description: "MCP tool envelope returned by `handoff` and `wait_for_human`: whether a person has a session's browser, or how that ended.",
+    schema: HandoffResultSchema,
+  },
+  {
+    slug: "job-result",
+    title: "JobResult",
+    description:
+      "MCP tool envelope returned by a long call that is not done in time (`run_tests`; `audit_url`, `explore_url` and `diagnose` with a model), and by `job_status` and `job_cancel`: how far the call is, and how it ended.",
+    schema: JobResultSchema,
   },
   {
     slug: "history-entry",

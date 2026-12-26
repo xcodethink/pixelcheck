@@ -1,0 +1,143 @@
+/**
+ * Records each `see` or `act` call in an audit's session as a step.
+ *
+ * What is kept is what the browser gave, not what the AI says about it: the
+ * address, the errors, and a copy of the screenshot. What was typed into a
+ * field is left out, since it can be a password.
+ */
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+import type { PageProblem } from "../block-page.js";
+import { clipText } from "../error-text.js";
+import type { ConsoleError } from "../types.js";
+import { redactUrl } from "../url-redaction.js";
+import { auditDir, readAudit, saveAudit, type AuditStep, type CallerAudit } from "./store.js";
+
+/** Console errors kept of one step. */
+const ERRORS_KEPT = 20;
+const TEXT_MAX = 200;
+
+/** The parts of a `see` or `act` result a step is made of. */
+export interface RecordedResult {
+  status: "ok" | "error";
+  error?: string;
+  url_final: string;
+  title: string;
+  duration_ms: number;
+  console: { errors: ConsoleError[] } | null;
+  screenshot: { path: string; sha256: string } | null;
+  page_problem?: PageProblem;
+  diagnostics?: {
+    network?: { requests: ReadonlyArray<{ status: number | null }>; failure_count: number };
+  };
+}
+
+/** The arguments of a call that say what it did. */
+export interface RecordedCall {
+  tool: "see" | "act";
+  url?: unknown;
+  steps?: unknown;
+  zoom?: unknown;
+  mocks?: unknown;
+  offline?: unknown;
+}
+
+const text = (value: unknown): string => (typeof value === "string" ? clipText(value, TEXT_MAX) : "");
+
+/** One action of `act`, without what it typed. */
+function described(step: unknown): string {
+  if (step === null || typeof step !== "object") return "";
+  const s = step as Record<string, unknown>;
+  const on = text(s.selector);
+  switch (s.type) {
+    case "goto":
+      return `goto ${typeof s.url === "string" ? clipText(redactUrl(s.url), TEXT_MAX) : ""}`;
+    case "press":
+      return `press ${text(s.key)}${on ? ` in ${on}` : ""}`;
+    case "drag":
+      return `drag ${text(s.from)} to ${text(s.to)}`;
+    case "tab":
+      return `tab ${text(s.do)}${typeof s.index === "number" ? ` ${s.index}` : ""}`;
+    case "wait":
+      return `wait ${typeof s.ms === "number" ? s.ms : ""} ms`;
+    case "offline":
+      return s.offline === false ? "back online" : "offline";
+    default:
+      return [text(s.type), on].filter(Boolean).join(" ");
+  }
+}
+
+function whatWasDone(call: RecordedCall): string[] {
+  const opened = typeof call.url === "string" ? [`open ${clipText(redactUrl(call.url), TEXT_MAX)}`] : [];
+  const actions = Array.isArray(call.steps) ? call.steps.map(described).filter(Boolean) : [];
+  return [
+    ...opened,
+    ...actions,
+    ...(call.zoom !== undefined && call.zoom !== null ? ["close-up"] : []),
+    ...(Array.isArray(call.mocks) && call.mocks.length > 0 ? ["with answers replaced by mocks"] : []),
+    ...(call.offline === true ? ["offline"] : []),
+  ];
+}
+
+function failedRequests(result: RecordedResult): number {
+  const network = result.diagnostics?.network;
+  if (!network) return 0;
+  return network.failure_count + network.requests.filter((r) => r.status !== null && r.status >= 400).length;
+}
+
+/** What the session had to say that belongs in the report. */
+export interface WalkState {
+  /** The sites its browser was opened with. */
+  sites?: string[];
+  /** Why the browser is not the one the step before had. */
+  interruption?: string;
+}
+
+/**
+ * Add a finished call to `audit`, with a copy of its screenshot. Undefined,
+ * and nothing is added, when the verdict was taken while the call ran.
+ */
+export async function recordStep(
+  audit: CallerAudit,
+  call: RecordedCall,
+  result: RecordedResult,
+  walk: WalkState = {},
+  now = new Date(),
+): Promise<AuditStep | undefined> {
+  const id = `s${audit.steps.length + 1}`;
+  let screenshot: Pick<AuditStep, "screenshot" | "screenshot_sha256"> = {};
+  if (result.screenshot) {
+    const file = `${id}${path.extname(result.screenshot.path) || ".png"}`;
+    await fs.promises.copyFile(result.screenshot.path, path.join(auditDir(audit.id), file), fs.constants.COPYFILE_FICLONE);
+    screenshot = { screenshot: file, screenshot_sha256: result.screenshot.sha256 };
+  }
+  const errors = result.console?.errors ?? [];
+  const step: AuditStep = {
+    id,
+    tool: call.tool,
+    did: whatWasDone(call),
+    status: result.status,
+    ...(result.error !== undefined ? { error: result.error } : {}),
+    url: redactUrl(result.url_final),
+    title: result.title,
+    at: now.toISOString(),
+    duration_ms: result.duration_ms,
+    ...screenshot,
+    console_errors: errors.slice(0, ERRORS_KEPT),
+    page_errors: errors.filter((e) => e.type === "pageerror").length,
+    failed_requests: failedRequests(result),
+    ...(result.page_problem ? { page_problem: result.page_problem.kind } : {}),
+  };
+  // Read again: the verdict may have come while this call ran.
+  const current = readAudit(audit.id);
+  if (current.reported) return undefined;
+  saveAudit({
+    ...current,
+    ...(walk.sites ? { sites: walk.sites } : {}),
+    last_used_at: now.toISOString(),
+    steps: [...current.steps, step],
+    interruptions: walk.interruption === undefined ? current.interruptions : [...current.interruptions, `Before ${id}: ${walk.interruption}`],
+  });
+  return step;
+}

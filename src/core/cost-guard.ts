@@ -10,8 +10,7 @@
  *
  *   - per-day    — cap on UTC-day total across every process. Persisted
  *                  to a JSON ledger so concurrent / sequential processes
- *                  share the same wallet. Last-write-wins on the file
- *                  (acceptable for a single-developer local tool).
+ *                  share the same wallet.
  *
  * Every model call goes through `chargedCall` or `withBudgetHeld` in
  * charged-call.ts, which does:
@@ -26,8 +25,9 @@
  * call alone is held to the older rule: it is sent while any budget is
  * left, so it can end past the cap by its own cost. Refusing it on its
  * largest possible cost would stop work long before a cap is near. What is
- * held is known to this process only; another process sees what is in the
- * ledger.
+ * held is kept in a file next to the ledger (cost-holds.ts), so the calls of
+ * several processes cannot pass the daily cap together either. A call that
+ * was cut off with its process is booked as spent, at the most it could cost.
  *
  * recordUsage throws after the usage is recorded. charged-call.ts does not
  * pass that on: the call has been paid for, so its result is delivered, and
@@ -57,6 +57,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import { holdsPathFor, newHeldCall, readHolds, sortHolds, writeHolds, type HeldCall } from "./cost-holds.js";
 import { estimateCost, UNPRICED_MODEL_RATE } from "./llm.js";
 import { withFileLockSync } from "./file-lock.js";
 import { pixelcheckHome } from "./home-dir.js";
@@ -68,6 +70,13 @@ const log = getLogger("cost-guard");
 export const COST_LEDGER_SCHEMA_VERSION = "1.0.0";
 
 const LEDGER_RETENTION_DAYS = 30;
+
+/**
+ * The lock's own default of 5 s is meant for few callers. Ten and more
+ * processes can want the ledger at once; 30 s with its longest pause of
+ * 100 ms gives each about 300 tries.
+ */
+const LEDGER_LOCK_WAIT = { timeoutMs: 30_000 } as const;
 
 const DEFAULT_MAX_RUN_USD = 5.0;
 const DEFAULT_MAX_RUN_TOKENS = 10_000_000;
@@ -120,8 +129,9 @@ function kindEnv(kind: BudgetExceededKind): string {
 
 /** Why a call was not sent although no cap is reached yet. */
 function heldMessage(kind: BudgetExceededKind, taken: number, more: number, limit: number): string {
+  const running = kind.startsWith("daily") ? "the calls still running, in any process," : "the calls still running";
   return (
-    `Cost guard held this call back: with the calls still running it could pass the ${kind} limit of ` +
+    `Cost guard held this call back: with ${running} it could pass the ${kind} limit of ` +
     `${formatValue(kind, limit)}. Retry when they have ended, or raise AUDIT_COST_MAX_${kindEnv(kind)}.\n` +
     `Detail: ${formatValue(kind, taken)} is spent or held; this call can use up to ${formatValue(kind, more)}.`
   );
@@ -289,6 +299,16 @@ type LedgerFailure =
 
 type LedgerRead = { ok: true; ledger: LedgerSnapshot } | LedgerFailure;
 
+/** Today's totals as far as this process knows them, and why the ledger's are missing, if they are. */
+interface TodayRead {
+  day: DayEntry;
+  unreadable: LedgerFailure | null;
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -444,10 +464,16 @@ export class CostGuard {
   /** Held by this process's running calls: all of them, and by run. */
   private readonly heldToday: Held = { usd: 0, tokens: 0, calls: 0 };
   private readonly heldByRun = new WeakMap<RunSnapshot, Held>();
+  /** The same calls as other processes see them, in the file at `holdsPath`. */
+  private readonly holdsPath: string;
+  private readonly guardId = randomUUID();
+  private readonly shared = new Set<HeldCall>();
+  private warnedNotShared = false;
 
   constructor(opts: CostGuardOptions = {}) {
     this.ledgerPath = opts.ledgerPath ?? defaultLedgerPath();
     this.lockPath = `${this.ledgerPath}.lock`;
+    this.holdsPath = holdsPathFor(this.ledgerPath);
     this.limits = { ...defaultLimits(), ...(opts.limits ?? {}) };
     this.now = opts.now ?? (() => new Date());
     this.disabled = opts.disabled ?? isDisabledByEnv();
@@ -495,12 +521,12 @@ export class CostGuard {
   /**
    * Verify spend is below all four caps. Throws BudgetExceededError if
    * already at or over the limit, or if the ledger file is there but cannot
-   * be read (today's spend is then unknown). Cheap — no IO under the lock;
-   * reads the ledger once but does not mutate.
+   * be read (today's spend is then unknown).
    *
    * With `planned`, also throws when that call and the ones still running
    * could pass a cap together, and otherwise holds its cost until the
-   * returned hold is released.
+   * returned hold is released. For the daily caps that includes the calls
+   * other processes are running.
    */
   checkBudget(): void;
   checkBudget(planned: PlannedCall): BudgetHold;
@@ -522,73 +548,164 @@ export class CostGuard {
         this.limits.maxRunTokens,
       );
     }
-    let { day: today, unreadable } = this.readToday();
-    if (unreadable && !unreadable.damaged) {
-      // A read can fail for a moment while another process replaces the
-      // file (seen on Windows). Writers replace it while holding the lock,
-      // so read again under the lock before refusing.
-      try {
-        ({ day: today, unreadable } = withFileLockSync(this.lockPath, () =>
-          this.readToday(),
-        ));
-      } catch {
-        // The lock could not be taken: the first read stands.
-      }
+    if (planned) return this.hold(planned, runSnap);
+    this.dayUnderCaps(this.readTodayAgainIfRefused());
+  }
+
+  /**
+   * Today's totals, read again under the lock when the file could not be
+   * read: that can happen for a moment while another process replaces it
+   * (seen on Windows), and writers replace it while holding the lock.
+   */
+  private readTodayAgainIfRefused(): TodayRead {
+    const first = this.readToday();
+    if (!first.unreadable || first.unreadable.damaged) return first;
+    try {
+      return withFileLockSync(this.lockPath, () => this.readToday());
+    } catch {
+      // The lock could not be taken: the first read stands.
+      return first;
     }
+  }
+
+  /** The day that was read. Throws when it is unknown or at a cap. */
+  private dayUnderCaps({ day, unreadable }: TodayRead): DayEntry {
     if (unreadable) {
       this.warnUnreadable(unreadable);
       // `current` is the spend this process knows of; the ledger's is unknown.
       throw new BudgetExceededError(
         "daily-usd",
-        today.usd,
+        day.usd,
         this.limits.maxDailyUsd,
         unreadableLedgerMessage(this.ledgerPath, unreadable),
       );
     }
-    if (today.usd >= this.limits.maxDailyUsd) {
-      throw new BudgetExceededError(
-        "daily-usd",
-        today.usd,
-        this.limits.maxDailyUsd,
-      );
+    if (day.usd >= this.limits.maxDailyUsd) {
+      throw new BudgetExceededError("daily-usd", day.usd, this.limits.maxDailyUsd);
     }
-    const dayTokens = today.input_tokens + today.output_tokens;
+    const dayTokens = day.input_tokens + day.output_tokens;
     if (dayTokens >= this.limits.maxDailyTokens) {
-      throw new BudgetExceededError(
-        "daily-tokens",
-        dayTokens,
-        this.limits.maxDailyTokens,
-      );
+      throw new BudgetExceededError("daily-tokens", dayTokens, this.limits.maxDailyTokens);
     }
-    if (planned) return this.hold(planned, runSnap, today);
+    return day;
   }
 
-  /** Hold what `planned` can cost, or throw when the running calls leave too little for it. */
-  private hold(planned: PlannedCall, run: RunSnapshot, today: DayEntry): BudgetHold {
+  /**
+   * Hold what `planned` can cost, or throw when the running calls leave too
+   * little for it. Checked and written in one turn at the lock, so of two
+   * processes the second sees the first one's call.
+   */
+  private hold(planned: PlannedCall, run: RunSnapshot): BudgetHold {
     const usd = estimateCost(planned.model, planned.inputTokens, planned.outputTokens);
-    const tokens = planned.inputTokens + planned.outputTokens;
+    const call = newHeldCall(this.guardId, this.now(), {
+      input_tokens: planned.inputTokens,
+      output_tokens: planned.outputTokens,
+      usd,
+    });
+    try {
+      return withFileLockSync(this.lockPath, () => {
+        let today = this.dayUnderCaps(this.readToday());
+        const others = sortHolds(readHolds(this.holdsPath), this.guardId, this.now());
+        if (others.cutOff.length > 0) {
+          // Off the file first: booked while still on it, they would be booked again.
+          writeHolds(this.holdsPath, [...others.running, ...this.shared]);
+          this.bookCutOff(others.cutOff);
+          today = this.dayUnderCaps(this.readToday());
+        }
+        this.refuseWhatCouldPass(call, run, today, others.running);
+        writeHolds(this.holdsPath, [...others.running, ...this.shared, call]);
+        this.shared.add(call);
+        return this.holdHere(call, run);
+      }, LEDGER_LOCK_WAIT);
+    } catch (err) {
+      if (err instanceof BudgetExceededError) throw err;
+      // No lock, or the file cannot be written, such as in a read-only
+      // folder. The calls of this process are still held against each other.
+      this.warnNotShared(err);
+      this.refuseWhatCouldPass(call, run, this.dayUnderCaps(this.readTodayAgainIfRefused()), []);
+      return this.holdHere(call, run);
+    }
+  }
+
+  /** Throw when `call` and the calls still running could pass a cap together. */
+  private refuseWhatCouldPass(call: HeldCall, run: RunSnapshot, today: DayEntry, others: readonly HeldCall[]): void {
+    const tokens = call.input_tokens + call.output_tokens;
     const byRun = this.heldByRun.get(run) ?? { usd: 0, tokens: 0, calls: 0 };
+    const byAll = { ...this.heldToday };
+    for (const other of others) addHeld(byAll, other.usd, other.input_tokens + other.output_tokens, 1);
     const refuseOver = (kind: BudgetExceededKind, spent: number, held: Held, more: number, limit: number): void => {
       const taken = spent + (kind.endsWith("usd") ? held.usd : held.tokens);
       if (held.calls === 0 || taken + more <= limit) return;
       throw new BudgetExceededError(kind, taken, limit, heldMessage(kind, taken, more, limit));
     };
-    refuseOver("run-usd", run.usd, byRun, usd, this.limits.maxRunUsd);
+    refuseOver("run-usd", run.usd, byRun, call.usd, this.limits.maxRunUsd);
     refuseOver("run-tokens", run.inputTokens + run.outputTokens, byRun, tokens, this.limits.maxRunTokens);
-    refuseOver("daily-usd", today.usd, this.heldToday, usd, this.limits.maxDailyUsd);
-    refuseOver("daily-tokens", today.input_tokens + today.output_tokens, this.heldToday, tokens, this.limits.maxDailyTokens);
+    refuseOver("daily-usd", today.usd, byAll, call.usd, this.limits.maxDailyUsd);
+    refuseOver("daily-tokens", today.input_tokens + today.output_tokens, byAll, tokens, this.limits.maxDailyTokens);
+  }
 
+  /** Count `call` as running in this process until it is released. */
+  private holdHere(call: HeldCall, run: RunSnapshot): BudgetHold {
+    const tokens = call.input_tokens + call.output_tokens;
+    const byRun = this.heldByRun.get(run) ?? { usd: 0, tokens: 0, calls: 0 };
     this.heldByRun.set(run, byRun);
     const both = [byRun, this.heldToday];
-    for (const held of both) addHeld(held, usd, tokens, 1);
+    for (const held of both) addHeld(held, call.usd, tokens, 1);
     let released = false;
     return {
       release: () => {
         if (released) return;
         released = true;
-        for (const held of both) addHeld(held, -usd, -tokens, -1);
+        for (const held of both) addHeld(held, -call.usd, -tokens, -1);
+        if (this.shared.delete(call)) this.takeOffFile();
       },
     };
+  }
+
+  /** Write which calls of this process are still running. What fails here is put right by the next call. */
+  private takeOffFile(): void {
+    try {
+      withFileLockSync(this.lockPath, () => {
+        const others = readHolds(this.holdsPath).filter((call) => call.guard !== this.guardId);
+        writeHolds(this.holdsPath, [...others, ...this.shared]);
+      });
+    } catch (err) {
+      log.debug({ filePath: this.holdsPath, err: errorText(err) }, "a call that ended is still on file as running");
+    }
+  }
+
+  /** Book calls that were cut off with their process as spent. The caller holds the ledger's lock. */
+  private bookCutOff(calls: readonly HeldCall[]): void {
+    const usd = calls.reduce((sum, call) => sum + call.usd, 0);
+    log.warn(
+      { calls: calls.length, usd },
+      "a process ended during its model calls — the most they can have cost is booked as spent",
+    );
+    for (const call of calls) {
+      try {
+        this.addToLedger(call.day, call);
+      } catch (err) {
+        if (call.day === todayKey(this.now())) this.addUnwritten(call.day, call);
+        this.warnUnwritten(err);
+      }
+    }
+  }
+
+  /**
+   * Add `spend` to a day of the ledger and return the day. The caller holds
+   * the ledger's lock for the whole read-modify-write, so that concurrent
+   * processes never lose updates.
+   */
+  private addToLedger(dayKey: string, spend: DayEntry): { day: DayEntry } | { unreadable: LedgerFailure } {
+    const read = loadLedger(this.ledgerPath);
+    // Never write over a ledger that cannot be read.
+    if (!read.ok) return { unreadable: read };
+    const ledger = pruneLedger(read.ledger, this.now());
+    const day = { ...ledger.days[dayKey], ...addDays(dayTotals(ledger.days[dayKey]), spend) };
+    ledger.days[dayKey] = day;
+    ledger.schema_version = COST_LEDGER_SCHEMA_VERSION;
+    writeLedgerAtomic(this.ledgerPath, ledger);
+    return { day };
   }
 
   /**
@@ -614,39 +731,14 @@ export class CostGuard {
     runSnap.outputTokens += outputTokens;
     runSnap.usd += usd;
 
-    // Update day counter (persistent). Hold the ledger lock for the whole
-    // read-modify-write so concurrent processes never lose updates. The
-    // file lock is process-wide; in-process serialization is provided by
-    // the lock as well (only one withFileLockSync can hold a given path
-    // at a time within the same process either).
+    // Update day counter (persistent).
     const dayKey = todayKey(this.now());
+    const spend: DayEntry = { input_tokens: inputTokens, output_tokens: outputTokens, usd };
     let written: DayEntry | null = null;
     let unreadable: LedgerFailure | null = null;
     let writeError: unknown;
     try {
-      // 30s lock-acquire budget (default 5s) — withFileLockSync's default is
-      // tuned for low contention; cost-guard ledger writes can be hit by 10+
-      // concurrent processes (3-child cross-process race test, plus 12-worker
-      // vitest matrices, plus real audit fan-out). 30s gives the lock
-      // exponential backoff (max 100ms) ~300 retries to find a window.
-      const outcome = withFileLockSync(
-        this.lockPath,
-        (): { day: DayEntry } | { unreadable: LedgerFailure } => {
-          const read = loadLedger(this.ledgerPath);
-          // Never write over a ledger that cannot be read.
-          if (!read.ok) return { unreadable: read };
-          const ledger = pruneLedger(read.ledger, this.now());
-          const day = { ...ledger.days[dayKey], ...dayTotals(ledger.days[dayKey]) };
-          day.input_tokens += inputTokens;
-          day.output_tokens += outputTokens;
-          day.usd += usd;
-          ledger.days[dayKey] = day;
-          ledger.schema_version = COST_LEDGER_SCHEMA_VERSION;
-          writeLedgerAtomic(this.ledgerPath, ledger);
-          return { day };
-        },
-        { timeoutMs: 30_000 },
-      );
+      const outcome = withFileLockSync(this.lockPath, () => this.addToLedger(dayKey, spend), LEDGER_LOCK_WAIT);
       if ("day" in outcome) written = outcome.day;
       else unreadable = outcome.unreadable;
     } catch (err) {
@@ -660,7 +752,7 @@ export class CostGuard {
       // The ledger could not be read, or the write failed (lock timeout,
       // read-only folder, full disk), so this call's spend is not in the
       // ledger. Keep it here, so this process's later checks still count it.
-      this.addUnwritten(dayKey, inputTokens, outputTokens, usd);
+      this.addUnwritten(dayKey, spend);
       if (unreadable !== null) this.warnUnreadable(unreadable);
       else this.warnUnwritten(writeError);
       today = this.readToday().day;
@@ -736,7 +828,7 @@ export class CostGuard {
    * `unreadable` says why and `day` holds only this process's unwritten
    * spend.
    */
-  private readToday(): { day: DayEntry; unreadable: LedgerFailure | null } {
+  private readToday(): TodayRead {
     const dayKey = todayKey(this.now());
     const read = loadLedger(this.ledgerPath);
     const fromLedger = read.ok ? dayTotals(read.ledger.days[dayKey]) : emptyDay();
@@ -764,25 +856,26 @@ export class CostGuard {
     return { input_tokens, output_tokens, usd };
   }
 
-  private addUnwritten(
-    dayKey: string,
-    inputTokens: number,
-    outputTokens: number,
-    usd: number,
-  ): void {
-    if (this.unwritten.date !== dayKey) {
-      this.unwritten = { date: dayKey, ...emptyDay() };
-    }
-    this.unwritten.input_tokens += inputTokens;
-    this.unwritten.output_tokens += outputTokens;
-    this.unwritten.usd += usd;
+  private addUnwritten(dayKey: string, spend: DayEntry): void {
+    const before = this.unwrittenOn(dayKey);
+    this.unwritten = { date: dayKey, ...addDays(before, spend) };
+  }
+
+  /** Warn once that other processes do not see what this one is running. */
+  private warnNotShared(err: unknown): void {
+    if (this.warnedNotShared) return;
+    this.warnedNotShared = true;
+    log.warn(
+      { filePath: this.holdsPath, err: errorText(err) },
+      "running calls cannot be shared with other processes — together they can pass the daily cap",
+    );
   }
 
   /** Warn on the first failed write; later failures log at debug level. */
   private warnUnwritten(err: unknown): void {
     const fields = {
       filePath: this.ledgerPath,
-      err: err instanceof Error ? err.message : String(err),
+      err: errorText(err),
       unwrittenUsd: this.unwritten.usd,
     };
     if (this.warnedUnwritten) {

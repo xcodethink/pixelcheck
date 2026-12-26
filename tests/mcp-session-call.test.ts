@@ -4,6 +4,9 @@
  * registry are stand-ins; tests/integration/mcp-sessions.test.ts runs the
  * same calls with Chromium.
  */
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/core/primitives/see.js", async (original) => ({
@@ -21,9 +24,12 @@ vi.mock("../src/core/session/index.js", async (original) => ({
 }));
 
 import { BrowserArgumentError } from "../src/core/browser/browser-name.js";
+import { beginAudit } from "../src/core/caller-audit/brief.js";
+import { sessionOf } from "../src/core/caller-audit/store.js";
 import { act } from "../src/core/primitives/act.js";
 import { see } from "../src/core/primitives/see.js";
 import { SessionArgumentError, SessionError, type SessionUse } from "../src/core/session/index.js";
+import { PersonaSchema } from "../src/core/types.js";
 import { CALL_TIME_MARGIN_MS, callTimeLimit, CallTimeLimitError } from "../src/mcp/call-time-limit.js";
 import { thrownToolError } from "../src/mcp/server.js";
 import { actTool } from "../src/mcp/tools/act.js";
@@ -114,6 +120,25 @@ describe("a call that names a browser", () => {
     }
     expect(see).not.toHaveBeenCalled();
     expect(registry.run).not.toHaveBeenCalled();
+  });
+
+  it("is refused in an audit, which works in Chromium", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "session-call-"));
+    vi.stubEnv("PIXELCHECK_HOME", home);
+    try {
+      const persona = PersonaSchema.parse({
+        id: "us-desktop", display_name: "US desktop", country: "US", language: "en", locale: "en-US", timezone: "UTC",
+        device_class: "desktop", viewport: { width: 1280, height: 800 }, payment_tier: "free", mental_model: "Wants the price first.", critical_concerns: ["price"],
+      });
+      const session = sessionOf(beginAudit({ tool: "audit_url", url: URL_A, persona }).id);
+      await expect(seeTool.handler({ url: URL_A, session, browser: "firefox" })).rejects.toThrow("This session is an audit, and audits use Chromium. Leave out `browser`.");
+      expect(registry.run).not.toHaveBeenCalled();
+      await seeTool.handler({ url: URL_A, session, browser: "chromium" });
+      expect(registry.run).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

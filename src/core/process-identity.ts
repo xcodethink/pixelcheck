@@ -138,11 +138,12 @@ function sameStart(recorded: string, current: string): boolean | null {
 }
 
 /**
- * Whether the process with this identity is still running. "unknown" when
- * the pid is in use and it cannot be told by whom, or when the record is
- * from another container.
+ * What can be told about a process without starting a program: it is gone,
+ * its pid is in use (by itself, unless the number was given out again, which
+ * only Linux tells here), or nothing, because the record is from another
+ * container or names no process.
  */
-export async function stillRunning(identity: ProcessIdentity): Promise<"yes" | "no" | "unknown"> {
+export function quickState(identity: ProcessIdentity): "gone" | "in use" | "unknown" {
   const { pid, start } = identity;
   if (!Number.isInteger(pid) || pid <= 0) return "unknown";
   if (process.platform === "linux") {
@@ -150,10 +151,24 @@ export async function stillRunning(identity: ProcessIdentity): Promise<"yes" | "
     const [, boot, namespace] = start?.split("/") ?? [];
     const [, ownBoot, ownNamespace] = ownLinuxPlace()?.split("/") ?? [];
     if (!boot || !namespace || !ownBoot) return "unknown";
-    if (boot !== ownBoot) return "no";
+    if (boot !== ownBoot) return "gone";
     if (namespace !== ownNamespace) return "unknown";
   }
-  if (!pidInUse(pid)) return "no";
+  if (!pidInUse(pid)) return "gone";
+  // Linux tells when it started without a program being run.
+  const current = process.platform === "linux" ? linuxStart(pid) : null;
+  return current !== null && start !== null && sameStart(start, current) === false ? "gone" : "in use";
+}
+
+/**
+ * Whether the process with this identity is still running. "unknown" when
+ * the pid is in use and it cannot be told by whom, or when the record is
+ * from another container.
+ */
+export async function stillRunning(identity: ProcessIdentity): Promise<"yes" | "no" | "unknown"> {
+  const { pid, start } = identity;
+  const quick = quickState(identity);
+  if (quick !== "in use") return quick === "gone" ? "no" : "unknown";
   if (start === null) return "unknown";
   const current = pid === process.pid ? ownIdentity() : await identityOf(pid);
   if (current.start === null) return "unknown";

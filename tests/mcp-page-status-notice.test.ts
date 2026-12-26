@@ -168,6 +168,15 @@ describe("a gateway error from the proxy in the server's environment", () => {
     expect(proxyFetchedPage(HTTP_PAGE, { PIXELCHECK_UPSTREAM_RESOLVES: "1" })).toBe(false);
   });
 
+  it("says it of the proxy in the network settings when the guard uses that one", () => {
+    const env = { PIXELCHECK_USE_SYSTEM_PROXY: "1", PIXELCHECK_UPSTREAM_RESOLVES: "1" };
+    expect(pageStatusNotice(at(HTTP_PAGE, 502), env)).toContain("had the proxy in this machine's network settings (if they name one for http pages) fetch this plain-http page itself");
+    expect(proxyFetchedPage(HTTP_PAGE, { PIXELCHECK_USE_SYSTEM_PROXY: "1" })).toBe(false);
+    // A proxy variable turns the network settings off, for the other kind of address as well.
+    expect(proxyFetchedPage(HTTP_PAGE, { ...env, HTTPS_PROXY: PROXY })).toBe(false);
+    expect(proxyFetchedPage(HTTP_PAGE, { ...env, NO_PROXY: "example.com" })).toBe(false);
+  });
+
   it("leaves out hosts NO_PROXY names and this machine, which are reached directly", () => {
     const env = { ...byName, NO_PROXY: ".internal.test,example.org:8080" };
     expect(proxyFetchedPage("http://app.internal.test/", env)).toBe(false);

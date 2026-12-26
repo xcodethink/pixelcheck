@@ -30,6 +30,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Firefox too. Natural-language steps, a persona's network speed, and
   `profile` and `sites` of a session work only in Chromium, and are refused
   with the reason. Not tried on Windows yet.
+- **Long calls no longer get lost when the client stops waiting.** `run_tests`,
+  and `audit_url`, `explore_url` and `diagnose` with a model, reply after 45
+  seconds with a `job_id` if they are not done, and go on. The new tool
+  `job_status` says how far the call is, with what it has found so far, and
+  has the reply at the end; `job_cancel` stops it, closes its browsers and
+  makes no more model calls. A job whose server ended is `interrupted` and
+  keeps what it had found; it is never run again by itself. A call that is
+  done in time replies as before, and `wait: true` waits to the end. Records
+  are kept in `~/.pixelcheck/jobs` (`AUDIT_JOBS_RETENTION_DAYS`).
 - **`see` and `act` can simulate the network.** `mocks` takes rules such as
   `{"url": "**/api/orders", "status": 500}`: PixelCheck answers the page's
   requests that match, and the server does not get them. A rule can also
@@ -37,6 +46,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step in `act`, cut the network. Every reply lists the rules in use, those
   that answered, and those that were not needed. Other tools and scenario
   files refuse both, since their reports are about the real site.
+- **`act` can save what it did as a Playwright test.** `save_test` with a
+  `file` and a `name` writes the steps to the project when all of them
+  worked, as code a person would write, with two checks at the end: the
+  address and the main heading of the last page. Passwords, codes, card
+  numbers and tokens become environment variables, which the reply lists,
+  and no file is written when one of them would still be in it. A step in
+  plain words becomes a comment, and the test is then marked `test.fixme`.
+- **`pixelcheck record <url> --output <file>`** opens Playwright's recorder
+  and saves what you do there as a test of your project. What you type is not
+  saved: the test reads it from environment variables, which the command
+  lists. `--keep-values` keeps what you type into ordinary fields; passwords,
+  codes, card numbers and tokens are never kept. It needs the browser with a
+  window (`pixelcheck install --headed`).
 - **`judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`, work
   without an API key.** The AI that calls them does the judging. The first
   call opens the page and replies with `status: "awaiting_judgement"`: the
@@ -48,6 +70,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PIXELCHECK_JUDGE_BY` for the server, chooses between `caller` and `model`.
   Judgements are kept in `~/.pixelcheck/judgements` and pruned like other
   artifacts (`AUDIT_JUDGEMENTS_RETENTION_DAYS`).
+- **`audit_url` and `explore_url` work without an API key.** The AI that calls
+  them goes through the site. The first call replies with
+  `status: "awaiting_walkthrough"`: the persona to be, what to look for, what
+  a 0 and a 10 are like in each dimension, and a browser session. Every `see`
+  and `act` in that session is recorded as a step with its screenshot. The
+  call with `audit_id` and `verdict` checks the verdict and writes the usual
+  report. An issue counts only with a step that shows it, a dimension the
+  walk did not show is listed instead of scored, and script errors are
+  decided by what the browser recorded. The steps are kept in
+  `~/.pixelcheck/audits` (`AUDIT_AUDITS_RETENTION_DAYS`).
+- **The interactive report shows the picture next to each issue**, of the step
+  it was seen at, and opens it at full size. A run with one unit is shown
+  expanded. A report by the calling AI says so at the top, gives the reason
+  for each score, and lists what was not scored. Both HTML reports ask you to
+  look through them before passing them on, since the screenshots and texts
+  can hold personal data. The report names the pictures by relative links, no
+  longer by their full path on your machine.
 - **`see` can show one part of a page larger.** `zoom` takes a `selector` or a
   `region` and puts a close-up of it in the reply, drawn at twice its size
   (`scale`, up to 4) and at most 1568 px a side, so that small text can be
@@ -67,6 +106,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `not_scored` in the results of `judge` and `compare` and in visual scoring:
   the criteria the caller could not tell from the page, with the reason. They
   do not count in the total.
+- **`diagnose` says where the time to the largest paint went.** It loads the
+  page three times and reports the load in the middle: how long until the
+  server answered, until the element's file was asked for, for its download,
+  and until it was drawn, with the element, its file and up to five requests
+  or scripts that held the page up. The four parts add up to the total. The
+  times are of your machine, and the report says so. A page that takes long
+  to load is loaded fewer times, and one that asks for a CAPTCHA only once.
+  In the library, `loads` sets the number (1 to 5).
+- **`pixelcheck trends --format csv` and `--format json`** export the history,
+  one row per run with a column for each dimension, to standard output or to
+  `--output <path>`. Text that a spreadsheet would run as a formula is made
+  harmless.
+- **`pixelcheck trends --persona <id>`** shows the scores of one persona, on
+  the page and in an export, in place of the average over all of them.
 - `dropped_findings` in `diagnose`'s result: the findings that were left out
   because they cite nothing that was measured. They used to disappear without
   a word.
@@ -134,9 +187,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other site, whether a link, a script, a redirect or a new tab leads there;
   the step fails, or the reply says so (`site_refused`). `profile` needs it.
   What a page loads from other sites is not limited.
+- **Your user can take over the browser for a while.** The new tool `handoff`
+  gives them the window of a session, to pass a CAPTCHA, sign in or approve
+  something, and `wait_for_human` says when they are done: they press Done in
+  a tab of PixelCheck's own, the CAPTCHA page is gone, or 15 minutes are
+  over. Until then every other call on that session is refused
+  (`handed_over`), nothing is captured, and nothing they type or visit is
+  recorded. Then the AI goes on in the same browser, signed in. A session
+  without a window is opened again with one if it has a `profile`. Tabs they
+  opened are marked `opened_by: "person"`. Tried with a real window on macOS
+  only.
+- **The network guard forwards through `socks5://` proxies.** `HTTPS_PROXY`,
+  `HTTP_PROXY`, `ALL_PROXY` and a persona's proxy can name one, with a user
+  name and password in its address. Before, pages elsewhere failed in tool
+  calls, and a run on the command line went on without the guard. The proxy
+  gets the address the guard checked, not the name, so what is refused stays
+  refused. A failure says what the proxy answered and what to do about it. A
+  proxy that does not accept a connection or does not answer is named after 4
+  seconds, for `http://` proxies as well, instead of 30.
+- **`PIXELCHECK_USE_SYSTEM_PROXY=1` uses the proxy of the macOS or Windows
+  network settings** in tool calls and guarded runs when no proxy variable is
+  set, and reaches directly the hosts those settings except. A proxy chosen
+  by a PAC file is not supported, and the error says so. Without the switch,
+  nothing changes. Not tried on a Windows machine with a proxy yet.
 
 ### Changed
 
+- **`audit_url`, `explore_url` and `diagnose` with an API key can reply before
+  they are done**, after 45 seconds, with `status: "running"` and a `job_id`.
+  A script that calls them must ask `job_status` for the result, or pass
+  `wait: true`.
+- **`list_capabilities` no longer says `required: false`.** A variable without
+  `required` is optional. All of them are.
+- **The trends page draws runs judged by the calling AI apart from runs judged
+  by a model**, since their scores are not comparable. The history knows them
+  by the tag `caller`, so `pixelcheck run --tag caller` is refused. Nothing in
+  the history file changed.
 - **`pixelcheck run`, `explore` and `benchmark` have the network guard on.**
   A page cannot reach a private or local address that the config, the
   scenario or the command line does not name, by a redirect, a frame, an
@@ -239,9 +325,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also holds the most it can cost while it runs, so several calls at once
   no longer all pass the check and end far over. A call that would pass
   the limit together with the ones still running is refused with a message
-  that says to retry when they have ended. This holds within one process:
-  another process sees what has been spent, not what is still running. The
-  ledger file and its format are unchanged.
+  that says to retry when they have ended. For the daily limit this holds
+  across processes: running calls are listed in `cost-ledger.held.json`,
+  next to the ledger, whose format is unchanged. When a process is killed
+  during a call, the next process books the most that call can have cost
+  as spent.
 - **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
   letters, digits, `-`, `_` and `.`, and does not start with `.`. A persona
   or scenario file with another id does not load; the error names the file.
@@ -263,6 +351,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A key that closes the tab it was sent to counts as done, as a click did.
   The step failed with "The browser closed during the call".
+- **PDF reports no longer claim an accuracy that was not measured.** The
+  "within ±1 point of human review" line is gone from every language; the page
+  now says what the scores are and what they cannot tell. The methodology page
+  also said that a Claude model had scored the audit when the calling AI had;
+  it now names who did.
+- **Report translations corrected** in Chinese, Japanese, Spanish and German:
+  one word for one thing across the PDF, trends, diff and interactive reports,
+  the old product name removed, and mistranslated labels replaced. AI models
+  reviewed them; no native speaker has yet.
+- **The interactive report translates its status and severity badges**, as
+  the other reports did, and fits a phone's screen.
 - **Installing from Git Bash on Windows gets the browser.** The install step
   unpacked the browser with the `unzip` or `tar` it found first, which in
   Git Bash is Git's own, and neither could. It now uses the `tar` that comes
@@ -419,6 +518,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when it is installed, since the step's code may call `ctx.stagehand`. Every
   other scenario is driven over a pipe only the audit itself can use, and
   gives the same results.
+- **The scenario recorder extension no longer writes what you type.** Values
+  other than passwords, tokens in addresses and long page texts got into the
+  scenarios it exports, and into the browser's storage. A step now names an
+  environment variable, such as `${env.TEST_EMAIL}`; credentials are taken
+  out of addresses, and at most 60 characters of a page's text are kept.
+  Reload the extension from this version's folder, and look through
+  scenarios you recorded with an earlier one before you share them.
 
 ### Known limits
 

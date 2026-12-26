@@ -2,6 +2,9 @@
 // The compile + YAML logic is duplicated inline (simplified) so the popup
 // doesn't require a bundler. The authoritative version lives at
 // extensions/scenario-recorder/src/recorder-core.ts and is unit-tested.
+// What must not get into the file is decided for both by privacy.js.
+
+const { cleanUrl, shortText, fieldVariables } = globalThis.recorderPrivacy;
 
 async function send(type, payload) {
   return chrome.runtime.sendMessage({ type, ...payload });
@@ -12,16 +15,18 @@ function toSteps(actions) {
   let idx = 0;
   const nextId = (p) => p + "-" + (++idx);
   const seen = new Set();
+  const variableOf = fieldVariables();
   for (const a of actions) {
     if (a.kind === "visit" || a.kind === "navigation") {
-      if (!seen.has(a.url)) {
-        steps.push({ id: nextId("visit"), type: "visit", url: a.url, wait_until: "domcontentloaded" });
-        seen.add(a.url);
+      const url = cleanUrl(a.url);
+      if (!seen.has(url)) {
+        steps.push({ id: nextId("visit"), type: "visit", url, wait_until: "domcontentloaded" });
+        seen.add(url);
       }
       continue;
     }
     if (a.kind === "click") {
-      const label = (a.label || a.role || "element").trim();
+      const label = shortText(a.label || a.role || "element");
       const instruction = a.role === "link" ? `Click the "${label}" link`
                        : a.role === "button" ? `Click the "${label}" button`
                        : `Click ${label}`;
@@ -29,8 +34,8 @@ function toSteps(actions) {
       continue;
     }
     if (a.kind === "fill" || a.kind === "change") {
-      const label = (a.label || a.role || "field").trim();
-      steps.push({ id: nextId("act"), type: "act", instruction: `Type "${a.value || ""}" into the ${label} field`, selector_hint: a.selector });
+      const label = shortText(a.label || a.role || "field");
+      steps.push({ id: nextId("act"), type: "act", instruction: `Type "${variableOf(label, a.selector)}" into the ${label} field`, selector_hint: a.selector });
       continue;
     }
     if (a.kind === "submit") {
@@ -47,7 +52,7 @@ function dedupe(actions) {
   const out = [];
   for (const a of actions) {
     const p = out[out.length - 1];
-    if (p && p.kind === a.kind && p.selector === a.selector && p.value === a.value) continue;
+    if (p && p.kind === a.kind && p.selector === a.selector) continue;
     out.push(a);
   }
   return out;

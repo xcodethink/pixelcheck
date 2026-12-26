@@ -218,6 +218,7 @@ describe("which tools wait for a place", () => {
       "explore_url",
       "see",
       "act",
+      "handoff",
       "extract",
       "judge",
       "compare",
@@ -228,11 +229,14 @@ describe("which tools wait for a place", () => {
     const free = ALL_TOOLS.filter((t) => !opensPages(t)).map((t) => t.name);
     expect(free).toEqual([
       "session",
+      "wait_for_human",
       "list_personas",
       "list_scenarios",
       "list_capabilities",
       "calibrate_critic",
       "get_last_report",
+      "job_status",
+      "job_cancel",
     ]);
   });
 });

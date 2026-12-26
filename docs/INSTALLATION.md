@@ -91,7 +91,7 @@ PixelCheck do not need it.
 |---|---|
 | Scenario steps `act`, `extract`, `observe` | Every other scenario step |
 | Autonomous scenarios, `pixelcheck explore`, `pixelcheck benchmark` | `pixelcheck run` with scenarios made of the other steps |
-| MCP tools `audit_url`, `explore_url`, `extract`, and `act` calls with an `act` step | `see`, `judge`, `compare`, `diagnose`, `act` calls with fixed steps, and the rest |
+| MCP tools `audit_url`, `explore_url` and `extract` when a model does them, and `act` calls with an `act` step | The same three when your agent does them, `see`, `judge`, `compare`, `diagnose`, `act` calls with fixed steps, and the rest |
 
 These steps also need `ANTHROPIC_API_KEY`.
 
@@ -351,19 +351,31 @@ The browser reaches pages differently in the two ways PixelCheck runs:
   `HTTPS_PROXY` (https and WebSocket) or `HTTP_PROXY` (plain http), with
   `ALL_PROXY` as the fallback for both, and honours `NO_PROXY`. A persona's
   own proxy, when it has one, is used instead. Set the variables in the
-  MCP server's `env` in your client's config: a proxy set only in the
-  operating system's network settings, or by a PAC file, is not used.
-  Only an `http://` proxy can be chained. With a `socks5://` or `https://`
-  proxy, pages on this machine and `NO_PROXY` hosts still open, and other
-  pages fail with an error that names the proxy. Pages on this machine
-  never go through the proxy. The guard looks each name up on this machine
-  and asks the proxy for a tunnel to the address it checked
-  (`CONNECT 203.0.113.5:443`, and `:80` for plain http), not to the name.
+  MCP server's `env` in your client's config. The proxy can be an
+  `http://` or a `socks5://` one; a user name and password go into its
+  address (`socks5://user:password@proxy.corp.example:1080`), with
+  characters such as `@`, `:` and `/` percent-encoded. With another kind of
+  proxy (`https://`, `socks4://`), or one that does not answer, pages on
+  this machine and `NO_PROXY` hosts still open, and other pages fail with an
+  error that names the proxy. Pages on this machine never go through the
+  proxy. The guard looks each name up on this machine and asks the proxy for
+  a connection to the address it checked (`CONNECT 203.0.113.5:443`, and
+  `:80` for plain http), not to the name.
   If your proxy has to resolve internal names itself, or tunnels only to
   names or only to port 443, set `PIXELCHECK_UPSTREAM_RESOLVES=1` as well;
   the proxy then gets names and must refuse private addresses itself.
-- **The command line:** the browser uses Chromium's own proxy settings, as
-  before; the network guard does not run there.
+- **The command line** (`run`, `explore`, `benchmark`): the same, behind the
+  same guard. With `--no-guard`, the browser uses Chromium's own proxy
+  settings.
+
+A proxy that is set only in the network settings of macOS or Windows is not
+used in tool calls. To use it, set `PIXELCHECK_USE_SYSTEM_PROXY=1` and no proxy
+variable; the hosts those settings except are then reached directly. A proxy
+chosen by a PAC file or by automatic discovery cannot be used, and pages
+elsewhere then fail with an error that says so: set `HTTPS_PROXY` and
+`HTTP_PROXY` to the proxy instead. Without the switch, a run on the command
+line that finds a proxy in the settings goes through that proxy without the
+guard, and says so.
 
 ### Self-signed certificates / corporate MITM
 

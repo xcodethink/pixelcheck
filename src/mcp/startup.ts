@@ -41,13 +41,15 @@ Options:
   --help      print this help and exit
 
 Environment:
-  ANTHROPIC_API_KEY            enables audits; a model then also does the reviews
-  PIXELCHECK_JUDGE_BY=caller   has the client's AI do the reviews even with a key
+  ANTHROPIC_API_KEY            a model then does the audits and reviews, not your AI
+  PIXELCHECK_JUDGE_BY=caller   has the client's AI do them even with a key
   PIXELCHECK_ALLOW_PRIVATE=1   lets it open private network addresses
   PIXELCHECK_ALLOW_HOSTS       hosts it may open even when private (host or host:port)
   PIXELCHECK_BLOCK_LOOPBACK=1  refuses localhost and the rest of this machine's addresses
   PIXELCHECK_UPSTREAM_RESOLVES=1
-                               lets an http:// upstream proxy look names up itself
+                               lets an upstream proxy look names up itself
+  PIXELCHECK_USE_SYSTEM_PROXY=1
+                               uses the proxy of the macOS or Windows network settings
   PIXELCHECK_STEALTH=1         makes audits hide that the browser is automated
   PIXELCHECK_MAX_SESSIONS      browsers it keeps open for named sessions (default 3)
   PIXELCHECK_SESSION_IDLE_MINUTES

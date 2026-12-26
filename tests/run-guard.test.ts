@@ -57,7 +57,7 @@ describe("when a run is guarded", () => {
   });
 
   it("stands aside for a persona whose proxy it cannot forward through, and says so", async () => {
-    for (const proxy of ["socks5://127.0.0.1:1080", "https://proxy.example:8443"]) {
+    for (const proxy of ["socks4://127.0.0.1:1080", "https://proxy.example:8443"]) {
       vi.stubEnv("PROXY_JP", proxy);
       const jp = { id: "jp", proxy_env: "PROXY_JP" };
       const guard = await RunGuard.prepare("auto", [PERSONA, jp]);
@@ -76,14 +76,14 @@ describe("when a run is guarded", () => {
 
   it("keeps the guard for a persona with an http:// proxy", async () => {
     vi.stubEnv("PROXY_US", "http://proxy.example:3128");
-    vi.stubEnv("ALL_PROXY", "socks5://127.0.0.1:1080");
+    vi.stubEnv("ALL_PROXY", "https://127.0.0.1:1080");
     const us = { id: "us", proxy_env: "PROXY_US" };
     const guard = await RunGuard.prepare("on", [us]);
     expect(await guard.run(unit([], us), guarded)).toBe(true);
   });
 
   it("stands aside for a proxy variable it cannot use, and names it", async () => {
-    for (const [name, value] of [["ALL_PROXY", "socks5://127.0.0.1:7891"], ["HTTPS_PROXY", "https://proxy.example"], ["HTTP_PROXY", "http://a:99999"]] as const) {
+    for (const [name, value] of [["ALL_PROXY", "socks4://127.0.0.1:7891"], ["HTTPS_PROXY", "https://proxy.example"], ["HTTP_PROXY", "http://a:99999"]] as const) {
       vi.stubEnv(name, value);
       const guard = await RunGuard.prepare("auto", [PERSONA]);
       expect(await guard.run(unit([]), guarded), name).toBe(false);
@@ -95,7 +95,7 @@ describe("when a run is guarded", () => {
   });
 
   it("does not put a proxy's login into a message", async () => {
-    vi.stubEnv("ALL_PROXY", "socks5://user:hunter2@127.0.0.1:7891");
+    vi.stubEnv("ALL_PROXY", "https://user:hunter2@127.0.0.1:7891");
     const guard = await RunGuard.prepare("auto", [PERSONA]);
     await guard.run(unit([]), guarded);
     expect(JSON.stringify(guard.summary())).not.toContain("hunter2");

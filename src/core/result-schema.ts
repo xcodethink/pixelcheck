@@ -106,7 +106,11 @@ import { getLogger } from "./logger.js";
  *           by default: `summary`, `failures` and `file` stand for them.
  *           `diagnostics: "full"` and the library's results keep them. The
  *           schemas themselves only gained optional fields, among them
- *           `network_guard` on AuditRun and BenchmarkReport.
+ *           `network_guard` on AuditRun and BenchmarkReport, and
+ *           `judged_by` and `not_scored` on audits. `audit_url` and
+ *           `explore_url` reply with the new AuditBrief when the calling AI
+ *           does the audit, and a long call replies with the new JobResult
+ *           when it is not done in time. `EnvVarDoc.required` is optional.
  */
 export const RESULT_SCHEMA_VERSION = "3.0.0";
 
@@ -262,6 +266,47 @@ export const PerformanceResourceCountsSchema = z.object({
   xhr_or_fetch: z.number().int().nonnegative(),
 });
 
+/**
+ * Where the time to the largest contentful paint went, for the load in the
+ * middle of those `diagnose` made. The four parts add up to `lcp_ms`; they
+ * are absent when the browser did not time the server's answer or the
+ * element's file.
+ */
+export const LcpBreakdownSchema = z.object({
+  /** How many loads of the page were measured. */
+  loads: z.number().int().positive(),
+  /** The LCP of the load reported on, in ms. */
+  lcp_ms: z.number().nonnegative(),
+  /** The LCP of every load, in the order they were made. */
+  lcp_ms_of_loads: z.array(z.number().nonnegative()),
+  /** The largest element, as `main > img.hero`: its tags, first class names and id. Other elements may have the same. */
+  element: z.string().optional(),
+  /** The file the element shows. Absent for text. */
+  url: z.string().optional(),
+  /** Until the server's answer started: redirects, the connection and the server's own work. */
+  first_byte_ms: z.number().nonnegative().optional(),
+  /** From then until the element's file was asked for. */
+  load_delay_ms: z.number().nonnegative().optional(),
+  /** The download of that file. */
+  load_duration_ms: z.number().nonnegative().optional(),
+  /** From then until the element was on the screen. */
+  render_delay_ms: z.number().nonnegative().optional(),
+  slowest_part: z.enum(["first_byte", "load_delay", "load_duration", "render_delay"]).optional(),
+  /** What else may have held the page up, slowest first: at most 5 requests that ended before the largest paint and scripts that kept the page busy, of 50 ms or more. */
+  slow: z.array(
+    z.object({
+      kind: z.enum(["script", "request"]),
+      url: z.string(),
+      /** For a request, from its start to its end; for a script, how long it ran. */
+      ms: z.number().nonnegative(),
+      /** The browser draws nothing until this request has ended. */
+      blocks_rendering: z.literal(true).optional(),
+    }),
+  ),
+  /** What the times are of, for a reader of the result. */
+  note: z.string(),
+});
+
 /** Core Web Vitals + supporting page-load metrics. Mirrors the
  *  `PerformanceSignal` interface in `src/agent/signals/performance.ts`,
  *  which is the existing PerformanceObserver-based collector reused by
@@ -289,6 +334,8 @@ export const PerformanceMetricsSchema = z.object({
   transfer_bytes: z.number().nonnegative(),
   /** Wall-clock time the collector observed, ms since `attach()`. */
   window_ms: z.number().nonnegative(),
+  /** Added in 3.0.0: where the time to the largest paint went. Only in a `DiagnoseResult`, whose timings (`lcp_ms`, `fcp_ms`, `ttfb_ms`, `dom_content_loaded_ms`, `load_ms`) are then those of the load it is about. */
+  lcp_breakdown: LcpBreakdownSchema.optional(),
 });
 
 /** Visual scoring sub-finding — mirrors the shape of `JudgeVerdict`
@@ -433,6 +480,15 @@ export const DimensionScoreSchema = z.object({
   justification: z.string(),
 });
 
+/** A dimension the walk of an audit did not show enough of to score. */
+export const DimensionNotScoredSchema = z.object({
+  dimension: z.string(),
+  reason: z.string(),
+});
+
+/** Who scored an audit: a model PixelCheck paid for (also when absent), or the AI that called it. */
+const JudgedByField = z.enum(["caller", "model"]).optional();
+
 export const IssueSchema = z.object({
   severity: z.enum(["critical", "high", "medium", "low"]),
   step_id: z.string().optional(),
@@ -524,6 +580,8 @@ export const ScenarioRunResultSchema = z.object({
   }),
   cost_usd: z.number().nonnegative(),
   agent_summary: AgentSummarySchema.optional(),
+  /** Added in 3.0.0. Dimensions the AI that did the audit could not judge. They do not count in `overall_score`. */
+  not_scored: z.array(DimensionNotScoredSchema).optional(),
 });
 
 /** What the network guard did in a run that asked for it. */
@@ -569,6 +627,8 @@ export const AuditRunSchema = z.object({
   }),
   config: ProjectConfigSchema,
   network_guard: NetworkGuardSummarySchema.optional(),
+  /** Added in 3.0.0. */
+  judged_by: JudgedByField,
   redact_patterns: z.array(z.string()).optional(),
 });
 
@@ -793,6 +853,10 @@ export const AuditUrlResultSchema = z.object({
   /** Non-fatal degradations, e.g. video recording skipped because ffmpeg
    *  is missing. One human-readable line each. */
   warnings: z.array(z.string()).optional(),
+  /** Added in 3.0.0. `caller`: the AI that called did the audit; no model was paid. */
+  judged_by: JudgedByField,
+  /** Added in 3.0.0. Dimensions the caller could not judge; not in `overall_score`. */
+  not_scored: z.array(DimensionNotScoredSchema).optional(),
 });
 
 export const ExploreUrlResultSchema = z.object({
@@ -814,6 +878,54 @@ export const ExploreUrlResultSchema = z.object({
   /** Written report, same meaning as on AuditUrlResult. */
   report_json: z.string().optional(),
   report_html: z.string().optional(),
+  /** Added in 3.0.0, with the two after it. As on AuditUrlResult. */
+  judged_by: JudgedByField,
+  not_scored: z.array(DimensionNotScoredSchema).optional(),
+  warnings: z.array(z.string()).optional(),
+});
+
+/**
+ * What `audit_url` and `explore_url` return when the AI that called does the
+ * audit: it walks the site in the session named here, where each call is
+ * recorded as a step, and sends its verdict in a second call.
+ */
+export const AuditBriefSchema = z.object({
+  schema_version: SchemaVersionField,
+  schema: z.literal("AuditBrief"),
+  status: z.literal("awaiting_walkthrough"),
+  /** Names this audit in the call with the verdict. */
+  audit_id: z.string().regex(/^[0-9a-f]{16}$/),
+  /** The browser session to walk the site in. */
+  session: z.string(),
+  url: z.string(),
+  goal: z.string(),
+  how_to: z.string(),
+  /** Whose eyes to look through. Never holds its test accounts. */
+  persona: z.object({
+    id: z.string(),
+    display_name: z.string(),
+    locale: z.string(),
+    timezone: z.string(),
+    device: z.string(),
+    viewport: z.string().optional(),
+    mental_model: z.string(),
+    critical_concerns: z.array(z.string()),
+  }),
+  /** The only sites the session opens. */
+  sites: z.array(z.string()),
+  /** What to score, and what a 0 and a 10 are like. */
+  dimensions: z.array(z.object({ id: z.string(), what_to_look_for: z.string(), "0": z.string(), "10": z.string() })),
+  criteria: z.array(z.object({ id: z.string(), description: z.string(), decided_by: z.enum(["pixelcheck", "you"]) })),
+  /** JSON Schema of `verdict`. */
+  verdict_format: z.record(z.string(), z.unknown()),
+  limits: z.object({ min_steps: z.number().int(), max_steps: z.number().int(), expires_at: z.string() }),
+  /** The steps recorded so far, when there are any. */
+  steps: z
+    .array(
+      z.object({ id: z.string(), tool: z.enum(["see", "act"]), did: z.array(z.string()), status: z.enum(["ok", "error"]), screenshot: z.boolean() }),
+    )
+    .optional(),
+  cost_usd: z.number().nonnegative(),
 });
 
 export const CalibrateCriticResultSchema = z.object({
@@ -1169,6 +1281,20 @@ export const ActStepResultSchema = z.object({
   cost_usd: z.number().nonnegative(),
 });
 
+/** What became of `save_test`: a Playwright test of the steps, or why there is none. Added in 3.0.0. */
+export const SavedTestSchema = z.object({
+  saved: z.boolean(),
+  /** From the project folder. */
+  file: z.string(),
+  /** Why there is no file. */
+  reason: z.string().optional(),
+  /** Environment variables to set before the test runs, each in place of a secret, and what each holds. */
+  env: z.array(z.object({ name: z.string(), value: z.string() })).optional(),
+  /** Why the test is marked `test.fixme`, and so is not run. */
+  fixme: z.array(z.string()).optional(),
+  notes: z.array(z.string()).optional(),
+});
+
 export const ActResultSchema = z.object({
   schema_version: SchemaVersionField,
   url_input: z.string(),
@@ -1192,6 +1318,7 @@ export const ActResultSchema = z.object({
   offline: OfflineField,
   may_still_be_loading: MayStillBeLoadingField,
   page_problem: PageProblemField,
+  saved_test: SavedTestSchema.optional(),
   persona_id: z.string(),
   artifacts_dir: z.string(),
   cost_usd: z.number().nonnegative(),
@@ -1688,7 +1815,7 @@ export const SessionResultSchema = z.object({
   sessions: z.array(
     z.object({
       name: z.string(),
-      /** Where its current tab is, credentials redacted. Null when no page has been opened in it. */
+      /** Where its current tab is, credentials redacted. Null when no page has been opened in it, and while a person has the browser. */
       url: z.string().nullable(),
       tabs: z.number().int().nonnegative(),
       headless: z.boolean(),
@@ -1699,7 +1826,7 @@ export const SessionResultSchema = z.object({
       saved_in_seconds: z.number().int().positive().optional(),
       /** The only sites its pages may go to. Absent when they may go anywhere. */
       sites: z.array(z.string()).optional(),
-      /** The tool whose call is using it now. */
+      /** The tool whose call is using it now, or `a person` after a `handoff`. */
       busy_with: z.string().optional(),
       /** Seconds since its last call ended. Absent while it is in use. */
       unused_seconds: z.number().int().nonnegative().optional(),
@@ -1709,6 +1836,59 @@ export const SessionResultSchema = z.object({
   saved_profiles: z.array(z.string()),
 });
 export type SessionResult = z.infer<typeof SessionResultSchema>;
+
+// ─────────────────────────────────────────────────────────────
+// `handoff` and `wait_for_human`: a session's browser in a person's hands
+// ─────────────────────────────────────────────────────────────
+
+export const HandoffResultSchema = z.object({
+  schema_version: SchemaVersionField,
+  session: z.string(),
+  /**
+   * `with_person`: they have the browser, and no other call can use it.
+   * Otherwise it is the caller's again: the person said they were done, the
+   * page that stood in the way is gone, or nobody finished in time.
+   */
+  status: z.enum(["with_person", "done", "block_page_gone", "timed_out"]),
+  /** Until the handoff ends by itself. Only while `with_person`. */
+  seconds_left: z.number().int().nonnegative().optional(),
+  /** What to tell the user, and what to do next. */
+  message: z.string(),
+});
+export type HandoffResult = z.infer<typeof HandoffResultSchema>;
+
+// ─────────────────────────────────────────────────────────────
+// Long calls that reply before they are done (`job_status`, `job_cancel`)
+// ─────────────────────────────────────────────────────────────
+
+export const JobResultSchema = z.object({
+  schema_version: SchemaVersionField,
+  /**
+   * `queued` and `running`: ask again later. The other four are final and
+   * never change. `completed` and `failed`: the call has ended, and its own
+   * reply is in the blocks after this one. `cancelled` and `interrupted`:
+   * there is no such reply; `partial` has what there was by then.
+   */
+  status: z.enum(["queued", "running", "completed", "failed", "cancelled", "interrupted"]),
+  job_id: z.string(),
+  /** The tool whose call it is. */
+  tool: z.string(),
+  /** Parts done: tests, actions of an audit, loads and reviews of a page. */
+  done: z.number().int().nonnegative(),
+  /** How many there are, or at most can be. Null when that is not known. */
+  total: z.number().int().nonnegative().nullable(),
+  doing: z.string().optional(),
+  started_at: z.string(),
+  /** When the job last reported anything. */
+  updated_at: z.string(),
+  /** The model calls that have ended. */
+  cost_usd: z.number().nonnegative(),
+  /** What there is so far. Its fields depend on the tool. */
+  partial: z.record(z.string(), z.unknown()).optional(),
+  /** What the status means, and what to do next. */
+  message: z.string(),
+});
+export type JobResult = z.infer<typeof JobResultSchema>;
 
 // ─────────────────────────────────────────────────────────────
 // `list_capabilities` self-describe tool (ADR-016)
@@ -1830,7 +2010,7 @@ export const ToolCapabilitySchema = z.object({
  *
  * Secret names appear here (`ANTHROPIC_API_KEY`) but their values
  * never do; `required: true` simply marks the variable as a
- * dependency, not a presence probe.
+ * dependency, not a presence probe. A row without it is optional.
  */
 export const EnvVarDocSchema = z.object({
   name: z.string().min(1),
@@ -1849,7 +2029,7 @@ export const EnvVarDocSchema = z.object({
     "browser",
   ]),
   default: z.string(),
-  required: z.boolean(),
+  required: z.boolean().optional(),
 });
 
 /** Live state of the result cache. Path is exposed (paths are not secrets); secrets never are. */
@@ -2027,6 +2207,8 @@ export type BenchmarkTaskResultSchemaShape = z.infer<typeof BenchmarkTaskResultS
 export type MutationResultSchemaShape = z.infer<typeof MutationResultSchema>;
 export type AuditUrlResultShape = z.infer<typeof AuditUrlResultSchema>;
 export type ExploreUrlResultShape = z.infer<typeof ExploreUrlResultSchema>;
+export type AuditBrief = z.infer<typeof AuditBriefSchema>;
+export type DimensionNotScored = z.infer<typeof DimensionNotScoredSchema>;
 export type CalibrateCriticResultShape = z.infer<typeof CalibrateCriticResultSchema>;
 export type SeeResultShape = z.infer<typeof SeeResultSchema>;
 export type ActStepShape = z.infer<typeof ActStepSchema>;

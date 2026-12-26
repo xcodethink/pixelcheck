@@ -12,7 +12,9 @@ export type SessionErrorCode =
   /** The session's browser or page is gone; the next call with a URL opens a new one. */
   | "session_lost"
   /** Another session is using the same saved profile. */
-  | "profile_busy";
+  | "profile_busy"
+  /** A person has the session's browser. */
+  | "handed_over";
 
 export class SessionError extends Error {
   constructor(
@@ -43,6 +45,7 @@ export interface SessionNotice {
     | "tab_replaced"
     | "tab_closed"
     | "tab_limit"
+    | "handoff_over"
     | "site_refused"
     | "login_not_saved_yet"
     | "login_saved"
