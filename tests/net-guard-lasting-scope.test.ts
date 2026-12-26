@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 async function lasting(): Promise<{ scope: NetGuardScope; proxy: GuardProxy }> {
-  const scope = newNetGuardScope(policyFromEnv({}));
+  const scope = newNetGuardScope(policyFromEnv());
   open.push(scope);
   const proxy = await runInNetGuardScope(scope, () => startScopedGuardProxy());
   return { scope, proxy: proxy! };
@@ -50,8 +50,8 @@ function ask(proxy: GuardProxy, url: string): Promise<number> {
 
 describe("a guard scope used by several calls", () => {
   it("is the current guard of what runs in it, also inside another call's guard", () => {
-    const scope = newNetGuardScope(policyFromEnv({}));
-    const outer = runWithNetGuard(policyFromEnv({}), () => {
+    const scope = newNetGuardScope(policyFromEnv());
+    const outer = runWithNetGuard(policyFromEnv(), () => {
       const inner = runInNetGuardScope(scope, () => currentNetGuard());
       return { inner, after: currentNetGuard() };
     });
@@ -61,8 +61,8 @@ describe("a guard scope used by several calls", () => {
 
   it("records a refusal in the call that is attached, and only there and in itself", async () => {
     const { scope, proxy } = await lasting();
-    const first = newNetGuardScope(policyFromEnv({}));
-    const second = newNetGuardScope(policyFromEnv({}));
+    const first = newNetGuardScope(policyFromEnv());
+    const second = newNetGuardScope(policyFromEnv());
 
     const detach = recordAlsoIn(scope, first);
     expect(await ask(proxy, "http://10.0.0.1/first")).toBe(403);
@@ -81,7 +81,7 @@ describe("a guard scope used by several calls", () => {
     const { scope, proxy } = await lasting();
     for (let i = 0; i < 60; i++) await ask(proxy, `http://10.0.0.1/${i}`);
     expect(scope.blocked).toHaveLength(50);
-    const call = newNetGuardScope(policyFromEnv({}));
+    const call = newNetGuardScope(policyFromEnv());
     recordAlsoIn(scope, call);
     await ask(proxy, "http://192.168.7.7/late");
     expect(call.blocked).toMatchObject([{ target: "http://192.168.7.7/late", cls: "private" }]);
@@ -89,8 +89,8 @@ describe("a guard scope used by several calls", () => {
 
   it("detaching an earlier call does not detach the one that followed it", async () => {
     const { scope, proxy } = await lasting();
-    const detachFirst = recordAlsoIn(scope, newNetGuardScope(policyFromEnv({})));
-    const second = newNetGuardScope(policyFromEnv({}));
+    const detachFirst = recordAlsoIn(scope, newNetGuardScope(policyFromEnv()));
+    const second = newNetGuardScope(policyFromEnv());
     recordAlsoIn(scope, second);
     detachFirst();
     await ask(proxy, "http://10.0.0.1/second");
@@ -102,11 +102,14 @@ describe("a guard scope used by several calls", () => {
 class FakePage extends EventEmitter {
   frame = {};
   went: string[] = [];
+  constructor(private readonly at = "http://shop.example/cart") {
+    super();
+  }
   mainFrame() {
     return this.frame;
   }
   url() {
-    return "http://shop.example/cart";
+    return this.at;
   }
   async goto(url: string) {
     this.went.push(url);
@@ -148,6 +151,16 @@ describe("a page that was not opened by the call", () => {
     await runInNetGuardScope(scope, async () => {
       followPage(page as never);
       await expect(throwIfGuardRefused(page as never)).rejects.toThrow("Could not open http://shop.example/");
+    });
+  });
+
+  it("is known as refused when it was opened as a new tab, whose answer came before the tab was known", async () => {
+    const { scope, proxy } = await lasting();
+    await ask(proxy, "http://10.0.0.1/admin");
+    const page = new FakePage("http://10.0.0.1/admin");
+    await runInNetGuardScope(scope, async () => {
+      followPage(page as never);
+      await expect(throwIfGuardRefused(page as never)).rejects.toThrow("refused http://10.0.0.1 (a private network address)");
     });
   });
 

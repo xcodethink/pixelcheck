@@ -442,12 +442,19 @@ function newLanding(scope: NetGuardScope, url: string): Landing {
  * a browser that stays open between calls: a tab the site opened, or the
  * page an earlier call left behind. A page that is followed already keeps
  * what it recorded, so a refusal between two calls is thrown in the next.
+ * The answer to a new tab's first request arrives before the tab is known,
+ * so its address is looked up in what the guard has refused.
  */
 export function followPage(page: Pick<Page, "on" | "mainFrame" | "url">): void {
   const scope = currentNetGuard();
   if (!scope || landings.has(page)) return;
   watch(page);
-  landings.set(page, newLanding(scope, page.url()));
+  const url = page.url();
+  const landing = newLanding(scope, url);
+  const target = targetOf(url);
+  const entry = target === undefined ? undefined : guardRecordSince(scope.blocked, { index: 0, seq: 0 }, target);
+  if (entry) landing.stop = { kind: "refused", entry, detail: "the guard answered 403 in its place." };
+  landings.set(page, landing);
 }
 
 /** `page.goto`, failing with {@link GuardRefusedPageError} when the guard refused the document. */
