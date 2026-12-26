@@ -11,6 +11,7 @@ import * as crypto from "node:crypto";
 import type { Page } from "playwright";
 import type { SuccessCriterion } from "../core/types.js";
 import { callVision } from "../core/llm.js";
+import { textForModel } from "../core/model-text.js";
 import { NetworkSignalCollector, type NetworkMatcher } from "./signals/network.js";
 import {
   PerformanceSignalCollector,
@@ -261,7 +262,7 @@ export async function checkVisualCriterion(
       systemPrompt:
         "You are evaluating whether a success criterion is met based on a screenshot. " +
         "Answer with ONLY a JSON object: { \"met\": true } or { \"met\": false, \"reason\": \"...\" }",
-      userPrompt: `Is this criterion met? "${criterion.description}"`,
+      userPrompt: `Is this criterion met? "${textForModel(criterion.description)}"`,
       imageBase64: screenshotBase64,
       imageMediaType: "image/jpeg",
       maxTokens: 256,

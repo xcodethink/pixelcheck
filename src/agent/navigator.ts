@@ -10,6 +10,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { getAnthropicClient, estimateCost, extractJson } from "../core/llm.js";
 import { getCostGuard } from "../core/cost-guard.js";
+import { urlForModel } from "../core/model-text.js";
 import type { Persona, Hint, Step } from "../core/types.js";
 import type { PlannedStep } from "./planner.js";
 import { fenceUntrusted, UNTRUSTED_CONTENT_RULES } from "./untrusted-content.js";
@@ -76,7 +77,7 @@ export async function navigatorDecide(
   parts.push(`Reasoning: ${input.planned_step.reasoning}`);
 
   parts.push(`\n## Current Page`);
-  parts.push(`URL: ${input.page_url}`);
+  parts.push(`URL: ${urlForModel(input.page_url)}`);
   parts.push(fenceUntrusted("DOM Summary", input.dom_summary.slice(0, 2500)).block);
 
   if (input.hints.length > 0) {

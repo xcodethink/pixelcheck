@@ -14,6 +14,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { getAnthropicClient, estimateCost, extractJson } from "../core/llm.js";
 import { getCostGuard } from "../core/cost-guard.js";
+import { textForModel, urlForModel } from "../core/model-text.js";
 import type { Persona, SuccessCriterion, Hint } from "../core/types.js";
 import { fenceUntrusted, UNTRUSTED_CONTENT_RULES } from "./untrusted-content.js";
 
@@ -101,11 +102,11 @@ ${UNTRUSTED_CONTENT_RULES}`;
 function buildUserPrompt(input: PlannerInput): string {
   const parts: string[] = [];
 
-  parts.push(`## Goal\n${input.goal}`);
+  parts.push(`## Goal\n${textForModel(input.goal)}`);
 
   parts.push(`\n## Success Criteria`);
   for (const c of input.success_criteria) {
-    parts.push(`- [${c.id}] ${c.description} (verify: ${c.verification})`);
+    parts.push(`- [${c.id}] ${textForModel(c.description)} (verify: ${c.verification})`);
   }
 
   if (input.hints.length > 0) {
@@ -116,14 +117,14 @@ function buildUserPrompt(input: PlannerInput): string {
   }
 
   parts.push(`\n## Current State`);
-  parts.push(`URL: ${input.current_url}`);
+  parts.push(`URL: ${urlForModel(input.current_url)}`);
   parts.push(fenceUntrusted("Page DOM Summary", input.dom_summary.slice(0, 3000)).block);
 
   if (input.history.length > 0) {
     parts.push(`\n## Action History (${input.history.length} actions taken so far)`);
     for (const h of input.history.slice(-10)) {
       const status = h.success ? "OK" : "FAILED";
-      parts.push(`- [${status}] ${h.instruction} → ${h.result.slice(0, 80)}`);
+      parts.push(`- [${status}] ${h.instruction} → ${textForModel(h.result).slice(0, 80)}`);
     }
   }
 
@@ -288,8 +289,8 @@ export async function microReplan(
   parts.push(`Action type: ${input.failed_step.action_type}`);
   parts.push(`Instruction: ${input.failed_step.instruction}`);
   parts.push(`Reasoning: ${input.failed_step.reasoning}`);
-  parts.push(`\n## Failure Reason\n${input.failure_reason}`);
-  parts.push(`\n## Current Page\nURL: ${input.current_url}`);
+  parts.push(`\n## Failure Reason\n${textForModel(input.failure_reason)}`);
+  parts.push(`\n## Current Page\nURL: ${urlForModel(input.current_url)}`);
   parts.push(fenceUntrusted("DOM Summary", input.dom_summary.slice(0, 2000)).block);
   if (input.hints.length > 0) {
     parts.push(`\n## Hints`);

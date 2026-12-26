@@ -969,7 +969,7 @@ async function handleCheckEmail(
 
   if (!message) {
     throw new Error(
-      `Email did not arrive within ${step.wait_seconds}s (subject contains: "${subjectMatch ?? "*"}")`,
+      `Email did not arrive within ${step.wait_seconds}s (subject contains: "${step.expected_subject_contains ?? "*"}")`,
     );
   }
   return {

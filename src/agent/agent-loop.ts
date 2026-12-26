@@ -60,6 +60,7 @@ import { ErrorSignalCollector } from "./signals/errors.js";
 import { takeSnapshot, type PageSnapshot } from "./signals/interaction.js";
 import { getLogger } from "../core/logger.js";
 import { describeError } from "../core/error-text.js";
+import { visitFromModel } from "../core/model-text.js";
 
 const log = getLogger("agent.loop");
 
@@ -386,6 +387,7 @@ export async function runAutonomousLoop(
       // Snapshot BEFORE the action for interaction-criterion baseline.
       preActionSnapshot = await takeSnapshot(page);
       const step = buildStepFromDecision(decision, convergence.totalActions);
+      if (step.type === "visit") step.url = visitFromModel(step.url, scenario.start_url);
 
       eventBus.emitEvent("action:start", {
         action_id: step.id,

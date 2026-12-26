@@ -67,6 +67,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   used, `redact_patterns`), also where they appear URL-encoded, in Base64 or
   JSON-escaped, and tokens in addresses are removed. The event files are
   readable by their owner only.
+- **The model no longer sees credentials in addresses.** An autonomous
+  audit and `diagnose` sent the page's address to the model as it was, so a
+  `?token=…` in the start URL went with it. Tokens, passwords and values
+  filled from the environment are now shown as `[redacted]`; the browser
+  still opens the real address, also when the model asks to go back to the
+  start. A `check_email` step that times out names the subject as the
+  scenario wrote it, not the filled value.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 
