@@ -18,9 +18,8 @@
  * for interpolated count strings — the SPA does a tiny `.replace(/\{n\}/g, ...)`
  * substitution.
  *
- * v1 ships machine-assisted translations + `docs/translation-review-template.md`
- * native-speaker review pass for the static dictionary (same flow
- * applies here when reviewers extend to the SPA).
+ * As in i18n.ts, the translations were written and reviewed by AI models;
+ * no native speaker has reviewed them yet.
  */
 
 export const SPA_LOCALES = ["en", "zh-CN", "ja", "es", "de"] as const;
@@ -63,37 +62,37 @@ const en = {
 };
 
 const zhCN: Record<keyof typeof en, string> = {
-  audit_explorer_title: "审计浏览器",
+  audit_explorer_title: "审计报告查看器",
   before_sharing: "报告里有页面的截图和文字，可能含个人信息。发给别人之前先看一遍。",
   btn_collapse: "全部折叠",
   btn_expand_all: "全部展开",
   count_format: "{n} / {total}",
   empty_no_results: "没有匹配筛选条件的结果。",
   filter_all: "全部",
-  filter_any: "任意",
+  filter_any: "不限",
   filter_dim_max: "维度 ≤",
   filter_issue: "问题",
-  filter_persona: "用户画像",
+  filter_persona: "模拟用户",
   filter_scenario: "场景",
   filter_status: "状态",
   judged_by_caller: "由调用 PixelCheck 的 AI 判断，没有使用模型 key。",
   not_scored: "未评分",
-  section_dimensions: "维度评分",
+  section_dimensions: "各维度评分",
   section_issues_n: "问题 ({n})",
   section_steps_n: "步骤 ({n})",
   step_col_duration: "耗时",
   step_col_id: "编号",
   step_col_status: "状态",
-  step_col_timing: "时序",
+  step_col_timing: "用时对比",
   step_col_type: "类型",
-  step_col_via: "方式",
+  step_col_via: "执行方式",
   step_picture: "步骤 {id}",
-  summary_cost: "成本",
+  summary_cost: "花费",
   summary_fail: "失败",
   summary_issues: "问题数",
   summary_pass: "通过",
   summary_total: "总计",
-  summary_warn: "警告",
+  summary_warn: "有问题",
 };
 
 const ja: Record<keyof typeof en, string> = {
@@ -104,37 +103,37 @@ const ja: Record<keyof typeof en, string> = {
   count_format: "{n} / {total}",
   empty_no_results: "条件に一致する結果はありません。",
   filter_all: "すべて",
-  filter_any: "任意",
-  filter_dim_max: "次元 ≤",
+  filter_any: "指定なし",
+  filter_dim_max: "評価項目 ≤",
   filter_issue: "問題",
   filter_persona: "ペルソナ",
   filter_scenario: "シナリオ",
   filter_status: "ステータス",
   judged_by_caller: "PixelCheck を呼び出した AI が判定しました。モデルのキーは使用していません。",
   not_scored: "未評価",
-  section_dimensions: "ディメンション",
+  section_dimensions: "評価項目",
   section_issues_n: "問題 ({n})",
   section_steps_n: "ステップ ({n})",
   step_col_duration: "所要時間",
   step_col_id: "ID",
-  step_col_status: "状態",
-  step_col_timing: "タイミング",
+  step_col_status: "ステータス",
+  step_col_timing: "時間の比較",
   step_col_type: "種別",
-  step_col_via: "経路",
+  step_col_via: "実行方法",
   step_picture: "ステップ {id}",
   summary_cost: "コスト",
-  summary_fail: "失敗",
+  summary_fail: "不合格",
   summary_issues: "問題数",
-  summary_pass: "成功",
+  summary_pass: "合格",
   summary_total: "合計",
-  summary_warn: "警告",
+  summary_warn: "問題あり",
 };
 
 const es: Record<keyof typeof en, string> = {
   audit_explorer_title: "Explorador de auditoría",
   before_sharing:
     "Este informe contiene capturas y textos de las páginas, que pueden mostrar datos personales. Revíselo antes de compartirlo.",
-  btn_collapse: "Contraer",
+  btn_collapse: "Contraer todo",
   btn_expand_all: "Expandir todo",
   count_format: "{n} de {total}",
   empty_no_results: "Ningún resultado coincide con los filtros.",
@@ -142,7 +141,7 @@ const es: Record<keyof typeof en, string> = {
   filter_any: "cualquiera",
   filter_dim_max: "dim ≤",
   filter_issue: "incidencia",
-  filter_persona: "persona",
+  filter_persona: "perfil",
   filter_scenario: "escenario",
   filter_status: "estado",
   judged_by_caller: "Evaluado por la IA que llamó a PixelCheck; no se usó ninguna clave de modelo.",
@@ -153,23 +152,23 @@ const es: Record<keyof typeof en, string> = {
   step_col_duration: "duración",
   step_col_id: "id",
   step_col_status: "estado",
-  step_col_timing: "tiempos",
+  step_col_timing: "comparación de tiempos",
   step_col_type: "tipo",
-  step_col_via: "vía",
+  step_col_via: "método",
   step_picture: "Paso {id}",
   summary_cost: "Coste",
-  summary_fail: "Fallo",
+  summary_fail: "No aprobado",
   summary_issues: "Incidencias",
   summary_pass: "Aprobado",
   summary_total: "Total",
-  summary_warn: "Aviso",
+  summary_warn: "Con incidencias",
 };
 
 const de: Record<keyof typeof en, string> = {
   audit_explorer_title: "Audit-Explorer",
   before_sharing:
     "Dieser Bericht enthält Screenshots und Texte der Seiten, die personenbezogene Daten zeigen können. Sehen Sie ihn durch, bevor Sie ihn weitergeben.",
-  btn_collapse: "Einklappen",
+  btn_collapse: "Alle einklappen",
   btn_expand_all: "Alle ausklappen",
   count_format: "{n} von {total}",
   empty_no_results: "Keine Ergebnisse entsprechen den Filtern.",
@@ -188,16 +187,16 @@ const de: Record<keyof typeof en, string> = {
   step_col_duration: "Dauer",
   step_col_id: "ID",
   step_col_status: "Status",
-  step_col_timing: "Zeitablauf",
+  step_col_timing: "Zeitvergleich",
   step_col_type: "Typ",
-  step_col_via: "Pfad",
+  step_col_via: "Methode",
   step_picture: "Schritt {id}",
   summary_cost: "Kosten",
-  summary_fail: "Fehlschlag",
+  summary_fail: "Nicht bestanden",
   summary_issues: "Probleme",
   summary_pass: "Bestanden",
   summary_total: "Gesamt",
-  summary_warn: "Warnung",
+  summary_warn: "Mit Problemen",
 };
 
 export const SPA_I18N: Record<SpaLocale, Record<keyof typeof en, string>> = {

@@ -536,7 +536,7 @@ function methodologySection(
 ): string {
   return `<section class="section methodology">
     <h2>${escapeHtml(t("pdf_methodology_title", locale))}</h2>
-    <p>${escapeHtml(t("pdf_methodology_intro", locale))}</p>
+    <p>${escapeHtml(t("pdf_methodology_intro", locale))} ${escapeHtml(t(audit.judged_by === "caller" ? "pdf_judged_by_caller" : "pdf_judged_by_model", locale))}</p>
 
     <h3>${escapeHtml(t("pdf_personas_in_run", locale))} (${personas.length})</h3>
     <ul>

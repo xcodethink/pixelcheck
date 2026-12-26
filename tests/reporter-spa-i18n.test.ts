@@ -119,9 +119,9 @@ describe("spaInterpolate", () => {
 describe("spaT", () => {
   it("returns the locale-specific value", () => {
     expect(spaT("zh-CN", "summary_pass")).toBe("通过");
-    expect(spaT("ja", "summary_fail")).toBe("失敗");
-    expect(spaT("es", "filter_persona")).toBe("persona");
-    expect(spaT("de", "btn_collapse")).toBe("Einklappen");
+    expect(spaT("ja", "summary_fail")).toBe("不合格");
+    expect(spaT("es", "filter_persona")).toBe("perfil");
+    expect(spaT("de", "btn_collapse")).toBe("Alle einklappen");
   });
 
   it("falls back to en when key is missing in locale", () => {
