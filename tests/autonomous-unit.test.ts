@@ -49,6 +49,8 @@ vi.mock("../src/core/db-migrate.js", async (original) => {
 });
 
 const browser = vi.hoisted(() => ({ png: Buffer.alloc(0) }));
+// The browser below stands in for the component too, so the run may go ahead without it.
+vi.mock("../src/core/agent-component.js", () => ({ requireAgentComponent: async () => class {} }));
 vi.mock("../src/core/stagehand-wrapper.js", () => ({
   createStagehandWrapper: async () => {
     let current = "about:blank";

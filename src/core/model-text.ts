@@ -22,7 +22,7 @@ import { REDACTED, redactText, redactUrl } from "./url-redaction.js";
 const MIN_VALUE_LENGTH = 8;
 
 /** The scheme and authority of an absolute URL. */
-const ORIGIN = /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`/?#]*/gi;
+const ORIGIN = /[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"'<>`/?#]*/gi;
 
 /** The spellings the browser gives a value inside a path, a query and a fragment. */
 function browserForms(value: string): string[] {

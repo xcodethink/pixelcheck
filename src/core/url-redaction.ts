@@ -426,11 +426,19 @@ export function redactUrl(input: string): string {
   return head + path + (url.search ? `?${query}` : "") + (url.hash ? `#${fragment}` : "");
 }
 
-/** An absolute URL in running text: a scheme, `//`, then up to whitespace or a quote. */
-const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi;
+/**
+ * An absolute URL in running text: a scheme, `//`, then up to whitespace or a
+ * quote. A page chooses the text, so the scheme's length is bounded: without
+ * that, the time taken grows with the square of the text's length.
+ */
+const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]{0,100}:\/\/[^\s"'<>`]+/gi;
 
-/** Punctuation that ends a sentence rather than the URL before it. */
-const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/;
+/** The punctuation at the end of `text` that ends a sentence rather than the URL before it. */
+function trailingPunctuation(text: string): string {
+  let end = text.length;
+  while (end > 0 && ".,;:!?)]}".includes(text[end - 1]!)) end--;
+  return text.slice(end);
+}
 
 /**
  * Return free text (a log line, a popup's body text) with credentials
@@ -442,7 +450,7 @@ const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/;
 export function redactText(text: string): string {
   if (!text) return text;
   const withUrls = text.replace(URL_IN_TEXT, (match) => {
-    const trail = TRAILING_PUNCTUATION.exec(match)?.[0] ?? "";
+    const trail = trailingPunctuation(match);
     // `user:pass@` is cut as written (up to the last `@` of the authority).
     const candidate = (trail ? match.slice(0, -trail.length) : match).replace(
       /^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i,

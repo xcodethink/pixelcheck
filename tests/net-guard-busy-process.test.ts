@@ -28,7 +28,8 @@ let attempts = 0;
 /** Do nothing else for 300 ms right after a connection to `localhost` has been started. */
 function getBusy(message: unknown): void {
   const { socket } = message as { socket: net.Socket };
-  socket.once("connectionAttempt", (_address: string, _port: number, family: number) => {
+  // Not once: where `localhost` is IPv6 first, the IPv4 address is the second attempt.
+  socket.on("connectionAttempt", (_address: string, _port: number, family: number) => {
     if (family !== 4) return;
     setImmediate(() => {
       attempts++;
