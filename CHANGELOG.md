@@ -188,6 +188,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a window is opened again with one if it has a `profile`. Tabs they
   opened are marked `opened_by: "person"`. Tried with a real window on macOS
   only.
+- **The network guard forwards through `socks5://` proxies.** `HTTPS_PROXY`,
+  `HTTP_PROXY`, `ALL_PROXY` and a persona's proxy can name one, with a user
+  name and password in its address. Before, pages elsewhere failed in tool
+  calls, and a run on the command line went on without the guard. The proxy
+  gets the address the guard checked, not the name, so what is refused stays
+  refused. A failure says what the proxy answered and what to do about it. A
+  proxy that does not accept a connection or does not answer is named after 4
+  seconds, for `http://` proxies as well, instead of 30.
+- **`PIXELCHECK_USE_SYSTEM_PROXY=1` uses the proxy of the macOS or Windows
+  network settings** in tool calls and guarded runs when no proxy variable is
+  set, and reaches directly the hosts those settings except. A proxy chosen
+  by a PAC file is not supported, and the error says so. Without the switch,
+  nothing changes. Not tried on a Windows machine with a proxy yet.
 
 ### Changed
 

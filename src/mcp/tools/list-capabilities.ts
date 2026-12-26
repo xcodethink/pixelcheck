@@ -121,7 +121,14 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_UPSTREAM_RESOLVES",
       description:
-        "1: the http:// proxy in HTTPS_PROXY or HTTP_PROXY looks names up. It gets the name, not the address the guard checked, and must refuse private and local ones itself.",
+        "1: the proxy in HTTPS_PROXY or HTTP_PROXY (http:// or socks5://) looks names up. It gets the name, not the address the guard checked, and must refuse private and local ones itself.",
+      scope: "network",
+      default: "",
+    },
+    {
+      name: "PIXELCHECK_USE_SYSTEM_PROXY",
+      description:
+        "1: without a proxy variable, pages go through the proxy of the macOS or Windows network settings; a PAC file is not supported.",
       scope: "network",
       default: "",
     },

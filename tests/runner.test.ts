@@ -410,7 +410,7 @@ describe("runAudit — the network guard", () => {
   });
 
   it("with \"on\", refuses to start when a persona's proxy cannot carry it, and writes nothing", async () => {
-    vi.stubEnv("PROXY_JP", "socks5://127.0.0.1:1080");
+    vi.stubEnv("PROXY_JP", "https://127.0.0.1:1080");
     const people = [mkPersona(), mkPersona({ id: "jp", proxy_env: "PROXY_JP" })];
     await expect(run({ netGuard: "on" }, people)).rejects.toThrow(/persona jp \(PROXY_JP\)/);
     expect(scopes).toEqual([]);

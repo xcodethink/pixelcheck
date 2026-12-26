@@ -367,13 +367,14 @@ goes by the same rule at each redirect.
 - To open what is refused, name it in `PIXELCHECK_ALLOW_HOSTS` with its port.
 - Cloud metadata endpoints are never opened, also when a scenario names one.
 
-**When it cannot be used.** The guard forwards only through an `http://`
-proxy. When a persona or a proxy variable names a `socks5://` or `https://`
-proxy, or this machine's network settings name a proxy (which the browser
-would no longer use), the pages open without the guard, and the terminal and
-the report say so. `--guard` stops the run instead. Behind a proxy in the
-network settings, `--guard` connects directly; set `HTTPS_PROXY` and
-`HTTP_PROXY` to have both.
+**When it cannot be used.** The guard forwards through an `http://` or a
+`socks5://` proxy. When a persona or a proxy variable names another kind,
+or this machine's network settings name a proxy (which the browser would no
+longer use), the pages open without the guard, and the terminal and the
+report say so. `--guard` stops the run instead. Behind a proxy in the network
+settings, `--guard` connects directly. To have both, set
+`PIXELCHECK_USE_SYSTEM_PROXY=1` (macOS and Windows; not with a PAC file), or
+`HTTPS_PROXY` and `HTTP_PROXY`.
 
 **What it does not cover.** The code of a `custom` step, and a program of
 yours that opens connections itself. With `--no-guard`, and in the library

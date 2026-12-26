@@ -22,10 +22,12 @@
  *   name: a proxy given the name looks it up again and can get another
  *   answer, a private one. A name this machine cannot look up is not sent
  *   at all, unless PIXELCHECK_UPSTREAM_RESOLVES=1 hands the proxy names.
- *   Only an http:// upstream can be chained. A request that
- *   would need another kind (socks5://, https://) is refused and recorded,
+ *   An http:// and a socks5:// upstream can be chained. A request that
+ *   would need another kind (https://, socks4://) is refused and recorded,
  *   never sent around the user's proxy; pages on this machine and NO_PROXY
- *   hosts, which do not use the upstream, still open. A request the
+ *   hosts, which do not use the upstream, still open. With
+ *   PIXELCHECK_USE_SYSTEM_PROXY=1 and no proxy variable set, the upstream
+ *   is the one of the system's network settings (system-proxy.ts). A request the
  *   upstream fails (it is down, or refuses) is recorded the same way, so
  *   the reply can name the proxy instead of blaming the address.
  */
@@ -38,9 +40,19 @@ import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, 
 import { hostOf, judgeHost, type Verdict } from "./judge.js";
 import { HostLookups } from "./lookups.js";
 import { isOwnAddress } from "./own-addresses.js";
-import { bypassesUpstream, isWritten, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
+import { bypassesUpstream, chainable, isWritten, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
 import { addGuardRecord, clipTarget, newGuardRecords } from "./records.js";
 import { SeenRequests } from "./seen-requests.js";
+import {
+  after,
+  connectThroughSocks5,
+  REACH_PROXY_MS,
+  Socks5Error,
+  SOCKS5_ADDRESS_KIND,
+  SOCKS5_NAME_NOT_ALLOWED,
+  SOCKS5_NOT_ALLOWED,
+} from "./socks5.js";
+import { systemRoute, systemUpstream, SYSTEM_PROXY_SCHEME, type SystemRoute } from "./system-proxy.js";
 
 export interface BlockedRequest {
   /**
@@ -65,7 +77,9 @@ export interface FailedRequest {
   /** The upstream proxy as `scheme://host:port`, never with its login. */
   via: string;
   /** Where that proxy was set. */
-  from: "environment" | "persona";
+  from: "environment" | "persona" | "system";
+  /** The system's settings that name it, as a message says them, when `from` is `system`. */
+  setIn?: string;
   /** What went wrong, completing "the proxy <via> …". */
   reason: string;
 }
@@ -278,14 +292,14 @@ const REQUEST_HOP_HEADERS = new Set([
 const RESPONSE_HOP_HEADERS = new Set(["connection", "keep-alive", "transfer-encoding", "proxy-authenticate"]);
 
 /** The reason recorded for an upstream the guard cannot chain. */
-export const UNSUPPORTED_UPSTREAM = "is not an http:// proxy, and the network guard can forward only through one";
+export const UNSUPPORTED_UPSTREAM = "is neither an http:// nor a socks5:// proxy, the kinds the network guard can forward through";
 
 /** The reason recorded for a proxy variable whose value is not an address; the variable stands in for the proxy. */
 export const UNREADABLE_UPSTREAM = "is set to something that is not a proxy address, and the network guard does not go around it";
 
 /** How to mend a proxy variable that held no address. */
 export const UNREADABLE_UPSTREAM_FIX =
-  "Set it to an http:// proxy, such as http://proxy.example:8080, or leave it empty, in the PixelCheck MCP server's environment and restart the server.";
+  "Set it to an http:// or socks5:// proxy, such as http://proxy.example:8080, or leave it empty, in the PixelCheck MCP server's environment and restart the server.";
 
 /** The header on the guard's answer for a plain request to a name that did not resolve; the navigation reads it. */
 export const UNRESOLVED_HEADER = "x-pixelcheck-unresolved";
@@ -313,7 +327,7 @@ function headerSafe(reason: string): string {
   return printable.length <= 200 ? printable : `${printable.slice(0, 199)}?`;
 }
 
-/** Why the guard cannot chain `up`: not an http:// proxy, or a variable that held no address at all. */
+/** Why the guard cannot chain `up`: another kind of proxy, or a variable that held no address at all. */
 function unchainableReason(up: URL): string {
   return up.protocol === UNREADABLE_PROXY_SCHEME ? UNREADABLE_UPSTREAM : UNSUPPORTED_UPSTREAM;
 }
@@ -360,11 +374,13 @@ export const FETCHED_BY_NAME_FIX =
 
 /** Whether a failure is the upstream turning down a tunnel to an address (it may take names only, or only port 443). */
 export function refusedTunnel(reason: string): boolean {
+  if (reason === SOCKS5_NOT_ALLOWED || reason === SOCKS5_ADDRESS_KIND) return true;
   return /^answered (?!407)\d{3} instead of connecting$/.test(reason);
 }
 
 /** Whether a failure is the upstream turning down a tunnel to a name it was given (PIXELCHECK_UPSTREAM_RESOLVES=1). */
 export function refusedByName(reason: string): boolean {
+  if (reason === SOCKS5_NAME_NOT_ALLOWED) return true;
   return /^answered (?!407)\d{3} instead of connecting to this name$/.test(reason);
 }
 
@@ -372,9 +388,12 @@ export function refusedByName(reason: string): boolean {
 export const REFUSED_BY_NAME_FIX =
   "The proxy was given the name, as PIXELCHECK_UPSTREAM_RESOLVES=1 asks, and turned the tunnel down; check that its rules let this host and port through.";
 
+/** Stand-ins for a proxy without a usable address: their path says where it is set. */
+const NAMED_BY_PLACE: ReadonlySet<string> = new Set([UNREADABLE_PROXY_SCHEME, SYSTEM_PROXY_SCHEME]);
+
 /** The upstream as the reply names it: scheme, host and port, never the login. */
 function shownUpstream(up: URL): string {
-  if (up.protocol === UNREADABLE_PROXY_SCHEME) return `in ${up.pathname}`;
+  if (NAMED_BY_PLACE.has(up.protocol)) return `in ${up.pathname}`;
   return `${up.protocol}//${up.host}`;
 }
 
@@ -389,13 +408,14 @@ function shownUpstream(up: URL): string {
  * proxy failed.
  */
 function upstreamFailedPage(host: string, up: URL, reason: string): string {
-  const which = up.protocol === UNREADABLE_PROXY_SCHEME ? `the proxy in ${up.pathname}` : "the proxy";
+  const which = NAMED_BY_PLACE.has(up.protocol) ? `the proxy in ${up.pathname}` : "the proxy";
   const said = reason.startsWith("failed: ") ? "failed" : reason;
   return `PixelCheck could not reach ${host}: ${which} ${said}.`;
 }
 
 /** Why the upstream could not carry a request, completing "the proxy <via> …". */
 function upstreamReason(err: unknown): string {
+  if (err instanceof Socks5Error) return err.message;
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
   if (code === "ECONNREFUSED") return "refused the connection: nothing is listening there";
   if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "could not be found: its host name does not resolve";
@@ -462,12 +482,22 @@ function upstreamAuth(up: URL): Record<string, string> {
 /** The characters Node lets a reason phrase carry when it writes one. */
 const WRITABLE_REASON = /^[\t\x20-\x7e\x80-\xff]*$/;
 
-function upstreamHost(up: URL): http.RequestOptions {
-  return { ...reach(up.hostname.replace(/^\[|\]$/g, "")), port: Number(up.port || 80) };
+function upstreamHost(up: URL): { host: string; port: number; autoSelectFamilyAttemptTimeout?: number } {
+  return { ...reach(up.hostname.replace(/^\[|\]$/g, "")), port: Number(up.port || (up.protocol === "socks5:" ? 1080 : 80)) };
+}
+
+/**
+ * Open a tunnel through `up` to a judged address, or to a name that `up` is
+ * to look up. `more` are the site's other judged addresses.
+ */
+function tunnelVia(up: URL, to: { host: string; port: number; more?: readonly string[] }): Promise<net.Socket> {
+  if (up.protocol !== "socks5:") return httpTunnel(up, `${to.host}:${to.port}`);
+  const login = up.username ? { user: decodeLogin(up.username), pass: decodeLogin(up.password) } : undefined;
+  return connectThroughSocks5(upstreamHost(up), login, to, CONNECT_TIMEOUT_MS);
 }
 
 /** Open a tunnel to `target` (`host:port`) through an http:// proxy. */
-function tunnelVia(up: URL, target: string): Promise<net.Socket> {
+function httpTunnel(up: URL, target: string): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const req = http.request({
       ...upstreamHost(up),
@@ -476,7 +506,12 @@ function tunnelVia(up: URL, target: string): Promise<net.Socket> {
       headers: { host: target, ...upstreamAuth(up) },
       agent: false,
     });
-    const timer = setTimeout(() => req.destroy(new Error("the upstream proxy did not answer")), CONNECT_TIMEOUT_MS);
+    const noAnswer = (): unknown => req.destroy(new Error("the upstream proxy did not answer"));
+    const timer = setTimeout(noAnswer, CONNECT_TIMEOUT_MS);
+    // Reaching the proxy does not depend on the site: a proxy that is gone
+    // is named soon, not when the page's own time limit has passed.
+    const reached = after(REACH_PROXY_MS, noAnswer);
+    req.once("socket", (socket) => whenConnected(socket, reached));
     req.once("connect", (res, socket, head) => {
       clearTimeout(timer);
       if (res.statusCode !== 200) {
@@ -489,6 +524,7 @@ function tunnelVia(up: URL, target: string): Promise<net.Socket> {
     });
     req.once("error", (err) => {
       clearTimeout(timer);
+      reached();
       reject(err);
     });
     req.end();
@@ -513,6 +549,10 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   const publicNames = opts.publicNames ?? new Set<string>();
   const lookups = opts.lookups ?? new HostLookups();
   const localNames = opts.localNames ?? new Set<string>();
+  const { https, http: plain } = policy.upstream;
+  /** The system's own proxy settings, when the user asked for them and set no proxy variable. */
+  const system: SystemRoute | undefined =
+    policy.useSystemProxy && !opts.upstream && !https && !plain ? await systemRoute() : undefined;
   /** Judge a request, and note a written host that led to this machine. */
   const judge = async (host: string, port: number): Promise<Verdict> => {
     const verdict = await judgeHost(policy, host, port, publicNames, lookups);
@@ -675,13 +715,14 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     const entry: FailedRequest = {
       target: clipTarget(target),
       via: shownUpstream(up),
-      from: opts.upstream && up === opts.upstream ? "persona" : "environment",
+      from: opts.upstream && up === opts.upstream ? "persona" : system ? "system" : "environment",
+      ...(system && up !== opts.upstream ? { setIn: system.where } : {}),
       reason,
     };
     addGuardRecord(failed, entry);
     opts.onFail?.(entry);
   };
-  const chainable = (up: URL): boolean => up.protocol === "http:";
+  const whyNotChained = (up: URL): string => (up.protocol === SYSTEM_PROXY_SCHEME && system?.problem) || unchainableReason(up);
 
   // Loopback is always reached directly: an upstream proxy cannot reach
   // this machine's own services, and Chromium itself never proxies loopback.
@@ -691,10 +732,18 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     if (cls !== null && reachesThisMachine(cls)) return undefined;
     if (address !== undefined && isOwnAddress(address)) return undefined;
     if (opts.upstream) return opts.upstream;
-    const up = tunnel ? (policy.upstream.https ?? policy.upstream.http) : policy.upstream.http;
-    if (!up || bypassesUpstream(policy.upstream.noProxy, host, port)) return undefined;
-    return up;
+    if (bypassesUpstream(policy.upstream.noProxy, host, port)) return undefined;
+    if (system) return systemUpstream(system, tunnel, host, port);
+    return tunnel ? (policy.upstream.https ?? policy.upstream.http) : policy.upstream.http;
   };
+
+  /** What a tunnel through the upstream leads to: the judged address, or with PIXELCHECK_UPSTREAM_RESOLVES=1 the name. */
+  const tunnelTarget = (
+    host: string,
+    port: number,
+    verdict: Extract<Verdict, { allow: true }>,
+  ): { host: string; port: number; more?: readonly string[] } =>
+    policy.upstreamResolves || !verdict.address ? { host, port } : { host: hostOf(verdict.address), port, more: verdict.more };
 
   const sockets = new Set<Duplex>();
   const track = (s: Duplex): void => {
@@ -758,16 +807,18 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       const up = upstreamFor(false, url.hostname, port, verdict.address);
       const asked = `${url.origin}${url.pathname}`;
       if (up && !chainable(up)) {
-        fail(asked, up, unchainableReason(up));
+        fail(asked, up, whyNotChained(up));
         res
           .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
-          .end(upstreamFailedPage(url.host, up, unchainableReason(up)));
+          .end(upstreamFailedPage(url.host, up, whyNotChained(up)));
         return;
       }
       // Through an upstream, by name only when PIXELCHECK_UPSTREAM_RESOLVES=1;
       // otherwise through a tunnel to the judged address, so the upstream
-      // cannot look the name up again and reach another address.
-      const byName = up !== undefined && policy.upstreamResolves === true;
+      // cannot look the name up again and reach another address. A socks5://
+      // proxy fetches no pages: given the name, it still opens a tunnel.
+      const resolves = policy.upstreamResolves === true;
+      const byName = up?.protocol === "http:" && resolves;
       let target: http.RequestOptions;
       if (up && !byName) {
         const upstreamFailed = (reason: string): void => {
@@ -776,13 +827,13 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
             .end(upstreamFailedPage(url.host, up, reason));
         };
-        if (!verdict.address) {
+        if (!verdict.address && !resolves) {
           upstreamFailed(UNRESOLVED_HERE);
           return;
         }
         let tunnel: net.Socket;
         try {
-          tunnel = await tunnelVia(up, `${hostOf(verdict.address)}:${port}`);
+          tunnel = await tunnelVia(up, tunnelTarget(url.hostname, port, verdict));
         } catch (err) {
           upstreamFailed(upstreamReason(err));
           return;
@@ -882,12 +933,19 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             .writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: "switched protocols on a plain request" })
             .end(`PixelCheck could not pass on the answer from ${url.host}: it switched protocols on a plain request.`);
         });
-        out.on("socket", (socket) => whenConnected(socket, () => (reached = true)));
+        const proxyReached = byName ? after(REACH_PROXY_MS, () => out.destroy(new Error("the upstream proxy did not answer"))) : undefined;
+        out.on("socket", (socket) =>
+          whenConnected(socket, () => {
+            reached = true;
+            proxyReached?.();
+          }),
+        );
         out.setTimeout(policy.idleLimitMs ?? requestTimeoutMs, () => {
           timedOut = true;
           out.destroy(new Error("timed out"));
         });
         out.on("error", (err) => {
+          proxyReached?.();
           // Once the answer has begun, the proxy did its part; what breaks
           // later is not recorded as its failure. Through a tunnel, the proxy
           // did its part once the tunnel opened.
@@ -991,7 +1049,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       }
       const up = upstreamFor(true, url.hostname, port, verdict.address);
       if (up && !chainable(up)) {
-        fail(target, up, unchainableReason(up));
+        fail(target, up, whyNotChained(up));
         socket.end("HTTP/1.1 502 Bad Gateway\r\nX-PixelCheck-Failed: upstream\r\n\r\n");
         return;
       }
@@ -1005,7 +1063,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       }
       let remote: net.Socket;
       try {
-        if (up) remote = await tunnelVia(up, byName ? target : `${hostOf(verdict.address!)}:${port}`);
+        if (up) remote = await tunnelVia(up, tunnelTarget(url.hostname, port, verdict));
         else if (verdict.address) remote = await connectDirect({ address: verdict.address, more: verdict.more }, port);
         else throw new Error(`could not resolve ${url.hostname}`);
       } catch (err) {

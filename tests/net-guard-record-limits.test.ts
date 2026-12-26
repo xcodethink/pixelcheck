@@ -43,7 +43,7 @@ const policy = (over: Partial<NetGuardPolicy> = {}): NetGuardPolicy => ({
 });
 
 /** An upstream the guard cannot chain: every request for another machine fails at once, without a connection. */
-const SOCKS = new URL("socks5://127.0.0.1:1080");
+const OTHER_KIND = new URL("https://127.0.0.1:1080");
 
 /** A path as long as a request line allows, distinct for each `i`. */
 function longPath(i: number, length = 15_000): string {
@@ -190,7 +190,7 @@ describe("limits on the guard's records", () => {
   });
 
   it("keeps the first 50 requests the upstream proxy could not carry, cut the same way, and counts the rest", async () => {
-    const { scope, result: g } = await inScope(policy({ upstream: { http: SOCKS, noProxy: [] } }), async (g) => {
+    const { scope, result: g } = await inScope(policy({ upstream: { http: OTHER_KIND, noProxy: [] } }), async (g) => {
       const statuses = await flood(g, KEPT + 5, (i) => `http://203.0.113.10${longPath(i)}`);
       expect(statuses.every((s) => s === 502)).toBe(true);
       return g;
@@ -200,7 +200,7 @@ describe("limits on the guard's records", () => {
       for (const f of list) {
         expect(f.target).toHaveLength(MAX_CHARS + 1);
         expect(f.target.endsWith("…")).toBe(true);
-        expect(f.via).toBe("socks5://127.0.0.1:1080");
+        expect(f.via).toBe("https://127.0.0.1:1080");
       }
     }
     const notice = failedNotice(scope.failed)!;
@@ -255,7 +255,7 @@ describe("a navigation after the lists are full", () => {
     ["with room in the list", 0],
     ["after the list is full", KEPT + 10],
   ])("fails for a document the upstream proxy could not carry, %s", async (_label, before) => {
-    const { result: err } = await inScope(policy({ upstream: { http: SOCKS, noProxy: [] } }), async (g) => {
+    const { result: err } = await inScope(policy({ upstream: { http: OTHER_KIND, noProxy: [] } }), async (g) => {
       await flood(g, before, (i) => `http://203.0.113.10${longPath(i, 2000)}`);
       const page = guardedPage(async () => {
         const res = await viaProxy(g, "http://203.0.113.20/top");
@@ -264,7 +264,7 @@ describe("a navigation after the lists are full", () => {
       return gotoChecked(page, "http://203.0.113.20/top").catch((e: unknown) => e);
     });
     expect(err).toBeInstanceOf(UpstreamProxyError);
-    expect((err as Error).message).toContain("the proxy socks5://127.0.0.1:1080 is not an http:// proxy");
+    expect((err as Error).message).toContain("the proxy https://127.0.0.1:1080 is neither an http:// nor a socks5:// proxy");
   });
 
   it("does not count a refusal made before the navigation, among the counted ones either", async () => {
@@ -310,7 +310,7 @@ describe("while the lists have room", () => {
     expect(blockedNotice(blocked.scope.blocked)).toBe(blockedNotice([entry]));
     expect(blockedNotice(blocked.scope.blocked)).toContain("the page tried to reach an address PixelCheck does not open, and that request was refused");
 
-    const failed = await inScope(policy({ upstream: { http: SOCKS, noProxy: [] } }), async (g) => {
+    const failed = await inScope(policy({ upstream: { http: OTHER_KIND, noProxy: [] } }), async (g) => {
       await viaProxy(g, "http://203.0.113.10/a");
       return g;
     });
@@ -341,7 +341,7 @@ describe("a navigation whose record a flood pushed out", () => {
   }, 60_000);
 
   it("still fails when the upstream proxy could not carry it, and then 1,001 others", async () => {
-    const { result: err } = await inScope(policy({ upstream: { http: SOCKS, noProxy: [] } }), async (g) => {
+    const { result: err } = await inScope(policy({ upstream: { http: OTHER_KIND, noProxy: [] } }), async (g) => {
       await flood(g, KEPT, (i) => `http://203.0.113.11/${i}`);
       const page = guardedPage(async () => {
         const res = await viaProxy(g, "http://203.0.113.20/top");
@@ -351,7 +351,7 @@ describe("a navigation whose record a flood pushed out", () => {
       return gotoChecked(page, "http://203.0.113.20/top").catch((e: unknown) => e);
     });
     expect(err).toBeInstanceOf(UpstreamProxyError);
-    expect((err as Error).message).toContain("the proxy socks5://127.0.0.1:1080 did not carry it.");
+    expect((err as Error).message).toContain("the proxy https://127.0.0.1:1080 did not carry it.");
   }, 60_000);
 
   it("does not take the header alone for a refusal while no record was let go of", async () => {
