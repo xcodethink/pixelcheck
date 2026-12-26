@@ -12,6 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The accessibility table is complete for WCAG 2.1 A and AA and for the
   criteria 2.2 adds.** 3.2.3, 3.2.4, 3.3.3, 3.3.4, 2.4.12, 2.4.13 and 3.3.9
   were missing, so an issue under one of them was counted as unmapped.
+- **The MCP server ends as soon as its client is gone.** When the client
+  closed the server's input during a call, the server went on until the
+  call had finished, up to several minutes. A client that was killed was
+  not noticed at all while another process still held the connection open.
+  The server now cancels the calls in flight, closes their browsers and
+  exits, normally in well under a second. It does so when its input is
+  closed, when the process that started it is gone (checked every two
+  seconds), and on SIGINT, SIGTERM and SIGHUP, where it takes at most 0.3
+  seconds. A script that writes a request and closes the input at once no
+  longer gets the reply to a call that is still running: keep the input open
+  until the reply has arrived.
 
 ### Fixed
 
@@ -22,6 +33,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   natural-language step.
 - The throw-away mailbox of `check_email` gets its password from the
   system's random source.
+- **The spend ledger no longer loses an update when a process is killed
+  while writing it.** A process killed at that moment leaves its lock
+  behind. When several others then found it at once, two of them could go
+  in together, and one call's spend went unrecorded or the ledger was read
+  half written. Only one process at a time can now take a lock away. A lock
+  file that cannot be read for a moment, as happens on Windows, is waited
+  for instead of being treated as abandoned.
+- **Temporary folders of a killed process are deleted.** A PixelCheck
+  process that was killed left its temporary folders behind for good: a
+  browser profile holding the cookies of the sites an audit visited, a
+  browser download, a benchmark's output, and the two folders Playwright
+  makes for each browser. They now record which process they belong to.
+  The MCP server deletes the ones whose process is gone when it starts, and
+  so does any run that makes such a folder. Folders of a running process,
+  and folders without a record, are left alone.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 

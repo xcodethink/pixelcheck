@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import pLimit from "p-limit";
 import type { Page } from "playwright";
 import { getLogger } from "./logger.js";
 import { deleteAtExit, keepAtExit } from "./delete-at-exit.js";
+import { createOwnedTempDir } from "./temp-dir.js";
 
 const log = getLogger("runner");
 import type {
@@ -535,7 +535,7 @@ async function runOne(
     // synced, archived and shared): it lives in a temporary folder only this
     // user can open, and is deleted when the unit ends.
     if (opts.scenario.persistent_storage) {
-      profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "pixelcheck-profile-"));
+      profileDir = createOwnedTempDir("pixelcheck-profile-");
       // Deleted at exit too, should a stop signal end the process before the unit does.
       deleteAtExit(profileDir);
     }

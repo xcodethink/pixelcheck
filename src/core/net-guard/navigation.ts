@@ -390,7 +390,7 @@ function pushedOutStop(landing: Landing, url: string, r: Route, text: string): S
   return dropped ? { kind: "pushedOut", target: key, detail: `${ROUTE[r]}the browser reported ${text}.` } : undefined;
 }
 
-function isTopLevel(page: WatchedPage, req: Request): boolean {
+function isTopLevel(page: Pick<Page, "mainFrame">, req: Request): boolean {
   try {
     return req.isNavigationRequest() && req.frame() === page.mainFrame();
   } catch {
@@ -399,7 +399,7 @@ function isTopLevel(page: WatchedPage, req: Request): boolean {
 }
 
 /** Follow the page's top-level navigations into its current landing; once per page. */
-function watch(page: WatchedPage): void {
+function watch(page: Pick<Page, "on" | "mainFrame">): void {
   if (watched.has(page)) return;
   watched.add(page);
   page.on("request", (req) => {
@@ -433,6 +433,30 @@ function hopStop(landing: Landing, text: string): Stop | undefined {
   return stops.find((s) => s.kind === "refused") ?? stops[0] ?? (last === undefined ? undefined : pushedOutStop(landing, last, "self", text));
 }
 
+function newLanding(scope: NetGuardScope, url: string): Landing {
+  return { scope, url, from: guardRecordMark(scope.blocked), fromFailed: guardRecordMark(scope.failed), hops: [] };
+}
+
+/**
+ * Follow the top-level navigations of a page `gotoChecked` did not open, in
+ * a browser that stays open between calls: a tab the site opened, or the
+ * page an earlier call left behind. A page that is followed already keeps
+ * what it recorded, so a refusal between two calls is thrown in the next.
+ * The answer to a new tab's first request arrives before the tab is known,
+ * so its address is looked up in what the guard has refused.
+ */
+export function followPage(page: Pick<Page, "on" | "mainFrame" | "url">): void {
+  const scope = currentNetGuard();
+  if (!scope || landings.has(page)) return;
+  watch(page);
+  const url = page.url();
+  const landing = newLanding(scope, url);
+  const target = targetOf(url);
+  const entry = target === undefined ? undefined : guardRecordSince(scope.blocked, { index: 0, seq: 0 }, target);
+  if (entry) landing.stop = { kind: "refused", entry, detail: "the guard answered 403 in its place." };
+  landings.set(page, landing);
+}
+
 /** `page.goto`, failing with {@link GuardRefusedPageError} when the guard refused the document. */
 export async function gotoChecked(
   page: WatchedPage,
@@ -442,7 +466,7 @@ export async function gotoChecked(
   const scope = currentNetGuard();
   if (!scope) return page.goto(url, options);
   watch(page);
-  const landing: Landing = { scope, url, from: guardRecordMark(scope.blocked), fromFailed: guardRecordMark(scope.failed), hops: [] };
+  const landing = newLanding(scope, url);
   landings.set(page, landing);
   let response: Response | null;
   try {

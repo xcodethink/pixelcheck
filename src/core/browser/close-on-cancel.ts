@@ -53,6 +53,14 @@ export async function waitAtMost(closing: Promise<unknown>, limitMs: number = CL
   clearTimeout(timer);
 }
 
+/** The browsers being closed because their call was cancelled. */
+const closingOnCancel = new Set<Promise<void>>();
+
+/** Resolves when no browser is being closed because of a cancel any more. Never rejects. */
+export async function cancelledBrowsersClosed(): Promise<void> {
+  while (closingOnCancel.size > 0) await Promise.all(closingOnCancel);
+}
+
 /** The launch marker of each browser launched inside a call, for a close that hangs. */
 const markers = new WeakMap<object, string>();
 
@@ -100,7 +108,8 @@ export async function closeOnCallCancel<T>(launched: T, marker: string | undefin
     throw new CallCancelledError(signal.reason);
   }
   const onAbort = (): void => {
-    void closeNow(launched, marker);
+    const closing = closeNow(launched, marker).finally(() => closingOnCancel.delete(closing));
+    closingOnCancel.add(closing);
   };
   signal.addEventListener("abort", onAbort, { once: true });
   // A Browser says "disconnected" when it goes; a persistent context says "close".

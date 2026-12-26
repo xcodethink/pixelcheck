@@ -1,0 +1,76 @@
+/**
+ * Telling whether the process that wrote a record is still running.
+ *
+ * A pid alone does not say: the system gives the number of a process that
+ * ended to a new one. The record also holds when its process started.
+ */
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { identityOf, ownIdentity, stillRunning, commandLines } from "../src/core/process-identity.js";
+
+const POSIX = process.platform !== "win32";
+const children: ChildProcess[] = [];
+
+afterEach(() => {
+  for (const c of children.splice(0)) c.kill("SIGKILL");
+});
+
+function idle(...args: string[]): ChildProcess {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", ...args], { stdio: "ignore" });
+  children.push(child);
+  return child;
+}
+
+function endedPid(): number {
+  return spawnSync(process.execPath, ["-e", ""]).pid;
+}
+
+describe("stillRunning", () => {
+  it("knows this process by the identity it writes for itself", async () => {
+    expect(await stillRunning(ownIdentity())).toBe("yes");
+  });
+
+  it("knows another process by the identity read for it", async () => {
+    const child = idle();
+    const identity = await identityOf(child.pid!);
+    expect(identity.pid).toBe(child.pid);
+    expect(await stillRunning(identity)).toBe("yes");
+  });
+
+  it("says no for a process that ended", async () => {
+    expect(await stillRunning({ pid: endedPid(), start: ownIdentity().start })).toBe("no");
+  });
+
+  it.skipIf(!POSIX)("says no when the pid now belongs to a process that started at another time", async () => {
+    const child = idle();
+    const { start } = await identityOf(child.pid!);
+    expect(start).not.toBeNull();
+    const earlier = start!.replace(/\d+$/, (n) => String(Number(n) - 3_600_000));
+    expect(await stillRunning({ pid: child.pid!, start: earlier })).toBe("no");
+  });
+
+  it("does not guess when the start time was not recorded and the pid is in use", async () => {
+    expect(await stillRunning({ pid: process.pid, start: null })).toBe("unknown");
+  });
+
+  it("does not guess when the start time is in a form it does not know", async () => {
+    expect(await stillRunning({ pid: process.pid, start: "some other system" })).toBe("unknown");
+  });
+
+  it("says unknown, not no, for a pid that cannot be one", async () => {
+    for (const pid of [0, -1, 1.5, Number.NaN]) {
+      expect(await stillRunning({ pid, start: null })).toBe("unknown");
+    }
+  });
+});
+
+describe.skipIf(!POSIX)("commandLines", () => {
+  it("lists the command lines of running processes", async () => {
+    const marker = `marker-${process.pid}-${Date.now()}`;
+    const child = idle(marker);
+    await new Promise((r) => child.once("spawn", r));
+    const lines = await commandLines();
+    expect(lines?.some((l) => l.includes(marker))).toBe(true);
+  });
+});

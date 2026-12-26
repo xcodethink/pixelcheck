@@ -1,0 +1,93 @@
+/**
+ * How a session is named, and the settings it is opened with.
+ *
+ * All but the viewport are fixed when the browser opens. A later call that
+ * asks for another value is refused instead of being given the session as it
+ * is: a page read in the wrong language looks like a finding about the page.
+ */
+import { SessionArgumentError } from "./errors.js";
+
+export interface Viewport {
+  width: number;
+  height: number;
+}
+
+/** What a persona gives a session; each of these the call can also set itself. */
+export interface SessionPersona {
+  id: string;
+  locale?: string;
+  timezone?: string;
+  viewport?: Viewport;
+  userAgent?: string;
+}
+
+/** The settings a call gives. Leave out what the call did not say. */
+export interface SessionOptions {
+  locale?: string;
+  timezone?: string;
+  persona?: SessionPersona;
+  /** Without a window unless false. */
+  headless?: boolean;
+  /** Keep cookies and sign-ins under this name. Without one they are deleted with the session. */
+  profile?: string;
+}
+
+/** The settings a session runs with. */
+export interface SessionSettings {
+  locale: string;
+  timezone: string;
+  headless: boolean;
+  persona?: string;
+  profile?: string;
+  userAgent?: string;
+  viewport: Viewport;
+}
+
+const DEFAULT_LOCALE = "en-US";
+const DEFAULT_TIMEZONE = "UTC";
+const DEFAULT_VIEWPORT: Viewport = { width: 1280, height: 800 };
+
+const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+/** Refuse a name that is not usable. Profile names follow the same rule, since they become a folder name. */
+export function checkName(what: "session" | "profile", name: string): void {
+  if (NAME.test(name)) return;
+  const shown = JSON.stringify(name.length > 60 ? `${name.slice(0, 59)}…` : name);
+  throw new SessionArgumentError(
+    `${shown} is not a usable ${what} name. Use up to 32 lowercase letters, digits, "-" and "_", starting with a letter or a digit.`,
+  );
+}
+
+/** `given` completed with the persona's values, then the defaults. */
+export function settingsFor(given: SessionOptions): SessionSettings {
+  const { persona } = given;
+  return {
+    locale: given.locale ?? persona?.locale ?? DEFAULT_LOCALE,
+    timezone: given.timezone ?? persona?.timezone ?? DEFAULT_TIMEZONE,
+    headless: given.headless ?? true,
+    ...(persona ? { persona: persona.id } : {}),
+    ...(given.profile !== undefined ? { profile: given.profile } : {}),
+    ...(persona?.userAgent ? { userAgent: persona.userAgent } : {}),
+    viewport: persona?.viewport ?? DEFAULT_VIEWPORT,
+  };
+}
+
+/** Refuse `given` when it asks for something else than the session `name` was opened with. */
+export function checkUnchanged(name: string, now: SessionSettings, given: SessionOptions): void {
+  const asked: Record<string, string | boolean | undefined> = {
+    locale: given.locale,
+    timezone: given.timezone,
+    persona: given.persona?.id,
+    headless: given.headless,
+    profile: given.profile,
+  };
+  const current: Record<string, string | boolean | undefined> = { ...now, viewport: undefined };
+  for (const [key, value] of Object.entries(asked)) {
+    if (value === undefined || value === current[key]) continue;
+    const has = current[key] === undefined ? `no ${key}` : `${key} ${JSON.stringify(current[key])}`;
+    throw new SessionArgumentError(
+      `Session ${name} was opened with ${has}, and that cannot change while it is open. ` +
+        `For ${key} ${JSON.stringify(value)}, use another session name, or close ${name} first.`,
+    );
+  }
+}

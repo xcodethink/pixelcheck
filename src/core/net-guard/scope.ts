@@ -6,6 +6,13 @@
  * and the places that open a browser context start a guard proxy only when
  * they find one. The CLI, the library and tests that drive a real browser
  * at 127.0.0.1 run outside a scope and are unchanged.
+ *
+ * A browser that stays open between calls has a scope of its own, which
+ * lives as long as the browser does ({@link newNetGuardScope}). What such a
+ * call does with the browser runs inside that scope
+ * ({@link runInNetGuardScope}), and the requests refused meanwhile are also
+ * recorded in the call's own ({@link recordAlsoIn}), whose lists start
+ * empty, so its reply names these and no older ones.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -48,20 +55,43 @@ export interface NetGuardScope {
    * partway through the call is refused in each of its browser contexts.
    */
   publicNames: Set<string>;
+  /** The call that is using a lasting scope's browser now: it gets every record too. */
+  alsoIn?: NetGuardScope;
 }
 
 const storage = new AsyncLocalStorage<NetGuardScope>();
 
-export function runWithNetGuard<T>(policy: NetGuardPolicy, fn: () => T): { scope: NetGuardScope; result: T } {
+/** A scope with nothing in it yet. Whoever makes it closes it ({@link closeScope}). */
+export function newNetGuardScope(policy: NetGuardPolicy): NetGuardScope {
   // Findable: a navigation looks up its own record in them (navigation.ts).
-  const scope: NetGuardScope = {
+  return {
     policy,
     blocked: newGuardRecords<BlockedRequest>(true, blockedKind),
     failed: newGuardRecords<FailedRequest>(true),
     proxies: [],
     publicNames: new Set(),
   };
+}
+
+export function runWithNetGuard<T>(policy: NetGuardPolicy, fn: () => T): { scope: NetGuardScope; result: T } {
+  const scope = newNetGuardScope(policy);
   return { scope, result: storage.run(scope, fn) };
+}
+
+/** Run `fn` with `scope`, made earlier, as the current guard. */
+export function runInNetGuardScope<T>(scope: NetGuardScope, fn: () => T): T {
+  return storage.run(scope, fn);
+}
+
+/**
+ * Record what a lasting `scope` refuses from now on in `call` as well, in
+ * place of the call before it. Returns a function that ends it.
+ */
+export function recordAlsoIn(scope: NetGuardScope, call: NetGuardScope): () => void {
+  scope.alsoIn = call;
+  return () => {
+    if (scope.alsoIn === call) scope.alsoIn = undefined;
+  };
 }
 
 export function currentNetGuard(): NetGuardScope | undefined {
@@ -80,8 +110,14 @@ export async function startScopedGuardProxy(upstream?: URL): Promise<GuardProxy 
     policy: scope.policy,
     ...(upstream ? { upstream } : {}),
     publicNames: scope.publicNames,
-    onBlock: (b) => addGuardRecord(scope.blocked, b),
-    onFail: (f) => addGuardRecord(scope.failed, f),
+    onBlock: (b) => {
+      addGuardRecord(scope.blocked, b);
+      if (scope.alsoIn) addGuardRecord(scope.alsoIn.blocked, b);
+    },
+    onFail: (f) => {
+      addGuardRecord(scope.failed, f);
+      if (scope.alsoIn) addGuardRecord(scope.alsoIn.failed, f);
+    },
   });
   scope.proxies.push(proxy);
   return proxy;
