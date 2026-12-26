@@ -22,7 +22,7 @@ export class UnconfirmedKeyError extends Error {
     cause: PageNotAnsweringError,
     readonly limitMs: number,
   ) {
-    super(cause.message, { cause });
+    super(cause.reason, { cause });
     this.name = "UnconfirmedKeyError";
   }
 }
