@@ -78,6 +78,7 @@ export function thrownToolError(name: string, err: unknown): ToolResult {
 }
 import { getPackageVersion, PACKAGE_JSON_PATH } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
+import { stopBrowserSessions, sweepAbandonedSessions } from "../core/session/index.js";
 import { sweepAtStart } from "../core/temp-dir.js";
 import { ToolRegistry, type ToolCallContext, type ToolDefinition } from "./registry.js";
 import { auditUrlTool } from "./tools/audit-url.js";
@@ -98,7 +99,7 @@ import { toMcpTool } from "./annotations.js";
 import { policyFromEnv } from "../core/net-guard/policy.js";
 import { blockedNotice, closeScope, failedNotice, runWithNetGuard } from "../core/net-guard/scope.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
-import { CLIENT_GONE_LIMIT_MS, exitServer, Shutdown, watchForClient } from "./shutdown.js";
+import { CLIENT_GONE_LIMIT_MS, exitServer, SESSION_CLOSE_GRACE_MS, Shutdown, watchForClient } from "./shutdown.js";
 import { exitOnStopSignals } from "./signal-exit.js";
 import { exitWhenStdoutCloses } from "./stdout-close.js";
 import { makeDataNotice, modelToolNames } from "./data-notice.js";
@@ -349,6 +350,7 @@ export async function runMcpServer(): Promise<void> {
     await server.close();
     await cancelledBrowsersClosed();
   });
+  shutdown.onStop(() => stopBrowserSessions(SESSION_CLOSE_GRACE_MS));
 
   const registry = buildDefaultRegistry();
 
@@ -403,7 +405,8 @@ export async function runMcpServer(): Promise<void> {
   const transport = new StdioServerTransport();
   await server.connect(transport);
 
-  sweepAtStart();
+  // The browsers first: a folder is not deleted while one is using it.
+  void sweepAbandonedSessions().then(sweepAtStart);
 }
 
 // ─────────────────────────────────────────────────────────────

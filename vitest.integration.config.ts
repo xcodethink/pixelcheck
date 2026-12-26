@@ -84,6 +84,8 @@ export default defineConfig({
         "tests/integration/capture-consistency.test.ts",
         "tests/integration/temp-dirs-after-kill.test.ts",
         "tests/integration/mcp-client-gone.test.ts",
+        "tests/integration/browser-sessions.test.ts",
+        "tests/integration/session-process-end.test.ts",
     ],
     // Forks pool — fresh Node process per file.
     // vitest 4+ moved poolOptions to top-level `forks` / `threads` keys.

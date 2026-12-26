@@ -24,6 +24,9 @@ const log = getLogger("mcp.shutdown");
 /** How long the server takes at most to end once its client is gone. */
 export const CLIENT_GONE_LIMIT_MS = 800;
 
+/** How long the browser of a session gets to close by itself when the server ends. Less than a signal allows in all. */
+export const SESSION_CLOSE_GRACE_MS = 200;
+
 /** How often the parent process is looked at. */
 const PARENT_POLL_MS = 2_000;
 
