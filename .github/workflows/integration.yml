@@ -32,6 +32,11 @@ concurrency:
   group: integration-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: these jobs only read the repository. Uploading the failure
+# artifacts uses the runner's own token, not this one.
+permissions:
+  contents: read
+
 jobs:
   playwright:
     name: Playwright integration (real chromium)
@@ -95,8 +100,8 @@ jobs:
     # On Windows, Claude Code stops a stdio server by closing its stdin and
     # ending the process tree 300 ms later. tests/mcp-stdin-close.test.ts
     # checks that an idle server exits by itself when stdin closes. ci.yml
-    # runs it too, but a Windows failure there does not fail the run, so it
-    # also runs here on its own.
+    # runs it too, inside the whole Windows suite; this job gives the stdin
+    # path a required check of its own, so a failure here is named as such.
     name: MCP server exits when stdin closes (Windows)
     runs-on: windows-latest
     timeout-minutes: 15

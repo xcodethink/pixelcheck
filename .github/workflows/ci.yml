@@ -12,12 +12,12 @@
 # on macOS Intel vs arm64) would slip through until a user reported it.
 # This workflow makes "full suite green" a CI gate, not a dev claim.
 #
-# Branch protection requires nine checks: both Node versions on
-# ubuntu-latest, macos-15 and macos-15-intel, plus the Playwright
-# integration run, the coverage gate and dogfood. That set is chosen to
-# match what package.json claims to support rather than gating only the
-# cheapest platform — see CONTRIBUTING.md "Required checks" for why
-# Windows is deliberately excluded.
+# Branch protection requires twelve checks: both Node versions on
+# ubuntu-latest, macos-15, macos-15-intel and windows-latest, plus the
+# Playwright integration run, the Windows stdin-close check, the coverage
+# gate and dogfood. That set is chosen to match what package.json claims to
+# support rather than gating only the cheapest platform — see
+# CONTRIBUTING.md "Required checks".
 #
 # Cost: within the free GitHub Actions tier, which is unmetered for public
 # repositories.
@@ -41,37 +41,24 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege: these jobs only read the repository. Stated here so the
+# token stays read-only even if the repository default changes.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Test (${{ matrix.os }} · Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
-    # Windows runs non-blocking. `package.json` lists win32 in `os`, so this is
-    # a support claim backed by a gate that cannot fail — the one gap between
-    # what this package promises and what CI enforces. It is kept here with an
-    # explicit exit condition rather than left open-ended.
-    #
-    # The reason recorded here until 2026-07-31 was cross-process races in
-    # mcp-stdio-e2e and mcp-concurrency-e2e. That was measured and found to be
-    # out of date. Across the 40 most recent CI runs, every Windows failure was
-    # one of:
-    #
-    #   12x  Test timed out in 5000ms
-    #    8x  EPERM during npm cleanup (install layer, co-occurring with below)
-    #    2x  "Could not find any Visual Studio installation to use"
-    #
-    # Not one was a cross-process race. The third is gone: better-sqlite3
-    # stopped shipping Node 20 binaries at 12.10.0, so installs fell back to
-    # compiling from source and Windows has no MSVC; the `~12.9.0` pin closed
-    # it. The first is addressed in vitest.config.ts, which now sets timeouts
-    # for the slowest supported environment instead of a maintainer's machine —
-    # the tests hitting the limit take 57ms locally.
-    #
-    # Exit condition, so this does not become permanent by default: once
-    # Windows has been green for 20 consecutive runs on main with those two
-    # changes in place, delete this line and add both Windows jobs to branch
-    # protection. Until then the flag stays, because a required check that
-    # flakes trains people to re-run rather than to read.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    # Windows blocks like every other platform. Until 2026-12-26 its jobs ran
+    # with `continue-on-error`, because Windows failures were timeouts
+    # (addressed in vitest.config.ts, which sets limits for the slowest
+    # supported environment) and native-module builds (closed by pinning
+    # better-sqlite3 to `~12.9.0`). The recorded exit condition was 20
+    # consecutive green runs on main. By 2026-12-26 it had 40, and in the 40
+    # most recent pull-request runs Windows never failed unless every other
+    # platform failed in the same run. So the flag is gone and both Windows
+    # jobs are required checks.
     strategy:
       # Don't fail the entire matrix when one config fails — surface ALL
       # platform issues, not just the first.

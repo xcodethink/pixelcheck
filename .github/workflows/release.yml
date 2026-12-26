@@ -99,6 +99,30 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Verify the tagged commit is on main
+        # `main` only changes through reviewed pull requests, but a tag can
+        # point at any commit, including one on a branch nobody reviewed.
+        # Without this check, pushing such a tag would publish it. A release
+        # only ever comes from main. A rehearsal may run from a branch (to try
+        # out an edit to this file), so there the result is a warning.
+        shell: bash
+        run: |
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            git fetch --quiet --no-tags --unshallow origin main
+          else
+            git fetch --quiet --no-tags origin main
+          fi
+          if git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "$GITHUB_SHA is on main."
+            exit 0
+          fi
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "::warning::$GITHUB_SHA is not on main. A release from this commit would stop here."
+            exit 0
+          fi
+          echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main. Release tags must point at a commit on main."
+          exit 1
+
       - name: Setup Node
         uses: actions/setup-node@v7
         with:

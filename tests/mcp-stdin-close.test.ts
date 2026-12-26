@@ -12,7 +12,7 @@
  *
  * Runs the built server (dist/, so `npm run build` first). ci.yml runs it on
  * every platform. integration.yml also runs it in a Windows job of its own,
- * because a Windows failure in ci.yml does not fail the run.
+ * so the stdin path has a required check of its own.
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawn } from "node:child_process";
