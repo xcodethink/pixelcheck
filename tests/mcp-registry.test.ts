@@ -101,7 +101,7 @@ describe("ToolRegistry", () => {
 });
 
 describe("ALL_TOOLS catalog invariants", () => {
-  it("contains the 14 shipped tools in stable order", () => {
+  it("contains the 15 shipped tools in stable order", () => {
     expect(ALL_TOOLS.map((t) => t.name)).toEqual([
       "audit_url",
       "explore_url",
@@ -117,6 +117,7 @@ describe("ALL_TOOLS catalog invariants", () => {
       "calibrate_critic",
       "get_last_report",
       "doctor",
+      "run_tests",
     ]);
   });
 
@@ -244,6 +245,7 @@ describe("ALL_TOOLS catalog invariants", () => {
       calibrate_critic: false,
       get_last_report: false,
       doctor: false,
+      run_tests: false,
     };
     for (const t of ALL_TOOLS) {
       expect(`${t.name}=${t.cacheable}`).toBe(`${t.name}=${expected[t.name]}`);

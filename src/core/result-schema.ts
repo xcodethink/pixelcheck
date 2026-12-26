@@ -1684,6 +1684,61 @@ export const ListCapabilitiesResultSchema = z.object({
   cache: CacheInfoSchema,
 });
 
+/** One failed test in a `run_tests` reply. */
+export const TestFailureSchema = z.object({
+  /** The test file, from the project folder. */
+  file: z.string(),
+  /** The line that failed, or the one the test starts on when the failure is in another file. */
+  line: z.number().int().nonnegative(),
+  title: z.string(),
+  /** What Playwright said, cut short and fenced: it can quote the page. */
+  error: z.string(),
+  /** Files, from `artifacts_dir`; null when there is none. */
+  trace: z.string().nullable(),
+  screenshot: z.string().nullable(),
+  /** The picture of what differs from the baseline image. */
+  diff: z.string().nullable(),
+});
+
+/** Reply of `run_tests`. */
+export const RunTestsResultSchema = z.object({
+  schema_version: SchemaVersionField,
+  /**
+   * `passed_with_flaky`: some tests passed only when run again. `no_tests`:
+   * none was found, or all are skipped. `timed_out`: the counts are of what
+   * had finished. `error`: the tests could not be run.
+   */
+  status: z.enum(["passed", "passed_with_flaky", "failed", "no_tests", "timed_out", "error"]),
+  /** Why there is no usable result, or why a run without a failed test failed. */
+  error: z.string().nullable(),
+  /** What Playwright said about the run as a whole, fenced. */
+  detail: z.string().nullable(),
+  passed: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  flaky: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+  /** Tests that neither ran nor were skipped, because the run ended before them. */
+  did_not_run: z.number().int().nonnegative(),
+  /** Assertions written in the test files of this run. */
+  assertions: z.number().int().nonnegative(),
+  /** Baseline images that did not exist and were written by this run. */
+  new_baselines: z.number().int().nonnegative(),
+  duration_ms: z.number().nonnegative(),
+  /** The folder of the files that `failures` names, from the project folder; null when no test failed. */
+  artifacts_dir: z.string().nullable(),
+  /** At most ten; `failed` is the number of all. */
+  failures: z.array(TestFailureSchema),
+  /** Fewer assertions than at the last run, new baseline images, failures left out. */
+  notes: z.array(z.string()),
+  /** The copy of Playwright that ran; null when none was started. */
+  playwright: z.object({ version: z.string(), from: z.enum(["project", "pixelcheck"]) }).nullable(),
+  /** The HTML report and Playwright's own results, from the project folder. */
+  report: z.string().nullable(),
+  results: z.string().nullable(),
+});
+
+export type RunTestsResult = z.infer<typeof RunTestsResultSchema>;
+
 // HistoryEntry — used by get_last_report. Match history.ts shape.
 export const HistoryEntrySchema = z.object({
   schema_version: SchemaVersionField,

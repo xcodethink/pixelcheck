@@ -240,7 +240,7 @@ All report formats pass through the redaction layer (`secrets.redactDeep`) befor
 
 **Tool kinds** (used today by the catalog, surfaced by `list_capabilities`):
 
-- **preset** — composed pipelines. Today: `audit_url` (full audit) and `explore_url` (autonomous goal-driven run).
+- **preset** — composed pipelines. Today: `audit_url` (full audit), `explore_url` (autonomous goal-driven run) and `run_tests` (the project's own Playwright tests, see [running-tests.md](running-tests.md)).
 - **primitive** — single-capability building blocks. Today: `see` (N-1 — see [ADR-011](decisions/ADR-011-see-primitive.md)), `act` (N-2 — see [ADR-012](decisions/ADR-012-act-primitive.md)), `extract` (N-4 — see [ADR-013](decisions/ADR-013-extract-primitive.md)), `judge` + `compare` (N-8 + N-3 — see [ADR-014](decisions/ADR-014-judge-and-compare-primitives.md)).
 - **meta** — introspection / discovery. Today: `list_personas`, `list_scenarios`, `list_capabilities` (see [ADR-016](decisions/ADR-016-mcp-self-describe.md)), `get_last_report`, `calibrate_critic`.
 

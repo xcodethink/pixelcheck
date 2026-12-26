@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A run without any test, or without complete results, never counts as
   passed. Interrupting a run ends its browsers and its web server. See
   [docs/running-tests.md](docs/running-tests.md).
+- **`run_tests`**, a tool for AI agents, does the same over MCP: counts, up to
+  ten failures with file, line, message, trace and screenshot, and a note when
+  the test files have fewer assertions than at the last run. It has no way to
+  change a test or a baseline image. It runs the project's own code, to which
+  the network guard does not apply.
 - **`judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`, work
   without an API key.** The AI that calls them does the judging. The first
   call opens the page and replies with `status: "awaiting_judgement"`: the

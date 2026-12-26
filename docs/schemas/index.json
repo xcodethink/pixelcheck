@@ -155,6 +155,12 @@
       "file": "history-entry.schema.json"
     },
     {
+      "slug": "run-tests-result",
+      "title": "RunTestsResult",
+      "description": "MCP tool envelope returned by `run_tests`: how a run of the project's Playwright tests went, with the failures, the number of assertions in the test files, and the Playwright that ran them.",
+      "file": "run-tests-result.schema.json"
+    },
+    {
       "slug": "persona-summary",
       "title": "PersonaSummary",
       "description": "Short persona descriptor used inside ListPersonasResult.",

@@ -29,6 +29,7 @@
  *   - calibrate_critic  (meta)      — run the critic calibration gate
  *   - get_last_report   (meta)      — read the most recent audit summary
  *   - doctor            (meta)      — diagnose / self-heal the environment
+ *   - run_tests         (preset)    — run the project's Playwright tests
  *
  * Adding a new tool: drop a file under `src/mcp/tools/<name>.ts` exporting
  * a `ToolDefinition`, then push it into the `ALL_TOOLS` array below.
@@ -101,6 +102,7 @@ import { listCapabilitiesTool } from "./tools/list-capabilities.js";
 import { calibrateCriticTool } from "./tools/calibrate-critic.js";
 import { getLastReportTool } from "./tools/get-last-report.js";
 import { doctorTool } from "./tools/doctor.js";
+import { runTestsTool } from "./tools/run-tests.js";
 import { toMcpTool } from "./annotations.js";
 import { policyFromEnv } from "../core/net-guard/policy.js";
 import { blockedNotice, closeScope, failedNotice, runWithNetGuard } from "../core/net-guard/scope.js";
@@ -146,6 +148,7 @@ export const ALL_TOOLS: readonly ToolDefinition<ToolContent>[] = [
   calibrateCriticTool,
   getLastReportTool,
   doctorTool,
+  runTestsTool,
 ];
 
 /** Build a fresh registry containing every shipped tool. */

@@ -114,6 +114,7 @@ export default defineConfig({
       "tests/integration/scripted-without-agent.test.ts",
       "tests/integration/act-step-once.test.ts",
       "tests/integration/test-runner.test.ts",
+      "tests/integration/mcp-run-tests.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
     // skip when neither AUDIT_E2E_REPLAY=1 nor AUDIT_E2E_RECORD=1 is

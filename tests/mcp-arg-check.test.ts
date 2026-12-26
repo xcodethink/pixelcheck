@@ -47,7 +47,7 @@ const SEE_RESULT = {
 };
 
 describe("argProblems on the real tools", () => {
-  it("finds nothing in valid calls to each of the 14 tools", () => {
+  it("finds nothing in valid calls to each of the 15 tools", () => {
     const valid: Record<string, Record<string, unknown>> = {
       audit_url: { url: "https://example.com", persona: "x", budget_usd: 1, cost_mode: "economy" },
       explore_url: { url: "https://example.com", goal: "find pricing", success_criteria: ["sees a price"], max_actions: 5 },
@@ -92,6 +92,7 @@ describe("argProblems on the real tools", () => {
       calibrate_critic: { fixtures_dir: "/tmp/f" },
       get_last_report: { reports_root: "/tmp/r" },
       doctor: { fix: false, skip_network: true },
+      run_tests: { files: ["tests/e2e/login.spec.ts:12"], grep: "login", workers: 2, retries: 1, timeout_ms: 1_800_000 },
     };
     expect(Object.keys(valid).sort()).toEqual(ALL_TOOLS.map((t) => t.name).sort());
     for (const [name, args] of Object.entries(valid)) {
