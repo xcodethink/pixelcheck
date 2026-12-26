@@ -28,6 +28,8 @@
  *   - Any parameter value or path segment that has the shape of a credential
  *     whatever it is called: a JWT, an AWS access key id, GitHub, Slack,
  *     Stripe and Anthropic key prefixes.
+ *   - Any value of the user's password store that PixelCheck has typed
+ *     (known-secrets.ts), wherever it is and however it is encoded.
  *
  * Parameters that are not redacted keep their original bytes: the query is
  * edited in place, not re-serialised.
@@ -35,6 +37,7 @@
  * Runs in Node only. Code that runs inside the page (`page.evaluate`) cannot
  * import it; such code returns raw URLs and the Node side redacts them.
  */
+import { withoutKnownSecrets } from "./known-secrets.js";
 
 export const REDACTED = "[redacted]";
 
@@ -423,7 +426,7 @@ export function redactUrl(input: string): string {
 
   // Rebuilt by hand: assigning `url.search` would re-encode the brackets of
   // the marker and normalise the parameters that were left alone.
-  return head + path + (url.search ? `?${query}` : "") + (url.hash ? `#${fragment}` : "");
+  return withoutKnownSecrets(head + path + (url.search ? `?${query}` : "") + (url.hash ? `#${fragment}` : ""));
 }
 
 /**
@@ -466,7 +469,7 @@ export function redactText(text: string): string {
 
 /** Replace every credential-shaped run in free text. */
 function redactShapes(text: string): string {
-  let out = text;
+  let out = withoutKnownSecrets(text);
   for (const shape of SECRET_VALUE_SHAPES) {
     out = out.replace(new RegExp(shape.source, "g"), REDACTED);
   }

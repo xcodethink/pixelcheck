@@ -137,6 +137,7 @@ describe("loadGlobalEnvFile", () => {
     LOCALAPPDATA: "the system's (Windows)",
     SystemRoot: "the system's (Windows)",
     TMPDIR: "the system's",
+    PATH: "the system's: where the program of a password store is",
     DISPLAY: "the system's (Linux): whether there is a screen",
     WAYLAND_DISPLAY: "the system's (Linux): whether there is a screen",
     CI: "set by CI services",

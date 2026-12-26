@@ -69,6 +69,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   covered and why, and a template for the document. PixelCheck works the
   levels out from its own record; the AI cannot set them. What was typed is
   not in it.
+- **`pixelcheck secret add <name> --site <address>`** puts a password into the
+  password store of your system (macOS keychain, Windows Credential Manager,
+  Secret Service on Linux) for PixelCheck to use on that one site. It asks
+  for it at the terminal. PixelCheck itself keeps only the name and the site.
+  `secret list` and `secret remove` do the rest.
 - **The interactive report shows the picture next to each issue**, of the step
   it was seen at, and opens it at full size. A run with one unit is shown
   expanded. A report by the calling AI says so at the top, gives the reason
