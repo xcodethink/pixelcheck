@@ -182,7 +182,7 @@ describe("the most a request can use", () => {
   });
 
   it("counts Chinese text at more than one token a character", () => {
-    const most = mostItCanUse({ model: MODEL, max_tokens: 1, messages: [{ role: "user", content: "价".repeat(1000) }] });
+    const most = mostItCanUse({ model: MODEL, max_tokens: 1, messages: [{ role: "user", content: "\u4ef7".repeat(1000) }] });
     expect(most.inputTokens).toBeGreaterThan(1500);
   });
 });
