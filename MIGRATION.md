@@ -8,11 +8,106 @@ breaking changes only land in major version bumps.
 
 ## Table of contents
 
+- [v4.x → v5.0.0](#v4x--v500)
 - [v3.x → v4.0.0](#v3x--v400)
 - [v2.x → v3.0.0](#v2x--v300)
 - [v1.x → v2.0.0](#v1x--v200)
 - [v0.3.x → v1.0.0](#v03x--v100)
 - [General upgrade tips](#general-upgrade-tips)
+
+---
+
+## v4.x → v5.0.0
+
+- **`pixelcheck run`, `explore` and `benchmark` have the network guard on.**
+  A page they open can no longer reach a private or local address that you
+  did not name. Most setups need no change:
+  - The addresses you wrote open as before, on your machine and your network
+    too: `base_url`, `admin_url`, `start_url`, each step's `url`, a benchmark
+    task's URLs and `--url`.
+  - A page on your machine may use your other local servers.
+
+  What is refused is another private address that a page or a redirect leads
+  to, such as an internal API or image server your scenario does not
+  mention. The run goes on without it, **exits with code 1**, and the
+  terminal and the report name the address and the setting that opens it:
+  `PIXELCHECK_ALLOW_HOSTS=10.0.0.5:8080`. `--no-guard` runs as 4.x did;
+  `--guard` stops the run where the guard cannot be used. Cloud metadata
+  addresses are never opened.
+
+  These commands now use the proxy in `HTTPS_PROXY` and `HTTP_PROXY` when it
+  is an `http://` one, and leave out what `NO_PROXY` names. Behind another
+  kind of proxy, or one in the network settings of macOS, Windows or GNOME,
+  they run without the guard and say so. `runAudit` in your own program is
+  unchanged unless you pass `netGuard`.
+- **`custom` steps do not run unless you allow them.** Add
+  `--allow-custom-handlers` to `pixelcheck run` (in a program,
+  `runAudit({ allowCustomHandlers: true })`) if your scenarios have such
+  steps. Without it the file they name is not loaded and the step fails.
+- **`scenarios_dir` and `personas_dir` of the MCP tools stay in the
+  project.** A folder elsewhere is refused unless `PIXELCHECK_SCENARIO_DIRS`
+  names it in the MCP server's environment. `list_scenarios` and
+  `list_personas` count the files that do not load instead of naming them.
+- **Natural-language steps need one more command.** Stagehand, which carries
+  them out, is no longer installed with PixelCheck. If you use any of these,
+  run `pixelcheck install agent` once per machine, and once per CI job before
+  the run:
+  - scenario steps `act`, `extract` and `observe`, and autonomous scenarios;
+  - the commands `pixelcheck explore` and `pixelcheck benchmark`;
+  - the MCP tools `audit_url`, `explore_url` and `extract`, and `act` calls
+    that contain an `act` step.
+
+  Without it they stop with a message that names the command, before any
+  browser opens. Everything else works as before: `see`, `judge`, `compare`,
+  `diagnose`, `act` with fixed steps, and scenarios made of the other steps.
+- **The command does not touch your project.** It installs into
+  `~/.pixelcheck/agent` (`$PIXELCHECK_HOME/agent` when that is set in your
+  environment). If your project already lists `@browserbasehq/stagehand` in
+  the range `~3.7.4`, that copy is used and there is nothing to do.
+- **A project with another Stagehand version** can no longer install
+  PixelCheck next to it: npm stops with `ERESOLVE`. Install PixelCheck
+  globally, or in a folder of its own, and use `pixelcheck install agent`.
+- **Code that imports `@browserbasehq/stagehand` and relied on PixelCheck to
+  bring it** has to list it itself.
+- **Some `act` steps that used to pass in a scenario no longer do.** When the
+  main attempt failed, a click on `selector_hint` counted as the whole step,
+  also for "Type hello into the name box". It is now used only for
+  instructions that are a click. And after a timeout or a lost connection
+  the step ends with `timeout_maybe_applied` and does not try the action
+  again. See [When an `act` step
+  fails](docs/writing-scenarios.md#when-an-act-step-fails).
+- **MCP replies of `see` and `act` carry a summary of the page diagnostics.**
+  `diagnostics.network`, `cookies`, `storage` and `performance` moved to the
+  JSON file named by `diagnostics.file`; the reply keeps a line of counts,
+  the first failed requests and any pop-ups. To keep the full object in the
+  reply, pass `diagnostics: "full"` on the call, or set
+  `PIXELCHECK_DIAGNOSTICS=full` in the MCP server's environment. The result
+  contract is 3.0.0. The library and the command line are not affected.
+- **MCP replies are JSON without indentation.** Code that parses them needs
+  no change.
+- **`timeout_ms: 0` no longer means "no limit".** The page tools keep
+  `timeout_ms` between 100 ms and 10 minutes, an `act` `wait` step between 0
+  and 60 seconds, and each side of the viewport between 200 and 4,000
+  pixels. A number outside its range is replaced by the nearest accepted
+  one, and the reply says so. For a longer pause, use several `wait` steps
+  or wait for an element with `wait_for`.
+- **A page opened as a `4g` or `3g` persona loads at that speed.** The
+  persona's `network_profile` was ignored before. Pass
+  `network_profile: "none"` on the call to load at full speed, or raise
+  `timeout_ms` for a heavy page.
+- **`audit_url` has no `scenario` argument.** It was listed and never
+  used: every call ran the built-in audit. A call that still passes it runs
+  as before, and the reply says that the argument was ignored. To run a
+  scenario file, use `pixelcheck run`.
+- **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
+  letters, digits, `-`, `_` and `.`, and does not start with `.`. A file
+  with another id does not load, and the error names the file. Change the
+  id there, and in the `applies_to` lists of the scenarios that name it.
+- **Scenarios and personas cannot read PixelCheck's own secrets.** A file
+  that names `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ADMIN_COOKIE`,
+  `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID`, in
+  `${env.…}`, `test_credentials` or `proxy_env`, does not load. If the site
+  under test needs the same value, set it under another name.
 
 ---
 

@@ -30,9 +30,11 @@ import { createRequire } from "node:module";
 import { URL } from "node:url";
 import { getLogger } from "./logger.js";
 import { withFileLock } from "./file-lock.js";
+import { createOwnedTempDir, markBrowserTempDirs } from "./temp-dir.js";
 import { CallCancelledError, callSignal, throwIfCallCancelled } from "./call-scope.js";
 import { closeOnCallCancel, killProcessGroup, launchMarkerArg } from "./browser/close-on-cancel.js";
 import { guardLaunchArgs } from "./net-guard/launch-args.js";
+import { partialDir, removeAbandonedPartials, unpackZip } from "./unpack-zip.js";
 
 const log = getLogger("browser-install");
 const esmRequire = createRequire(import.meta.url);
@@ -249,6 +251,12 @@ export function assertTrustedDownloadUrl(rawUrl: string): URL {
  */
 const DOWNLOAD_IDLE_MS = 30_000;
 
+class DownloadStalled extends Error {
+  constructor(readonly host: string) {
+    super(`download stalled: no data for ${DOWNLOAD_IDLE_MS / 1000} s from ${host}`);
+  }
+}
+
 function downloadToFile(url: string, dest: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const visit = (current: string, redirectsLeft: number): void => {
@@ -309,7 +317,7 @@ function downloadToFile(url: string, dest: string): Promise<void> {
         });
       });
       req.on("timeout", () => {
-        const stalled = new Error(`download stalled: no data for ${DOWNLOAD_IDLE_MS / 1000} s from ${validated.host}`);
+        const stalled = new DownloadStalled(validated.host);
         reject(stalled);
         req.destroy(stalled);
       });
@@ -317,42 +325,6 @@ function downloadToFile(url: string, dest: string): Promise<void> {
     };
     visit(url, 5);
   });
-}
-
-/**
- * Extract a zip into a directory using the system archiver.
- *
- * Strategy by platform: Linux ships `unzip` but GNU `tar` cannot read zips, so
- * `unzip` is tried first; macOS and Windows 10+ ship bsdtar (`tar`) which DOES
- * read zips, used as the fallback when `unzip` is absent (Windows) or fails.
- * If neither is available we throw an actionable error rather than leaving a
- * half-extracted dir.
- *
- * Zip-slip: `unzip` skips `../` entries by default and bsdtar refuses absolute /
- * traversal paths; combined with the pinned trusted download origin
- * ({@link assertTrustedDownloadUrl}) the archive content is from Chrome-for-Testing,
- * not attacker-controlled, so path-traversal is not a reachable vector here.
- *
- */
-function extractZip(zipPath: string, destDir: string): void {
-  fs.mkdirSync(destDir, { recursive: true });
-  const attempts: Array<{ cmd: string; args: string[] }> = [
-    { cmd: "unzip", args: ["-o", "-q", zipPath, "-d", destDir] },
-    { cmd: "tar", args: ["-xf", zipPath, "-C", destDir] },
-  ];
-  const errors: string[] = [];
-  for (const { cmd, args } of attempts) {
-    try {
-      execFileSync(cmd, args, { stdio: "ignore" });
-      return;
-    } catch (err) {
-      errors.push(`${cmd}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-  throw new Error(
-    `could not extract ${zipPath}: no working archiver found (${errors.join("; ")}). ` +
-      "Install `unzip` (Linux) or ensure `tar`/bsdtar is on PATH.",
-  );
 }
 
 export interface HealResult {
@@ -374,9 +346,8 @@ export interface HealResult {
 /**
  * A download can take many minutes on a slow connection. The holder rewrites
  * the lock's timestamp every 30 s while it works, so a lock is judged
- * abandoned only when nothing has refreshed it for 5 minutes (unpacking
- * blocks the event loop for seconds, not minutes). A lock whose process has
- * exited is taken over at once.
+ * abandoned only when nothing has refreshed it for 5 minutes. A lock whose
+ * process has exited is taken over at once.
  */
 const INSTALL_LOCK_WAIT_MS = 10 * 60_000;
 const INSTALL_LOCK_STALE_MS = 5 * 60_000;
@@ -462,7 +433,7 @@ export function unrunnableExecutableReason(executablePath: string): Promise<stri
  * just written for a moment, so a refused rename is tried again there,
  * for up to about 7 seconds.
  */
-async function renameFolder(from: string, to: string): Promise<void> {
+export async function renameFolder(from: string, to: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       fs.renameSync(from, to);
@@ -546,7 +517,7 @@ export async function ensureHeadlessShell(opts: {
  * between the download and the extraction.
  */
 function privateDownloadDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "pixelcheck-download-"));
+  return createOwnedTempDir("pixelcheck-download-");
 }
 
 /**
@@ -574,7 +545,7 @@ async function installHeadlessShell(
   const url =
     `https://cdn.playwright.dev/builds/cft/${info.browserVersion}/` +
     `${platform}/chrome-headless-shell-${platform}.zip`;
-  const staging = `${info.installDir}.partial-${process.pid}`;
+  const staging = partialDir(info.installDir);
   const replaced = `${info.installDir}.replaced-${process.pid}`;
   // Set when the old folder could not be put back: it is then kept.
   let keepReplaced = false;
@@ -589,8 +560,8 @@ async function installHeadlessShell(
     await downloadToFile(url, tmpZip);
 
     progress("Extracting (bypassing Playwright's extractor) ...");
-    fs.rmSync(staging, { recursive: true, force: true });
-    extractZip(tmpZip, staging);
+    removeAbandonedPartials(info.installDir);
+    await unpackZip(tmpZip, staging);
     const relExe = path.relative(info.installDir, info.executablePath);
     const stagedExe = path.join(staging, relExe);
     if (!fs.existsSync(stagedExe)) {
@@ -781,7 +752,7 @@ async function installFfmpeg(
       executablePath: info.executablePath,
     };
   }
-  const staging = `${info.installDir}.partial-${process.pid}`;
+  const staging = partialDir(info.installDir);
   const errors: string[] = [];
   let tmpDir: string | undefined;
   try {
@@ -789,14 +760,19 @@ async function installFfmpeg(
     const tmpZip = path.join(tmpDir, `ffmpeg-${info.revision}.zip`);
     progress(`Downloading ffmpeg for video recording (v${info.revision}) ...`);
     let downloaded = false;
+    // A host that sent nothing for 30 s is not asked for its other address:
+    // with no network, that is what every wait ends in.
+    const silent = new Set<string>();
     for (const mirror of PLAYWRIGHT_BUILD_MIRRORS) {
       const url = `${mirror}/builds/ffmpeg/${info.revision}/${archive}`;
+      if (silent.has(new URL(url).host)) continue;
       try {
         log.info({ url, dest: tmpZip }, "browser-install: downloading ffmpeg");
         await downloadToFile(url, tmpZip);
         downloaded = true;
         break;
       } catch (err) {
+        if (err instanceof DownloadStalled) silent.add(err.host);
         errors.push(err instanceof Error ? err.message : String(err));
       }
     }
@@ -806,8 +782,8 @@ async function installFfmpeg(
         message: `ffmpeg download failed: ${errors.join("; ")}. Fallback: \`npx playwright install ffmpeg\`.`,
       };
     }
-    fs.rmSync(staging, { recursive: true, force: true });
-    extractZip(tmpZip, staging);
+    removeAbandonedPartials(info.installDir);
+    await unpackZip(tmpZip, staging);
     const staged = path.join(staging, path.basename(info.executablePath));
     if (!fs.existsSync(staged)) {
       return { status: "error", message: `the ffmpeg archive did not contain ${path.basename(info.executablePath)}` };
@@ -958,6 +934,7 @@ export async function launchWithBrowserAutoInstall<T>(
     starting = false;
     signal?.removeEventListener("abort", killWhileStarting);
   }
+  markBrowserTempDirs(launched);
   return closeOnCallCancel(launched, marker);
 }
 

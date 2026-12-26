@@ -17,7 +17,7 @@ import { describe, expect, it } from "vitest";
 
 import { deleteAtExit, isDeleteAtExitListener, keepAtExit } from "../src/core/delete-at-exit.js";
 
-function runProbe(mode: "pending" | "kept"): { status: number | null; dir: string } {
+function runProbe(mode: "pending" | "kept" | "browser"): { status: number | null; dir: string } {
   const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
   const r = spawnSync(process.execPath, [tsxCli, path.resolve("tests/fixtures/delete-at-exit/probe.ts"), mode], {
     encoding: "utf8",
@@ -32,6 +32,14 @@ describe("folders deleted at exit", () => {
     expect(status).toBe(130);
     expect(dir).toContain("pixelcheck-profile-probe-");
     expect(fs.existsSync(dir)).toBe(false);
+  }, 60_000);
+
+  it("deletes it after a browser that is killed in a later exit listener, not before", () => {
+    const { status, dir } = runProbe("browser");
+    expect(status).toBe(130);
+    expect(dir).toContain("pixelcheck-profile-probe-");
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(fs.existsSync(`${dir}-also`)).toBe(false);
   }, 60_000);
 
   it("leaves a folder its owner took back", () => {

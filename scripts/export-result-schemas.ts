@@ -36,12 +36,17 @@ import {
   CalibrateCriticResultSchema,
   ListPersonasResultSchema,
   ListScenariosResultSchema,
+  HandoffResultSchema,
+  SessionResultSchema,
   HistoryEntrySchema,
+  RunTestsResultSchema,
   PersonaSummarySchema,
   ConsoleErrorSchema,
   SeeResultSchema,
   ActResultSchema,
   ExtractResultSchema,
+  AuditBriefSchema,
+  JudgementRequestSchema,
   JudgeResultSchema,
   CompareResultSchema,
   DiagnoseResultSchema,
@@ -185,10 +190,24 @@ const ENTRIES: SchemaEntry[] = [
     schema: JudgeResultSchema,
   },
   {
+    slug: "judgement-request",
+    title: "JudgementRequest",
+    description:
+      "First reply of `judge`, `compare`, `diagnose` and `extract` when the AI that called judges instead of a model: what to judge, by which criteria, the page's images or text, and the format of the answer to send back with `judgement_id`.",
+    schema: JudgementRequestSchema,
+  },
+  {
+    slug: "audit-brief",
+    title: "AuditBrief",
+    description:
+      "First reply of `audit_url` and `explore_url` when the AI that called does the audit instead of a model: who to be, what to try, the browser session to do it in, what to score, and the format of the verdict to send back with `audit_id`.",
+    schema: AuditBriefSchema,
+  },
+  {
     slug: "compare-result",
     title: "CompareResult",
     description:
-      "MCP tool envelope returned by `compare` (N-3 primitive). A/B comparison primitive. Default mode is `double_blind`: judges each side independently with the same rubric, then runs a synthesis vision call that sees both screenshots and emits per-criterion winners. `fast` mode collapses to a single side-by-side call (cheaper but susceptible to anchoring bias).",
+      "MCP tool envelope returned by `compare` (N-3 primitive). A/B comparison primitive. `single_pass`: the AI that called scored both pages. With a model the default mode is `double_blind`: judges each side independently with the same rubric, then runs a synthesis vision call that sees both screenshots and emits per-criterion winners. `fast` mode collapses to a single side-by-side call (cheaper but susceptible to anchoring bias).",
     schema: CompareResultSchema,
   },
   {
@@ -211,10 +230,30 @@ const ENTRIES: SchemaEntry[] = [
     schema: ListScenariosResultSchema,
   },
   {
+    slug: "session-result",
+    title: "SessionResult",
+    description:
+      "MCP tool envelope returned by `session`: the browsers that `see` and `act` keep open under a name, and which of them the call closed.",
+    schema: SessionResultSchema,
+  },
+  {
+    slug: "handoff-result",
+    title: "HandoffResult",
+    description: "MCP tool envelope returned by `handoff` and `wait_for_human`: whether a person has a session's browser, or how that ended.",
+    schema: HandoffResultSchema,
+  },
+  {
     slug: "history-entry",
     title: "HistoryEntry",
     description: "Compact summary of a historical audit run as returned by get_last_report.",
     schema: HistoryEntrySchema,
+  },
+  {
+    slug: "run-tests-result",
+    title: "RunTestsResult",
+    description:
+      "MCP tool envelope returned by `run_tests`: how a run of the project's Playwright tests went, with the failures, the number of assertions in the test files, and the Playwright that ran them.",
+    schema: RunTestsResultSchema,
   },
   {
     slug: "persona-summary",

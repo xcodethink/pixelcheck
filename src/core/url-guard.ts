@@ -15,7 +15,9 @@
  */
 
 import { judgeHost } from "./net-guard/judge.js";
-import { hostAllowed, ignoredHostsNote, namesPort, policyFromEnv } from "./net-guard/policy.js";
+import { currentNetGuard } from "./net-guard/scope.js";
+import { hostAllowed, ignoredHostsNote, isWritten, namesPort, policyFromEnv, type NetGuardPolicy } from "./net-guard/policy.js";
+import { howToAllowInRun, wordedForRun } from "./net-guard/settings-text.js";
 
 const ALLOWED_SCHEMES = new Set(["http:", "https:"]);
 
@@ -70,9 +72,15 @@ const METADATA_IPV6 = [
 export class UnsafeUrlError extends Error {
   constructor(url: string, reason: string, detail?: string) {
     const shown = url.length > 50 ? `${url.slice(0, 49)}…` : url;
-    super(`Unsafe URL blocked: ${shown} — ${reason}${detail ? `\n${detail}` : ""}`);
+    const text = `Unsafe URL blocked: ${shown} — ${reason}${detail ? `\n${detail}` : ""}`;
+    super(inRun() ? wordedForRun(text) : text);
     this.name = "UnsafeUrlError";
   }
+}
+
+/** Whether this is a run started by a command or the library, not an MCP tool call. */
+function inRun(): boolean {
+  return currentNetGuard()?.policy.run === true;
 }
 
 /** Parse a dotted-decimal IPv4 string into four octets, or null. */
@@ -291,9 +299,10 @@ function linkLocalHint(host: string): string {
 }
 
 /** What follows a refusal: how to lift it, where a setting can. */
-function hintFor(cls: HostClass, host: string): string | undefined {
-  if (cls === "link-local") return linkLocalHint(host);
-  return cls === "metadata" || cls === "loopback" || cls === "unspecified" ? undefined : ALLOW_PRIVATE_HINT;
+function hintFor(cls: HostClass, parsed: URL): string | undefined {
+  if (cls === "metadata" || cls === "loopback" || cls === "unspecified") return undefined;
+  if (inRun()) return howToAllowInRun(parsed.host.slice(0, 61));
+  return cls === "link-local" ? linkLocalHint(parsed.hostname) : ALLOW_PRIVATE_HINT;
 }
 
 /**
@@ -341,7 +350,7 @@ export function assertSafeUrl(
   // A page on this machine, named the usual way, opens without a setting.
   if (cls === "loopback" && isExplicitLoopback(parsed.hostname)) return;
   if (cls === "link-local" ? opts.allowLinkLocal : cls !== "metadata" && opts.allowPrivate) return;
-  throw new UnsafeUrlError(raw, REASONS[cls], hintFor(cls, parsed.hostname));
+  throw new UnsafeUrlError(raw, REASONS[cls], hintFor(cls, parsed));
 }
 
 /**
@@ -350,12 +359,13 @@ export function assertSafeUrl(
  * (`10.0.0.5.nip.io`) is refused before a browser is started. Settings come
  * from the environment: PIXELCHECK_ALLOW_PRIVATE, which opens private
  * networks but not this machine, PIXELCHECK_ALLOW_HOSTS, which allows named
- * hosts (or host:port) even when private, and PIXELCHECK_BLOCK_LOOPBACK.
- * `localhost`, 127.0.0.0/8 and `[::1]` are not looked up. A name that does not resolve is let through; the browser
+ * hosts (or host:port) even when private, and PIXELCHECK_BLOCK_LOOPBACK;
+ * inside a guard scope, from the scope, which for a run also names the
+ * addresses the user wrote. `localhost`, 127.0.0.0/8 and `[::1]` are not looked up. A name that does not resolve is let through; the browser
  * reports it as it always has.
  */
 export async function assertSafeUrlResolved(raw: string): Promise<void> {
-  const policy = policyFromEnv();
+  const policy = currentNetGuard()?.policy ?? policyFromEnv();
   try {
     await checkResolved(raw, policy);
   } catch (err) {
@@ -366,7 +376,7 @@ export async function assertSafeUrlResolved(raw: string): Promise<void> {
   }
 }
 
-async function checkResolved(raw: string, policy: ReturnType<typeof policyFromEnv>): Promise<void> {
+async function checkResolved(raw: string, policy: NetGuardPolicy): Promise<void> {
   let parsed: URL;
   try {
     parsed = new URL(raw);
@@ -381,15 +391,17 @@ async function checkResolved(raw: string, policy: ReturnType<typeof policyFromEn
   // machine open, behind the proxy's rules for this machine. No entry opens
   // 0.0.0.0 or [::], and an entry without a port opens no local name.
   const localEntry = namesPort(policy.allowHosts, parsed.hostname, port);
+  // The user wrote this address for the run: every spelling of it opens.
+  const written = isWritten(policy, parsed.hostname, port);
   const thisMachine = spelled !== null && reachesThisMachine(spelled);
   assertSafeUrl(raw, {
     // PIXELCHECK_ALLOW_PRIVATE and an entry open private networks, not this
     // machine: its other spellings open only by an entry with its port.
-    allowPrivate: ((policy.allowPrivate || named) && !thisMachine) || (spelled === "loopback" && localEntry),
-    allowLinkLocal: named,
+    allowPrivate: ((policy.allowPrivate || named) && !thisMachine) || (spelled === "loopback" && localEntry) || written,
+    allowLinkLocal: named || written,
   });
   if (isExplicitLoopback(parsed.hostname)) return;
-  const verdict = await judgeHost(policy, parsed.hostname, port);
+  const verdict = await judgeHost(policy, parsed.hostname, port, undefined, currentNetGuard()?.lookups);
   if (verdict.allow) return;
   if (verdict.cls === "loopback" && !policy.blockLoopback && localEntry) {
     if (parsed.protocol === "https:" || isLocalhostName(parsed.hostname)) return;
@@ -412,6 +424,11 @@ async function checkResolved(raw: string, policy: ReturnType<typeof policyFromEn
 /** What follows a refusal of the address a name resolved to. */
 function resolvedHint(cls: HostClass, thisMachineBlocked: boolean, parsed: URL, port: number, address?: string): string | undefined {
   if (cls === "metadata" || thisMachineBlocked || cls === "unspecified") return undefined;
+  if (inRun()) {
+    // A name leads to a link-local address only by the address itself.
+    const at = cls === "link-local" && address ? `${address.includes(":") ? `[${address}]` : address}:${port}` : `${parsed.hostname.slice(0, 41)}:${port}`;
+    return howToAllowInRun(at);
+  }
   if (cls === "link-local") return linkLocalHint(address ? (address.includes(":") ? `[${address}]` : address) : parsed.hostname);
   if (cls === "loopback") {
     const entry = `PIXELCHECK_ALLOW_HOSTS=${parsed.hostname.slice(0, 41)}:${port}`;

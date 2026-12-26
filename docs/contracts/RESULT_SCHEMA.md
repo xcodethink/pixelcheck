@@ -1,10 +1,10 @@
 # Result Schema — Stability Contract
 
-> **Status**: stable (v2.1.0) — applies to every result the auditor emits to AI agents and external consumers.
+> **Status**: stable (v3.0.0) — applies to every result the auditor emits to AI agents and external consumers.
 > **Source of truth**: [`src/core/result-schema.ts`](../../src/core/result-schema.ts)
 > **Generated artefacts**: [`docs/schemas/`](../schemas/) (Draft-7 JSON Schema files, regenerable via `npm run schemas`)
 > **Related ADRs**: [ADR-007](../decisions/ADR-007-result-schema-versioning.md), [ADR-015](../decisions/ADR-015-result-cache.md), [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md)
-> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult`
+> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult` · 3.0.0 made `diagnostics` in the MCP replies of `see` and `act` a summary and a file, and added the `JudgementRequest` and the `AuditBrief`
 
 This document is the long-form spec for the `RESULT_SCHEMA_VERSION` SemVer string and the rules for evolving it. The TL;DR lives in `result-schema.ts`; everything below is binding.
 
@@ -35,7 +35,7 @@ stays the audit verdict, so a completed audit that found serious problems is
 The body of a failure reply is still a valid instance of the tool's result
 type, written to be read in full by a client that truncates long errors:
 
-- at most 5,000 characters, written without indentation;
+- at most 5,000 characters;
 - `error` first, then the URL, the screenshot path when there is one, and
   report paths; `error` is cut to 500 characters;
 - fields that only matter when the call worked are emptied: a `compare`
@@ -45,7 +45,7 @@ type, written to be read in full by a client that truncates long errors:
   `diagnostics` is dropped and `dom` set to `null`, then other lists and
   text are shortened. A second line of `error` says what was cut.
 
-Successful replies are unchanged.
+Every reply is JSON without indentation.
 
 ### Screenshots and page layout in primitive results
 
@@ -73,22 +73,48 @@ inner width, `scroll_width` the larger of the scroll widths of `html` and
 `body`, and `horizontal_overflow` is `scroll_width > viewport_width`.
 Content cut off by `overflow-x: hidden` counts, the same whether that is
 set on `html`, on `body` or on both. A wide table that scrolls inside its
-own box does not count. When the page overflows, `viewport_screenshot`
+own box does not count. `horizontal_scrollable` is there only when the page
+overflows: `true` when a visitor can scroll sideways to the rest, `false`
+when `overflow-x: hidden` or `clip` cuts it off. When the page overflows, `viewport_screenshot`
 shows just the viewport: a separate capture when the main one is
 full-page, or the main capture itself when it is viewport-only. A
 full-page capture wider than the viewport (times the device pixel ratio)
 also gets the separate viewport capture. `layout` is absent when the page
 could not be measured.
 
+### The page summary: controls and images
+
+`dom.summary` lists the page's headings and controls. A control's line has
+its element and id, its type, role, label and address, its state (`[checked]`,
+`[expanded]`, `[editable]`, ...), its text, and its value. A `<select>` is
+named by the option it shows and ends with `options: N`, the number of
+options it has; a `<select multiple>` lists the selected values instead
+(`selected=["a", "b"]`).
+
+Listed are links, buttons, form fields, elements with an interactive role or
+a `tabindex`, the `<summary>` of a `<details>`, editable areas
+(`contenteditable`) and elements with an `onclick` attribute. An `<a>` with
+no `href`, `role`, `tabindex` or `onclick` is plain text. A click handler
+that a script adds (`addEventListener`, and most frameworks) cannot be seen
+from the page, so an element that has nothing else is not listed: its text is
+in `dom.text_excerpt`, and a selector for it works in `act`.
+
+`dom.text_excerpt` has a line `[image not loaded: "alt text"]` where an image
+whose file did not load stands, or `[image not loaded]` when it has no alt
+text: at most 20, then a line with their total. Images that loaded, and ones
+still loading, add nothing.
+
 ### The default page wait and `may_still_be_loading`
 
 When a call gives no `wait_for`, `see`, `act` (its first navigation),
 `extract`, `judge`, `compare` and `diagnose` navigate until the `load`
 event, then wait up to 3 seconds for the page to settle: the DOM stops
-changing and no loading indicator (`aria-busy="true"`, `role="progressbar"`,
-a spinner, a cluster of skeleton placeholders that are empty or animate)
-is showing. Network traffic alone does not hold the wait: a page that keeps
-polling is not flagged.
+changing and no loading indicator (`aria-busy="true"`, `role="progressbar"`
+without a value, a spinner, an empty block of class `skeleton` or `shimmer`,
+a cluster of other placeholders that are empty or animate, a text such as
+"Loading…" or "Loading data…") is showing. The page's unfinished `fetch` and
+XHR requests are waited for too, but a page that keeps polling is not
+flagged for it.
 
 `may_still_be_loading: true` on `SeeResult`, `ActResult`, `ExtractResult`
 and `DiagnoseResult` means the 3 seconds ran out first, so the capture may
@@ -97,6 +123,57 @@ field is absent when the page settled and whenever an explicit `wait_for`
 was given; an explicit value (`load`, `domcontentloaded`, `networkidle`, a
 selector) is used exactly as before, with no settle step. To wait for a
 specific element, pass it as `wait_for`.
+
+In `act`, a step that acts on the page (`click`, `fill`, `press`, `select`,
+`upload`, `drag`, `back`, `offline`, a natural-language step, a `tab` step
+that switches or closes) is waited for in the same way, up to 3 seconds, when the page is captured next: before a
+`screenshot` or `note` step, and before the final capture. A click that
+opens another page is waited for until that page has settled. When the 3
+seconds run out, the capture is taken as the page stands and the result has
+`may_still_be_loading: true`. A step followed by another action is not
+waited for, since that action waits for its own element, and with an
+explicit `wait_for` on the call no step is. The wait is not part of the
+step's `duration_ms`.
+
+### `page_problem`
+
+Set on `SeeResult`, `ActResult`, `ExtractResult`, `JudgeResult`,
+`DiagnoseResult`, each side of a `CompareResult` and a `JudgementRequest`
+when the page that was read is not what a visitor would come for:
+
+- `captcha`, `bot_check`, `blocked`: a CAPTCHA, a check of the browser or a
+  refusal is in the page's place.
+- `captcha_in_form`: an ordinary page with a CAPTCHA next to its form.
+- `blank`: no text, picture or control on the page.
+
+`evidence` holds at least one entry: the signs the first four were told by
+(two at least), or why a blank page is blank. The entries are PixelCheck's
+words, never the page's. The field does not change `status`: the call
+worked. It is absent for an ordinary page, and also for a block page that
+shows fewer than two known signs, so its absence is no proof of the page.
+
+With the default wait, a call that meets a check of the browser waits up to
+15 seconds for it to end, and then for the page behind it to settle.
+
+`navigated_to` on an `act` step is the page's address after the step, with
+credentials redacted. It is there only when the address changed during the
+step (or the wait after it), a `goto` step included, and not when the steps
+went on in another tab.
+
+`output` on an `act` step is absent when the step has nothing to tell. Any
+step can have:
+
+- `warning`: PixelCheck's own words on what a caller should know.
+- `dialogs`: at most five, each `{ type, message?, answer }`, with `type`
+  one of `alert`, `confirm`, `prompt` and `beforeunload`, and `answer`
+  `accepted` or `dismissed`.
+- `opened_tabs`: `{ index, title, url }` for each tab that opened.
+- `downloads`: file names. No file is saved.
+
+A `tab` step has `tabs`, every open tab, with `current: true` on the one in
+use. A `select` step has `selected`, the labels chosen after it, or
+`options`, at most 20 labels of the list, when it failed for want of one. An
+`upload` step has `uploaded`, `{ name, bytes }` for each file.
 
 The address and title are read just before the screenshot (for `act`, the
 final one), and the text and layout just after it. With the default wait,
@@ -108,6 +185,55 @@ is not checked.
 
 Up to pixelcheck 3.0.0, the default was `networkidle`, and the field was
 never set.
+
+### `error_code`
+
+A failed `see` or `act` can say what kind of failure it was, next to the
+sentence in `error`:
+
+- `timeout_maybe_applied`, on an `act` step and on its result: the time ran
+  out after the click, text or key was sent to the page, so it may have taken
+  effect. Look at the page before repeating the step.
+- `session_lost`, on the result: the browser of the session went away during
+  the call.
+
+A call that a session refuses before it starts has no result. Its reply is an
+MCP error whose text is `<tool> failed: <code>: <what happened>`, with
+`session_busy`, `session_limit`, `session_lost`, `profile_busy` (another
+session, of this server or another one, uses the same saved profile) or
+`handed_over` (a person has the session's browser, see `HandoffResult`).
+
+### The `session` tool
+
+`SessionResult` has `sessions`, the open browser sessions of this server: the
+`name`, the `url` of the current tab (`null` before a page was opened, fenced
+like other page text), the number of `tabs`, `headless`, and `unused_seconds`,
+or `busy_with` while a call is using it. While a person has it, `busy_with` is
+`a person`, and `url` is `null`: where they are is not told. A session with a
+saved profile has its name in `profile` and, while a change to its cookies or
+storage is not on disk yet, the time that is left in `saved_in_seconds`;
+`sites` are the only sites its tabs open. `saved_profiles` has the names of
+all saved profiles, whether a session uses them or not. After `close` the
+result also has the names in `closed` and, in `not_closed`, those it could not
+close and why; the reply is an MCP error when one of these is still open.
+After `forget` it has the name of the deleted profile in `forgotten`.
+
+### The tools `handoff` and `wait_for_human`
+
+Both return a `HandoffResult`: the `session`, a `status`, and a `message` with
+what to do next and what to tell the user. `status` is one of:
+
+- `with_person`: they have the browser. `seconds_left` is the time until it
+  is taken back.
+- `done`: they said that they are done.
+- `block_page_gone`: it began on a page that stood in the way, such as a
+  CAPTCHA, and that page is gone.
+- `timed_out`: nobody finished within 15 minutes.
+
+After any but the first the browser can be used again. If no `wait_for_human`
+call has said how it ended, the reply of the next call that uses the session
+does, in a line that starts with `handoff_over`. A tab the person opened has
+`opened_by: "person"` in the `tabs` of an `act` `tab` step.
 
 ### Visual state and key elements on `see`
 
@@ -131,10 +257,140 @@ They are a model's reading of a screenshot, not a measurement of the page.
 them, so a consumer validating replies against the published JSON Schema,
 which allows no other fields, rejected them.
 
+### Diagnostics in the replies of `see` and `act`
+
+Both tools record every request, cookie, storage key and timing. The library
+returns them all in `diagnostics`. An MCP reply holds, by default:
+
+- `summary`: one line of counts, such as `network 23 requests, 2 failed;
+  cookies 4; storage 3 keys; popups 1; load 812 ms, LCP 640 ms`. What there
+  was none of is left out. It is made of numbers only, so it is not fenced.
+- `failures`: the first five failed requests, each once: those answered with
+  a status of 400 or above (`status`), then those that got no answer
+  (`error`). `url` is cut to 160 characters and `method` is there when it is
+  not `GET`. Absent when nothing failed; when more than five did, the summary
+  says so.
+- `popups` when the page opened any: the first five, each with the first 500
+  characters of its text.
+- `visual`, unchanged, when visual scoring was asked for.
+- `file`: the path of `diagnostics.json` in the call's `artifacts_dir`, which
+  holds the full object, redacted and fenced as a full reply is, readable by
+  its owner only.
+
+`diagnostics: "full"` on the call, or `PIXELCHECK_DIAGNOSTICS=full` in the
+server's environment, puts the full object in the reply and writes no file;
+the argument wins over the variable. When the file cannot be written the
+reply holds the full object too, and a line after the JSON says why.
+
+### The image in a `see` or `act` reply
+
+When the call asked for the screenshot in the reply (`inline_image: true`, or
+`PIXELCHECK_INLINE_IMAGE=1`), the reply has a text block and an image block
+after the JSON, and the result has `inline_image`:
+
+- `part` and `parts`: which part of the screenshot it is, from 1 at the top.
+- `y` and `rows`: the first row of the screenshot it shows, and how many.
+- `width` and `height`: the image's own size, smaller than what it shows when
+  it was scaled down.
+
+The parts are `image-part-1.jpg` and so on in the call's `artifacts_dir`. A
+reply that has no image although one was asked for says why and has no
+`inline_image`. The library never sets the field.
+
+When `see` was asked for a close-up (`zoom`), its `screenshot` is that
+close-up, `layout` is absent, and the result has `zoom`:
+
+```jsonc
+"zoom": {
+  "selector": ".price",   // absent when an area was asked for
+  "x": 40, "y": 1230,     // the part shown, in page pixels from the top left
+  "width": 100, "height": 20,
+  "scale": 2,             // how much larger than on the page
+  "note": "…"             // only when less, or a smaller scale, is shown than asked for
+}
+```
+
+### Saved tests (`save_test`)
+
+`saved_test` on `ActResult` says what became of `save_test`; it is absent
+when the call did not ask for a test.
+
+- `saved`: whether the file was written. `false` does not change `status`:
+  the steps may all have worked.
+- `file`: from the project folder.
+- `reason`: why there is no file. Only with `saved: false`.
+- `env`: `{ name, value }` for each environment variable the test reads in
+  place of a secret; `value` says in words what to set, never the secret.
+- `fixme`: why the test is marked `test.fixme`, so that it is not run.
+- `notes`: anything else to know about the test.
+
+All of it is PixelCheck's words and the caller's, none the page's.
+
+### Simulated answers (`mocks` and `offline`)
+
+`see` and `act` can answer a page's requests by rules, in place of the server,
+and take the browser offline. A result that holds made-up data says so:
+
+- `mocks`: `active`, every rule in use as `<method> <url> → <answer>`; `used`,
+  `{ rule, method, count }` for what they answered in this call; `unused`, the
+  rules that answered nothing. Absent when no rules are in use. In a browser
+  session they stay in use, and are listed, until a call gives others.
+- `offline: true`: the browser had no connection when the call ended.
+- `mocked: true` on an entry of `diagnostics.network` or `failures`: a rule
+  answered or failed that request, and the server did not get it.
+
+### Reviews the caller judges
+
+When no model is to judge (no `ANTHROPIC_API_KEY`, `judge_by: "caller"`, or
+`PIXELCHECK_JUDGE_BY=caller`), the first reply of `judge`, `compare`,
+`diagnose` and `extract` is a `JudgementRequest`, not the tool's result:
+
+- `schema` is `"JudgementRequest"` and `status` is `"awaiting_judgement"`, so a
+  consumer can tell it from a result, whose status is `ok` or `error`.
+- `judgement_id` names it for 24 hours (`expires_at`).
+- `criteria`, `how_to_answer` and `answer_format` (a JSON Schema) say what to
+  judge and what the answer looks like; `images` lists the page's images.
+  `measurements` is there for `diagnose`; `instruction` and `page_text` for
+  `extract`, with `page_text_file` when the text was cut.
+- `url_final` and `title` are left out for `compare`, whose two pages are
+  shown without saying which is which.
+
+The second call, with `judgement_id` and `answer`, replies with the tool's
+own result: `model` is `"caller"` (`engine` for `extract`) and `cost_usd` is
+0. It leaves out the page's text and measurements, which the first reply had
+and the result's file keeps. An answer that cannot be used is an MCP error
+that names each problem; a second answer to the same judgement gets the first
+result again.
+
+A page that cannot be opened is an ordinary result with `status: "error"`.
+
+### Audits the caller does
+
+Under the same conditions the first reply of `audit_url` and `explore_url` is
+an `AuditBrief`:
+
+- `schema` is `"AuditBrief"` and `status` is `"awaiting_walkthrough"`.
+- `audit_id` names it; `limits.expires_at` moves on with every call.
+- `session` is the browser session to call `see` and `act` with. The notice
+  after each of those replies starts with `audit_step:` and names the step.
+- `persona`, `goal`, `sites`, `dimensions` (each with `what_to_look_for`,
+  `"0"` and `"10"`) and `criteria` say how to go about it; `decided_by:
+  "pixelcheck"` marks a criterion the verdict cannot change. `verdict_format`
+  is the JSON Schema of `verdict`.
+- `steps` lists what was recorded so far, once there is something.
+
+The call with `audit_id` and `verdict` replies with the tool's own result:
+`judged_by` is `"caller"`, `cost_usd` is 0, and `not_scored` lists the
+dimensions that could not be told, with the reason. The audit report has the
+same two fields, and each issue has a `step_id` and a `screenshot`. A verdict
+that cannot be used is an MCP error that names each problem; a second verdict
+gets the first report again. Reports of audits by a model have no
+`judged_by`.
+
 ### Page text in MCP replies is fenced
 
-In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
-`diagnose`, each string the page wrote is wrapped in a fence:
+In the MCP replies of `see`, `act`, `extract`, `judge`, `compare`,
+`diagnose` and `run_tests`, each string the page wrote is wrapped in a fence:
 
 ```
 <<<UNTRUSTED:3f9a2c1d from https://example.com>>>Pricing<<<END:3f9a2c1d>>>
@@ -143,7 +399,12 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
 - **Fenced fields:** in every page capture (an object with a string
   `url_final`), `title`, each entry of `dom.headings`, `dom.summary`,
   `dom.text_excerpt`, the console messages and their locations, the title
-  and text of each popup, and cookie names and storage keys. The origin is
+  and text of each popup, `navigated_to` on a step, and in a step's `output`
+  the `message` of each dialog, the title and address of each tab (with that
+  tab's origin), `downloads`, `selected` and `options`, the `url` of each entry
+  of `diagnostics.failures`,
+  storage keys, cookie names, and cookie paths other than short plain ones
+  such as `/` or `/app` (letters, digits, `/`, `_` and `-`). The origin is
   the page the text came from; a popup's is its own, and a console entry's
   is that of the address it names (the script or frame that logged it, the
   first script in an uncaught error's stack, the address that failed to
@@ -153,6 +414,9 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
   steps in `act`, and the verdicts, findings and summaries of `judge`,
   `compare`, `diagnose` and visual scoring. `compare`'s verdicts on the pair
   name both sites.
+- **What Playwright said** in a `run_tests` reply (`detail`, and `error` of
+  each failure) is fenced as a whole, since it quotes the page. The header
+  says `from tests:`.
 - **In an error message** only the part the page or a model wrote is fenced
   (a covering element, a script error, a model reply PixelCheck could not
   read); PixelCheck's own words stay outside the fence. An `act` result's
@@ -179,7 +443,7 @@ model that follows the text anyway (ADR-039).
 ## 2. The version
 
 ```ts
-export const RESULT_SCHEMA_VERSION = "2.1.0";
+export const RESULT_SCHEMA_VERSION = "3.0.0";
 ```
 
 ### Version history
@@ -234,6 +498,31 @@ export const RESULT_SCHEMA_VERSION = "2.1.0";
   `key_elements` (see "Visual state and key elements on `see`" above). `see`
   already returned them when given a goal; the published JSON Schema did not
   list them and allows no other fields, so those replies failed validation.
+
+- **3.0.0** (major) — in the MCP replies of `see` and `act`,
+  `diagnostics.network`, `cookies`, `storage` and `performance` are no longer
+  there by default; `summary`, `failures` and `file` stand for them (see
+  "Diagnostics in the replies of `see` and `act`" above). The published
+  schemas otherwise gained a `JudgementRequest` (see "Reviews the caller
+  judges" above), an `AuditBrief` (see "Audits the caller does" above), a
+  `SessionResult` (for the `session` tool), values and
+  optional fields: `error_code` on `see` and `act` results and on an `act`
+  step, `summary`, `failures` and
+  `file` in `diagnostics`, `inline_image` and `goal_for_caller` on
+  `SeeResult`, `navigated_to` on an `act` step, `horizontal_scrollable` in
+  `layout`, `not_scored` on `JudgeResult`, `CompareResult` and visual
+  scoring, `judged_by` and `not_scored` on audits, `first_side` and the mode `single_pass` on `CompareResult`,
+  `dropped_findings` on `DiagnoseResult` and `lcp_breakdown` in its
+  `diagnostics.performance`, whose times are then those of the middle one of
+  several loads, the engine `caller` on
+  `ExtractResult`, `mocks`, `offline` and `mocked` (see "Simulated answers"
+  above), `saved_test` on `ActResult` (see "Saved tests" above), and `optional_api_keys` in a tool's requirements.
+  `CompareResult.overall_winner` is now always the side that won more
+  criteria. The library's results have `diagnostics` as in 2.x.
+  **Migration**: a consumer that reads those four fields from
+  an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
+  in the server's environment, or reads them from the JSON at
+  `diagnostics.file`.
 
 - **1.4.0** (additive minor) — added optional `summary.planned` on `AuditRun`:
   the number of units the matrix asked for, alongside `summary.total`, which
@@ -320,11 +609,15 @@ When the generated `docs/schemas/*.json` files disagree with `src/core/result-sc
 4. Run `npm run schemas` to regenerate `docs/schemas/*.json` and `docs/schemas/index.json`.
 5. Run `npm test` — must be all green.
 6. Add an entry to `CHANGELOG.md` under the upcoming release section, citing the old → new version and the change category (patch / minor / major).
-7. For a major bump only: write a short migration note that names every field that moved or disappeared and what the consumer should do instead.
+7. For a major bump only: copy `docs/schemas/` as the last release of the old major version had it to `docs/schemas/archive/<old version>/` (`tests/schema-archive.test.ts` fails until it is there).
+8. For a major bump only: write a short migration note that names every field that moved or disappeared and what the consumer should do instead.
 
-## 9. Out of scope (for v1.0.0)
+## 9. Schemas of earlier versions
 
-- A registry of historical schemas (`schemas/v1.0.0/`, `schemas/v0.x/`). When the first major bump lands we will keep the previous version's frozen JSON Schemas in a sibling directory.
+`docs/schemas/archive/<version>/` holds the last schemas published for each earlier major version. Check an old result file against the folder of its own major version.
+
+## 10. Out of scope (for v1.0.0)
+
 - Per-tool schema negotiation (consumer asks the MCP server for a specific version). MCP `list_capabilities` already surfaces `RESULT_SCHEMA_VERSION`; richer negotiation can come later if the need is real.
 - Auto-migration of historical `audit.json` from v0.x to v1.0.0. The SQLite migration backfills `schema_version = '1.0.0'` for existing rows; on-disk JSON files are left as-is.
 
@@ -351,6 +644,9 @@ Generated JSON Schemas live at [`docs/schemas/`](../schemas/). Index: [`docs/sch
 | ListPersonasResult        | `list-personas-result.schema.json`         | MCP `list_personas`                               |
 | ListScenariosResult       | `list-scenarios-result.schema.json`        | MCP `list_scenarios`                              |
 | HistoryEntry              | `history-entry.schema.json`                | `loadHistory` / MCP `get_last_report`             |
+| RunTestsResult            | `run-tests-result.schema.json`             | MCP `run_tests`                                   |
 | PersonaSummary            | `persona-summary.schema.json`              | nested under ListPersonasResult                   |
+| JudgementRequest          | `judgement-request.schema.json`            | MCP `judge`, `compare`, `diagnose`, `extract`, when the caller judges |
+| AuditBrief                | `audit-brief.schema.json`                  | MCP `audit_url`, `explore_url`, when the caller does the audit |
 
 When the next schema lands, add a row here.

@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/benchmark-report.schema.json",
   "title": "BenchmarkReport",
   "description": "Aggregate benchmark report (pass@1, by_difficulty, by_tag, durations).",
-  "x-result-schema-version": "2.1.0",
+  "x-result-schema-version": "3.0.0",
   "$ref": "#/definitions/BenchmarkReport",
   "definitions": {
     "BenchmarkReport": {
@@ -243,6 +243,80 @@
             "planner",
             "navigator",
             "navigator_economy"
+          ],
+          "additionalProperties": false
+        },
+        "network_guard": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "on",
+                "partial",
+                "off"
+              ]
+            },
+            "allowed": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "blocked": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "resolved_to": {
+                    "type": "string"
+                  },
+                  "requests": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "allow_hosts_entry": {
+                    "type": "string"
+                  },
+                  "scenario_id": {
+                    "type": "string"
+                  },
+                  "persona_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "address",
+                  "reason",
+                  "requests",
+                  "scenario_id",
+                  "persona_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "requests_not_listed": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "blocked"
           ],
           "additionalProperties": false
         }

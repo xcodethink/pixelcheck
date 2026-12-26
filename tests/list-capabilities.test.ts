@@ -26,6 +26,7 @@ import {
   ListCapabilitiesResultSchema,
   RESULT_SCHEMA_VERSION,
 } from "../src/core/result-schema.js";
+import { textOf } from "./helpers/reply-text.js";
 import { ALL_TOOLS, buildDefaultRegistry } from "../src/mcp/server.js";
 import {
   buildCapabilities,
@@ -91,7 +92,7 @@ describe("buildCapabilities — registry projection", () => {
         costEstimateUsd: { typical: 0, min: 0, max: 0, unit: "per_call" as const },
         sideEffects: ["fs_reads"] as const,
         requires: { apiKeys: [], browser: false },
-        handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
+        handler: async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
       },
     ];
     const out = buildCapabilities(fake) as { tools: Array<Record<string, unknown>> };
@@ -145,7 +146,7 @@ describe("listCapabilitiesTool — registry dispatch", () => {
     const result = await tool!.handler({});
     expect(result.isError).toBeUndefined();
     expect(result.content).toHaveLength(1);
-    const text = result.content[0]!.text;
+    const text = textOf(result.content[0]);
     const parsed = JSON.parse(text);
     expect(() => ListCapabilitiesResultSchema.parse(parsed)).not.toThrow();
     expect(parsed.schema_version).toBe(RESULT_SCHEMA_VERSION);
@@ -157,9 +158,9 @@ describe("listCapabilitiesTool — registry dispatch", () => {
   it("ignores any args (input schema declares no properties)", async () => {
     const r = buildDefaultRegistry();
     const tool = r.get("list_capabilities")!;
-    const a = JSON.parse((await tool.handler({})).content[0]!.text);
+    const a = JSON.parse(textOf((await tool.handler({})).content[0]));
     const b = JSON.parse(
-      (await tool.handler({ junk: 42, irrelevant: "no-op" })).content[0]!.text,
+      textOf((await tool.handler({ junk: 42, irrelevant: "no-op" })).content[0]),
     );
     expect(a.tools.length).toBe(b.tools.length);
     expect(a.server).toEqual(b.server);
@@ -244,7 +245,7 @@ describe("listCapabilitiesTool — envelope completeness", () => {
 
   it("a reply fits in 10,000 characters and is compact JSON", async () => {
     const tool = buildDefaultRegistry().get("list_capabilities")!;
-    const text = (await tool.handler({})).content[0]!.text;
+    const text = textOf((await tool.handler({})).content[0]);
     expect(text.length).toBeLessThanOrEqual(10_000);
     expect(text).not.toContain("\n");
     expect(() => ListCapabilitiesResultSchema.parse(JSON.parse(text))).not.toThrow();
@@ -267,7 +268,7 @@ describe("listCapabilitiesTool — envelope completeness", () => {
     process.env.ANTHROPIC_API_KEY = fakeSecret;
     try {
       const tool = buildDefaultRegistry().get("list_capabilities")!;
-      const text = (await tool.handler({})).content[0]!.text;
+      const text = textOf((await tool.handler({})).content[0]);
       expect(text.includes(fakeSecret)).toBe(false);
       // Sanity check: ANTHROPIC_API_KEY *name* should still be there.
       expect(text.includes("ANTHROPIC_API_KEY")).toBe(true);

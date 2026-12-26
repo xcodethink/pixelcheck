@@ -7,6 +7,7 @@
  *   - Step timing "gantt" bar (duration distribution per unit)
  *   - Issue browser grouped by dimension/severity
  *   - Cost breakdown (per unit + overall)
+ *   - Next to an issue, the picture of the step it was seen at
  *
  * Emits audit-explorer.html alongside audit.html. The full audit object is
  * inlined as JSON so the file is self-contained (no HTTP fetches required).
@@ -19,6 +20,8 @@ import type { AuditRun } from "./types.js";
 import { redactDeep } from "./secrets.js";
 import { escapeHtml, ESCAPE_HTML_BROWSER_SOURCE } from "./html-escape.js";
 import { renderRunWarnings } from "./reporter.js";
+import { networkGuardLines } from "./net-guard/run-guard.js";
+import { reportLink } from "./report-links.js";
 import {
   SPA_I18N,
   SPA_DEFAULT_LOCALE,
@@ -33,9 +36,25 @@ export function writeSpaReport(
   const filePath = path.join(runDir, "audit-explorer.html");
   const patterns = audit.redact_patterns ?? [];
   const safe = patterns.length > 0 ? redactDeep(audit, patterns) : audit;
-  const html = renderSpa(safe, opts.warnings ?? []);
+  const html = renderSpa(withLinks(safe, runDir), opts.warnings ?? []);
   fs.writeFileSync(filePath, html);
   return filePath;
+}
+
+/** The audit with each screenshot as a link the page can follow, and each issue with the picture of its step. */
+function withLinks(audit: AuditRun, runDir: string): AuditRun {
+  const link = (file: string | undefined): string | undefined => (file === undefined ? undefined : reportLink(runDir, file));
+  return {
+    ...audit,
+    results: audit.results.map((r) => {
+      const steps = r.steps.map((s) => ({ ...s, screenshot: link(s.screenshot) }));
+      const issues = r.issues.map((i) => ({
+        ...i,
+        screenshot: link(i.screenshot) ?? steps.find((s) => s.step_id === i.step_id)?.screenshot,
+      }));
+      return { ...r, steps, issues };
+    }),
+  };
 }
 
 function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
@@ -139,6 +158,18 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   .issue.low { border-left-color: var(--fg-dim); }
   .issue .sev { font-size: 10px; font-weight: 600; text-transform: uppercase; margin-right: 6px; }
   .issue .rec { color: var(--fg-dim); font-size: 11px; margin-top: 3px; }
+  .issue.pictured { display: flex; gap: 12px; }
+  .issue .text { flex: 1; min-width: 0; }
+  .shot { flex: none; display: block; width: 180px; color: var(--fg-dim); font-size: 11px; text-decoration: none; }
+  .shot img { display: block; width: 100%; height: 112px; object-fit: cover; object-position: top;
+    border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+  .shot:hover img, .shot:focus-visible img { border-color: var(--accent); }
+  .dim .why { clear: both; color: var(--fg-dim); margin-top: 4px; }
+  .steps-table a { color: var(--accent); }
+  .steps-table .did { color: var(--fg-dim); overflow-wrap: anywhere; }
+  .notes { max-width: 1400px; margin: 0 auto; padding: 12px 24px 0; font-size: 12px; color: var(--fg-dim); }
+  .notes p { margin: 0 0 4px; }
+  .notes .judge { color: var(--fg); }
 
   .empty { padding: 40px; text-align: center; color: var(--fg-dim); }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
@@ -153,7 +184,11 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   <span class="meta" id="metaProject"></span>
   <span class="meta" id="metaRun"></span>
 </header>
-${renderRunWarnings(warnings)}
+<div class="notes">
+  ${audit.judged_by === "caller" ? `<p class="judge" data-i18n="judged_by_caller">${escapeHtml(SPA_I18N[defaultLocale].judged_by_caller)}</p>` : ""}
+  <p data-i18n="before_sharing">${escapeHtml(SPA_I18N[defaultLocale].before_sharing)}</p>
+</div>
+${renderRunWarnings([...networkGuardLines(audit.network_guard), ...warnings])}
 
 <div class="container">
   <div class="summary" id="summary"></div>
@@ -302,25 +337,37 @@ function renderUnits() {
   for (const hdr of container.querySelectorAll('.unit-hdr')) {
     hdr.onclick = () => hdr.parentElement.classList.toggle('expanded');
   }
+  // Nothing to choose from: show it.
+  if (audit.results.length === 1) expandAll();
 }
 
 function renderUnit(r, globalMax) {
   const status = r.status;
-  const dims = r.scores.map(s => '<div class="dim"><span class="name">' + esc(s.dimension) +
-    '</span><span class="score">' + s.score.toFixed(1) + '</span></div>').join('');
+  const byCaller = audit.judged_by === 'caller';
+  const dim = (name, score, why) => '<div class="dim"><span class="name">' + esc(name) + '</span><span class="score">' + esc(score) + '</span>' +
+    (why ? '<div class="why">' + esc(why) + '</div>' : '') + '</div>';
+  const dims = r.scores.map(s => dim(s.dimension, s.score.toFixed(1), byCaller && s.justification)).join('') +
+    (r.not_scored || []).map(s => dim(s.dimension, t('not_scored'), s.reason)).join('');
+  const pictured = (id, href, inner) => '<a class="shot" href="' + esc(href) + '" target="_blank" rel="noopener"><img loading="lazy" src="' + esc(href) +
+    '" alt="' + esc(t('step_picture', { id: id })) + '" />' + inner + '</a>';
   const steps = r.steps.map(s => {
     const width = Math.max(4, Math.round(((s.duration_ms || 0) / globalMax) * 100));
     const cls = s.status === 'pass' ? '' : s.status;
-    return '<tr><td>' + esc(s.step_id) + '</td>' +
-      '<td>' + esc(s.step_type) + '</td>' +
+    // What the calling AI did there, and the address it ended at when that says more.
+    const out = s.output && Array.isArray(s.output.did) ? s.output : { did: [] };
+    const did = out.did.concat(out.url && !out.did.includes('open ' + out.url) ? out.url : []);
+    return '<tr><td>' + (s.screenshot ? '<a href="' + esc(s.screenshot) + '" target="_blank" rel="noopener">' + esc(s.step_id) + '</a>' : esc(s.step_id)) + '</td>' +
+      '<td>' + esc(s.step_type) + did.map(d => '<div class="did">' + esc(d) + '</div>').join('') + '</td>' +
       '<td class="status-' + esc(s.status) + '">' + esc(s.status) + '</td>' +
       '<td>' + (s.duration_ms || 0) + 'ms</td>' +
       '<td class="bar-cell"><div class="bar"><div class="bar-fill ' + esc(cls) + '" style="width:' + width + '%"></div></div></td>' +
       '<td>' + esc(s.execution_method || '') + '</td></tr>';
   }).join('');
   const issues = r.issues.map(i =>
-    '<div class="issue ' + esc(i.severity) + '"><span class="sev">' + esc(i.severity) + '</span>' + esc(i.description) +
-    (i.recommendation ? '<div class="rec">→ ' + esc(i.recommendation) + '</div>' : '') + '</div>'
+    '<div class="issue ' + esc(i.severity) + (i.screenshot ? ' pictured' : '') + '">' +
+    (i.screenshot ? pictured(i.step_id || '', i.screenshot, i.step_id ? esc(t('step_picture', { id: i.step_id })) : '') : '') +
+    '<div class="text"><span class="sev">' + esc(i.severity) + '</span>' + esc(i.description) +
+    (i.recommendation ? '<div class="rec">→ ' + esc(i.recommendation) + '</div>' : '') + '</div></div>'
   ).join('');
 
   const stepHeader = '<tr>' +

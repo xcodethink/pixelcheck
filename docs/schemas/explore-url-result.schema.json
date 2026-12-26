@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/explore-url-result.schema.json",
   "title": "ExploreUrlResult",
   "description": "MCP tool envelope returned by explore_url.",
-  "x-result-schema-version": "2.1.0",
+  "x-result-schema-version": "3.0.0",
   "$ref": "#/definitions/ExploreUrlResult",
   "definitions": {
     "ExploreUrlResult": {
@@ -67,6 +67,38 @@
         },
         "report_html": {
           "type": "string"
+        },
+        "judged_by": {
+          "type": "string",
+          "enum": [
+            "caller",
+            "model"
+          ]
+        },
+        "not_scored": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dimension": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "dimension",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

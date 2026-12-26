@@ -54,7 +54,8 @@
  * architecture rather than that project's persistent session model.
  */
 
-import type { BrowserContext, Page } from "playwright";
+import type { BrowserContext, Page, Request } from "playwright";
+import { isMocked } from "./mocks.js";
 import {
   DEFAULT_SENSITIVE_KEY_PATTERNS,
   isSensitiveKey,
@@ -62,6 +63,7 @@ import {
 } from "./secrets.js";
 import { redactText, redactUrl } from "./url-redaction.js";
 import { PageNotAnsweringError, withinReadLimit } from "./page-read-limit.js";
+import { removableListeners } from "./removable-listeners.js";
 
 // ─────────────────────────────────────────────────────────────
 // Caps and constants (exported so primitives + tests can reference them)
@@ -132,6 +134,8 @@ export interface NetworkRequestEntry {
   duration_ms: number | null;
   size_bytes: number | null;
   from_cache?: boolean;
+  /** A rule of the call (`mocks`) answered it; it did not reach the server. */
+  mocked?: true;
 }
 
 export interface NetworkFailureEntry {
@@ -139,6 +143,8 @@ export interface NetworkFailureEntry {
   method: string;
   resource_type?: string;
   error_text: string;
+  /** A rule of the call (`mocks`) failed it; it did not reach the server. */
+  mocked?: true;
 }
 
 export interface NetworkLog {
@@ -215,11 +221,11 @@ export class WhiteboxCollector {
     number,
     { last_seen_url: string; last_seen_title: string }
   >();
-  /** True if attach() has been called. */
-  private attached = false;
+  /** Takes the listeners off again; set while they are on. */
+  private listening: Array<{ removeAll(): void }> | undefined;
 
   // network tracking — keyed by Playwright Request identity
-  private readonly requests = new Map<unknown, RequestRecord>();
+  private readonly requests = new Map<Request, RequestRecord>();
   /** Total requests observed (may exceed NETWORK_REQUEST_CAP). */
   private requestCount = 0;
   /** Total failures observed. */
@@ -243,13 +249,15 @@ export class WhiteboxCollector {
 
   /** Register listeners on the context + main page. Idempotent. */
   attach(): void {
-    if (this.attached) return;
-    this.attached = true;
+    if (this.listening) return;
+    const context = removableListeners(this.context);
+    const mainPage = removableListeners(this.mainPage);
+    this.listening = [context, mainPage];
 
     // Popup tracking — captures secondary pages opened by main or by
     // other popups. Listener is attached AFTER mainPage exists so the
     // main page itself isn't counted.
-    this.context.on("page", (p: Page) => {
+    context.on("page", (p: Page) => {
       if (this.popups.length >= POPUP_CAP) {
         // Eagerly close — prevents resource leak from runaway
         // window.open() loops. Silent: a console.warn would violate
@@ -262,7 +270,7 @@ export class WhiteboxCollector {
     });
 
     // Network — request started.
-    this.mainPage.on("request", (req) => {
+    mainPage.on("request", (req) => {
       if (this.requestCount >= NETWORK_REQUEST_CAP) {
         // Past cap: still bump counter so `truncated_count` is accurate;
         // but don't store per-entry data.
@@ -283,7 +291,7 @@ export class WhiteboxCollector {
     });
 
     // Network — response arrived.
-    this.mainPage.on("response", (resp) => {
+    mainPage.on("response", (resp) => {
       const rec = this.requests.get(resp.request());
       if (!rec) return;
       rec.status = resp.status();
@@ -306,7 +314,7 @@ export class WhiteboxCollector {
     });
 
     // Network — request failed (DNS / TLS / aborted / etc).
-    this.mainPage.on("requestfailed", (req) => {
+    mainPage.on("requestfailed", (req) => {
       this.failureCount++;
       const rec = this.requests.get(req);
       if (rec) {
@@ -314,6 +322,15 @@ export class WhiteboxCollector {
         rec.end_ms = Date.now();
       }
     });
+  }
+
+  /**
+   * Take the listeners off again, for a browser that stays open after the
+   * call. What was gathered until then can still be collected.
+   */
+  detach(): void {
+    for (const target of this.listening ?? []) target.removeAll();
+    this.listening = undefined;
   }
 
   /**
@@ -407,13 +424,15 @@ export class WhiteboxCollector {
   private serializeNetwork(): NetworkLog {
     const requests: NetworkRequestEntry[] = [];
     const failures: NetworkFailureEntry[] = [];
-    for (const rec of this.requests.values()) {
+    for (const [request, rec] of this.requests) {
+      const mocked = isMocked(request) ? { mocked: true as const } : {};
       if (rec.failure_text !== null) {
         failures.push({
           url: redactUrl(rec.url),
           method: rec.method,
           resource_type: rec.resource_type,
           error_text: rec.failure_text,
+          ...mocked,
         });
       } else {
         const duration =
@@ -426,6 +445,7 @@ export class WhiteboxCollector {
           duration_ms: duration,
           size_bytes: rec.size_bytes,
           from_cache: rec.from_cache,
+          ...mocked,
         });
       }
     }

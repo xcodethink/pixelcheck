@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { callVision, extractJson, type VisionResponse } from "./llm.js";
 import { compressForVision } from "./image.js";
+import { textForModel } from "./model-text.js";
 import type { Persona, Scenario, DimensionScore, Issue } from "./types.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 
@@ -187,7 +188,7 @@ Persona context:
 Critical concerns for this persona:
 ${persona.critical_concerns.map((c) => `  - ${c}`).join("\n") || "  (none specified)"}
 
-The user is attempting: ${scenario.goal}
+The user is attempting: ${textForModel(scenario.goal)}
 
 You MUST return a single valid JSON object matching this schema:
 {
@@ -244,7 +245,7 @@ Guidelines:
 
 function buildUserPrompt(instruction: string, scenario: Scenario): string {
   const dims = scenario.scoring_dimensions.join(", ");
-  return `${instruction}
+  return `${textForModel(instruction)}
 
 Score the screenshot on these dimensions: ${dims}
 

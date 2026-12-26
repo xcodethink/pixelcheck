@@ -39,9 +39,10 @@ export class SessionStore {
     };
 
     if (outputDir) {
-      fs.mkdirSync(outputDir, { recursive: true });
+      // Readable by this user only: the events tell what was done on a page.
+      fs.mkdirSync(outputDir, { recursive: true, mode: 0o700 });
       const ndjsonPath = path.join(outputDir, "events.ndjson");
-      this._writeStream = fs.createWriteStream(ndjsonPath, { flags: "a" });
+      this._writeStream = fs.createWriteStream(ndjsonPath, { flags: "a", mode: 0o600 });
     }
   }
 

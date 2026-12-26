@@ -2,7 +2,8 @@
 #
 # Matrix: 4 platforms × 2 Node versions = 8 configurations.
 # Steps: clean install → build → unit tests → schemas idempotence
-#        → dependency audit (production, moderate+, named exceptions).
+#        → dependency audit (production, moderate+, named exceptions)
+#        → unit tests again without the optional component.
 #
 # Why this exists:
 # Pre-T26 the project had ZERO CI workflows running its own tests —
@@ -101,9 +102,10 @@ jobs:
         #
         # Four steps below run once per push rather than once per cell, and
         # they say so by naming the lowest version in this list: lint,
-        # license:check, check:vendor-integrity and check:vendor-drift. Change
-        # this list without re-anchoring them and all four stop running, with
-        # nothing failing to say so.
+        # license:check, check:vendor-integrity and check:vendor-drift. The
+        # run without the optional component names it too, once per platform.
+        # Change this list without re-anchoring them and all five stop
+        # running, with nothing failing to say so.
         node: [22, 24]
     steps:
       - name: Checkout
@@ -167,6 +169,9 @@ jobs:
         # 17 LOW advisories below the gate (one root cause,
         # @ai-sdk/provider-utils).
         # SECURITY.md has the current state.
+        #
+        # It also audits agent-component/package-lock.json, which
+        # `pixelcheck install agent` installs.
         run: npm run check:audit
 
       - name: License compliance (allowlist)
@@ -200,3 +205,18 @@ jobs:
         env:
           AUDIT_VENDOR_DRIFT_SKIP_IF_MISSING: "1"
         run: npm run check:vendor-drift
+
+      - name: Unit tests without the optional component
+        # Stagehand is an optional peer dependency: a plain install does not
+        # have it. The suite above ran with it, as a dev dependency; here it
+        # is taken out and the suite runs again. One Node version on every
+        # platform is enough, since whether a package is found does not
+        # depend on the Node version. Last, because it changes node_modules.
+        # tests/agent-component.test.ts fails if a copy is found after all.
+        if: matrix.node == 22
+        shell: bash
+        env:
+          PIXELCHECK_TEST_WITHOUT_AGENT: "1"
+        run: |
+          npm uninstall --no-save --ignore-scripts --no-audit --no-fund @browserbasehq/stagehand
+          npx vitest run

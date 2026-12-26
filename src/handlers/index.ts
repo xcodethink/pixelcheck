@@ -19,6 +19,8 @@ import { parseAxeTags, expandAxeStandard } from "../core/wcag.js";
 import { runComputerUseTask } from "../core/computer-use.js";
 import { ComputerUseLimitError } from "../core/computer-use-limit.js";
 import { substituteTemplate, substituteTemplateForModel } from "../core/scenario.js";
+import { hostIsOpen } from "../core/written-urls.js";
+import { fileNamePart } from "../core/unit-id.js";
 import { withRetry } from "../core/retry.js";
 import { waitForMessage } from "../core/email.js";
 import { diffAgainstBaseline, type DiffResult } from "../core/visual-diff.js";
@@ -30,6 +32,9 @@ import {
   stagehandActFailure,
   StagehandActFailedError,
 } from "../core/stagehand-act-result.js";
+import { ActMaybeAppliedError, clickVerb, provesNothingDone, type ClickVerb } from "../core/act-fallback.js";
+import { CallCancelledError, cancelOr } from "../core/call-scope.js";
+import { CustomHandlerRefusedError } from "../core/custom-handlers.js";
 
 export interface StepContext {
   page: Page;
@@ -51,6 +56,8 @@ export interface StepContext {
   baselineDir?: string;
   /** Diff results accumulator */
   diffResults: DiffResult[];
+  /** Whether a `custom` step may load its handler file. Without it the step fails, and the file is not loaded. */
+  allowCustomHandlers?: boolean;
 }
 
 /**
@@ -130,7 +137,8 @@ export async function executeStep(
     return {
       step_id: step.id,
       step_type: step.type,
-      status: step.critical ? "fail" : "warn",
+      // Code that was not allowed to run is not a step that passed with a warning.
+      status: step.critical || err instanceof CustomHandlerRefusedError ? "fail" : "warn",
       duration_ms: Date.now() - startedAt,
       error: message,
       retries_used: retriesUsed,
@@ -179,7 +187,7 @@ async function dispatch(step: Step, ctx: StepContext, origin: StepOrigin): Promi
     case "computer_use":
       return await handleComputerUse(step, ctx, origin);
     case "custom":
-      return await handleCustom(step, ctx);
+      return await handleCustom(step, ctx, origin);
     default: {
       const _exhaustive: never = step;
       throw new Error(`Unknown step type: ${(_exhaustive as Step).type}`);
@@ -229,8 +237,11 @@ async function handleVisit(
     // in the chain the run began.
     await assertModelVisitAllowed(url, ctx.scenario.start_url);
   } else {
-    // A scenario's visit starts a new chain for the network guard.
-    beginChainFor(ctx.page, url);
+    // A scenario's visit starts a new chain for the network guard, unless
+    // what an earlier step read (a link in a page or an email) chose the
+    // host: that is not an address the user wrote.
+    const written = substituteTemplate(step.url, { ...tplCtx(ctx), store: undefined });
+    if (!hostIsOpen(written)) beginChainFor(ctx.page, url);
   }
   const before = ctx.page.url();
   // Whether the main frame committed a page for this visit: a redirect can
@@ -313,11 +324,11 @@ function withoutHash(url: string): string {
 
 /**
  * A redirect can land a model-written visit somewhere the URL check
- * refuses. Inside an MCP call the guard's proxy judged every hop; from the
- * command line there is no proxy, so check where the navigation ended, and
- * leave a refused page at once. This is the only check there: a page can
- * still send the browser elsewhere after it, with a meta refresh or a
- * script.
+ * refuses. Behind the network guard its proxy judged every hop; in a run
+ * without it (`--no-guard`, or a proxy the guard cannot use) there is no
+ * proxy, so check where the navigation ended, and leave a refused page at
+ * once. This is the only check there: a page can still send the browser
+ * elsewhere after it, with a meta refresh or a script.
  */
 async function leaveIfRefused(ctx: StepContext, url: string): Promise<void> {
   const landed = ctx.page.url();
@@ -363,17 +374,23 @@ async function leavePage(page: Page): Promise<boolean> {
 }
 
 /**
- * handleAct — 4-Layer Reliability Stack
+ * An `act` step: the instruction goes to Stagehand, and when that fails
+ * without having done anything, to other ways of doing the same.
  *
  * Layer 1: Page stability gate (waitForPageStable)
  * Layer 2: Primary — Stagehand semantic action
- * Layer 3a: Selector Hint — direct Playwright click if selector_hint provided
+ * Layer 3a: Selector Hint — click the author's `selector_hint`, when a click
+ *           is all the instruction asks for
  * Layer 3b: Instruction Mutation — rephrase/decompose/specify the instruction
+ * Layer 3c: Auto Selector — click an element Stagehand names a click for
  * Layer 4: Computer Use — autonomous pixel-level fallback (Sonnet for default,
  *          Opus for critical_review steps)
  *
- * Each layer only fires if the previous one failed. The execution_method
- * field in the result tracks which layer ultimately succeeded.
+ * A layer runs only when the one before it did nothing to the page
+ * (`provesNothingDone`). After any other failure the step ends there, with
+ * `ActMaybeAppliedError`: the action may have happened, and doing it again
+ * could send a form twice. The execution_method field in the result tracks
+ * which layer ultimately succeeded.
  */
 async function handleAct(
   step: Extract<Step, { type: "act" }>,
@@ -388,151 +405,200 @@ async function handleAct(
   await waitForPageStable(ctx.page, { timeout: 6000 });
 
   // ── Layer 2: Stagehand Semantic Action (primary) ─────────────────
+  let primaryError: unknown;
   try {
     const result = await ctx.stagehand.act({ action: instruction, ...withVariables(variables) });
     const notPerformed = stagehandActFailure(result);
     if (notPerformed) return actNotPerformed(step, notPerformed);
     return { status: "pass", output: result, execution_method: "stagehand" };
-  } catch (stagehandErr) {
-    // A rejection from a later layer that already reported "not performed"
-    // must surface as is, not start the cascade over. So must a budget
-    // refusal: the run is out of money, and no other route should try the
-    // action instead.
-    if (stagehandErr instanceof StagehandActFailedError) throw stagehandErr;
-    if (stagehandErr instanceof BudgetExceededError) throw stagehandErr;
-    // Primary failed — cascade through fallback layers
-    const primaryError =
-      stagehandErr instanceof Error ? stagehandErr.message : String(stagehandErr);
+  } catch (err) {
+    primaryError = goOnAfter(err);
+  }
 
-    // ── Layer 3a: Selector Hint (direct Playwright) ──────────────
-    if (step.selector_hint) {
+  // ── Layer 3a: Selector Hint (direct Playwright) ──────────────
+  const verb = clickVerb(instruction);
+  if (step.selector_hint && verb && (await clickOn(ctx.page, step.selector_hint, verb, 5000))) {
+    return {
+      status: "pass",
+      output: { method: "selector_hint", selector: step.selector_hint },
+      execution_method: "selector_hint",
+    };
+  }
+
+  // ── Layer 3b: Instruction Mutation (LLM rewrite + local mutations) ──
+  const rewritten = await tryRewritten(step, instruction, variables, ctx);
+  if (rewritten) return rewritten;
+
+  // ── Layer 3c: Auto Selector Discovery (observe → click) ─────
+  for (const selector of await autoDiscoverSelectors(instruction, ctx.stagehand)) {
+    if (await clickOn(ctx.page, selector, "click", 3000)) {
+      return {
+        status: "pass",
+        output: { method: "auto_selector", selector, original: instruction },
+        execution_method: "selector_hint",
+      };
+    }
+  }
+
+  // ── Layer 4: Computer Use (autonomous fallback) ──────────────
+  // Default to computer_use for act steps unless explicitly set to "skip" or "fail"
+  const effectiveFallback = step.fallback ?? "computer_use";
+  const reason = primaryError instanceof Error ? primaryError.message : String(primaryError);
+  if (effectiveFallback === "computer_use") {
+    // Use lightweight Sonnet mode for non-critical steps (3 iterations),
+    // full Opus mode for critical_review steps (8 iterations).
+    const isCritical = step.critical || step.critical_review;
+    const cu = await computerUseCounted(
+      {
+        page: ctx.page,
+        task: instruction,
+        model: isCritical ? ctx.models.computerUse : ctx.models.default,
+        maxIterations: isCritical ? 8 : 3,
+        ...withVariables(variables),
+      },
+      ctx,
+    );
+    // A task that used all its turns did not finish: the step is not a
+    // pass. No further layer runs, since the page may be part-way through.
+    const { reachedLimit, ...cuOutput } = cu;
+    if (reachedLimit) throw new ComputerUseLimitError(instruction, cu.iterations);
+    return {
+      status: "pass",
+      output: {
+        method: "computer_use",
+        primary_error: reason,
+        ...cuOutput,
+      },
+      execution_method: "computer_use",
+    };
+  }
+
+  // ── Layer 4 (skip mode): skip step if configured ─────────────
+  if (effectiveFallback === "skip") {
+    return { status: "skip", output: { skipped: true, reason } };
+  }
+
+  // All layers exhausted — propagate the original error
+  throw primaryError;
+}
+
+/** Errors that end an `act` step as they are, whatever their text says. */
+const ENDS_THE_STEP = [
+  // Stagehand's own report that it could not perform the action, some of
+  // which may have run; see `actNotPerformed`.
+  StagehandActFailedError,
+  ActMaybeAppliedError,
+  // The run is out of money, and no other route should try the action.
+  BudgetExceededError,
+  CallCancelledError,
+];
+
+/**
+ * Decide what a failed attempt at the action means for the rest of the
+ * step. Returns the error when it proves nothing was done, so the next
+ * layer may try. Otherwise throws, which ends the step, and unless the
+ * error says it all, says that the action may already have happened.
+ * `fallback: skip` does not turn that into a skipped step, which would say
+ * that nothing was done.
+ */
+function goOnAfter(caught: unknown): unknown {
+  const err = cancelOr(caught);
+  if (ENDS_THE_STEP.some((type) => err instanceof type)) throw err;
+  if (!provesNothingDone(err)) throw new ActMaybeAppliedError(err);
+  return err;
+}
+
+/**
+ * Layer 3b: give Stagehand the instruction in other words. Returns the
+ * step's result, or undefined when none of the rewrites did anything.
+ */
+async function tryRewritten(
+  step: Extract<Step, { type: "act" }>,
+  instruction: string,
+  variables: Record<string, string>,
+  ctx: StepContext,
+): Promise<Partial<StepResult> | undefined> {
+  // Writing them touches nothing on the page, so a failure here is no obstacle.
+  const mutations = await generateMutations(instruction, ctx.page, ctx.cost).catch(() => []);
+  const placeholders = Object.keys(variables)
+    .map((name) => `%${name}%`)
+    .filter((token) => instruction.includes(token));
+
+  for (const { type, instructions } of mutations) {
+    // The parts of a split instruction are done in order, and only all of
+    // them together are the step. Any other rewrite is the whole step again.
+    const attempts = type === "decompose" ? [instructions] : instructions.map((one) => [one]);
+    for (const parts of attempts) {
+      // A rewrite that lost a secret's `%name%` placeholder would have
+      // Stagehand type something else in its place, and pass; it is not
+      // tried. Nor is a split instruction with a part that has none.
+      if (parts.some((part) => placeholders.some((token) => !part.includes(token)))) continue;
+      let done = 0;
+      let result: unknown;
       try {
-        const el = ctx.page.locator(step.selector_hint).first();
-        await el.waitFor({ state: "visible", timeout: 5000 });
-        await el.click();
-        // Brief settle after click
-        await ctx.page.waitForTimeout(300);
-        return {
-          status: "pass",
-          output: { method: "selector_hint", selector: step.selector_hint },
-          execution_method: "selector_hint",
-        };
-      } catch {
-        // Selector hint also failed — continue to Layer 3b
-      }
-    }
-
-    // ── Layer 3b: Instruction Mutation (LLM rewrite + local mutations) ──
-    // A rewrite that lost a secret's `%name%` placeholder would have
-    // Stagehand type something else in its place, and pass; it is not tried.
-    const placeholders = Object.keys(variables)
-      .map((name) => `%${name}%`)
-      .filter((token) => instruction.includes(token));
-    try {
-      const mutations = await generateMutations(instruction, ctx.page, ctx.cost);
-      for (const mutation of mutations) {
-        for (const mutatedInstruction of mutation.instructions) {
-          if (placeholders.some((token) => !mutatedInstruction.includes(token))) continue;
-          try {
-            // Re-gate stability before each mutation attempt
-            await waitForPageStable(ctx.page, { timeout: 3000, skipNetwork: true });
-            const result = await ctx.stagehand.act({
-              action: mutatedInstruction,
-              ...withVariables(variables),
-            });
-            const notPerformed = stagehandActFailure(result);
-            if (notPerformed) return actNotPerformed(step, notPerformed);
-            return {
-              status: "pass",
-              output: {
-                method: "instruction_mutation",
-                mutation_type: mutation.type,
-                original: instruction,
-                mutated: mutatedInstruction,
-                result,
-              },
-              execution_method: "instruction_mutation",
-            };
-          } catch (mutationErr) {
-            if (mutationErr instanceof StagehandActFailedError) throw mutationErr;
-            if (mutationErr instanceof BudgetExceededError) throw mutationErr;
-            // This mutation also failed — try next
-            continue;
+        for (const part of parts) {
+          // Re-gate stability before each attempt
+          await waitForPageStable(ctx.page, { timeout: 3000, skipNetwork: true });
+          result = await ctx.stagehand.act({ action: part, ...withVariables(variables) });
+          const notPerformed = stagehandActFailure(result);
+          if (notPerformed) {
+            // The parts before this one did act, so the step cannot be skipped.
+            if (done > 0) throw new ActMaybeAppliedError(notPerformed);
+            return actNotPerformed(step, notPerformed);
           }
+          done++;
         }
+      } catch (err) {
+        goOnAfter(err);
+        // This part did nothing, but the ones before it did.
+        if (done > 0) throw new ActMaybeAppliedError(err);
+        continue;
       }
-    } catch (mutationErr) {
-      if (mutationErr instanceof StagehandActFailedError) throw mutationErr;
-      if (mutationErr instanceof BudgetExceededError) throw mutationErr;
-      // Mutation generation itself failed — continue to Layer 3c
-    }
-
-    // ── Layer 3c: Auto Selector Discovery (observe → click) ─────
-    try {
-      const selectors = await autoDiscoverSelectors(instruction, ctx.stagehand);
-      for (const selector of selectors) {
-        try {
-          const el = ctx.page.locator(selector).first();
-          await el.waitFor({ state: "visible", timeout: 3000 });
-          await el.click();
-          await ctx.page.waitForTimeout(300);
-          return {
-            status: "pass",
-            output: { method: "auto_selector", selector, original: instruction },
-            execution_method: "selector_hint",
-          };
-        } catch {
-          // This selector didn't work — try next
-          continue;
-        }
-      }
-    } catch {
-      // observe() failed — continue to Layer 4
-    }
-
-    // ── Layer 4: Computer Use (autonomous fallback) ──────────────
-    // Default to computer_use for act steps unless explicitly set to "skip" or "fail"
-    const effectiveFallback = step.fallback ?? "computer_use";
-    if (effectiveFallback === "computer_use") {
-      // Use lightweight Sonnet mode for non-critical steps (3 iterations),
-      // full Opus mode for critical_review steps (8 iterations).
-      const isCritical = step.critical || step.critical_review;
-      const cu = await computerUseCounted(
-        {
-          page: ctx.page,
-          task: instruction,
-          model: isCritical ? ctx.models.computerUse : ctx.models.default,
-          maxIterations: isCritical ? 8 : 3,
-          ...withVariables(variables),
-        },
-        ctx,
-      );
-      // A task that used all its turns did not finish: the step is not a
-      // pass. No further layer runs, since the page may be part-way through.
-      const { reachedLimit, ...cuOutput } = cu;
-      if (reachedLimit) throw new ComputerUseLimitError(instruction, cu.iterations);
       return {
         status: "pass",
         output: {
-          method: "computer_use",
-          primary_error: primaryError,
-          ...cuOutput,
+          method: "instruction_mutation",
+          mutation_type: type,
+          original: instruction,
+          mutated: parts.join(", then "),
+          result,
         },
-        execution_method: "computer_use",
+        execution_method: "instruction_mutation",
       };
     }
-
-    // ── Layer 4 (skip mode): skip step if configured ─────────────
-    if (effectiveFallback === "skip") {
-      return {
-        status: "skip",
-        output: { skipped: true, reason: primaryError },
-      };
-    }
-
-    // All layers exhausted — propagate the original error
-    throw stagehandErr;
   }
+  return undefined;
+}
+
+/**
+ * Layers 3a and 3c: do the instruction by one click on `selector`. Returns
+ * false when that element cannot be clicked, or a click on it is not what
+ * `verb` asks for; nothing was done to the page then. Once the click has
+ * been sent, a failure is `ActMaybeAppliedError`.
+ */
+async function clickOn(page: Page, selector: string, verb: ClickVerb, visibleTimeout: number): Promise<boolean> {
+  const el = page.locator(selector).first();
+  // "Check the box": a click would uncheck one that is checked, and
+  // `check()` refuses an element that is no checkbox.
+  const press = (opts?: { trial: true }): Promise<void> => (verb === "check" ? el.check(opts) : el.click(opts));
+  try {
+    await el.waitFor({ state: "visible", timeout: visibleTimeout });
+    // A click on a list opens it and chooses nothing.
+    if (verb === "choose" && (await el.evaluate((node) => node.nodeName)) === "SELECT") return false;
+    // All that Playwright checks before a click, without the click.
+    await press({ trial: true });
+  } catch {
+    return false;
+  }
+  try {
+    await press();
+  } catch (err) {
+    goOnAfter(err);
+    return false;
+  }
+  // Brief settle. The click may have closed the page, which undoes nothing.
+  await page.waitForTimeout(300).catch(() => undefined);
+  return true;
 }
 
 /**
@@ -968,7 +1034,7 @@ async function handleCheckEmail(
 
   if (!message) {
     throw new Error(
-      `Email did not arrive within ${step.wait_seconds}s (subject contains: "${subjectMatch ?? "*"}")`,
+      `Email did not arrive within ${step.wait_seconds}s (subject contains: "${step.expected_subject_contains ?? "*"}")`,
     );
   }
   return {
@@ -1008,7 +1074,7 @@ async function maybeDiff(
   if (!ctx.baselineDir) return undefined;
 
   const fileName = path.basename(currentPath);
-  const baselineKey = `${ctx.persona.id}__${ctx.scenario.id}__${stepId}.png`;
+  const baselineKey = fileNamePart(`${ctx.persona.id}__${ctx.scenario.id}__${stepId}`) + ".png";
   const baselinePath = path.join(ctx.baselineDir, baselineKey);
   const diffOutput = path.join(
     path.dirname(currentPath),
@@ -1092,10 +1158,12 @@ async function handleComputerUse(
 async function handleCustom(
   step: Extract<Step, { type: "custom" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
   // Custom handlers are loaded via dynamic import. They must export a default
   // async function (step, ctx) => Partial<StepResult>.
   const handlerPath = step.handler;
+  if (origin === "model" || !ctx.allowCustomHandlers) throw new CustomHandlerRefusedError(handlerPath, origin);
   try {
     const mod = (await import(handlerPath)) as {
       default?: (s: typeof step, c: StepContext) => Promise<Partial<StepResult>>;

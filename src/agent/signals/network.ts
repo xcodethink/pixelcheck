@@ -17,6 +17,7 @@
  */
 
 import type { Page, Request, Response } from "playwright";
+import { currentNetGuard, refusedBy } from "../../core/net-guard/scope.js";
 import { redactUrl } from "../../core/url-redaction.js";
 
 export interface NetworkRequest {
@@ -27,6 +28,8 @@ export interface NetworkRequest {
   resource_type: string;
   failed: boolean;
   failure_reason?: string;
+  /** The network guard refused it, so it never reached the address: neither a failure of the page nor an answer. */
+  refused?: true;
   started_at: number; // epoch ms
 }
 
@@ -65,21 +68,30 @@ export class NetworkSignalCollector {
   private _onResponse = (res: Response): void => {
     const rec = this._records.get(res.request());
     if (!rec) return;
+    if (this._refused(rec.url)) rec.refused = true;
     rec.status = res.status();
     rec.duration_ms = Date.now() - rec.started_at;
   };
   private _onRequestFailed = (req: Request): void => {
     const rec = this._records.get(req);
     if (!rec) return;
+    if (this._refused(rec.url)) rec.refused = true;
     rec.failed = true;
     rec.failure_reason = req.failure()?.errorText ?? "unknown";
     rec.duration_ms = Date.now() - rec.started_at;
   };
 
+  /** The guard the page is behind, if any. */
+  private readonly _guard = currentNetGuard();
+
   constructor(
     private _page: Page,
     private _slowThresholdMs: number = 3000,
   ) {}
+
+  private _refused(url: string): boolean {
+    return this._guard !== undefined && refusedBy(this._guard, url) !== undefined;
+  }
 
   /**
    * Start listening. Idempotent — calling twice is a no-op.
@@ -125,6 +137,8 @@ export class NetworkSignalCollector {
     const statusCounts: Record<string, number> = {};
 
     for (const r of all) {
+      // What the network guard refused did not fail because of the page.
+      if (r.refused) continue;
       if (r.failed) {
         failures.push(r);
         statusCounts.err = (statusCounts.err ?? 0) + 1;
@@ -155,6 +169,7 @@ export class NetworkSignalCollector {
    */
   findMatching(matcher: NetworkMatcher): NetworkRequest[] {
     return Array.from(this._records.values()).filter((r) => {
+      if (r.refused) return false;
       if (matcher.url_pattern) {
         if (matcher.url_pattern.startsWith("re:")) {
           const re = new RegExp(matcher.url_pattern.slice(3));

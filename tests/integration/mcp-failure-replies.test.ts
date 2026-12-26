@@ -10,21 +10,24 @@
  * reason, and `compare` with about 15,800.
  *
  * ANTHROPIC_API_KEY is removed for the whole file, so no model is called
- * and nothing is spent.
+ * and nothing is spent. PIXELCHECK_JUDGE_BY asks for a model, since without
+ * a key the calling AI would judge and the missing key would be no failure.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import * as fs from "node:fs";
-import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 
 import { buildDefaultRegistry } from "../../src/mcp/server.js";
-import { FAILURE_REPLY_MAX_CHARS, type ToolResult } from "../../src/mcp/result.js";
+import { FAILURE_REPLY_MAX_CHARS, type ToolContent, type ToolResult } from "../../src/mcp/result.js";
+import { CLOSED_PORT } from "../fixtures/closed-port.js";
 import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
+import { textOf } from "../helpers/reply-text.js";
 
 const ENV_KEYS = [
   "ANTHROPIC_API_KEY",
+  "PIXELCHECK_JUDGE_BY",
   "PIXELCHECK_HOME",
   "PIXELCHECK_ALLOW_PRIVATE",
   "PIXELCHECK_UNIT_DEADLINE_MS",
@@ -33,19 +36,12 @@ const savedEnv: Record<string, string | undefined> = {};
 let savedCwd: string;
 let workspace: string;
 let fixture: FixtureServer;
-let closedUrl: string;
-
-async function closedPortUrl(): Promise<string> {
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as net.AddressInfo).port;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return `http://127.0.0.1:${port}/`;
-}
+const closedUrl = `http://127.0.0.1:${CLOSED_PORT}/`;
 
 beforeAll(async () => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
   delete process.env.ANTHROPIC_API_KEY;
+  process.env.PIXELCHECK_JUDGE_BY = "model";
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-failure-replies-"));
   process.env.PIXELCHECK_HOME = path.join(workspace, "home");
   process.env.PIXELCHECK_ALLOW_PRIVATE = "1";
@@ -55,7 +51,6 @@ beforeAll(async () => {
   savedCwd = process.cwd();
   process.chdir(workspace);
   fixture = await startFixtureServer();
-  closedUrl = await closedPortUrl();
 }, 60_000);
 
 afterAll(async () => {
@@ -107,8 +102,8 @@ function screenshotPaths(parsed: Record<string, unknown>): string[] {
   return out;
 }
 
-function expectFailureReply(result: ToolResult, url: string, reason: RegExp): void {
-  const body = result.content[0]!.text;
+function expectFailureReply(result: ToolResult<ToolContent>, url: string, reason: RegExp): void {
+  const body = textOf(result.content[0]);
   expect(result.isError, body.slice(0, 600)).toBe(true);
   expect(body.length).toBeLessThanOrEqual(FAILURE_REPLY_MAX_CHARS);
   const parsed = JSON.parse(body) as Record<string, unknown>;
@@ -143,7 +138,7 @@ describe("URL tools: the page does not open", () => {
   }
 });
 
-describe("URL tools: no API key", () => {
+describe("URL tools: a model asked for, and no API key", () => {
   for (const name of TOOLS) {
     it(`${name} reports isError and names the missing key`, async () => {
       const tool = registry.get(name)!;

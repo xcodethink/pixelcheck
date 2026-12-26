@@ -6,8 +6,9 @@
  * returns a stamped JSON ToolResult (envelope).
  *
  * Persona resolution: identical to the `see` MCP wrapper
- * (`loadPersonaHints`): the bundled personas supply viewport, locale and
- * timezone, and an unknown id runs with act's defaults and says so.
+ * (`loadPersonaHints`): the bundled personas supply viewport, locale,
+ * timezone and network speed, and an unknown id runs with act's defaults
+ * and says so.
  *
  * Cost-guard: vision spend (note steps and Stagehand-internal LLM calls)
  * inherits from the dispatcher's withCostRun scope. The persistent ledger
@@ -19,15 +20,29 @@ import {
   type ActOptions,
   type ActStep,
 } from "../../core/primitives/act.js";
+import type { DialogAnswer } from "../../core/dialogs.js";
+import type { OptionChoice } from "../../core/page-operations.js";
 import type { WaitFor } from "../../core/primitives/see.js";
+import { checkSaveTest, savedTestText, type SaveTest } from "../../core/codegen/save-test.js";
+import { checkUploads, MAX_UPLOAD_FILES } from "../../core/upload-guard.js";
 import { ActResultSchema } from "../../core/result-schema.js";
-import { stampedTextResult, type ToolResult } from "../result.js";
-import { pageStatusNotice } from "../page-status-notice.js";
+import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
+import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
-import { markPageText } from "../page-text.js";
-import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
+import { INLINE_IMAGE_ARGS, inlineImage, wantedPart, withInlineImage } from "../inline-image.js";
+import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
+import { requireString, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
+import { runInPlace, SESSION_ARGS, sessionArg, urlArg, withNotices } from "../session-call.js";
+import { SIMULATION_ARGS, simulationArgs, simulationNotice } from "../simulation.js";
+import { SessionArgumentError } from "../../core/session/index.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
+
+/** A field that takes one value, or an array of them. */
+const ONE_OR_SEVERAL = (type: "string" | "number"): { type: string[]; items: { type: string } } => ({
+  type: [type, "array"],
+  items: { type },
+});
 
 /**
  * One step. A field's description names in brackets the step types that use
@@ -37,7 +52,7 @@ import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 export const stepShape = {
   type: "object",
   description:
-    "A single action. type=goto/click/fill/press/wait/wait_for/scroll/screenshot are deterministic (no LLM). type=act runs natural-language Stagehand action; type=note runs one vision call to answer a question about the current screen.",
+    "One action. `act` and `note` call a model; every other type is deterministic.",
   properties: {
     type: {
       type: "string",
@@ -46,6 +61,13 @@ export const stepShape = {
         "click",
         "fill",
         "press",
+        "hover",
+        "select",
+        "upload",
+        "drag",
+        "tab",
+        "back",
+        "offline",
         "wait",
         "wait_for",
         "scroll",
@@ -58,9 +80,12 @@ export const stepShape = {
     selector: {
       type: "string",
       description:
-        "[click/fill/wait_for/scroll] CSS selector. [press] Optional — if absent, key is sent to the page-level keyboard.",
+        "[click/fill/hover/select/upload/wait_for/scroll] CSS selector. [press] Optional — if absent, key is sent to the page-level keyboard.",
     },
-    value: { type: "string", description: "[fill] Value to type into the input." },
+    value: {
+      ...ONE_OR_SEVERAL("string"),
+      description: "[fill] Value to type into the input. [select] The option's value attribute.",
+    },
     key: { type: "string", description: "[press] Key name, e.g. 'Enter' or 'Tab'." },
     ms: {
       type: "number",
@@ -77,12 +102,30 @@ export const stepShape = {
     },
     to_bottom: {
       type: "boolean",
-      description: "[scroll] Scroll all the way to document.body.scrollHeight.",
+      description: "[scroll] Scroll to the bottom.",
     },
-    label: {
+    index: {
+      ...ONE_OR_SEVERAL("number"),
+      description: "[select] The option's place, from 0. [tab] The tab's number, from 0.",
+    },
+    files: {
+      type: "array",
+      items: { type: "string" },
+      maxItems: MAX_UPLOAD_FILES,
+      description: "[upload] Paths of files in the project folder.",
+    },
+    from: { type: "string", description: "[drag] Selector of what to drag." },
+    to: { type: "string", description: "[drag] Selector of where to drop it." },
+    do: {
       type: "string",
+      enum: ["list", "switch", "close"],
+      description: "[tab] The steps after a switch work in that tab.",
+    },
+    offline: { type: "boolean", description: "[offline] false: connect again. Default true." },
+    label: {
+      ...ONE_OR_SEVERAL("string"),
       description:
-        "[screenshot] Filename label, slugified into <label>.png under the artefacts directory; a name already used in the call gets -2, -3 and so on. Default 'step-<index>'.",
+        "[select] The option's text; give one of label, value and index, an array for several. [screenshot] File name without .png; one already used in the call gets -2, -3 and so on. Default 'step-<index>'.",
     },
     full_page: {
       type: "boolean",
@@ -91,7 +134,7 @@ export const stepShape = {
     instruction: {
       type: "string",
       description:
-        "[act] Natural-language instruction passed to Stagehand's act() — e.g. 'Click the Sign Up button in the navigation'.",
+        "[act] What to do, in words, e.g. 'Click the Sign Up button in the navigation'.",
     },
     goal: {
       type: "string",
@@ -100,13 +143,20 @@ export const stepShape = {
     },
     timeout_ms: {
       type: "number",
-      description: "[goto/click/fill/wait_for] Per-action timeout. Default 30000.",
+      description:
+        "[goto/click/fill/press/hover/select/upload/drag/tab/back/wait_for/scroll] Per-action timeout. Default 30000.",
     },
     wait_for: {
       type: "string",
       description:
-        "[goto] Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector (treated as wait_for_selector). Default 'load'.",
+        "[goto] Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default 'load'.",
     },
+    on_dialog: {
+      type: "string",
+      enum: ["accept", "dismiss"],
+      description: "How to answer an alert, confirm or prompt that opens during this step. Default: dismiss.",
+    },
+    prompt_text: { type: "string", description: "What to enter in a prompt; needs on_dialog: 'accept'." },
   },
   required: ["type"],
 };
@@ -123,8 +173,10 @@ const inputSchema = {
   properties: {
     url: {
       type: "string",
-      description: "Initial URL to load before the first step runs.",
+      description:
+        "Initial URL to load before the first step runs. Leave out in a `session` to go on with the page it has open.",
     },
+    ...SESSION_ARGS,
     steps: {
       type: "array",
       description: `Ordered sequence of actions, at most ${MAX_ACT_STEPS}.`,
@@ -134,13 +186,15 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone. If omitted, act uses 1280x800 / en-US / UTC.",
+        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed. Default: 1280x800 / en-US / UTC.",
     },
-    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
-    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
+    network_profile: NETWORK_PROFILE_PARAM,
+    viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
+    viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
     full_page: {
       type: "boolean",
-      description: "Final-screenshot full-page vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true and `layout.viewport_screenshot` shows just the viewport.",
+      description:
+        "Final screenshot full-page vs viewport-only. Default true. On a page wider than the viewport, `layout.horizontal_overflow` is true, `horizontal_scrollable` says whether a visitor can scroll to the rest, and `viewport_screenshot` shows just the viewport.",
     },
     include_dom: {
       type: "boolean",
@@ -150,6 +204,16 @@ const inputSchema = {
       type: "boolean",
       description: `Include captured console errors: the first ${CONSOLE_ERRORS_KEPT} distinct ones, with errors_count counting all of them. Default true.`,
     },
+    ...INLINE_IMAGE_ARGS,
+    diagnostics: DIAGNOSTICS_ARG,
+    ...SIMULATION_ARGS,
+    save_test: {
+      type: "object",
+      description:
+        "When every step worked, write them to the project as a Playwright test, e.g. {\"file\": \"tests/e2e/checkout.spec.ts\", \"name\": \"checkout works\"}. Secrets become environment variables. overwrite: true replaces the file.",
+      properties: { file: { type: "string" }, name: { type: "string" }, overwrite: { type: "boolean" } },
+      required: ["file"],
+    },
     timeout_ms: {
       type: "number",
       description: "Default per-action timeout. Default 30000.",
@@ -157,7 +221,7 @@ const inputSchema = {
     wait_for: {
       type: "string",
       description:
-        "Initial-navigation wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
+        "Initial-navigation wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle, and again after a click, fill, press or act step when a capture comes next; the result sets may_still_be_loading when it had not. An explicit value is used as is, and no step is waited for.",
     },
     headless: {
       type: "boolean",
@@ -176,7 +240,7 @@ const inputSchema = {
         "Force the engine. Default: auto — 'stagehand' if any step.type='act', else 'playwright'.",
     },
   },
-  required: ["url", "steps"],
+  required: ["steps"],
 };
 
 const KNOWN_WAIT_LITERALS = new Set(["load", "domcontentloaded", "networkidle"]);
@@ -208,9 +272,46 @@ function coerceSteps(raw: unknown): ActStep[] {
     if (!s) throw new Error(`steps[${i}] must be an object`);
     const t = s.type;
     if (typeof t !== "string") throw new Error(`steps[${i}].type must be a string`);
-    out.push(coerceStep(s, i));
+    out.push({ ...coerceStep(s, i), ...dialogAnswer(s, i) });
   }
   return out;
+}
+
+function dialogAnswer(s: Record<string, unknown>, i: number): DialogAnswer {
+  const on_dialog = s.on_dialog === "accept" || s.on_dialog === "dismiss" ? s.on_dialog : undefined;
+  if (typeof s.prompt_text !== "string") return on_dialog ? { on_dialog } : {};
+  if (on_dialog !== "accept") {
+    throw new Error(`steps[${i}].prompt_text is entered only in a prompt that is accepted: add on_dialog: "accept".`);
+  }
+  return { on_dialog, prompt_text: s.prompt_text };
+}
+
+/** `val` when it is a `type`, or an array of them; undefined when it is not given. */
+function oneOrSeveral<T extends "string" | "number">(val: unknown, type: T, name: string): Given<T> | Given<T>[] | undefined {
+  if (val === undefined || val === null) return undefined;
+  if ([val].flat().every((v) => typeof v === type)) return val as Given<T> | Given<T>[];
+  throw new Error(`${name} must be a ${type}, or an array of them`);
+}
+
+type Given<T extends "string" | "number"> = T extends "string" ? string : number;
+
+/** Which option a select step chooses. */
+function optionChoice(s: Record<string, unknown>, i: number): OptionChoice {
+  const choice = {
+    label: oneOrSeveral(s.label, "string", `steps[${i}].label`),
+    value: oneOrSeveral(s.value, "string", `steps[${i}].value`),
+    index: oneOrSeveral(s.index, "number", `steps[${i}].index`),
+  };
+  if (Object.values(choice).filter((by) => by !== undefined).length !== 1) {
+    throw new Error(`steps[${i}] is a select step: give one of label, value and index, to say which option to choose.`);
+  }
+  return choice;
+}
+
+function tabNumber(s: Record<string, unknown>, i: number): number | undefined {
+  if (s.index === undefined && s.do !== "switch") return undefined;
+  if (typeof s.index === "number" && Number.isInteger(s.index) && s.index >= 0) return s.index;
+  throw new Error(`steps[${i}].index must be the number of a tab, from 0`);
 }
 
 function coerceStep(s: Record<string, unknown>, i: number): ActStep {
@@ -241,7 +342,54 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
         type: "press",
         key: requireString(s.key, `steps[${i}].key`),
         selector: typeof s.selector === "string" ? s.selector : undefined,
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
+    case "hover":
+      return {
+        type: "hover",
+        selector: requireString(s.selector, `steps[${i}].selector`),
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
+    case "select":
+      return {
+        type: "select",
+        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...optionChoice(s, i),
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
+    case "upload": {
+      const { files } = s;
+      if (!Array.isArray(files) || !files.every((f): f is string => typeof f === "string")) {
+        throw new Error(`steps[${i}].files must be an array of file paths`);
+      }
+      return {
+        type: "upload",
+        selector: requireString(s.selector, `steps[${i}].selector`),
+        files,
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
+    }
+    case "drag":
+      return {
+        type: "drag",
+        from: requireString(s.from, `steps[${i}].from`),
+        to: requireString(s.to, `steps[${i}].to`),
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
+    case "tab":
+      if (s.do !== "list" && s.do !== "switch" && s.do !== "close") {
+        throw new Error(`steps[${i}].do must be "list", "switch" or "close"`);
+      }
+      return {
+        type: "tab",
+        do: s.do,
+        index: tabNumber(s, i),
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
+    case "back":
+      return { type: "back", timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined };
+    case "offline":
+      return { type: "offline", offline: typeof s.offline === "boolean" ? s.offline : undefined };
     case "wait":
       if (typeof s.ms !== "number") throw new Error(`steps[${i}].ms must be a number`);
       return { type: "wait", ms: s.ms };
@@ -258,6 +406,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
         selector: typeof s.selector === "string" ? s.selector : undefined,
         delta_y: typeof s.delta_y === "number" ? s.delta_y : undefined,
         to_bottom: typeof s.to_bottom === "boolean" ? s.to_bottom : undefined,
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "screenshot":
       return {
@@ -280,30 +429,41 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
   }
 }
 
-async function handler(args: Record<string, unknown>): Promise<ToolResult> {
-  const url = requireString(args.url, "url");
-  const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
-  await assertSafeUrlResolved(url);
+/** Where to save the steps as a test. `url` is what the call opens; undefined when it goes on with an open page. */
+function saveTestArg(args: Record<string, unknown>, url: string | undefined): SaveTest | undefined {
+  if (args.save_test === undefined || args.save_test === null) return undefined;
+  const { file, name, overwrite } = asObject(args.save_test) ?? {};
+  return {
+    file: requireString(file, "save_test.file"),
+    ...(name !== undefined && name !== null ? { name: requireString(name, "save_test.name") } : {}),
+    overwrite: overwrite === true,
+    beginsWithStep: url === undefined,
+  };
+}
+
+async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
+  const url = await urlArg(args);
   const steps = coerceSteps(args.steps);
-  // Validate goto step URLs too
+  const simulated = simulationArgs(args);
+  // What a step may not open or send is refused before anything has run.
+  const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
   for (const step of steps) {
     if (step.type === "goto") await assertSafeUrlResolved(step.url);
+    if (step.type === "upload") checkUploads(step.files);
   }
-  const personaId =
-    typeof args.persona === "string" && args.persona.length > 0 ? args.persona : undefined;
-  const { hints: persona } = await loadPersonaHints(personaId);
+  if (sessionArg(args) !== undefined) refuseStagehand(steps, args.engine);
+  const saveTest = saveTestArg(args, url);
+  if (saveTest) checkSaveTest(saveTest, steps);
 
-  const opts: ActOptions = {
-    url,
+  const opts: Omit<ActOptions, "url"> = {
     steps,
-    persona,
+    saveTest,
     waitFor: parseWaitFor(args.wait_for),
     fullPage: typeof args.full_page === "boolean" ? args.full_page : undefined,
     includeDom: typeof args.include_dom === "boolean" ? args.include_dom : undefined,
     includeConsole:
       typeof args.include_console === "boolean" ? args.include_console : undefined,
     timeoutMs: typeof args.timeout_ms === "number" ? args.timeout_ms : undefined,
-    headless: typeof args.headless === "boolean" ? args.headless : undefined,
     stopOnError:
       typeof args.stop_on_error === "boolean" ? args.stop_on_error : undefined,
     engine:
@@ -312,18 +472,35 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
         : undefined,
   };
 
-  const w = typeof args.viewport_width === "number" ? args.viewport_width : undefined;
-  const h = typeof args.viewport_height === "number" ? args.viewport_height : undefined;
-  if (w && h) opts.viewport = { width: w, height: h };
-
-  const result = await act(opts);
-  return withNotice(stampedTextResult("ActResult", ActResultSchema, markPageText(result)), pageStatusNotice(result));
+  const { result, notices } = await runInPlace("act", args, url, (place) => act({ ...opts, ...simulated, ...place }));
+  const image = await inlineImage(result, wantedPart(args.inline_image, args.image_part));
+  const reply = pageReply(image.result, diagnosticsMode(args.diagnostics));
+  const text = stampedTextResult("ActResult", ActResultSchema, reply.result);
+  const stamped = withNotice(withInlineImage(text, image.blocks), reply.notice);
+  const tested = withNotice(stamped, savedTestText(result, { inSession: sessionArg(args) !== undefined }));
+  const said = withNotice(tested, simulationNotice(result, args));
+  return withNotices(withNotice(said, pageNotice(result)), notices);
 }
 
-export const actTool: ToolDefinition = {
+/**
+ * Stagehand, which carries out natural-language steps, starts a browser of
+ * its own and cannot work in a session's.
+ */
+function refuseStagehand(steps: ActStep[], engine: unknown): void {
+  const at = steps.findIndex((step) => step.type === "act");
+  if (at === -1 && engine !== "stagehand") return;
+  const what = at === -1 ? 'engine "stagehand"' : `steps[${at}] (type "act", a natural-language step)`;
+  throw new SessionArgumentError(
+    `${what} does not work in a session: it needs a browser of its own. Nothing was run. ` +
+      "Use click, fill, press and the other fixed steps with a selector from dom.summary, or leave out `session`. " +
+      'A "note" step, which asks a question about the page, does work in a session.',
+  );
+}
+
+export const actTool: ToolDefinition<ToolContent> = {
   name: "act",
   description:
-    "Execute a sequence of actions on a URL: goto / click / fill / press / wait / wait_for / scroll / screenshot, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'. The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key. Each call opens a new browser: cookies, logins and page state are not kept between calls. Do a login and the steps that need it in one act call.",
+    "Execute a sequence of actions on a URL: click, fill, choose in a list, upload, drag, go back, switch tabs, wait, screenshot and more, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'. The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key. Each call opens a new browser, so cookies, logins and page state are not kept between calls, unless it names a `session`.",
   kind: "primitive",
   resultSchema: "ActResult",
   cacheable: false,

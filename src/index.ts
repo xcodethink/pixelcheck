@@ -117,6 +117,7 @@ export {
 
 // ── Core primitives ─────────────────────────────────────────────────
 export { see, type SeeOptions, type SeeResult } from "./core/primitives/see.js";
+export type { MockRule } from "./core/mocks.js";
 export { act, type ActOptions, type ActResult, type ActStep, type ActStepResult } from "./core/primitives/act.js";
 export { extract, type ExtractOptions, type ExtractResult } from "./core/primitives/extract.js";
 export { judge, type JudgeOptions, type JudgeResult } from "./core/primitives/judge.js";

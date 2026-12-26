@@ -5,13 +5,14 @@
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 import chalk from "chalk";
 import { loadProjectConfig, validateEnv } from "./core/config.js";
-import { ScenarioSchema } from "./core/types.js";
+import { ScenarioSchema, type NetworkGuardSummary } from "./core/types.js";
 import { loadPersonas } from "./core/persona.js";
 import { loadScenarios, buildExecutionMatrix, fillMatrixStartUrls } from "./core/scenario.js";
 import { runAudit } from "./core/runner.js";
+import { checkedTag } from "./core/run-dir.js";
 import {
   writeJsonReport,
   writeHtmlReport,
@@ -30,17 +31,21 @@ import {
 } from "./core/ci-reporters.js";
 import { notifySlack, notifyTelegram } from "./core/notify.js";
 import { preflightUrls } from "./core/url-preflight.js";
+import { networkGuardLines, RunGuard, type NetGuardMode } from "./core/net-guard/run-guard.js";
+import { writtenUrls } from "./core/written-urls.js";
 import { resolvePersonaSecrets } from "./core/persona.js";
 import { buildRedactPatterns, getStripeSecrets, redact } from "./core/secrets.js";
 import {
   saveAuditToHistory,
   loadHistory,
   diffRuns,
+  listHistoryPersonas,
   listHistoryProjects,
   HistoryFileError,
 } from "./core/history.js";
 import { terminalErrorReason } from "./core/retry.js";
 import { writeTrendsDashboard } from "./core/reporter-trends.js";
+import { EXPORT_FORMATS, exportTrends } from "./core/trends-export.js";
 import {
   averageUnitScore,
   isRunScored,
@@ -79,11 +84,15 @@ import {
   SUPPORTED_SHELLS,
   type Shell,
 } from "./commands/completions.js";
+import { INSTALL_COMPONENTS, installComponent } from "./commands/install-components.js";
+import { recordCommand, type RecordCommandOptions } from "./commands/record.js";
+import { testCommand, type TestCommandOptions } from "./commands/test.js";
 import {
   runInitInteractive,
   writeSampleScenario,
 } from "./commands/init-interactive.js";
 import { ensureConsent } from "./core/consent.js";
+import { requireAgentFor } from "./core/needs-agent.js";
 import { getPackageVersion } from "./core/version.js";
 
 // Both env files are parsed with dotenv.parse, which writes nothing.
@@ -176,6 +185,11 @@ function resolvePersonasPath(userPath: string): string {
   return resolved; // will throw friendly "Personas directory not found"
 }
 
+const GUARD_HELP =
+  "Do not run without the network guard, which keeps pages from reaching private and local addresses you did not name " +
+  "(default: on, except behind a proxy it cannot use)";
+const NO_GUARD_HELP = "Turn the network guard off: pages may reach every address this machine can";
+
 const program = new Command();
 
 program
@@ -213,7 +227,7 @@ program
     parseFloatOpt,
   )
   .option("--headed", "Visible browser (debug)", false)
-  .option("--tag <tag>", "Tag for this run", "manual")
+  .option("--tag <tag>", "Tag for this run", runTagOpt, "manual")
   .option("--baseline <dir>", "Visual regression baseline directory", "baselines")
   .option("--no-baseline", "Disable visual regression diff")
   .option("--trace", "Record Playwright trace for each unit", false)
@@ -250,6 +264,14 @@ program
   .option(
     "--no-redact-inputs",
     "Disable automatic password/secret/token field redaction in screenshots. NOT recommended for production audits.",
+  )
+  .option("--guard", GUARD_HELP)
+  .option("--no-guard", NO_GUARD_HELP)
+  .option(
+    "--allow-custom-handlers",
+    "Load the files that `custom` steps name and run their code on this machine. Use it only with scenarios you trust. " +
+      "Without it such a step fails.",
+    false,
   )
   .action(async (opts) => {
     try {
@@ -488,12 +510,15 @@ program
 program
   .command("trends")
   .description(
-    "Generate a long-running quality trends dashboard (HTML) from history.db",
+    "Generate a long-running quality trends dashboard (HTML) from history.db, or export the history as CSV or JSON",
   )
   .option("-o, --out <dir>", "Reports directory containing history.db", "reports")
   .option("--dashboard <path>", "Output path for the HTML file (default: <reports>/trends.html)")
-  .option("-n, --limit <n>", "Cap on history rows used for charts", parseIntOpt)
+  .option("-f, --format <format>", "html, or csv or json for one row per run (default: html)")
+  .option("--output <path>", "Write to this file (default: <reports>/trends.html for html, standard output for csv and json)")
+  .option("-n, --limit <n>", "Only the latest <n> runs (default: 100 for html, all for csv and json)", parseIntOpt)
   .option("--project <nameOrDir>", "Filter by project name, or a project directory")
+  .option("--persona <id>", "Only the scores of this persona")
   .option(
     "--locale <code>",
     "Dashboard language: en | zh-CN | ja | es | de (default: en)",
@@ -502,23 +527,56 @@ program
     exitOnHistoryFileError((trendsOpts: {
       out: string;
       dashboard?: string;
+      format?: string;
+      output?: string;
       limit?: number;
       project?: string;
+      persona?: string;
       locale?: string;
     }) => {
       const reportsDir = path.resolve(trendsOpts.out);
       const project = resolveProjectFilter(trendsOpts.project);
+      const { persona, format = "html" } = trendsOpts;
+      const refuse = (why: string): never => {
+        console.error(chalk.red(why));
+        process.exit(1);
+      };
+      const exported = EXPORT_FORMATS.find((f) => f === format);
+      if (!exported && format !== "html") refuse(`trends: --format is html, csv or json, not "${format}".`);
+      if (exported && trendsOpts.dashboard) refuse(`trends: --dashboard is for the HTML page. Use --output <path> with --format ${exported}.`);
+      if (persona !== undefined) {
+        const known = listHistoryPersonas(reportsDir, project);
+        if (known.length > 0 && !known.includes(persona)) {
+          refuse(`trends: no run scored a persona "${persona}". Personas with scores: ${known.join(", ")}.`);
+        }
+      }
+      if (exported) {
+        const entries = loadHistory(reportsDir, { limit: trendsOpts.limit ?? -1, project, persona });
+        // On the error output, so that a file or a program that takes the
+        // rows gets only rows.
+        if (entries.length === 0) console.error(chalk.yellow(`No audit history found in ${reportsDir}${project ? ` for project "${project}"` : ""}.`));
+        const text = exportTrends(entries, exported, persona);
+        if (!trendsOpts.output) {
+          process.stdout.write(text);
+          return;
+        }
+        const file = path.resolve(trendsOpts.output);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+        console.log(chalk.cyan(`\n[pixelcheck] ${entries.length} run${entries.length === 1 ? "" : "s"} written to:\n  ${file}\n`));
+        return;
+      }
       // A dashboard reporting "0 runs" looks like a finished artefact, so say
       // so on the way out rather than letting the file be the only signal.
       if (loadHistory(reportsDir, { limit: 1, project }).length === 0) {
         reportNoHistory(reportsDir, project);
       }
+      const page = trendsOpts.output ?? trendsOpts.dashboard;
       const outPath = writeTrendsDashboard(reportsDir, {
-        outPath: trendsOpts.dashboard
-          ? path.resolve(trendsOpts.dashboard)
-          : undefined,
+        outPath: page ? path.resolve(page) : undefined,
         limit: trendsOpts.limit,
         project,
+        persona,
         locale: trendsOpts.locale ? normaliseLocale(trendsOpts.locale) : undefined,
       });
       console.log(
@@ -863,6 +921,41 @@ program
     },
   );
 
+// ── test command: the project's own Playwright tests ────────────────
+
+program
+  .command("test")
+  .description(
+    "Run this project's Playwright tests, with the project's own @playwright/test or, without one, PixelCheck's. " +
+      "Results go to reports/tests. Exits 0 if all pass, 1 if a test fails, 2 if no test could be run.",
+  )
+  .argument("[files...]", "Test files or folders to run, such as tests/e2e/login.spec.ts, or tests/e2e/login.spec.ts:12 for one test (default: all)")
+  .option("--init", "Write a configuration and an example test, then stop")
+  .option("--grep <pattern>", "Run only tests whose title matches this regular expression")
+  .option("--workers <n>", "How many tests run at once (default: the project's setting, or half the processor cores, at most 4)")
+  .option("--retries <n>", "Run a failed test again up to this often")
+  .option("--time-limit <minutes>", "Stop the whole run after this long: 10 by default, at most 30")
+  .option("--update-baselines", "Accept what the pages look like now as the new baseline images")
+  .action(async (files: string[], testOpts: TestCommandOptions) => {
+    process.exit(await testCommand(files, testOpts, { out: console.log, err: console.error }));
+  });
+
+// ── record command: a test out of what a person does ────────────────
+
+program
+  .command("record")
+  .description(
+    "Open Playwright's recorder on a page, and save what you do there as a Playwright test of this project. " +
+      "What you type is not saved: the test reads it from environment variables. Needs `pixelcheck install --headed`.",
+  )
+  .argument("<url>", "The page to begin at, such as http://localhost:3000/login")
+  .requiredOption("--output <file>", "The test to write, in this project, such as tests/e2e/login.spec.ts")
+  .option("--keep-values", "Save what is typed into ordinary fields, such as an email address or a city, in the test. Passwords, codes, card numbers and tokens are never saved")
+  .option("--overwrite", "Replace the file when it is there")
+  .action(async (url: string, recordOpts: RecordCommandOptions) => {
+    process.exit(await recordCommand(url, recordOpts, { out: console.log, err: console.error }));
+  });
+
 // ── install command: download the browser binary pixelcheck needs ───
 
 program
@@ -871,12 +964,25 @@ program
     "Download what pixelcheck needs: Chrome Headless Shell, and Playwright's ffmpeg for audit video. " +
       "Usually automatic via postinstall; run this if either is missing, or if the browser cannot be run.",
   )
+  .argument(
+    "[component]",
+    `Install only this: ${INSTALL_COMPONENTS.join(", ")}. agent is the optional natural-language component ` +
+      "(Stagehand, about 125 MB); it goes into PixelCheck's own folder, and your project is not changed",
+  )
   .option(
     "--headed",
-    "Also install full Chromium (only needed for `--headed` runs)",
+    "Also install full Chromium (only needed for `--headed` runs and `pixelcheck record`)",
   )
-  .action(async (installOpts: { headed?: boolean }) => {
+  .action(async (component: string | undefined, installOpts: { headed?: boolean }) => {
     const progress = (line: string) => console.log(chalk.gray(`  ${line}`));
+    if (component !== undefined) {
+      const r = installOpts.headed
+        ? { ok: false, exitCode: 2, message: "Name a component or pass --headed, not both. `pixelcheck install chromium` installs full Chromium alone." }
+        : await installComponent(component, { onProgress: progress });
+      if (r.ok) console.log(chalk.green(`[OK] ${r.message}`));
+      else console.error(chalk.red(`[FAIL] ${r.message}`));
+      process.exit(r.exitCode);
+    }
     let failed = false;
 
     if (!resolveHeadlessShell()?.present) {
@@ -1013,6 +1119,8 @@ program
   .option("--observe-port <port>", "Observer dashboard port", parseIntOpt)
   .option("--headed", "Visible browser", false)
   .option("-o, --out <dir>", "Output base dir", "reports")
+  .option("--guard", GUARD_HELP)
+  .option("--no-guard", NO_GUARD_HELP)
   .action(async (exploreOpts: {
     url: string;
     goal: string;
@@ -1023,6 +1131,7 @@ program
     observePort?: number;
     headed: boolean;
     out: string;
+    guard?: boolean;
   }) => {
     try {
       // Build an in-memory autonomous scenario
@@ -1078,6 +1187,7 @@ program
         tag: "explore",
         observe: exploreOpts.observe,
         observerPort: exploreOpts.observePort,
+        netGuard: guardMode(exploreOpts.guard),
       });
 
       // Write the full report set (JSON + HTML + SPA + markdown) just like
@@ -1119,6 +1229,7 @@ program
       console.log(`  Cost: $${audit.summary.total_cost_usd.toFixed(3)}`);
       reportEnvironmentFailures(audit);
       for (const w of warnings) console.warn(chalk.yellow(`  [WARNING] ${w}`));
+      printNetworkGuard(audit.network_guard);
 
       if (audit.results[0]?.agent_summary) {
         const as = audit.results[0].agent_summary;
@@ -1127,6 +1238,7 @@ program
         console.log(`  Convergence: ${as.convergence_reason}`);
       }
       console.log(`  Reports: ${runDir}`);
+      if (guardRefusedSomething(audit.network_guard)) process.exitCode = 1;
     } catch (err) {
       safeError(chalk.red("[FATAL]"), err instanceof Error ? err.message : String(err));
       process.exit(1);
@@ -1218,6 +1330,8 @@ program
     "--difficulties <csv>",
     "Filter by difficulty (easy,medium,hard — comma-separated)",
   )
+  .option("--guard", GUARD_HELP)
+  .option("--no-guard", NO_GUARD_HELP)
   .action(async (opts: BenchmarkCliOpts) => {
     const { loadTasks } = await import("./benchmark/loader.js");
     const { runBenchmark } = await import("./benchmark/runner.js");
@@ -1255,11 +1369,18 @@ program
 
     // The execute() hook wires each task into the autonomous agent loop.
     // Implementation lives in a separate module so the runner stays pure/unit-testable.
-    const { executeBenchmarkTask } = await import("./benchmark/executor.js");
+    const { executeBenchmarkTask, taskToScenario } = await import("./benchmark/executor.js");
+    try {
+      await requireAgentFor(tasks.map(taskToScenario));
+    } catch (err) {
+      safeError(chalk.red("[FATAL]"), err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
 
     const report = await runBenchmark({
       tasks,
       config,
+      netGuard: guardMode(opts.guard),
       personas,
       perTaskBudget: opts.perTaskBudget,
       totalBudget: opts.totalBudget,
@@ -1280,6 +1401,8 @@ program
     console.log(`  avg cost:   $${report.avg_cost_usd.toFixed(3)}/task`);
     console.log(`  p50 / p95:  ${report.p50_duration_ms}ms / ${report.p95_duration_ms}ms`);
     console.log(`  report:     ${path.join(outDir, "benchmark.md")}`);
+    printNetworkGuard(report.network_guard);
+    if (guardRefusedSomething(report.network_guard)) process.exitCode = 1;
   });
 
 // ─────────────────────────────────────────────────────────────
@@ -1486,6 +1609,9 @@ interface RunOpts {
    * default (when flag not passed) is redactInputs=true (intentional).
    */
   redactInputs: boolean;
+  /** `--guard` / `--no-guard`; undefined when neither was given. */
+  guard?: boolean;
+  allowCustomHandlers: boolean;
 }
 
 async function runCommand(opts: RunOpts): Promise<void> {
@@ -1619,6 +1745,11 @@ async function runCommand(opts: RunOpts): Promise<void> {
     }
   }
 
+  // Said before any URL is probed. A dry run starts nothing, so it needs nothing.
+  if (!opts.dryRun) await requireAgentFor(matrix.map((m) => m.scenario));
+
+  const netGuard = guardMode(opts.guard);
+
   // URL pre-flight: HEAD probe every concrete visit URL before running any
   // LLM-spending step. Catches 404s / DNS issues / SSL problems for free.
   if (opts.preflight !== false) {
@@ -1630,9 +1761,14 @@ async function runCommand(opts: RunOpts): Promise<void> {
         return { scenario: m.scenario, persona: resolvePersonaSecrets(persona) };
       })
       .filter((m): m is NonNullable<typeof m> => m !== null);
+    const stripeSecrets = getStripeSecrets();
     const issues = await preflightUrls(matrixWithPersona, {
-      stripeSecrets: getStripeSecrets(),
+      stripeSecrets,
       timeoutMs: 10000,
+      guard: {
+        run: await RunGuard.prepare(netGuard, matrixWithPersona.map((m) => m.persona)),
+        urls: (scenario, persona) => writtenUrls(config, scenario, persona, stripeSecrets),
+      },
     });
     if (issues.length > 0) {
       console.log(
@@ -1644,6 +1780,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
             `  ${i.status} ${i.url}  (${i.scenario}/${i.step}, persona=${i.persona})`,
           ),
         );
+        if (i.message) console.log(chalk.gray(`      ${i.message}`));
       }
       throw new Error(
         `URL pre-flight failed. Fix the URLs in your scenarios or use --no-preflight to bypass (not recommended — wastes LLM budget on guaranteed failures).`,
@@ -1675,6 +1812,8 @@ async function runCommand(opts: RunOpts): Promise<void> {
     recordTrace: opts.trace,
     observe: opts.observe,
     observerPort: opts.observePort,
+    netGuard,
+    allowCustomHandlers: opts.allowCustomHandlers,
   });
 
   // Persist reports
@@ -1817,6 +1956,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
   );
   console.log(`  Cost: $${audit.summary.total_cost_usd.toFixed(3)}`);
   reportEnvironmentFailures(audit);
+  printNetworkGuard(audit.network_guard);
 
   // Say when the run covered less of the matrix than it planned to.
   //
@@ -1928,7 +2068,8 @@ async function runCommand(opts: RunOpts): Promise<void> {
 
   // Exit-code contract (documented for CI):
   //   0 = clean pass
-  //   1 = one or more scenarios FAILED (functional break) — most severe
+  //   1 = one or more scenarios FAILED (functional break) — most severe;
+  //       or the network guard refused an address a page asked for
   //   2 = passed with warnings (non-critical issues)
   //   3 = quality-gate regression: overall score below --min-score
   // Distinct codes let CI tell a score regression apart from a functional
@@ -1943,6 +2084,9 @@ async function runCommand(opts: RunOpts): Promise<void> {
     process.exit(1);
   }
   if (writeFailures.length > 0) process.exit(1);
+  // What the guard refused is missing from the pages, so the verdict covers
+  // less than it says.
+  if (guardRefusedSomething(audit.network_guard)) process.exit(1);
   if (audit.summary.fail > 0) process.exit(1);
 
   if (opts.minScore !== undefined && overallScore < opts.minScore) {
@@ -1961,12 +2105,39 @@ async function runCommand(opts: RunOpts): Promise<void> {
   process.exit(0);
 }
 
+/** What `--guard` and `--no-guard` ask for; without either, the guard is on wherever it can be used. */
+function guardMode(flag: boolean | undefined): NetGuardMode {
+  return flag === undefined ? "auto" : flag ? "on" : "off";
+}
+
+/** Say what the network guard refused, or why it was not used. */
+function printNetworkGuard(summary: NetworkGuardSummary | undefined): void {
+  const lines = networkGuardLines(summary);
+  if (lines.length === 0) return;
+  console.log("");
+  for (const [i, line] of lines.entries()) console.log(i === 0 ? chalk.yellow(`  ${line}`) : chalk.gray(`    ${line}`));
+}
+
+function guardRefusedSomething(summary: NetworkGuardSummary | undefined): boolean {
+  return summary !== undefined && summary.blocked.length > 0;
+}
+
 function collect(value: string, prev: string[]): string[] {
   return prev.concat([value]);
 }
 
 function parseIntOpt(value: string): number {
   return parseInt(value, 10);
+}
+
+/** Refused here, before anything runs, as `runAudit` would later. */
+function runTagOpt(value: string): string {
+  try {
+    checkedTag(value);
+  } catch (err) {
+    throw new InvalidArgumentError((err as Error).message);
+  }
+  return value;
 }
 
 function parseFloatOpt(value: string): number {
@@ -1984,6 +2155,7 @@ interface BenchmarkCliOpts {
   limit?: number;
   tags?: string;
   difficulties?: string;
+  guard?: boolean;
 }
 
 interface CalibrateCliOpts {

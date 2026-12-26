@@ -16,39 +16,55 @@
  * content is complete. What does hold the wait, within the same budget, is
  * content that is visibly still on its way: a fetch or XHR request of the
  * page that has not finished, an app mount point (`#app`, `#root`, ...)
- * with nothing in it yet, or an element whose only text says it is
- * loading. Any of these still there when the budget runs out flags the
- * result.
+ * with nothing in it yet, an element whose only text says it is loading,
+ * one the page marks as busy, or an empty placeholder block. Any of these
+ * still there when the budget runs out flags the result.
  *
  * An explicit `wait_for` keeps its exact meaning and gets no settle step.
+ *
+ * `act` settles the page the same way after a step that can change it
+ * ({@link settleAfterStep}), when the page is captured next: a click that
+ * sends a request shows "Processing" until the answer comes.
  */
 
-import type { Page, Request } from "playwright";
+import type { Frame, Page, Request } from "playwright";
 import { LOADING_PLACEHOLDER_TEXTS } from "./i18n.js";
 import { waitForPageStable } from "./page-stability.js";
 import { withinReadLimit } from "./page-read-limit.js";
 
-/** The page's own data requests, counted while they are open. */
+/** The page's own requests for data, counted while they are open. */
 export interface RequestTracker {
-  /** How many fetch and XHR requests have started and not yet finished. */
+  /** How many of the counted requests have started and not yet finished. */
   pending(): number;
   stop(): void;
 }
 
 const DATA_REQUEST_TYPES = new Set(["fetch", "xhr"]);
 
+/** Whether the page itself (not a frame in it) is on its way to another document. */
+function isPageNavigation(page: Page, r: Request): boolean {
+  try {
+    return r.isNavigationRequest() && r.frame() === page.mainFrame();
+  } catch {
+    // A request whose frame is not known yet is not this page's.
+    return false;
+  }
+}
+
 /**
- * Count the page's fetch and XHR requests from now on. Started before the
- * page is opened, so a request the page sends while it loads is counted.
- * A page object without events (a stand-in) has none.
+ * Count the page's fetch and XHR requests from now on and, with
+ * `navigations`, its requests for the document a navigation leads to.
+ * Started before the page is opened, or before a step runs, so a request
+ * sent at once is counted. A page object without events (a stand-in) has
+ * none.
  */
-export function trackRequests(page: Page): RequestTracker {
+export function trackRequests(page: Page, opts: { navigations?: boolean } = {}): RequestTracker {
   if (typeof page.on !== "function" || typeof page.off !== "function") {
     return { pending: () => 0, stop: () => undefined };
   }
   const open = new Set<Request>();
   const onStart = (r: Request): void => {
-    if (DATA_REQUEST_TYPES.has(r.resourceType())) open.add(r);
+    if (DATA_REQUEST_TYPES.has(r.resourceType()) || (opts.navigations && isPageNavigation(page, r))) open.add(r);
   };
   const onEnd = (r: Request): void => {
     open.delete(r);
@@ -67,20 +83,27 @@ export function trackRequests(page: Page): RequestTracker {
   };
 }
 
-/** Matches an element whose only text is a loading message, with optional dots. */
+/**
+ * Matches an element whose only text is a loading message: one of the known
+ * ones with optional dots ("Loading", "Please wait..."), or one that goes on
+ * to say what is loading and ends in dots ("Loading data…"). "Loading docks"
+ * and "Loadings…" are not.
+ */
 const LOADING_SOURCE =
   "^(" +
   LOADING_PLACEHOLDER_TEXTS.map((text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") +
-  ")\\s*(\\.{1,3}|…)?$";
+  ")(\\s*(\\.{1,3}|…)?|(?![a-z]).*(\\.{3}|…))$";
 
 /** How long the loading-message check may take: one pass over the page's text. */
 const PLACEHOLDER_LIMIT_MS = 1000;
 
 /**
  * Whether the page shows that its content has not arrived: a rendered app
- * mount point with nothing in it, or a rendered element whose only text is
- * a loading message ("Loading…", "Please wait"), also when the element
- * holds an icon or has its dots in elements of their own. Never throws.
+ * mount point with nothing in it, a rendered element whose only text is a
+ * loading message ("Loading…", "Loading data…", "Please wait"), also when
+ * the element holds an icon or has its dots in elements of their own, an
+ * element the page marks as busy (`aria-busy`, a progress bar without a
+ * value), or an empty block of class `skeleton` or `shimmer`. Never throws.
  */
 async function placeholderShowing(page: Page): Promise<boolean> {
   try {
@@ -107,6 +130,17 @@ async function placeholderShowing(page: Page): Promise<boolean> {
         }
       }
       if (!document.body) return false;
+      for (const el of Array.from(document.querySelectorAll('[aria-busy="true"],[role="progressbar"]:not([aria-valuenow])'))) {
+        if (rendered(el)) return true;
+      }
+      // One block of these is enough when it stands in for content: it is
+      // empty and takes up room. A page may use the class on something
+      // finished that has text, or for a sheen over a link or a button.
+      for (const el of Array.from(document.querySelectorAll(".skeleton,.shimmer"))) {
+        if ((el.textContent ?? "").trim() || el.closest("a,button,[role=button]")) continue;
+        const box = el.getBoundingClientRect();
+        if (box.width > 0 && box.height > 0 && rendered(el)) return true;
+      }
       const LOADING = new RegExp(loadingSource, "i");
       // Each short piece of text, judged by all the text of the element that
       // holds it: "Loading" next to a spinner icon, or followed by dots in
@@ -116,12 +150,12 @@ async function placeholderShowing(page: Page): Promise<boolean> {
       let node = walker.nextNode();
       for (let i = 0; node && i < 5000; node = walker.nextNode(), i++) {
         const own = (node.nodeValue ?? "").trim();
-        if (!own || own.length > 24) continue;
+        if (!own || own.length > 40) continue;
         const el = node.parentElement;
         if (!el || looked.has(el)) continue;
         looked.add(el);
-        const text = (el.textContent ?? "").trim();
-        if (text.length <= 24 && LOADING.test(text) && rendered(el)) return true;
+        const text = (el.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (text.length <= 40 && LOADING.test(text) && rendered(el)) return true;
       }
       return false;
     }, LOADING_SOURCE), "looking for a loading message", PLACEHOLDER_LIMIT_MS);
@@ -150,15 +184,66 @@ export const DEFAULT_WAIT_CACHE_KEY = "load+settle";
  * the page's unfinished data requests to what is waited for. Never throws.
  */
 export async function settleAfterLoad(page: Page, requests?: RequestTracker): Promise<boolean> {
+  return settle(page, Date.now() + SETTLE_BUDGET_MS, requests);
+}
+
+/**
+ * The same wait after a step in an open page: up to {@link SETTLE_BUDGET_MS}
+ * for what the step started. `requests` must have counted, navigations
+ * included, since before the step ran. When the step led to another
+ * document, that one is waited for: its `load` event, then its settling. A
+ * page that has nothing going on takes about 0.3 s. Never throws.
+ */
+export async function settleAfterStep(page: Page, requests: RequestTracker): Promise<boolean> {
   const deadline = Date.now() + SETTLE_BUDGET_MS;
+  let documents = 0;
+  const onNavigated = (frame: Frame): void => {
+    if (frame === page.mainFrame()) documents++;
+  };
+  const watched = typeof page.on === "function" && typeof page.off === "function";
+  if (watched) page.on("framenavigated", onNavigated);
+  try {
+    for (;;) {
+      const before = documents;
+      const left = deadline - Date.now();
+      if (left <= 0) return false;
+      const loaded = await page.waitForLoadState("load", { timeout: left }).then(
+        () => true,
+        () => false,
+      );
+      if (!loaded) return false;
+      // The network phase is skipped: Playwright reports `networkidle` once
+      // per document, so after a step it is already in the past, and on a
+      // page that keeps polling it would only use up its time.
+      const settled = await settle(page, deadline, requests, { skipNetwork: true });
+      // A page that went somewhere else meanwhile is a new one to wait for.
+      if (documents === before) return settled;
+    }
+  } catch {
+    // Only a page object without these methods (a stand-in) gets here: there
+    // is nothing to wait for.
+    return true;
+  } finally {
+    if (watched) page.off("framenavigated", onNavigated);
+  }
+}
+
+/** The wait both use, ending at `deadline`. */
+async function settle(
+  page: Page,
+  deadline: number,
+  requests: RequestTracker | undefined,
+  opts: { skipNetwork?: boolean } = {},
+): Promise<boolean> {
   // waitForPageStable gives its network and DOM phases a third of
   // `timeout` each; the content phase gets its own budget. A third each
-  // keeps the whole step within SETTLE_BUDGET_MS.
-  const third = Math.floor(SETTLE_BUDGET_MS / 3);
+  // keeps the whole step within its time.
+  const budget = Math.max(0, deadline - Date.now());
   try {
     const report = await waitForPageStable(page, {
-      timeout: SETTLE_BUDGET_MS,
-      contentReadyTimeout: third,
+      timeout: budget,
+      contentReadyTimeout: Math.floor(budget / 3),
+      ...opts,
     });
     const onItsWay = async (): Promise<boolean> =>
       (requests?.pending() ?? 0) > 0 || (await placeholderShowing(page));

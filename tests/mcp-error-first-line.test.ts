@@ -17,8 +17,9 @@ import { diagnoseTool } from "../src/mcp/tools/diagnose.js";
 import { judgeTool } from "../src/mcp/tools/judge.js";
 import { compareTool } from "../src/mcp/tools/compare.js";
 import type { ToolDefinition } from "../src/mcp/registry.js";
+import type { ToolContent } from "../src/mcp/result.js";
 
-const URL_TOOLS: Array<{ name: string; tool: ToolDefinition; args: (url: unknown) => Record<string, unknown> }> = [
+const URL_TOOLS: Array<{ name: string; tool: ToolDefinition<ToolContent>; args: (url: unknown) => Record<string, unknown> }> = [
   { name: "see", tool: seeTool, args: (url) => ({ url }) },
   { name: "audit_url", tool: auditUrlTool, args: (url) => ({ url }) },
   { name: "explore_url", tool: exploreUrlTool, args: (url) => ({ url, goal: "x" }) },

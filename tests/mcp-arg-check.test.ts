@@ -11,6 +11,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import * as fs from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -22,7 +23,7 @@ import type { ToolContent } from "../src/mcp/result.js";
 import { ALL_TOOLS, makeCallToolHandler } from "../src/mcp/server.js";
 import { seeTool } from "../src/mcp/tools/see.js";
 
-function real(name: string): ToolDefinition {
+function real(name: string): ToolDefinition<ToolContent> {
   const tool = ALL_TOOLS.find((t) => t.name === name);
   if (!tool) throw new Error(`no tool ${name}`);
   return tool;
@@ -46,7 +47,7 @@ const SEE_RESULT = {
 };
 
 describe("argProblems on the real tools", () => {
-  it("finds nothing in valid calls to each of the 14 tools", () => {
+  it("finds nothing in valid calls to each of the 18 tools", () => {
     const valid: Record<string, Record<string, unknown>> = {
       audit_url: { url: "https://example.com", persona: "x", budget_usd: 1, cost_mode: "economy" },
       explore_url: { url: "https://example.com", goal: "find pricing", success_criteria: ["sees a price"], max_actions: 5 },
@@ -81,6 +82,9 @@ describe("argProblems on the real tools", () => {
         engine: "playwright",
         stop_on_error: false,
       },
+      session: { action: "close", session: "shop" },
+      handoff: { session: "shop" },
+      wait_for_human: { session: "shop" },
       extract: { url: "https://example.com", schema: { type: "object", anything: true }, instruction: "x", selector: "main" },
       judge: { capture: SEE_RESULT, rubrics: ["aesthetic", "custom"], custom_criteria: [{ id: "a", label: "A", description: "d" }] },
       compare: { a: { url: "https://example.com", viewport_width: 390, viewport_height: 844 }, b: { capture: SEE_RESULT }, mode: "fast" },
@@ -91,6 +95,7 @@ describe("argProblems on the real tools", () => {
       calibrate_critic: { fixtures_dir: "/tmp/f" },
       get_last_report: { reports_root: "/tmp/r" },
       doctor: { fix: false, skip_network: true },
+      run_tests: { files: ["tests/e2e/login.spec.ts:12"], grep: "login", workers: 2, retries: 1, timeout_ms: 1_800_000 },
     };
     expect(Object.keys(valid).sort()).toEqual(ALL_TOOLS.map((t) => t.name).sort());
     for (const [name, args] of Object.entries(valid)) {
@@ -146,6 +151,28 @@ describe("argProblems on the real tools", () => {
     ]);
   });
 
+  it("offers no argument that the tool does not read", () => {
+    // audit_url offered `scenario`, a path to a scenario file, and ignored it.
+    const read = (file: string) => fs.readFileSync(new URL(`../src/mcp/${file}`, import.meta.url), "utf-8");
+    // Code that reads arguments for several tools: a judgement's, an audit's, those that say where see and act work, and what they simulate.
+    const shared = ["judgement-reply", "caller-audit", "session-call", "simulation"];
+    // `args.url`, `const { url } = args` or `urlArg(args)`.
+    const reads = (arg: string): RegExp => new RegExp(`\\bargs\\.${arg}\\b|\\{[^{}]*\\b${arg}\\b[^{}]*\\} = args\\b|\\b${arg}Arg\\(args\\)`);
+    for (const tool of ALL_TOOLS) {
+      const file = tool.name === "wait_for_human" ? "handoff" : tool.name.replaceAll("_", "-");
+      const own = read(`tools/${file}.ts`);
+      const source = own + shared.filter((file) => own.includes(`${file}.js`)).map((file) => read(`${file}.ts`)).join("");
+      const offered = Object.keys((tool.inputSchema.properties ?? {}) as Record<string, unknown>);
+      expect({ [tool.name]: offered.filter((arg) => !reads(arg).test(source)) }).toEqual({ [tool.name]: [] });
+    }
+  });
+
+  it("says that audit_url ignores the scenario argument it no longer has", () => {
+    expect(problems("audit_url", { url: "https://example.com", scenario: "scenarios/smoke.yaml" })).toEqual([
+      "`scenario` is not a parameter of audit_url and was ignored.",
+    ]);
+  });
+
   it("looks inside act's steps and compare's sides", () => {
     expect(
       problems("act", {
@@ -153,7 +180,7 @@ describe("argProblems on the real tools", () => {
         steps: [{ type: "goto", url: "u", wait_for: "Load" }, { type: "navigate" }, { type: "click", selectr: "#a" }],
       }),
     ).toEqual([
-      '`steps[1].type` must be one of "goto", "click", "fill", "press", "wait", "wait_for", "scroll", "screenshot", "act", "note", not the string "navigate".',
+      '`steps[1].type` must be one of "goto", "click", "fill", "press", "hover", "select", "upload", "drag", "tab", "back", "offline", "wait", "wait_for", "scroll", "screenshot", "act", "note", not the string "navigate".',
       "`steps[2].selectr` is not a field of `steps[2]` and was ignored. Did you mean `selector`?",
       '`steps[0].wait_for` "Load" is not one of load, domcontentloaded, networkidle, so it was used as a CSS selector. Did you mean "load"?',
     ]);

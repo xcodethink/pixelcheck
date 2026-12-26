@@ -8,8 +8,9 @@
  */
 
 import Anthropic from "@anthropic-ai/sdk";
-import { getAnthropicClient, estimateCost, extractJson } from "../core/llm.js";
-import { getCostGuard } from "../core/cost-guard.js";
+import { getAnthropicClient, extractJson } from "../core/llm.js";
+import { chargedCall } from "../core/charged-call.js";
+import { urlForModel } from "../core/model-text.js";
 import type { Persona, Hint, Step } from "../core/types.js";
 import type { PlannedStep } from "./planner.js";
 import { fenceUntrusted, UNTRUSTED_CONTENT_RULES } from "./untrusted-content.js";
@@ -76,7 +77,7 @@ export async function navigatorDecide(
   parts.push(`Reasoning: ${input.planned_step.reasoning}`);
 
   parts.push(`\n## Current Page`);
-  parts.push(`URL: ${input.page_url}`);
+  parts.push(`URL: ${urlForModel(input.page_url)}`);
   parts.push(fenceUntrusted("DOM Summary", input.dom_summary.slice(0, 2500)).block);
 
   if (input.hints.length > 0) {
@@ -101,24 +102,14 @@ export async function navigatorDecide(
   }
   content.push({ type: "text", text: userPrompt });
 
-  const guard = getCostGuard();
-  guard.checkBudget();
-  const response = await client.messages.create({
-    model,
-    max_tokens: 1024,
-    system: SYSTEM_PROMPT,
-    messages: [{ role: "user", content }],
-  });
-
-  guard.recordUsage(
-    model,
-    response.usage.input_tokens,
-    response.usage.output_tokens,
-  );
-  const costUsd = estimateCost(
-    model,
-    response.usage.input_tokens,
-    response.usage.output_tokens,
+  const { response, costUsd } = await chargedCall(
+    {
+      model,
+      max_tokens: 1024,
+      system: SYSTEM_PROMPT,
+      messages: [{ role: "user" as const, content }],
+    },
+    (request) => client.messages.create(request),
   );
   cost.value += costUsd;
 

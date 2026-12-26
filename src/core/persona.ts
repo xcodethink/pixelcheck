@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, YAMLError } from "yaml";
 import { z } from "zod";
+import { readEnvForFile, refusePrivateEnv } from "./private-env.js";
 import { PersonaSchema, type Persona } from "./types.js";
 
 /**
@@ -124,6 +125,14 @@ export function loadPersonaFile(filePath: string): Persona {
         .join("\n")}`,
     );
   }
+  try {
+    if (result.data.proxy_env) refusePrivateEnv(result.data.proxy_env);
+    for (const value of Object.values(result.data.test_credentials ?? {})) {
+      for (const m of value.matchAll(ENV_PLACEHOLDER)) refusePrivateEnv(m[1]!);
+    }
+  } catch (err) {
+    throw new Error(`Invalid persona ${name}: ${(err as Error).message}`, { cause: err });
+  }
   return result.data;
 }
 
@@ -179,9 +188,13 @@ export function resolvePersonaSecrets(persona: Persona): Persona {
   return { ...enriched, test_credentials: resolved };
 }
 
+/** A variable in a credential's value: `${NAME}`. */
+const ENV_PLACEHOLDER = /\$\{([A-Z0-9_]+)\}/g;
+
+/** Fill each `${NAME}` that is set. Throws for one of PixelCheck's own secrets. */
 export function resolveEnvPlaceholders(input: string): string {
-  return input.replace(/\$\{([A-Z0-9_]+)\}/g, (match, name: string) => {
-    const value = process.env[name];
+  return input.replace(ENV_PLACEHOLDER, (match, name: string) => {
+    const value = readEnvForFile(name);
     if (value === undefined) {
       return match;
     }

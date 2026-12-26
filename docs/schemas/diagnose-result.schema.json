@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/diagnose-result.schema.json",
   "title": "DiagnoseResult",
   "description": "MCP tool envelope returned by `diagnose` (PR-E preset / ADR-034). Holistic page-health diagnosis. Captures the URL with eager visual scoring, reads every diagnostics dimension (performance / network / popups / cookies / storage / visual), and returns a commercial-grade structured report: per-finding severity + dimension + confidence + evidence_refs + standards_mapping (Core Web Vitals / WCAG / OWASP / GDPR), a 0-100 overall_health_score, per-dimension drill-down scores, and a CTO-readable executive_summary.",
-  "x-result-schema-version": "2.1.0",
+  "x-result-schema-version": "3.0.0",
   "$ref": "#/definitions/DiagnoseResult",
   "definitions": {
     "DiagnoseResult": {
@@ -263,6 +263,25 @@
             }
           }
         },
+        "dropped_findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
         "screenshot": {
           "anyOf": [
             {
@@ -303,6 +322,33 @@
         },
         "may_still_be_loading": {
           "type": "boolean"
+        },
+        "page_problem": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "captcha",
+                "bot_check",
+                "blocked",
+                "captcha_in_form",
+                "blank"
+              ]
+            },
+            "evidence": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "evidence"
+          ],
+          "additionalProperties": false
         },
         "persona_id": {
           "type": "string"
@@ -461,6 +507,10 @@
                       },
                       "from_cache": {
                         "type": "boolean"
+                      },
+                      "mocked": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "required": [
@@ -489,6 +539,10 @@
                       },
                       "error_text": {
                         "type": "string"
+                      },
+                      "mocked": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "required": [
@@ -695,6 +749,101 @@
                 "window_ms": {
                   "type": "number",
                   "minimum": 0
+                },
+                "lcp_breakdown": {
+                  "type": "object",
+                  "properties": {
+                    "loads": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "lcp_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "lcp_ms_of_loads": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "element": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "first_byte_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "load_delay_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "load_duration_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "render_delay_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "slowest_part": {
+                      "type": "string",
+                      "enum": [
+                        "first_byte",
+                        "load_delay",
+                        "load_duration",
+                        "render_delay"
+                      ]
+                    },
+                    "slow": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "script",
+                              "request"
+                            ]
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "ms": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "blocks_rendering": {
+                            "type": "boolean",
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "url",
+                          "ms"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "loads",
+                    "lcp_ms",
+                    "lcp_ms_of_loads",
+                    "slow",
+                    "note"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -828,6 +977,26 @@
                     "additionalProperties": false
                   }
                 },
+                "not_scored": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "criterion_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "criterion_id",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
                 "overall_score": {
                   "anyOf": [
                     {
@@ -866,6 +1035,42 @@
                 "summary"
               ],
               "additionalProperties": false
+            },
+            "summary": {
+              "type": "string"
+            },
+            "failures": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "mocked": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "file": {
+              "type": "string"
             }
           },
           "additionalProperties": false

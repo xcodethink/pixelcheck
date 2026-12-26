@@ -344,7 +344,7 @@ describe("control states", () => {
     expect(lineFor(lines, "ro")).toBe('<input#ro type="text" [readonly]> value="fixed"');
     expect(lineFor(lines, "ta_ro")).toBe('<textarea#ta_ro type="textarea" [readonly]> "notes" value="notes"');
     expect(lineFor(lines, "req")).toBe('<input#req type="text" [required]>');
-    expect(lineFor(lines, "sel_req")).toBe('<select#sel_req type="select-one" [required]> "A" value="a"');
+    expect(lineFor(lines, "sel_req")).toBe('<select#sel_req type="select-one" [required]> "A" value="a" options: 1');
     // readonly does not apply to a checkbox.
     expect(lineFor(lines, "cb_ro")).toBe('<input#cb_ro type="checkbox" [unchecked]>');
     expect(lineFor(lines, "aria_ro")).toBe('<input#aria_ro type="text" [readonly] [required]>');

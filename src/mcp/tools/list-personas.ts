@@ -2,12 +2,15 @@
  * `list_personas` — enumerate persona YAMLs in a project.
  *
  * Pure file-system read. No LLM, no browser. Safe to call without
- * any API keys.
+ * any API keys. Reads only the folders allowed-folder.ts names, and lists
+ * only files that are personas.
  */
 
-import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
+import { loadPersonaFile, resolvePersonasDir } from "../../core/persona.js";
 import { ListPersonasResultSchema } from "../../core/result-schema.js";
+import { assertFolderAllowed, othersNotice, readEach } from "../allowed-folder.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
+import { withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
@@ -22,9 +25,10 @@ const inputSchema = {
 };
 
 async function handler(args: Record<string, unknown>): Promise<ToolResult> {
+  if (typeof args.personas_dir === "string") assertFolderAllowed(args.personas_dir);
   const dir = typeof args.personas_dir === "string" ? args.personas_dir : "./personas";
-  const personas = await loadPersonas(resolvePersonasDir(dir));
-  const summary = Array.from(personas.values()).map((p) => ({
+  const { found, others } = readEach(resolvePersonasDir(dir), loadPersonaFile);
+  const summary = found.map(({ value: p }) => ({
     id: p.id,
     display_name: p.display_name,
     country: p.country,
@@ -34,7 +38,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     locale: p.locale,
     ...(p.viewport ? { viewport: p.viewport } : {}),
   }));
-  return stampedTextResult("ListPersonasResult", ListPersonasResultSchema, summary);
+  return withNotice(stampedTextResult("ListPersonasResult", ListPersonasResultSchema, summary), othersNotice(others, "persona"));
 }
 
 export const listPersonasTool: ToolDefinition = {

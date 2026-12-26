@@ -16,13 +16,17 @@
  * - every persona id in an example is a bundled persona;
  * - every `PIXELCHECK_*` variable the code reads is in the README's
  *   environment-variable table, or in NOT_IN_README below with the reason,
- *   and the table lists nothing the code does not read.
+ *   and the table lists nothing the code does not read;
+ * - the number of scoring dimensions, and the coverage floor CONTRIBUTING.md
+ *   quotes, match the code.
  */
 
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ALL_TOOLS } from "../src/mcp/server.js";
+import { ScoringDimensionEnum } from "../src/core/types.js";
+import vitestConfig from "../vitest.config.js";
 
 const root = path.resolve(__dirname, "..");
 const readme = fs.readFileSync(path.join(root, "README.md"), "utf-8");
@@ -188,5 +192,24 @@ describe("README environment variables", () => {
       expect(read.has(name), `${name} is no longer read`).toBe(true);
       expect(table.has(name), `${name} is now documented`).toBe(false);
     }
+  });
+});
+
+describe("numbers in the documents", () => {
+  const contributing = fs.readFileSync(path.join(root, "CONTRIBUTING.md"), "utf-8");
+
+  it("every count of scoring dimensions is the number there are", () => {
+    const counts = [...readme.matchAll(/(\d+)[ -]dimensions?\b/g)].map((m) => Number(m[1]));
+    expect(counts.length).toBeGreaterThan(1);
+    expect(new Set(counts)).toEqual(new Set([ScoringDimensionEnum.options.length]));
+  });
+
+  it("CONTRIBUTING.md quotes the coverage floor in vitest.config.ts", () => {
+    const floor = (vitestConfig as { test: { coverage: { thresholds: Record<string, number> } } }).test.coverage.thresholds;
+    expect(contributing).toContain(`(${floor.statements}/${floor.branches}/${floor.functions}/${floor.lines})`);
+  });
+
+  it("tells CI users not to gate on the number of issues", () => {
+    expect(readme).toMatch(/Gate on the exit code and `--min-score`, not on the number of issues\./);
   });
 });

@@ -5,6 +5,483 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`pixelcheck test`** runs the project's Playwright tests, without a key and
+  without installing Playwright first. It uses the project's own
+  `@playwright/test` if there is one, and otherwise the Playwright that
+  PixelCheck brings. `--init` writes a configuration and an example test.
+  A run without any test, or without complete results, never counts as
+  passed. Interrupting a run ends its browsers and its web server. See
+  [docs/running-tests.md](docs/running-tests.md).
+- **`run_tests`**, a tool for AI agents, does the same over MCP: counts, up to
+  ten failures with file, line, message, trace and screenshot, and a note when
+  the test files have fewer assertions than at the last run. It has no way to
+  change a test or a baseline image. It runs the project's own code, to which
+  the network guard does not apply.
+- **`see` and `act` can simulate the network.** `mocks` takes rules such as
+  `{"url": "**/api/orders", "status": 500}`: PixelCheck answers the page's
+  requests that match, and the server does not get them. A rule can also
+  delay its answer or fail the connection. `offline: true`, and an `offline`
+  step in `act`, cut the network. Every reply lists the rules in use, those
+  that answered, and those that were not needed. Other tools and scenario
+  files refuse both, since their reports are about the real site.
+- **`act` can save what it did as a Playwright test.** `save_test` with a
+  `file` and a `name` writes the steps to the project when all of them
+  worked, as code a person would write, with two checks at the end: the
+  address and the main heading of the last page. Passwords, codes, card
+  numbers and tokens become environment variables, which the reply lists,
+  and no file is written when one of them would still be in it. A step in
+  plain words becomes a comment, and the test is then marked `test.fixme`.
+- **`pixelcheck record <url> --output <file>`** opens Playwright's recorder
+  and saves what you do there as a test of your project. What you type is not
+  saved: the test reads it from environment variables, which the command
+  lists. `--keep-values` keeps what you type into ordinary fields; passwords,
+  codes, card numbers and tokens are never kept. It needs the browser with a
+  window (`pixelcheck install --headed`).
+- **`judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`, work
+  without an API key.** The AI that calls them does the judging. The first
+  call opens the page and replies with `status: "awaiting_judgement"`: the
+  page's image or text, what to judge and by which criteria, and the format
+  of the answer. A second call to the same tool with `judgement_id` and
+  `answer` opens no page: it checks the answer, names every problem in one it
+  cannot use, works out the scores or winners and saves the result. `see`
+  replies with its picture and gives the question back. `judge_by`, or
+  `PIXELCHECK_JUDGE_BY` for the server, chooses between `caller` and `model`.
+  Judgements are kept in `~/.pixelcheck/judgements` and pruned like other
+  artifacts (`AUDIT_JUDGEMENTS_RETENTION_DAYS`).
+- **`audit_url` and `explore_url` work without an API key.** The AI that calls
+  them goes through the site. The first call replies with
+  `status: "awaiting_walkthrough"`: the persona to be, what to look for, what
+  a 0 and a 10 are like in each dimension, and a browser session. Every `see`
+  and `act` in that session is recorded as a step with its screenshot. The
+  call with `audit_id` and `verdict` checks the verdict and writes the usual
+  report. An issue counts only with a step that shows it, a dimension the
+  walk did not show is listed instead of scored, and script errors are
+  decided by what the browser recorded. The steps are kept in
+  `~/.pixelcheck/audits` (`AUDIT_AUDITS_RETENTION_DAYS`).
+- **The interactive report shows the picture next to each issue**, of the step
+  it was seen at, and opens it at full size. A run with one unit is shown
+  expanded. A report by the calling AI says so at the top, gives the reason
+  for each score, and lists what was not scored. Both HTML reports ask you to
+  look through them before passing them on, since the screenshots and texts
+  can hold personal data. The report names the pictures by relative links, no
+  longer by their full path on your machine.
+- **`see` can show one part of a page larger.** `zoom` takes a `selector` or a
+  `region` and puts a close-up of it in the reply, drawn at twice its size
+  (`scale`, up to 4) and at most 1568 px a side, so that small text can be
+  read. It works in a `session` too, and the page does not notice. The result
+  says in `zoom` what is shown. An element that is not there and one that is
+  not visible are told apart.
+- **A CAPTCHA is no longer reviewed as if it were the page.** When a site
+  answers with a CAPTCHA, a check of the browser or a refusal, `see`, `act`,
+  `extract`, `judge`, `compare` and `diagnose` say so at the end of the
+  reply, with what to do, and in `page_problem`. A check of the browser that
+  lets the visitor through is waited for, up to 15 seconds. It takes two
+  signs to call a page one of these. A blank page is told too, with the
+  reason. PixelCheck does not solve CAPTCHAs.
+- `extract` needs no optional component when the caller finds the data. The
+  reply holds all of the page's visible text, links and controls up to 20,000
+  characters, and names a file with the rest.
+- `not_scored` in the results of `judge` and `compare` and in visual scoring:
+  the criteria the caller could not tell from the page, with the reason. They
+  do not count in the total.
+- **`diagnose` says where the time to the largest paint went.** It loads the
+  page three times and reports the load in the middle: how long until the
+  server answered, until the element's file was asked for, for its download,
+  and until it was drawn, with the element, its file and up to five requests
+  or scripts that held the page up. The four parts add up to the total. The
+  times are of your machine, and the report says so. A page that takes long
+  to load is loaded fewer times, and one that asks for a CAPTCHA only once.
+  In the library, `loads` sets the number (1 to 5).
+- **`pixelcheck trends --format csv` and `--format json`** export the history,
+  one row per run with a column for each dimension, to standard output or to
+  `--output <path>`. Text that a spreadsheet would run as a formula is made
+  harmless.
+- **`pixelcheck trends --persona <id>`** shows the scores of one persona, on
+  the page and in an export, in place of the average over all of them.
+- `dropped_findings` in `diagnose`'s result: the findings that were left out
+  because they cite nothing that was measured. They used to disappear without
+  a word.
+- **The screenshot can be in the reply.** `see` and `act` take
+  `inline_image: true` and put it in the reply as a JPEG, so its file need
+  not be opened in a second call. A page taller than about 1,700 px is cut
+  into parts at full size: the reply holds the first, or the one
+  `image_part` names, and gives the files of all. `inline_image` in the
+  result says which rows it shows. `PIXELCHECK_INLINE_IMAGE=1` makes it the
+  default. An image is at most 1 MB. Fields that are masked in the
+  screenshot are masked in the image. An error reply holds no image.
+- `navigated_to` on an `act` step: the page's address after the step, when
+  the step changed it.
+- `layout.horizontal_scrollable`, on a page wider than the window: whether a
+  visitor can scroll sideways to the rest. It is `false` when
+  `overflow-x: hidden` cuts it off.
+- **`pixelcheck install agent`** installs that component into
+  `~/.pixelcheck/agent`, about 125 MB, without changing your project. The
+  versions are the ones the release was tested with, and every download is
+  checked against its recorded checksum. A supported copy in your own project
+  is used first. A project's `.env` cannot move the folder.
+- **`pixelcheck doctor` lists the component** as optional: its version, not
+  installed, or what is wrong with the copy that is there.
+- `pixelcheck install <component>` installs one thing by name:
+  `headless-shell`, `ffmpeg` or `chromium`. A name it does not know ends with
+  exit code 2 and the list of names.
+- **A browser can stay open between calls.** Give `see` and `act` a
+  `session` name, and the next call with that name goes on in the same
+  browser: signed in, on the same page. Without a `url` it uses the page as
+  it is. The new tool `session` lists the open sessions and closes them.
+  A session closes after 30 minutes without a call
+  (`PIXELCHECK_SESSION_IDLE_MINUTES`); a server keeps up to 3
+  (`PIXELCHECK_MAX_SESSIONS`). When its browser has gone or its tab had to be
+  replaced, the reply says so. No API key is needed. Natural-language steps
+  do not work in a session. Calls without `session` work as before.
+- **`act` can hover, choose from a list, upload files, drag, go back and
+  work in other tabs**, with the step types `hover`, `select`, `upload`,
+  `drag`, `back` and `tab`. Only files inside the project folder can be
+  uploaded, and none that usually holds passwords or keys;
+  `PIXELCHECK_UPLOAD_DIR` names another folder.
+- **A step can say how to answer a dialog**: `on_dialog: "accept"` or
+  `"dismiss"`, and `prompt_text` for a prompt. Without it, dialogs are
+  dismissed as before. The step's `output.dialogs` now lists what each said
+  and how it was answered.
+- **A click that opens a tab or starts a download says so**, in
+  `output.opened_tabs` and `output.downloads`. Both used to look like a
+  click that did nothing. The steps go on in the tab they were in, and no
+  downloaded file is saved.
+- `see` and `act` take `locale` and `timezone`, which win over the persona's.
+- **`act` says when a step may have taken effect although it timed out.** A
+  click on an order button whose page then stops answering was reported as
+  timed out, with the advice to retry. The step and the result now have
+  `error_code: "timeout_maybe_applied"`, and the error says to look at the
+  page first.
+- **A sign-in can outlast the browser.** With `profile`, the cookies and
+  localStorage of a session are saved under that name, and a later session
+  with the same `profile` is still signed in, also after a restart. The
+  replies say when a new sign-in is not on disk yet and when it is. Cookies
+  without an expiry date cannot be kept, and the reply says so. Two browsers
+  cannot use one profile at a time (`profile_busy`). The new action `forget`
+  of the tool `session` deletes a profile. It is stored unencrypted in
+  `~/.pixelcheck/profiles/`: use test accounts. Not tried with a real browser
+  on Windows yet.
+- **A session can be kept to certain sites.** With `sites`, its tabs open no
+  other site, whether a link, a script, a redirect or a new tab leads there;
+  the step fails, or the reply says so (`site_refused`). `profile` needs it.
+  What a page loads from other sites is not limited.
+- **Your user can take over the browser for a while.** The new tool `handoff`
+  gives them the window of a session, to pass a CAPTCHA, sign in or approve
+  something, and `wait_for_human` says when they are done: they press Done in
+  a tab of PixelCheck's own, the CAPTCHA page is gone, or 15 minutes are
+  over. Until then every other call on that session is refused
+  (`handed_over`), nothing is captured, and nothing they type or visit is
+  recorded. Then the AI goes on in the same browser, signed in. A session
+  without a window is opened again with one if it has a `profile`. Tabs they
+  opened are marked `opened_by: "person"`. Tried with a real window on macOS
+  only.
+
+### Changed
+
+- **The trends page draws runs judged by the calling AI apart from runs judged
+  by a model**, since their scores are not comparable. The history knows them
+  by the tag `caller`, so `pixelcheck run --tag caller` is refused. Nothing in
+  the history file changed.
+- **`pixelcheck run`, `explore` and `benchmark` have the network guard on.**
+  A page cannot reach a private or local address that the config, the
+  scenario or the command line does not name, by a redirect, a frame, an
+  image or a WebSocket. A page on this machine may use its other local
+  servers. A refused address is listed in the terminal and in every report
+  with the way to allow it, is not counted as a problem of the page, and
+  makes the exit code 1. `--no-guard` turns the guard off, `--guard` refuses
+  to run where it cannot be used, and `runAudit` takes `netGuard`. The
+  report has the details under `network_guard`. See
+  [MIGRATION.md](MIGRATION.md#v4x--v500).
+- **A `custom` step's file is loaded only with `--allow-custom-handlers`**
+  (`allowCustomHandlers` in `runAudit`). Without it the step fails and the
+  message names the file.
+- **`list_scenarios`, `list_personas` and `audit_url` read folders inside the
+  project only**, those that come with PixelCheck, and the ones
+  `PIXELCHECK_SCENARIO_DIRS` names.
+- **Without an API key, `judge`, `compare`, `diagnose` and `extract` no
+  longer fail; their first reply is a request to judge.** A script that calls
+  them without a key must handle `status: "awaiting_judgement"`, or pass
+  `judge_by: "model"` to get the error as before. With a key nothing changes.
+- **`compare`'s overall winner is the side that won more criteria.** The
+  model's own choice was used, which could contradict the list above it: five
+  criteria for B, one for A, winner A. When the two differ, `summary` now
+  says so. When both sides won as many, the model's choice still decides.
+- **`pixelcheck doctor` does not count a missing API key as a failure.** It
+  is shown as skipped with what needs it, audits are reported as not ready,
+  and the exit code is 0. A script that used the exit code to check for the
+  key must check the variable itself.
+- **The accessibility table is complete for WCAG 2.1 A and AA and for the
+  criteria 2.2 adds.** 3.2.3, 3.2.4, 3.3.3, 3.3.4, 2.4.12, 2.4.13 and 3.3.9
+  were missing, so an issue under one of them was counted as unmapped.
+- **The MCP server ends as soon as its client is gone.** When the client
+  closed the server's input during a call, the server went on until the
+  call had finished, up to several minutes. A client that was killed was
+  not noticed at all while another process still held the connection open.
+  The server now cancels the calls in flight, closes their browsers and
+  exits, normally in well under a second. It does so when its input is
+  closed, when the process that started it is gone (checked every two
+  seconds), and on SIGINT, SIGTERM and SIGHUP, where it takes at most 0.3
+  seconds. A script that writes a request and closes the input at once no
+  longer gets the reply to a call that is still running: keep the input open
+  until the reply has arrived.
+- **A persona's network speed now takes effect, so some calls are slower.**
+  Every bundled persona names a connection (`broadband`, `4g` or `3g`), but
+  the field was dropped when the persona was read, and every page opened at
+  full speed. The 4.0.1 notes said that `act` and `extract` use it; they did
+  not, and neither did `see`. Now `see`, `act`, `extract`, `judge`,
+  `compare` and `diagnose` load the page at the persona's speed: 4 Mbps for
+  `4g`, 1.6 Mbps with 300 ms latency for `3g`. A 1 MB page takes about 5
+  seconds as a `3g` persona, and a heavy page can reach the 30-second
+  timeout. To keep the persona and load at full speed, pass
+  `network_profile: "none"`; to give a page more time, raise `timeout_ms`.
+  Calls without a persona, and `broadband` personas, are as fast as before.
+  Audits still run at full speed.
+- **Replies of `see` and `act` are shorter: page diagnostics are a summary
+  and a file.** Every reply carried each request, cookie, storage key and
+  timing of the page. `diagnostics` now holds one line of counts
+  (`summary`), the first five failed requests (`failures`), any pop-ups, and
+  the path of a JSON file with everything (`file`). On ten test pages an
+  average `see` reply went from 3,072 to 2,023 characters. A script that
+  reads `diagnostics.network`, `cookies`, `storage` or `performance` from a
+  reply finds them in the file; to keep them in the reply, pass
+  `diagnostics: "full"` or set `PIXELCHECK_DIAGNOSTICS=full` in the server's
+  environment. If the file cannot be written, the reply holds everything and
+  says so. The library's results are unchanged.
+- **Replies are JSON without indentation**, for every tool. The content is
+  the same.
+- **A cookie path such as `/` or `/app` is no longer fenced** as page text
+  in a reply. Longer paths, and paths with other characters, still are.
+- The result contract is now 3.0.0; the published schemas gained optional
+  fields only.
+- **`act` waits for what a step started before it captures the page.** A
+  click that sends a request shows "Processing" first; the page was captured
+  right away, so the reply could show that with `status: "ok"` and no hint.
+  After a step that acts on the page, such as a click, the page now gets up
+  to 3 seconds to settle when the final capture, a `screenshot` or a `note`
+  comes next. A page still busy then is captured as it is, with
+  `may_still_be_loading: true`. A quiet page takes about 0.3 s more. With an
+  explicit `wait_for` nothing is added.
+- **Timeouts, waits and screen sizes have a range.** `timeout_ms` is kept
+  between 100 ms and 10 minutes, an `act` `wait` step between 0 and 60
+  seconds, and each side of the viewport between 200 and 4,000 pixels. A
+  number outside its range is replaced by the nearest accepted one, and the
+  reply says which. Before, a `timeout_ms` of 0 or of a few billion left the
+  call without any limit, with nothing in the reply to say so.
+- **Breaking: natural-language steps need an optional component.** Stagehand,
+  which carries out instructions such as "Click Save", is no longer installed
+  with PixelCheck. Run `pixelcheck install agent` once if you use scenario
+  steps `act`, `extract` or `observe`, autonomous scenarios,
+  `pixelcheck explore`, `pixelcheck benchmark`, or the MCP tools `audit_url`,
+  `explore_url`, `extract` and `act` with an `act` step. Without it they stop
+  before any browser opens, with a message that names the command. Everything
+  else works as before. A fresh install is about 105 MB instead of 200 MB. See
+  [MIGRATION.md](MIGRATION.md#v4x--v500).
+- **Spending limits: a paid result is delivered, and calls running at the
+  same time cannot pass a limit together.** A model call that crossed a
+  limit was charged and its result thrown away. The result is now
+  delivered, and the next call is refused before it is sent; `extract` no
+  longer reports `error` for the call that crossed the limit. Each call
+  also holds the most it can cost while it runs, so several calls at once
+  no longer all pass the check and end far over. A call that would pass
+  the limit together with the ones still running is refused with a message
+  that says to retry when they have ended. For the daily limit this holds
+  across processes: running calls are listed in `cost-ledger.held.json`,
+  next to the ledger, whose format is unchanged. When a process is killed
+  during a call, the next process books the most that call can have cost
+  as spent.
+- **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
+  letters, digits, `-`, `_` and `.`, and does not start with `.`. A persona
+  or scenario file with another id does not load; the error names the file.
+  An id names the folder results are written to, and `../../x` used to place
+  them outside the report folder. If a file of yours is refused, change its
+  id (and the scenarios' `applies_to` lists that name it).
+- **Scenarios and personas cannot read PixelCheck's own secrets.** A file
+  that names `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ADMIN_COOKIE`,
+  `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID`, in
+  `${env.…}`, a persona's `test_credentials` or its `proxy_env`, no longer
+  loads, so a copied scenario cannot send them to an address it chooses.
+  If the site under test needs the same value, set it under another name.
+- **`audit_url` no longer lists a `scenario` argument.** It was never used:
+  every call ran the built-in audit. A call that passes it still runs, and
+  the reply says that the argument was ignored. `pixelcheck run` runs
+  scenario files.
+
+### Fixed
+
+- **Installing from Git Bash on Windows gets the browser.** The install step
+  unpacked the browser with the `unzip` or `tar` it found first, which in
+  Git Bash is Git's own, and neither could. It now uses the `tar` that comes
+  with Windows. When an install step fails, the message says why.
+- The help link for WCAG 4.1.1 opened a missing page.
+- Shell completions: a backslash in a description is escaped for zsh and
+  fish.
+- An instruction of extreme length can no longer slow down the retry of a
+  natural-language step.
+- The throw-away mailbox of `check_email` gets its password from the
+  system's random source.
+- **The spend ledger no longer loses an update when a process is killed
+  while writing it.** A process killed at that moment leaves its lock
+  behind. When several others then found it at once, two of them could go
+  in together, and one call's spend went unrecorded or the ledger was read
+  half written. Only one process at a time can now take a lock away. A lock
+  file that cannot be read for a moment, as happens on Windows, is waited
+  for instead of being treated as abandoned.
+- **Temporary folders of a killed process are deleted.** A PixelCheck
+  process that was killed left its temporary folders behind for good: a
+  browser profile holding the cookies of the sites an audit visited, a
+  browser download, a benchmark's output, and the two folders Playwright
+  makes for each browser. They now record which process they belong to.
+  The MCP server deletes the ones whose process is gone when it starts, and
+  so does any run that makes such a folder. Folders of a running process,
+  and folders without a record, are left alone.
+- **A page that shows "Loading data…" or a single skeleton block is
+  recognized as loading.** The default wait only knew "Loading…" on its own
+  and three or more placeholder blocks, so such a page was captured
+  unfinished and not flagged. It is now waited for within the same 3
+  seconds, and flagged `may_still_be_loading` when that is not enough.
+- **A `<select>` in the page summary is named by the option it shows.** Its
+  options' texts were run together ("Label OneLabel Two"), with nothing to
+  say which was selected. The line now reads
+  `"Label Two" value="2" options: 2`.
+- **The page summary lists more of what can be used**: the `<summary>` of a
+  `<details>` (with whether it is open), editable areas, and elements with an
+  `onclick` attribute. An `<a>` with no `href`, `role`, `tabindex` or
+  `onclick` is no longer counted as a control; its text stays in the text.
+- **An image that did not load is mentioned in the page text**, as
+  `[image not loaded: "alt text"]` at its place. Nothing in the summary said
+  so before. At most 20 are listed, then their total.
+- **Fields named `author`, `passenger`, `discard` or `compass` are no longer
+  treated as secret.** Those words contain "auth", "pass" and "card", so the
+  value of such a field came back as `[redacted]` and was masked in
+  screenshots. `author_token`, `authorization` and `passport` still are.
+- **A result no longer names a persona that was not applied.** With an
+  unknown persona id, `see`, `act`, `extract`, `judge` and `diagnose` ran
+  without a persona and said so, but `persona_id` still held the id. It is
+  now the same as in a call without a persona.
+- **`timeout_ms` works on `scroll` and `press` steps of `act`.** A `scroll`
+  to an element that is not on the page waited 30 seconds, whatever
+  `timeout_ms` the call or the step gave, and the tool dropped a `press`
+  step's own `timeout_ms`. Both now follow the step's `timeout_ms`, or the
+  call's when the step has none.
+- **A page opens right after another address failed.** In `act`, a `goto`
+  to a good address straight after a `goto` that failed was reported as
+  "interrupted by another navigation to chrome-error://chromewebdata/", every
+  time: the browser's error page for the first address was still arriving. A
+  failed `goto` now ends once that page is there, and an address it still
+  gets in the way of is opened once more.
+- **An `act` step in a scenario no longer repeats an action that may already
+  have happened.** When the main attempt failed, the step tried the action
+  again in other ways, also when the first attempt had clicked and only the
+  answer was late, so a form could be sent twice. Other ways are now tried
+  only after an error that proves nothing was done, such as an element that
+  was not found or not visible. After any other error (a timeout, a
+  navigation, a lost connection, a failed model call) the step ends, is not a
+  pass, and its error starts with `timeout_maybe_applied`: look at the page
+  before you do it again.
+- **A click no longer passes for a step that asks for more.** After a failed
+  main attempt, "Type hello into the name box" with a `selector_hint` clicked
+  the box, typed nothing, and passed. The selector is now used only when a
+  click is all the instruction asks for. An element found on the page is
+  clicked only when it was suggested for a click. An instruction split in two
+  passes only when both halves were done.
+- **A site that drops the connection in the middle of a page ends the call
+  at once.** When the connection closed after the page's headers, opening
+  the page waited for its whole timeout, 30 seconds by default, and blamed
+  a slow page. It now fails within about a second and says that the server
+  closed the connection.
+- **A name lookup that gets no answer fails after 5 seconds.** The network
+  guard waited for the system's lookup as long as it took. It also looks a
+  host up once for the requests of 30 seconds instead of once for each
+  request, and connects to the address it checked for all of them. Only
+  public addresses are kept this way, within one tool call.
+- **`--observe` no longer records secrets.** The event files in the run
+  folder, the live dashboard and the log now show `[REDACTED]` in place of
+  the run's known secrets (test credentials, environment values a scenario
+  used, `redact_patterns`), also where they appear URL-encoded, in Base64 or
+  JSON-escaped, and tokens in addresses are removed. The event files are
+  readable by their owner only.
+- **The model no longer sees credentials in addresses.** An autonomous
+  audit and `diagnose` sent the page's address to the model as it was, so a
+  `?token=…` in the start URL went with it. Tokens, passwords and values
+  filled from the environment are now shown as `[redacted]`; the browser
+  still opens the real address, also when the model asks to go back to the
+  start. A `check_email` step that times out names the subject as the
+  scenario wrote it, not the filled value.
+- **Page text in a tool's own error is marked as page text.** When a tool
+  failed with an error that quotes the page, the MCP reply passed the quote
+  on without the markers all other page text has. It has them now.
+- **Text from the history file cannot become markup in a report.** The
+  trends dashboard and the report's trend table wrote some values of
+  `history.db` into the page as they were. All of them are now escaped, and
+  a value that should be a number and is not is shown as a dash and left
+  out of the totals.
+- **Spend is always recorded as a number.** With a model named like a
+  property every JavaScript object has, such as `constructor`, a call's cost
+  was not a number, the ledger's total for the day became `null`, and the
+  daily limit no longer stopped anything. Such a name is now charged like
+  any model without a published price, a reply that leaves out its token
+  counts is charged the most the call could have used, and a `null` left in
+  today's entry is replaced by the cost of its tokens.
+- **An autonomous audit lists the critic's last issues once.** They were
+  added to the report twice, and counted twice in its totals. An issue the
+  critic repeats for the same step is also listed once, at its highest
+  severity.
+- A run that ended before it had a plan left the plan cache's file open,
+  so a server that stayed up held more files open with every such run.
+- **A page or proxy on `localhost` opens also when PixelCheck is busy.**
+  When the process had no time to look at a new connection for a quarter of
+  a second, the network guard dropped a connection the local server had
+  accepted, tried the machine's other address, and the page failed with a
+  502.
+- **The MCP server answers while it installs the browser.** Unpacking the
+  download blocked the whole server until it was done. It now runs beside
+  other calls. It has 120 seconds: an archiver that takes longer is stopped,
+  the half-unpacked files are deleted, the lock is released and the reply
+  says what happened. Before, an archiver that hung kept the server and
+  every other install waiting for good. A process told to stop while it
+  unpacks stops the archiver too and leaves no half-unpacked folder, and the
+  next install deletes one that a killed process left behind. The error now
+  gives each archiver's own reason, such as a full disk.
+- With a network that never answers, installing ffmpeg gives up after 60
+  seconds instead of 90: a host that stayed silent is not asked twice.
+- **A page could hold up a call with one very long word.** Finding the
+  addresses in a page's text took time that grew with the square of its
+  length: 300,000 letters without a space, in a console message for
+  instance, kept a call busy for minutes. It now takes milliseconds.
+
+### Security
+
+- **`npm audit --omit=dev` on a fresh install finds nothing.** The findings
+  in undici 5 came with Stagehand. The versions `pixelcheck install agent`
+  installs do not include undici.
+- **An audit without natural-language steps opens no debugging port.**
+  Every browser an audit opened also listened on a local debugging port, for
+  the component that carries out `act`, `extract` and `observe` steps. While
+  the browser was open, any program on the machine could connect to that
+  port and read the page's cookies. The component is now attached only to a
+  run that uses it: a scenario with one of those three steps, an autonomous
+  scenario, and `benchmark`. A scenario with a `custom` step still gets it
+  when it is installed, since the step's code may call `ctx.stagehand`. Every
+  other scenario is driven over a pipe only the audit itself can use, and
+  gives the same results.
+- **The scenario recorder extension no longer writes what you type.** Values
+  other than passwords, tokens in addresses and long page texts got into the
+  scenarios it exports, and into the browser's storage. A step now names an
+  environment variable, such as `${env.TEST_EMAIL}`; credentials are taken
+  out of addresses, and at most 60 characters of a page's text are kept.
+  Reload the extension from this version's folder, and look through
+  scenarios you recorded with an earlier one before you share them.
+
+### Known limits
+
+- An element that is clickable only through a handler a script added is not
+  listed among the controls: the page holds no trace of it. Its text is in
+  the page text, and a selector for it works in `act`.
+
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 
 ### Changed

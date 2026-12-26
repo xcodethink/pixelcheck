@@ -215,6 +215,19 @@ describe("a scenario step's ${env.X} and the model", () => {
     expect(matches({ subject: `code ${SECRET}` })).toBe(true);
     expect(matches({ subject: `code %${NAME}%` })).toBe(false);
   });
+
+  it("a mail that never came: the error quotes the step as written, not the filled value", async () => {
+    const { ctx } = makeCtx();
+    ctx.tempInbox = { address: "a@b.example" } as StepContext["tempInbox"];
+    waitForMessage.mockResolvedValueOnce(null);
+    const result = await executeStep(
+      step("check_email", { expected_subject_contains: `Code \${env.${NAME}}`, wait_seconds: 1, critical: true }),
+      ctx,
+    );
+    expect(result.status).toBe("fail");
+    expect(result.error).toContain(`Code \${env.${NAME}}`);
+    expect(result.error).not.toContain(SECRET);
+  });
 });
 
 describe("a scenario step's persona templates and the model", () => {

@@ -16,23 +16,30 @@ import * as fs from "node:fs";
  * and if nothing else listens, deletes the folders, stops listening and
  * sends the signal again, so the process ends as the signal would have
  * ended it. With no folder pending it does not listen. A process killed
- * outright (SIGKILL) runs nothing.
+ * outright (SIGKILL) runs nothing; its folder is deleted by the next start
+ * (temp-dir.ts).
  *
  * Chromium can hold files for a moment after it exits, so each deletion is
  * retried as the owner's is.
  */
 const pending = new Set<string>();
+/** For a folder that a child process writes to: what stops that process. */
+const writers = new Map<string, () => void>();
 let listeningForExit = false;
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 type StopSignal = (typeof SIGNALS)[number];
 
-/** The same retries as a unit's own clean-up (src/core/runner.ts). */
-const REMOVE_OPTIONS: fs.RmOptions = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 };
+/**
+ * About as long as a unit's own clean-up (src/core/runner.ts), with shorter
+ * waits at first: a process told to stop is soon killed if it does not end.
+ */
+const REMOVE_OPTIONS: fs.RmOptions = { recursive: true, force: true, maxRetries: 16, retryDelay: 20 };
 
 function deletePending(): void {
   for (const dir of pending) {
     try {
+      writers.get(dir)?.();
       fs.rmSync(dir, REMOVE_OPTIONS);
       pending.delete(dir);
     } catch {
@@ -75,9 +82,14 @@ function stopListeningForSignals(): void {
   for (const [signal, listener] of signalListeners) process.off(signal, listener);
 }
 
-/** Delete `dir` when the process ends, unless {@link keepAtExit} is called first. */
-export function deleteAtExit(dir: string): void {
+/**
+ * Delete `dir` when the process ends, unless {@link keepAtExit} is called
+ * first. `stopWriter` is called just before, to stop a child process that
+ * would go on writing into it.
+ */
+export function deleteAtExit(dir: string, stopWriter?: () => void): void {
   pending.add(dir);
+  if (stopWriter) writers.set(dir, stopWriter);
   startListeningForSignals();
   if (listeningForExit) return;
   listeningForExit = true;
@@ -87,7 +99,26 @@ export function deleteAtExit(dir: string): void {
 /** The owner has dealt with `dir` itself: leave it alone at exit. */
 export function keepAtExit(dir: string): void {
   pending.delete(dir);
+  writers.delete(dir);
   if (pending.size === 0) stopListeningForSignals();
+}
+
+/**
+ * Move the deletion behind every other "exit" listener there is now. Call it
+ * just before `process.exit()`: Playwright kills the browsers that are still
+ * open in an "exit" listener of its own, which it adds when it starts the
+ * first browser, after a unit's folder was registered here. In the order
+ * they were added, the folder would be deleted first and the browser would
+ * write into it again. `also` are more folders to delete then, such as the
+ * profile Playwright makes for each browser, which it deletes only once,
+ * while the browser it has just killed can still be writing.
+ */
+export function deleteLastAtExit(also: Iterable<string> = []): void {
+  for (const dir of also) pending.add(dir);
+  if (pending.size === 0) return;
+  listeningForExit = true;
+  process.off("exit", deletePending);
+  process.on("exit", deletePending);
 }
 
 /** The folders still to delete at exit. */

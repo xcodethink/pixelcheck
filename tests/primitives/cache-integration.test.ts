@@ -245,6 +245,26 @@ describe("see — cache integration", () => {
     expect(b.cache!.hit).toBe(false);
     expect(a.cache!.key).not.toBe(b.cache!.key);
   });
+
+  it("a different network profile produces a different cache key", async () => {
+    const base = {
+      url: "https://fixture.example/",
+      goal: "What is the headline?",
+      includeDom: false,
+      includeConsole: false,
+      artifactsRoot,
+      _open: fakeOpen(),
+      _callVision: fakeVision("note"),
+    };
+    const fast = await see({ ...base, persona: { id: "p" } });
+    const slow = await see({ ...base, persona: { id: "p", network_profile: "3g" } });
+    expect(slow.cache!.hit).toBe(false);
+    expect(slow.cache!.key).not.toBe(fast.cache!.key);
+    // No profile adds nothing to the key.
+    const again = await see({ ...base, persona: { id: "p", network_profile: undefined } });
+    expect(again.cache!.hit).toBe(true);
+    expect(again.cache!.key).toBe(fast.cache!.key);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────

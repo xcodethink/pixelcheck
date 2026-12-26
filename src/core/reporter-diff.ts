@@ -444,8 +444,8 @@ function arrowMd(delta: number, kind: DeltaKind, unit = ""): string {
   const arrow = delta > 0 ? "▲" : "▼";
   const formatted = formatDelta(delta, kind, unit);
   // GFM doesn't honour <span style>; we encode polarity via inline
-  // text labels [OK] / [WARN] (CLAUDE.md 铁律 #10 — 通知中禁止 emoji；
-  // PR diff comments are notification channel posted into GitHub PRs).
+  // text labels [OK] / [WARN] rather than emoji, since PR diff comments
+  // are posted into GitHub PRs as notifications.
   const polarity = isImprovement ? "[OK]" : "[WARN]";
   return `${arrow} ${formatted} ${polarity}`;
 }

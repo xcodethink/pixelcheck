@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import { defaultPersona, loadPersonas, resolvePersonasDir } from "../core/persona.js";
 import type { SeePersonaHints } from "../core/primitives/see.js";
 import type { Persona } from "../core/types.js";
-import { stripAnsi, type ToolResult } from "./result.js";
+import { stripAnsi, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { withNotice } from "./startup.js";
 import type { ToolCallContext } from "./registry.js";
 
@@ -79,7 +79,7 @@ export function resolvePersonaWithNotice(
 
 /** What a page tool knows about its persona, and a notice when the id is unknown. */
 export interface PersonaHintsResult {
-  /** Undefined when no persona was given. */
+  /** Undefined when no persona was given, or the one given was not applied. */
   hints?: SeePersonaHints;
   /** Set when a persona was given but not applied. */
   notice?: string;
@@ -107,38 +107,57 @@ function loadErrorOnOneLine(message: string, max = 400): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+/** The `network_profile` value that opens a page at full speed whatever the persona. */
+export const FULL_SPEED = "none";
+
+/** The `network_profile` parameter of the page tools. */
+export const NETWORK_PROFILE_PARAM = {
+  type: "string",
+  enum: [FULL_SPEED],
+  description: "none: ignore the persona's network speed.",
+};
+
+/** A persona's hints, or what was wrong with the id: `problem` has no full stop, `known` lists the ids there are. */
+type PersonaLookup = { hints?: SeePersonaHints; problem?: undefined } | { hints?: undefined; problem: string; known?: string };
+
 /**
  * Look up the persona a page tool (`see`, `act`, `extract`, `judge`,
  * `compare`, `diagnose`) was given, in the bundled persona folder.
  *
  * An unknown id is not an error: the call goes ahead without a persona, as
- * it always has, and `notice` says so and lists the ids that exist.
+ * it always has, and `notice` says so and lists the ids that exist. No hints
+ * are returned then, not even the id: the result names the persona it was
+ * given, and would name one that was not applied.
+ *
+ * `networkProfile` is the call's own `network_profile` argument: "none"
+ * leaves the persona's network speed out of the hints.
  */
-export async function loadPersonaHints(id: string | undefined): Promise<PersonaHintsResult> {
+export async function loadPersonaHints(
+  id: string | undefined,
+  networkProfile?: unknown,
+): Promise<PersonaHintsResult> {
+  const found = await lookUpPersona(id, networkProfile);
+  if (found.problem === undefined) return found;
+  return { notice: [`${found.problem}, ${NO_PERSONA}`, found.known].filter(Boolean).join(" ") };
+}
+
+/** The same for a call that cannot go on without the persona it names. */
+export async function lookUpPersona(id: string | undefined, networkProfile?: unknown): Promise<PersonaLookup> {
   if (!id) return {};
   const dir = resolvePersonasDir();
   if (!fs.existsSync(dir)) {
-    return {
-      hints: { id },
-      notice: `Persona ${quoteId(id)} was not found: the persona folder ${dir} does not exist, ${NO_PERSONA}`,
-    };
+    return { problem: `Persona ${quoteId(id)} was not found: the persona folder ${dir} does not exist` };
   }
   let personas: Map<string, Persona>;
   try {
     personas = await loadPersonas(dir);
   } catch (err) {
     const reason = loadErrorOnOneLine(err instanceof Error ? err.message : String(err));
-    return {
-      hints: { id },
-      notice: `Persona ${quoteId(id)} could not be loaded (${reason}), ${NO_PERSONA}`,
-    };
+    return { problem: `Persona ${quoteId(id)} could not be loaded (${reason})` };
   }
   const p = personas.get(id);
   if (!p) {
-    return {
-      hints: { id },
-      notice: `Persona ${quoteId(id)} was not found, ${NO_PERSONA} ${knownIdsSentence(personas)}`,
-    };
+    return { problem: `Persona ${quoteId(id)} was not found`, known: knownIdsSentence(personas) };
   }
   return {
     hints: {
@@ -146,7 +165,7 @@ export async function loadPersonaHints(id: string | undefined): Promise<PersonaH
       viewport: p.viewport,
       locale: p.locale,
       timezone: p.timezone,
-      network_profile: (p as Record<string, unknown>).network_profile as string | undefined,
+      network_profile: networkProfile === FULL_SPEED ? undefined : p.network_profile,
     },
   };
 }
@@ -168,10 +187,10 @@ export interface NamedPersona {
  * changed. `personasOf` says where the call names its personas: by default
  * the top-level `persona` argument.
  */
-export function withPersonaNotice(
-  handler: (args: Record<string, unknown>, ctx?: ToolCallContext) => Promise<ToolResult>,
+export function withPersonaNotice<C extends ToolContent = TextContent>(
+  handler: (args: Record<string, unknown>, ctx?: ToolCallContext) => Promise<ToolResult<C>>,
   personasOf: (args: Record<string, unknown>) => NamedPersona[] = (args) => [{ id: personaArg(args) }],
-): (args: Record<string, unknown>, ctx?: ToolCallContext) => Promise<ToolResult> {
+): (args: Record<string, unknown>, ctx?: ToolCallContext) => Promise<ToolResult<C | TextContent>> {
   return async (args, ctx) => {
     const result = await handler(args, ctx);
     const notices: string[] = [];

@@ -29,10 +29,12 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
-import { type Page } from "playwright";
+import type { BrowserContext, Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage } from "../browser/open-page.js";
+import { findPageProblem, type PageProblem } from "../block-page.js";
+import { throwIfCallCancelled } from "../call-scope.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { readDomSummary } from "../../agent/dom-summary.js";
@@ -43,10 +45,12 @@ import {
   startCaptureWatch,
   type PageLayout,
 } from "../page-capture.js";
+import type { InlineImageInfo } from "../image.js";
 import { scrollForLazyContent } from "../lazy-scroll.js";
 import { readTitle, withinReadLimit } from "../page-read-limit.js";
 import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
 import { callVision, isMissingApiKeyError, type VisionResponse } from "../llm.js";
+import { checkMocks, takeSimulation, type CheckedMocks, type MockRule, type SimulationReport } from "../mocks.js";
 import { KEY_ELEMENTS_MAX, KeyElementSchema, VisualStateSchema } from "../result-schema.js";
 import {
   compressForVision,
@@ -59,6 +63,7 @@ import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { consoleErrorCount } from "../console-errors.js";
 import { screenshotMasked } from "../masked-screenshot.js";
+import { captureZoom, type ZoomInfo, type ZoomOptions } from "../zoom.js";
 
 const log = getLogger("primitive.see");
 
@@ -103,7 +108,12 @@ export interface SeeOptions {
   viewport?: { width: number; height: number };
   /** Full-page screenshot vs viewport-only. Default true. */
   fullPage?: boolean;
-  /** Include DOM summary in the result. Default true. */
+  /**
+   * A close-up of one element or area, in place of the screenshot of the
+   * page. The page's layout is not measured then.
+   */
+  zoom?: ZoomOptions;
+  /** Include DOM summary in the result. Default true, and false with `zoom`. */
   includeDom?: boolean;
   /** Include console errors in the result. Default true. */
   includeConsole?: boolean;
@@ -140,9 +150,23 @@ export interface SeeOptions {
   visualModel?: string;
 
   /**
+   * Rules that answer requests of the page in place of the server, first
+   * match first. In a browser session they stay for the calls after this
+   * one, until a call gives others, or `[]` for none.
+   */
+  mocks?: readonly MockRule[] | CheckedMocks;
+  /**
+   * Take the browser offline once the page has loaded, rules included, and
+   * look at the page then. In a browser session it stays offline until a
+   * call passes `false`.
+   */
+  offline?: boolean;
+
+  /**
    * Result cache. Only applied when `goal` is set, because
    * without a goal `see` makes no LLM call and a cached snapshot
-   * could mislead the caller with stale page state. Defaults: cache
+   * could mislead the caller with stale page state, and never with
+   * `mocks` or `offline`. Defaults: cache
    * enabled (except that localhost and private network addresses are not cached unless this is `true`), no bust, TTL from env.
    */
   cache?: boolean;
@@ -150,16 +174,21 @@ export interface SeeOptions {
   cacheTtlMs?: number;
 
   /**
-   * Test seam: replace the Playwright launch + navigate path. Returns the
-   * loaded `Page`, the running list of console errors, and a `close()`
-   * teardown. When set, defaults browser/context/proxy logic is skipped.
+   * Replace the launch and the navigation. A browser session gives the page
+   * it has open; tests give a stand-in. Returns the loaded `Page`, the
+   * running list of console errors, and what ends this call's use of the
+   * page: `close()` closes the browser of a one-shot call, and leaves a
+   * session's open. Pass `cache: false` with it: a cached result would be
+   * another browser's page.
    */
   _open?: OpenFn;
   /** Test seam: stub the vision call for note synthesis. */
   _callVision?: typeof callVision;
+  /** For another primitive that captures with `see`: read more of the page before it closes. When it fails, so does the call. */
+  _read?: (page: Page) => Promise<void>;
 }
 
-export interface SeeResult {
+export interface SeeResult extends SimulationReport {
   schema_version: string;
   url_input: string;
   url_final: string;
@@ -167,6 +196,8 @@ export interface SeeResult {
   loaded_at: string;
   status: "ok" | "error";
   error?: string;
+  /** Set when a browser session failed the call, such as `session_lost`. */
+  error_code?: string;
   dom: {
     /** Visible, usable controls on the page. */
     interactive_count: number;
@@ -185,13 +216,21 @@ export interface SeeResult {
     width?: number;
     height?: number;
   } | null;
-  /** Page width against the viewport; absent when the page could not be measured. */
+  /** What the screenshot shows, when it is a close-up. */
+  zoom?: ZoomInfo;
+  /** Page width against the viewport; absent when the page could not be measured, and with `zoom`. */
   layout?: PageLayout;
+  /** Set only in an MCP reply that holds the screenshot as an image. */
+  inline_image?: InlineImageInfo;
   /** True when the default wait ended with the page still changing or
    *  showing a loading indicator, or, with that wait, when the page changed
    *  between its screenshot and the reads that follow it. Absent otherwise. */
   may_still_be_loading?: boolean;
+  /** A CAPTCHA, a check of the browser or a refusal in place of the page asked for, or a blank page and why. Absent for an ordinary page. */
+  page_problem?: PageProblem;
   note: string | null;
+  /** Set only in an MCP reply to a call with a goal that no model answered. */
+  goal_for_caller?: string;
   /** Visual state detected from screenshot (loading / ready / error / empty / partial). */
   visual_state?: "loading" | "ready" | "error" | "empty" | "partial";
   /** Key interactive elements detected from screenshot with approximate positions. */
@@ -240,6 +279,10 @@ export type OpenFn = (cfg: {
   waitFor: WaitFor;
   /** Wait for the page to settle after `load` (the default wait). */
   settle?: boolean;
+  mocks?: CheckedMocks;
+  offline?: boolean;
+  /** Called with the page before it opens the address. */
+  onPage?: (page: Page) => void;
 }) => Promise<{
   page: Page;
   /** False when the settle step ran out of time. Absent when it did not run. */
@@ -293,18 +336,21 @@ function makeRunDir(root: string): string {
  * for caching purposes. Excludes timeout / headless / artifactsRoot —
  * those affect performance / file location, not the observable result.
  */
-function seeCacheKeyInputs(opts: SeeOptions): unknown {
+function seeCacheKeyInputs(opts: CheckedSeeOptions): unknown {
   const persona = opts.persona ?? {};
   return {
     url: opts.url,
     goal: opts.goal,
     waitFor: opts.waitFor ?? DEFAULT_WAIT_CACHE_KEY,
     fullPage: opts.fullPage ?? true,
-    includeDom: opts.includeDom ?? true,
+    zoom: opts.zoom,
+    includeDom: opts.includeDom ?? !opts.zoom,
     includeConsole: opts.includeConsole ?? true,
     viewport: opts.viewport ?? persona.viewport ?? { width: 1280, height: 800 },
     locale: persona.locale ?? DEFAULT_LOCALE,
     timezone: persona.timezone ?? DEFAULT_TIMEZONE,
+    // The page loads at this speed, so what it shows at another is another result.
+    network_profile: persona.network_profile,
     user_agent: persona.user_agent,
     persona_id: persona.id,
     critic_model: opts.criticModel ?? DEFAULT_CRITIC_MODEL,
@@ -318,12 +364,17 @@ function seeCacheKeyInputs(opts: SeeOptions): unknown {
   };
 }
 
-export async function see(opts: SeeOptions): Promise<SeeResult> {
+type CheckedSeeOptions = Omit<SeeOptions, "mocks"> & { mocks?: CheckedMocks };
+
+export async function see({ mocks, ...given }: SeeOptions): Promise<SeeResult> {
+  const opts: CheckedSeeOptions = mocks === undefined ? given : { ...given, mocks: checkMocks(mocks) };
   // Cache only when a goal triggered a vision call. Without a goal,
   // see makes no LLM call and the result is a fresh page snapshot —
   // serving a cached one would mislead callers with possibly-stale
   // state.
-  const eligible = typeof opts.goal === "string" && opts.goal.length > 0;
+  // A simulated page is no answer about the real one, now or later.
+  const simulated = opts.offline === true || (opts.mocks?.rules.length ?? 0) > 0;
+  const eligible = typeof opts.goal === "string" && opts.goal.length > 0 && !simulated;
   if (!eligible) {
     return computeSee(opts);
   }
@@ -337,7 +388,7 @@ export async function see(opts: SeeOptions): Promise<SeeResult> {
   });
 }
 
-async function computeSee(opts: SeeOptions): Promise<SeeResult> {
+async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
   const t0 = Date.now();
   const startedAt = new Date().toISOString();
 
@@ -352,7 +403,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
   const settle = opts.waitFor === undefined;
   const headless = opts.headless ?? true;
   const timeoutMs = opts.timeoutMs ?? 30000;
-  const includeDom = opts.includeDom ?? true;
+  const includeDom = opts.includeDom ?? !opts.zoom;
   const includeConsole = opts.includeConsole ?? true;
   const fullPage = opts.fullPage ?? true;
   const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot();
@@ -364,9 +415,11 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
   let dom: SeeResult["dom"] = null;
   let consoleSection: SeeResult["console"] = null;
   let screenshot: SeeResult["screenshot"] = null;
+  let zoom: ZoomInfo | undefined;
   let note: string | null = null;
   let layout: PageLayout | undefined;
   let mayStillBeLoading = false;
+  let pageProblem: PageProblem | undefined;
   let visualState: SeeResult["visual_state"] = undefined;
   let keyElements: SeeResult["key_elements"] = undefined;
   let costUsd = 0;
@@ -375,6 +428,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
   /** ADR-034 Phase 0 — populated from WhiteboxCollector inside the
    *  inner try, surfaced on the result if collection succeeded. */
   let diagnostics: SeeResult["diagnostics"] = undefined;
+  let context: BrowserContext | undefined;
 
   try {
     const open = opts._open ?? defaultOpen;
@@ -389,10 +443,16 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       timeoutMs,
       waitFor,
       settle,
+      mocks: opts.mocks,
+      offline: opts.offline,
+      onPage: (page) => {
+        context = page.context();
+      },
     });
     mayStillBeLoading = opened.settled === false;
     try {
       const page = opened.page;
+      throwIfCallCancelled();
       // The page may have sent the browser somewhere the guard refuses
       // since it settled.
       await throwIfGuardRefused(page);
@@ -400,8 +460,8 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       // A full-page screenshot does not scroll, so content drawn only when
       // it scrolls into view would be missing from it. An explicit wait_for
       // is used as is: the page is captured as it stands then, without the
-      // seconds the scroll takes.
-      if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
+      // seconds the scroll takes. A close-up of an element scrolls to it.
+      if (fullPage && settle && opts.zoom?.selector === undefined) await scrollForLazyContent(page, { returnTo: "start" });
       // The address and title are read with the screenshot, after the
       // scroll. With the default wait, the page is watched until the last
       // read of it below; an explicit wait_for never sets
@@ -409,7 +469,9 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       urlFinal = safePageUrl(page, opts.url);
       title = await readTitle(page);
       const captureStart = settle ? await startCaptureWatch(page, { url: urlFinal, title }) : null;
-      const buf = await screenshotMasked(page, { fullPage, type: "png" });
+      let buf: Buffer;
+      if (opts.zoom) ({ png: buf, info: zoom } = await captureZoom(page, opts.zoom));
+      else buf = await screenshotMasked(page, { fullPage, type: "png" });
       const screenshotPath = path.join(runDir, "screenshot.png");
       screenshot = saveCapture(buf, screenshotPath);
 
@@ -430,9 +492,11 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
         }
       }
 
+      await opts._read?.(page);
+
       // Measured after the DOM summary so the summary's page calls keep
       // their order; a measuring failure leaves `layout` absent.
-      layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
+      if (!opts.zoom) layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
       // A page that changed between the screenshot and these reads gives
       // a result whose parts disagree; say it may still be loading.
       if (captureStart && (await changedSinceCaptureStart(page, captureStart))) mayStillBeLoading = true;
@@ -556,6 +620,12 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
           }
         }
       }
+
+      pageProblem = await findPageProblem(page, {
+        stillLoading: mayStillBeLoading,
+        consoleErrors: opened.consoleErrors,
+        network: diagnostics?.network,
+      });
     } finally {
       await opened.close().catch(() => {});
     }
@@ -568,6 +638,8 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       title = "";
       dom = null;
       screenshot = null;
+      zoom = undefined;
+      pageProblem = undefined;
       layout = undefined;
     }
     log.warn(
@@ -588,8 +660,12 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
     dom,
     console: consoleSection,
     screenshot,
+    ...(zoom ? { zoom } : {}),
     ...(layout ? { layout } : {}),
+    // Also after a failure, which a rule may be the reason for.
+    ...(context ? takeSimulation(context) : {}),
     ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
+    ...(pageProblem ? { page_problem: pageProblem } : {}),
     note,
     ...(visualState ? { visual_state: visualState } : {}),
     ...(keyElements?.length ? { key_elements: keyElements } : {}),

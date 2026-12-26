@@ -98,7 +98,7 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
     candidates = location
       .split("\n")
       .filter((line) => /^\s+at\s/.test(line))
-      .flatMap((line) => /[a-z][a-z0-9+.-]*:\/\/[^\s()]+/i.exec(line)?.[0] ?? []);
+      .flatMap((line) => /[a-z][a-z0-9+.-]{0,30}:\/\/[^\s()]+/i.exec(line)?.[0] ?? []);
   } else if (type === "requestfailed" && typeof text === "string" && text.includes(" ")) {
     // `<error> <address>`, as the collector writes it.
     candidates = [text.slice(text.indexOf(" ") + 1)];
@@ -115,9 +115,12 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
  * `consoleEntrySource`):
  *   - what the page wrote: `title`, `dom.headings`, `dom.summary`,
  *     `dom.text_excerpt`, each console message's text and location, the
- *     value a `fill` step read back from its field, the title and text of
- *     every popup, each cookie's name, and the keys of `local_storage` and
- *     `session_storage`;
+ *     value a `fill` step read back from its field, the address a step of
+ *     `act` led to (`navigated_to`), what its steps tell of dialogs, tabs,
+ *     options and downloads (a tab's with its own origin), the title and text of every popup, each cookie's name (and its path, unless that is short
+ *     and plain, see {@link PLAIN_PATH}), the addresses of the failed
+ *     requests a short `diagnostics` names, and the keys of `local_storage`
+ *     and `session_storage`;
  *   - what a model wrote about the page: `see`'s `note` and the label and
  *     type of its `key_elements`, a `note` step's answer, the message and
  *     descriptions of a natural-language (`act`) step's output, the
@@ -128,14 +131,19 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
  *     or a model's reply (see {@link markQuotes}); an act result's own
  *     `error` does not quote a covering element, which its step's names.
  * In a compare result, the per-criterion rationale and the summary are
- * marked with both pages' origins. Everything else is left as it is:
+ * marked with both pages' origins. In a request to judge a page, so are its
+ * `page_text` and `measurements`. Everything else is left as it is:
  * addresses (`url_final`, request and popup URLs), `extract`'s `data` and
- * `schema_used` (nothing in them is taken for a page capture),
- * ids and selectors, scores, and PixelCheck's own words.
+ * `schema_used` and a request's `answer_format` (nothing in them is taken
+ * for a page capture), the caller's rules in `mocks`, ids and selectors,
+ * scores, and PixelCheck's own words.
  */
 export function markPageText<T>(result: T, marker: PageTextMarker = newPageTextMarker()): T {
   return markValue(result, marker) as T;
 }
+
+/** What a capture returns as it was given: extract's data, and the schema the caller gave. */
+const CALLERS_OWN: ReadonlySet<string> = new Set(["data", "schema_used", "answer_format"]);
 
 function markValue(value: unknown, marker: PageTextMarker): unknown {
   if (Array.isArray(value)) return value.map((v) => markValue(v, marker));
@@ -143,16 +151,22 @@ function markValue(value: unknown, marker: PageTextMarker): unknown {
   const out: Record<string, unknown> = {};
   const isCapture = typeof value.url_final === "string";
   for (const [key, v] of Object.entries(value)) {
-    // extract's data is returned as the model gave it, and its schema as the
-    // caller gave it, whatever they hold: an object in them with a
-    // `url_final` is not a page capture.
-    out[key] = isCapture && (key === "data" || key === "schema_used") ? v : markValue(v, marker);
+    // Whatever these hold, an object in them with a `url_final` is not a
+    // page capture.
+    out[key] = isCapture && CALLERS_OWN.has(key) ? v : markValue(v, marker);
   }
   if (isCapture) markCapture(out, value.url_final as string, marker);
   const sides = compareSides(value);
   if (sides) markComparison(out, sides, marker);
   return out;
 }
+
+/**
+ * A cookie path that is left bare: nearly every cookie's is `/`, and a fence
+ * around it is 60 characters that say nothing. Without white space, and this
+ * short, it holds no instruction.
+ */
+const PLAIN_PATH = /^\/[A-Za-z0-9/_-]{0,32}$/;
 
 /** What wraps one piece of text, with a given source; non-strings pass through. */
 type Wrap = (text: unknown, from?: string | readonly string[]) => unknown;
@@ -162,6 +176,10 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   const quotes = (text: unknown): unknown => (typeof text === "string" ? markQuotes(text, (s) => marker.wrap(s, source)) : text);
 
   capture.title = wrap(capture.title);
+  // What a request to judge the page gives to read.
+  for (const key of ["page_text", "measurements"]) {
+    if (typeof capture[key] === "string") capture[key] = wrap(capture[key]);
+  }
 
   const dom = capture.dom;
   if (isObject(dom)) {
@@ -209,6 +227,9 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
       if (step.type === "fill" && isObject(step.output) && typeof step.output.value === "string") {
         step.output.value = wrap(step.output.value);
       }
+      if (isObject(step.output)) markStepOutput(step.output, wrap);
+      // The page picks the address it goes to, path and query included.
+      if (typeof step.navigated_to === "string") step.navigated_to = wrap(step.navigated_to);
       // A `note` step's answer.
       if (typeof step.note === "string") step.note = wrap(step.note);
       // Stagehand's report of a natural-language step; selectors, methods
@@ -230,6 +251,9 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   // judge
   markVerdicts(capture, wrap);
   if (typeof capture.summary === "string") capture.summary = wrap(capture.summary);
+  if (Array.isArray(capture.dropped_findings)) {
+    for (const finding of capture.dropped_findings) if (isObject(finding)) finding.title = wrap(finding.title);
+  }
   // diagnose: the summary is the model's when the diagnosis ran, and
   // PixelCheck's "Diagnose failed: …" when it did not.
   if (typeof capture.executive_summary === "string") {
@@ -258,7 +282,26 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
       if (!isObject(cookie)) continue;
       if (typeof cookie.name === "string") cookie.name = wrap(cookie.name);
       // A page sets its cookies' paths, and a path can hold a sentence.
-      if (typeof cookie.path === "string") cookie.path = wrap(cookie.path);
+      if (typeof cookie.path === "string" && !PLAIN_PATH.test(cookie.path)) cookie.path = wrap(cookie.path);
+    }
+  }
+
+  // Request addresses stay bare. A browser writes `<` in one as %3C, so none
+  // should hold a marker; one that did is defused all the same.
+  const network = diagnostics.network;
+  if (isObject(network)) {
+    for (const list of [network.requests, network.failures]) {
+      if (!Array.isArray(list)) continue;
+      for (const entry of list) {
+        if (isObject(entry) && typeof entry.url === "string") entry.url = defuse(entry.url);
+      }
+    }
+  }
+
+  // The failed requests a short `diagnostics` names (diagnostics-brief.ts).
+  if (Array.isArray(diagnostics.failures)) {
+    for (const failure of diagnostics.failures) {
+      if (isObject(failure)) failure.url = wrap(failure.url);
     }
   }
 
@@ -276,6 +319,29 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   if (isObject(visual)) {
     markVerdicts(visual, wrap);
     if (typeof visual.summary === "string") visual.summary = wrap(visual.summary);
+  }
+}
+
+/** What a step of `act` tells of the page's dialogs, tabs, downloads and lists. */
+function markStepOutput(output: Record<string, unknown>, wrap: Wrap): void {
+  if (Array.isArray(output.dialogs)) {
+    for (const dialog of output.dialogs) {
+      if (isObject(dialog) && typeof dialog.message === "string") dialog.message = wrap(dialog.message);
+    }
+  }
+  for (const tabs of [output.tabs, output.opened_tabs]) {
+    if (!Array.isArray(tabs)) continue;
+    for (const tab of tabs) {
+      if (!isObject(tab)) continue;
+      const from = firstString(tab.url);
+      tab.title = wrap(tab.title, from);
+      tab.url = wrap(tab.url, from);
+    }
+  }
+  // Labels of options, and the names a page gives its files.
+  for (const key of ["selected", "options", "downloads"]) {
+    const texts = output[key];
+    if (Array.isArray(texts)) output[key] = texts.map((text) => wrap(text));
   }
 }
 
@@ -355,6 +421,8 @@ const NO_JSON_LEAD = "No valid JSON found in response: ";
  *   - Stagehand's reason for an action it could not perform, to the end;
  *   - the start of a vision model's reply that held no JSON, which judge
  *     and diagnose quote in their errors.
+ * With `fitFirstLine`, the page's part of the first line is cut so that the
+ * line, fence markers included, stays within 200 characters.
  * With `coveredInStep`, the covering element is not kept at all: the
  * sentence says an element the step's error names covers the target, and
  * the first line, fence markers included, is kept to 200 characters. The
@@ -368,13 +436,13 @@ const NO_JSON_LEAD = "No valid JSON found in response: ";
 export function markQuotes(
   text: string,
   fence: (quoted: string) => string,
-  opts: { coveredInStep?: boolean } = {},
+  opts: { coveredInStep?: boolean; fitFirstLine?: boolean } = {},
 ): string {
-  return fenceQuotes(text, fence, opts.coveredInStep ? "say" : "fence");
+  return fenceQuotes(text, fence, opts.coveredInStep ? "say" : opts.fitFirstLine ? "fit" : "fence");
 }
 
-/** markQuotes, with what to do about a covering element: fence it, say it is named in the step, or nothing (it was said). */
-function fenceQuotes(text: string, fence: (quoted: string) => string, covered: "fence" | "say" | "done"): string {
+/** markQuotes, with what to do about a covering element: fence it (or fence it and fit the first line), say it is named in the step, or nothing (it was said). */
+function fenceQuotes(text: string, fence: (quoted: string) => string, covered: "fence" | "fit" | "say" | "done"): string {
   const spans: Array<[number, number]> = [];
 
   const firstLineEnd = text.includes("\n") ? text.indexOf("\n") : text.length;

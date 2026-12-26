@@ -7,7 +7,7 @@
  * itself is unchanged: the line is a separate text block, like the notice
  * for an unknown persona.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { pageErrorStatus, pageStatusNotice, proxyFetchedPage } from "../src/mcp/page-status-notice.js";
 import { redactUrl } from "../src/core/url-redaction.js";
@@ -24,6 +24,7 @@ import { seeTool } from "../src/mcp/tools/see.js";
 import { actTool } from "../src/mcp/tools/act.js";
 import { extractTool } from "../src/mcp/tools/extract.js";
 import { diagnoseTool } from "../src/mcp/tools/diagnose.js";
+import { textOf } from "./helpers/reply-text.js";
 
 const URL_FINAL = "https://example.com/missing";
 
@@ -190,6 +191,12 @@ describe("a gateway error from the proxy in the server's environment", () => {
 describe("the page tools end their reply with it", () => {
   beforeEach(() => {
     state.reply = reply([doc(URL_FINAL, 404)]);
+    // The primitives that call a model are the ones replaced here.
+    vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it.each([
@@ -202,7 +209,7 @@ describe("the page tools end their reply with it", () => {
     expect(res.content).toHaveLength(2);
     expect(res.content[1]).toEqual({ type: "text", text: NOT_FOUND });
     // The result block is the result as before: no field was added.
-    expect(JSON.parse(res.content[0]!.text as string)).not.toHaveProperty("http_status");
+    expect(JSON.parse(textOf(res.content[0]))).not.toHaveProperty("http_status");
 
     state.reply = reply([doc(URL_FINAL, 200)]);
     expect((await handler(args)).content).toHaveLength(1);

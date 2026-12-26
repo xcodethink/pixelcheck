@@ -4,15 +4,17 @@
 # Why a separate workflow:
 # - Playwright Test needs `npx playwright install chromium` ~150 MB binary
 #   download; doing this on every ci.yml matrix config (12 platforms)
-#   would 12x the install time. Instead we run it ONCE on Ubuntu (where
-#   chromium is most reliable in CI) on every PR.
+#   would 12x the install time. Instead the whole suite runs ONCE on Ubuntu
+#   (where chromium is most reliable in CI) on every PR, split over several
+#   machines, and the smoke and network guard tests also on macOS and Windows.
 # - vitest.integration.config.ts uses pool=forks for the
 #   cross-process file-lock race test; this needs `npm run build`
 #   first (the test's child Node processes require dist/core/file-lock.js).
 # - Weekly cron picks up axe-core / chromium upstream changes that
 #   sync into our SARIF / WCAG fixtures.
 #
-# Branch protection: required to pass before merging to main.
+# Branch protection: required to pass before merging to main, except the
+# macOS and Windows browser jobs, which are new and still being observed.
 
 name: Integration
 
@@ -38,13 +40,20 @@ permissions:
   contents: read
 
 jobs:
-  playwright:
-    name: Playwright integration (real chromium)
+  # The vitest browser tests take longer than one job should, one file at a
+  # time as they must run, so they are split over several machines. Vitest
+  # assigns the files by itself: a new file needs no change here.
+  browser-tests:
+    name: Browser tests (part ${{ matrix.part }} of 4)
     # Pinned: `playwright install --with-deps` asks apt for font packages that
     # ubuntu-26.04 no longer ships, and ubuntu-latest is moving to 26.04.
     # Move back to ubuntu-latest once the installed Playwright lists 26.04.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -66,17 +75,39 @@ jobs:
         # Failed to launch chromium ..." errors.
         run: npx playwright install chromium --with-deps
 
-      - name: Build (race test needs dist/core/file-lock.js)
+      - name: Build (tests start the built server and dist/core/file-lock.js)
+        run: npm run build
+
+      - name: vitest forks-pool integration (part ${{ matrix.part }} of 4)
+        # Real browsers and cross-process races — pool=forks, one file at a
+        # time via vitest.integration.config.ts.
+        run: npm run test:integration -- --shard=${{ matrix.part }}/4
+
+  playwright-tests:
+    name: Playwright tests, recorded answers and the plain install
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Install Chromium (with deps)
+        run: npx playwright install chromium --with-deps
+
+      - name: Build (tests start the built server)
         run: npm run build
 
       - name: Playwright integration tests
         run: npm run test:integration:playwright
-
-      - name: vitest forks-pool integration (file-lock-race)
-        # Cross-process race tests — pool=forks + isolate=true +
-        # singleFork=true via vitest.integration.config.ts. 20-iteration
-        # local soak test; ubuntu-latest historically passes 100/100.
-        run: npm run test:integration
 
       - name: Recorded model answers (replay, no network)
         # tests/integration/llm-cassettes.test.ts replays answers recorded
@@ -86,11 +117,81 @@ jobs:
         # step it never ran in CI.
         run: npm run test:e2e:replay
 
+      - name: Real-browser tests without the optional component
+        # `see`, `act` with fixed steps, the MCP server and scripted scenarios
+        # must work in a plain install, which has no Stagehand. After every
+        # step that uses it, because it changes node_modules.
+        env:
+          PIXELCHECK_TEST_WITHOUT_AGENT: "1"
+        run: |
+          npm uninstall --no-save --ignore-scripts --no-audit --no-fund @browserbasehq/stagehand
+          npm run test:integration -- scripted-without-agent act-fill-readback act-dialogs primitives-real-browser mcp-stdio-see mcp-page-text
+
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report-${{ github.run_id }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+  playwright:
+    # The check main requires. It keeps the name it had when one job ran all
+    # of these tests, and passes only when every part did.
+    name: Playwright integration (real chromium)
+    if: always()
+    needs: [browser-tests, playwright-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          PARTS: ${{ needs.browser-tests.result }} ${{ needs.playwright-tests.result }}
+        run: |
+          echo "browser tests, playwright tests: $PARTS"
+          test "$PARTS" = "success success"
+
+  browser-smoke:
+    # A browser starts, draws and closes differently on each system, and the
+    # network guard depends on how it uses a proxy. Until these jobs, only
+    # Ubuntu had ever run a real browser here. New on 2026-12-26 and not a
+    # required check yet: watch it for two weeks, then decide.
+    name: Browser smoke and network guard (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: npm ci
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install chromium
+
+      - name: Smoke and network guard tests (Playwright)
+        run: npx playwright test smoke guard-
+
+      - name: Network guard tests (vitest)
+        run: npx vitest run --config vitest.integration.config.ts tests/integration/net-guard
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ matrix.os }}-${{ github.run_id }}
           path: |
             playwright-report/
             test-results/

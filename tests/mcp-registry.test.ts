@@ -21,6 +21,7 @@ import * as path from "node:path";
 import { ToolRegistry, type ToolDefinition } from "../src/mcp/registry.js";
 import { ALL_TOOLS, buildDefaultRegistry } from "../src/mcp/server.js";
 import type { ToolResult } from "../src/mcp/result.js";
+import { textOf } from "./helpers/reply-text.js";
 
 const VALID_KINDS = new Set(["preset", "primitive", "meta"]);
 const VALID_SIDE_EFFECTS = new Set([
@@ -100,12 +101,15 @@ describe("ToolRegistry", () => {
 });
 
 describe("ALL_TOOLS catalog invariants", () => {
-  it("contains the 14 shipped tools in stable order", () => {
+  it("contains the 18 shipped tools in stable order", () => {
     expect(ALL_TOOLS.map((t) => t.name)).toEqual([
       "audit_url",
       "explore_url",
       "see",
       "act",
+      "session",
+      "handoff",
+      "wait_for_human",
       "extract",
       "judge",
       "compare",
@@ -116,6 +120,7 @@ describe("ALL_TOOLS catalog invariants", () => {
       "calibrate_critic",
       "get_last_report",
       "doctor",
+      "run_tests",
     ]);
   });
 
@@ -208,14 +213,15 @@ describe("ALL_TOOLS catalog invariants", () => {
     }
   });
 
-  it("network_egress matches non-empty apiKeys requirement", () => {
+  it("network_egress matches a key the tool needs or can use", () => {
     // If a tool calls an LLM provider, it must (a) declare network_egress
-    // and (b) declare ANTHROPIC_API_KEY in requires.apiKeys. The two flags
+    // and (b) declare ANTHROPIC_API_KEY in requires.apiKeys, or in
+    // requires.optionalApiKeys when it works without the key. The two flags
     // are independent encodings of the same underlying fact and must agree.
     for (const t of ALL_TOOLS) {
       const hasEgress = t.sideEffects.includes("network_egress");
-      const hasKey = t.requires.apiKeys.length > 0;
-      expect(hasEgress).toBe(hasKey);
+      const hasKey = t.requires.apiKeys.length + (t.requires.optionalApiKeys ?? []).length > 0;
+      expect(hasEgress, t.name).toBe(hasKey);
     }
   });
 
@@ -232,6 +238,9 @@ describe("ALL_TOOLS catalog invariants", () => {
       explore_url: false,
       see: true,
       act: false,
+      session: false,
+      handoff: false,
+      wait_for_human: false,
       extract: true,
       judge: true,
       compare: false,
@@ -242,6 +251,7 @@ describe("ALL_TOOLS catalog invariants", () => {
       calibrate_critic: false,
       get_last_report: false,
       doctor: false,
+      run_tests: false,
     };
     for (const t of ALL_TOOLS) {
       expect(`${t.name}=${t.cacheable}`).toBe(`${t.name}=${expected[t.name]}`);
@@ -260,7 +270,7 @@ describe("registry routing smoke", () => {
     const result = await tool!.handler({});
     expect(result.isError).toBeUndefined();
     expect(result.content).toHaveLength(1);
-    const text = result.content[0]!.text;
+    const text = textOf(result.content[0]);
     // list_personas returns a top-level JSON array of summaries.
     const parsed = JSON.parse(text) as Array<{ id: string }>;
     expect(Array.isArray(parsed)).toBe(true);
@@ -275,9 +285,9 @@ describe("registry routing smoke", () => {
     expect(tool).toBeDefined();
 
     const result = await tool!.handler({
-      scenarios_dir: "/tmp/definitely-no-scenarios-here-" + Date.now(),
+      scenarios_dir: "./definitely-no-scenarios-here-" + Date.now(),
     });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toMatch(/no scenarios directory/);
+    expect(textOf(result.content[0])).toMatch(/no scenarios directory/);
   });
 });

@@ -64,6 +64,19 @@ describe("createTempInbox", () => {
     expect(fetchMock.mock.calls[2][0]).toMatch(/\/token$/);
   });
 
+  it("gives every inbox its own password, from the system's random source", async () => {
+    const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
+    fetchMock.mockImplementation(async (url: string) =>
+      jsonResponse(url.endsWith("/domains") ? [{ domain: "d.example" }] : { id: "a", token: "t" }),
+    );
+    // A password built from Math.random would now repeat.
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const passwords = new Set<string>();
+    for (let i = 0; i < 1000; i++) passwords.add((await createTempInbox()).password);
+    expect(passwords.size).toBe(1000);
+    for (const p of passwords) expect(p).toMatch(/^Aud!t_[A-Za-z0-9_-]{16}$/);
+  });
+
   it("handles the Hydra-collection response shape ({ 'hydra:member': [...] })", async () => {
     const fetchMock = global.fetch as unknown as ReturnType<typeof vi.fn>;
     fetchMock

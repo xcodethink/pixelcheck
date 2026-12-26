@@ -171,7 +171,7 @@ describe("renderDiffMarkdown — structure", () => {
     expect(md).toContain("| Duration |");
   });
 
-  it("uses ▲/▼ trend arrows with [WARN] polarity for regressions (CLAUDE.md 铁律 #10 — 通知禁 emoji)", () => {
+  it("uses ▲/▼ trend arrows with [WARN] polarity for regressions, not emoji", () => {
     const md = renderDiffMarkdown(regressionDiff());
     // score down by 0.5 → ▼ + [WARN]
     expect(md).toMatch(/▼ -0\.5 \[WARN\]/);

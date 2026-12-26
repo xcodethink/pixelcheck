@@ -32,7 +32,8 @@ import type { TextContent, ToolContent, ToolResult } from "./result.js";
  * `primitive`: a single capability building block (`see`, `act`,
  *           `extract`, `compare` — populated by N-1~N-4).
  * `meta`: introspection / discovery (list_personas, list_scenarios,
- *         get_last_report, list_capabilities).
+ *         get_last_report, list_capabilities), and what looks after the
+ *         server itself (session, doctor).
  */
 export type ToolKind = "preset" | "primitive" | "meta";
 
@@ -67,8 +68,13 @@ export interface ToolCostEstimate {
  * dependency get a normal error from the tool body.
  */
 export interface ToolRequirements {
-  /** Env var names this tool's code path will read. */
+  /** Env var names of the keys this tool does not work without. */
   apiKeys: string[];
+  /**
+   * Keys the tool uses when they are set and works without: the AI that
+   * called it then does the part a model would have done.
+   */
+  optionalApiKeys?: string[];
   /** Whether the handler launches a Chromium instance. */
   browser: boolean;
   /** Whether the project is expected to ship a personas/ directory. */

@@ -5,17 +5,16 @@
  * `scripts/check-perf.ts` so it can be unit-tested without spawning
  * a real benchmark run.
  *
- * Vitest's bench JSON output structure (as of vitest 4.x):
+ * The input is vitest's JSON report of a `vitest bench` run (vitest 5):
  *
  *   {
- *     files: [
+ *     testResults: [
  *       {
- *         filepath: "...",
- *         groups: [
+ *         assertionResults: [
  *           {
- *             fullName: "tests/perf.bench.ts > renderPdfHtml",
+ *             title: "renderPdfHtml — ...",
  *             benchmarks: [
- *               { name: "renderPdfHtml — ...", hz: 7357.6, ... }
+ *               { tasks: [{ name: "renderPdfHtml — ...", throughput: { mean: 7357.6 } }] }
  *             ]
  *           },
  *           ...
@@ -24,27 +23,28 @@
  *     ]
  *   }
  *
- * `hz` is the primary metric (operations per second). Higher = faster.
+ * `throughput.mean` is operations per second, called `hz` here and in the
+ * baseline file. Higher = faster.
  * A regression means current `hz` < baseline `hz`.
  */
 
 // ─────────────────────────────────────────────────────────────
 // Types — narrowly modelled around what we actually consume from
 // vitest's report. The full JSON has dozens of fields per benchmark
-// (rme / sd / sem / df / etc); we only need name + hz.
+// (rme / sd / sem / df / etc); we only need name + throughput.
 // ─────────────────────────────────────────────────────────────
 
-export interface BenchEntry {
+export interface BenchTask {
   name: string;
-  hz: number;
+  throughput: { mean: number };
 }
 
 export interface VitestBenchReport {
-  files: Array<{
-    filepath?: string;
-    groups: Array<{
-      fullName?: string;
-      benchmarks: Array<BenchEntry & Record<string, unknown>>;
+  testResults: Array<{
+    name?: string;
+    assertionResults: Array<{
+      title?: string;
+      benchmarks?: Array<{ name?: string; tasks: BenchTask[] }>;
     }>;
   }>;
 }
@@ -68,18 +68,17 @@ export interface PerfBaseline {
 /**
  * Extract a flat name → hz map from vitest's nested bench JSON.
  *
- * The flat map is what we compare against the baseline JSON. Names
- * are taken verbatim from `benchmark.name`; vitest doesn't allow
- * duplicate names within a single bench file, so we don't worry
- * about collisions.
+ * The flat map is what we compare against the baseline JSON. Names are
+ * taken verbatim from the task, and the benchmark file gives each its own.
  */
 export function flattenBenchReport(report: VitestBenchReport): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const file of report.files ?? []) {
-    for (const group of file.groups ?? []) {
-      for (const b of group.benchmarks ?? []) {
-        if (typeof b.name === "string" && typeof b.hz === "number") {
-          out[b.name] = b.hz;
+  for (const file of report.testResults ?? []) {
+    for (const test of file.assertionResults ?? []) {
+      for (const benchmark of test.benchmarks ?? []) {
+        for (const task of benchmark.tasks ?? []) {
+          const hz = task.throughput?.mean;
+          if (typeof task.name === "string" && typeof hz === "number") out[task.name] = hz;
         }
       }
     }

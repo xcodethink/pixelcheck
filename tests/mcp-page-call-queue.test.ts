@@ -218,14 +218,18 @@ describe("which tools wait for a place", () => {
       "explore_url",
       "see",
       "act",
+      "handoff",
       "extract",
       "judge",
       "compare",
       "diagnose",
       "doctor",
+      "run_tests",
     ]);
     const free = ALL_TOOLS.filter((t) => !opensPages(t)).map((t) => t.name);
     expect(free).toEqual([
+      "session",
+      "wait_for_human",
       "list_personas",
       "list_scenarios",
       "list_capabilities",

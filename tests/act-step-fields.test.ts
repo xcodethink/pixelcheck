@@ -1,11 +1,11 @@
 /**
  * An `act` step field that its step type does not read is reported.
  *
- * Every step shares one schema, so `timeout_ms` on a `press` step or
+ * Every step shares one schema, so `timeout_ms` on a `wait` step or
  * `wait_for` on a `click` step passed the check and was then dropped when
  * the step was built: the call succeeded and said nothing. The argument
  * check now names such a field, using the step types each field's
- * description lists (`[goto/click/fill/wait_for] Per-action timeout`).
+ * description lists (`[goto/click/...] Per-action timeout`).
  *
  * The first group pins those description tags to what the tool really
  * keeps for each step type, so the two cannot drift apart.
@@ -24,18 +24,28 @@ vi.mock("../src/core/primitives/act.js", () => ({
 import { actTool } from "../src/mcp/tools/act.js";
 import { argProblems } from "../src/mcp/arg-check.js";
 
-type Props = Record<string, { type?: string; description?: string; enum?: string[] }>;
+type Props = Record<string, { type?: string | string[]; description?: string; enum?: string[] }>;
 
 const stepSchema = (actTool.inputSchema.properties as { steps: { items: { properties: Props } } }).steps.items;
 const props = stepSchema.properties;
 const kinds = props.type!.enum!;
 
-/** The fields each step type cannot run without. */
+/** The fields that say which option a select step chooses: exactly one of them. */
+const CHOICES = ["label", "value", "index"];
+
+/** The fields each step type cannot run without; a select step's choice is added to them. */
 const REQUIRED: Record<string, Record<string, unknown>> = {
   goto: { url: "http://8.8.8.8/" },
   click: { selector: "#a" },
   fill: { selector: "#a", value: "v" },
   press: { key: "Enter" },
+  hover: { selector: "#a" },
+  select: { selector: "#a" },
+  upload: { selector: "#a", files: ["package.json"] },
+  drag: { from: "#a", to: "#b" },
+  tab: { do: "switch", index: 0 },
+  back: {},
+  offline: {},
   wait: { ms: 1 },
   wait_for: { selector: "#a" },
   scroll: {},
@@ -48,7 +58,8 @@ function sample(field: string): unknown {
   if (field === "url") return "http://8.8.8.8/";
   if (field === "wait_for") return "load";
   if (field === "state") return "visible";
-  const t = props[field]!.type;
+  if (field === "on_dialog") return "accept";
+  const t = [props[field]!.type].flat()[0];
   return t === "number" ? 5 : t === "boolean" ? true : "x";
 }
 
@@ -73,11 +84,15 @@ describe("act step fields: the description tags match what each step keeps", () 
     it(`${kind}`, async () => {
       for (const field of Object.keys(props)) {
         if (field === "type") continue;
-        const step = { type: kind, ...REQUIRED[kind], [field]: REQUIRED[kind]![field] ?? sample(field) };
+        const step: Record<string, unknown> = { type: kind, ...REQUIRED[kind], [field]: REQUIRED[kind]![field] ?? sample(field) };
+        if (kind === "select" && !CHOICES.includes(field)) step.label = "x";
+        if (field === "prompt_text") step.on_dialog = "accept";
         await actTool.handler({ url: "http://8.8.8.8/", steps: [step] });
         const kept = captured.steps[0]?.[field] !== undefined;
-        expect(kept, `${kind}.${field}: description says ${[...tagged(field)].join("/") || "nothing"}`).toBe(
-          tagged(field).has(kind),
+        const tags = tagged(field);
+        // A field without a tag is read by every step type.
+        expect(kept, `${kind}.${field}: description says ${[...tags].join("/") || "nothing"}`).toBe(
+          tags.size === 0 || tags.has(kind),
         );
       }
     });
@@ -88,9 +103,9 @@ describe("argProblems names a step field its step type does not read", () => {
   const problems = (steps: Record<string, unknown>[]): string[] =>
     argProblems(actTool, { url: "http://8.8.8.8/", steps });
 
-  it("timeout_ms on a press step", () => {
-    expect(problems([{ type: "press", key: "Enter", timeout_ms: 5000 }])).toEqual([
-      "`steps[0].timeout_ms` is not used by a `press` step and was ignored.",
+  it("timeout_ms on a wait step", () => {
+    expect(problems([{ type: "wait", ms: 100, timeout_ms: 5000 }])).toEqual([
+      "`steps[0].timeout_ms` is not used by a `wait` step and was ignored.",
     ]);
   });
 
@@ -111,8 +126,8 @@ describe("argProblems names a step field its step type does not read", () => {
     expect(
       problems([
         { type: "goto", url: "http://8.8.8.8/", wait_for: "load", timeout_ms: 1000 },
-        { type: "press", key: "Tab", selector: "#a" },
-        { type: "scroll", selector: "#a", delta_y: 100, to_bottom: false },
+        { type: "press", key: "Tab", selector: "#a", timeout_ms: 1000 },
+        { type: "scroll", selector: "#a", delta_y: 100, to_bottom: false, timeout_ms: 1000 },
         { type: "screenshot", label: "x", full_page: false },
         { type: "wait_for", selector: "#a", state: "hidden", timeout_ms: 1000 },
       ]),
@@ -120,7 +135,7 @@ describe("argProblems names a step field its step type does not read", () => {
   });
 
   it("leaves an unknown step type to the schema check", () => {
-    const found = problems([{ type: "hover", selector: "#a" }]);
+    const found = problems([{ type: "swipe", selector: "#a" }]);
     expect(found.some((p) => p.includes("is not used by"))).toBe(false);
     expect(found.length).toBeGreaterThan(0);
   });

@@ -52,6 +52,22 @@ function isCodeLoader(name: string): boolean {
   return CODE_LOADERS.has(upper) || /^(?:LD|DYLD)_/.test(upper);
 }
 
+/** The names, in upper case, that a project env file put into this process's environment. */
+const fromProject = new Set<string>();
+
+/**
+ * Whether `name` in `process.env` comes from the project's `.env` and not
+ * from the shell. A setting that decides which code runs must not follow it.
+ */
+export function setByProjectEnv(name: string): boolean {
+  return fromProject.has(name.toUpperCase());
+}
+
+/** Test seam: forget what earlier files loaded. */
+export function forgetProjectEnvForTests(): void {
+  fromProject.clear();
+}
+
 /**
  * Load the project env file at `file` into `env`. A variable `env` already
  * has, from the shell, keeps its value. A missing or unreadable file loads
@@ -93,6 +109,7 @@ export function loadProjectEnvFile(
     }
     env[name] = value;
     loaded.push(name);
+    if (env === process.env) fromProject.add(name.toUpperCase());
   }
   const log = getLogger("project-env");
   if (keyElsewhere.length > 0) {

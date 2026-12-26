@@ -11,6 +11,7 @@ import {
   INSTALLED_TREE_EXCEPTIONS,
   isEntryPoint,
   parseArgs,
+  treesToAudit,
   type AuditException,
 } from "../scripts/check-audit.js";
 import { readFileSync } from "node:fs";
@@ -26,6 +27,8 @@ import { parse } from "yaml";
  * reason to be flagged, an exception past its date, an exception left behind
  * after the fix, and a report the gate cannot read.
  */
+
+const REPO_ROOT = resolve(import.meta.dirname, "..");
 
 const ZOD: AuditException = {
   advisory: "GHSA-mrhx-c7xc-m3w5",
@@ -290,6 +293,35 @@ describe("the shipped installed-tree exception list", () => {
   it("is recorded in SECURITY.md, advisory by advisory", () => {
     const sec = readFileSync(resolve("SECURITY.md"), "utf8");
     for (const e of INSTALLED_TREE_EXCEPTIONS) expect(sec, e.advisory).toContain(e.advisory);
+  });
+});
+
+describe("the trees it audits", () => {
+  it("without arguments: the repository's lockfile and the component's, each against the same accepted list", () => {
+    const trees = treesToAudit({});
+    expect(trees.map((t) => t.cwd)).toEqual([REPO_ROOT, join(REPO_ROOT, "agent-component")]);
+    expect(trees[0]!.exceptions).toBe(EXCEPTIONS);
+    // An exception for the repository need not match in the component's tree.
+    expect(trees[1]!.exceptions).toEqual([]);
+    expect(trees[1]!.alsoAccepted).toEqual(EXCEPTIONS);
+  });
+
+  it("with --installed-tree: that directory only", () => {
+    const [tree, ...rest] = treesToAudit({ installedTree: "/tmp/x" });
+    expect(rest).toEqual([]);
+    expect(tree).toMatchObject({ cwd: "/tmp/x", exceptions: INSTALLED_TREE_EXCEPTIONS, alsoAccepted: EXCEPTIONS });
+  });
+});
+
+describe("the accepted lists today", () => {
+  // The natural-language component brought undici 5 into every install. It is
+  // optional now, so a fresh install has nothing to accept.
+  it("are empty, and SECURITY.md accepts nothing either", () => {
+    expect(EXCEPTIONS).toEqual([]);
+    expect(INSTALLED_TREE_EXCEPTIONS).toEqual([]);
+    const sec = readFileSync(resolve("SECURITY.md"), "utf8");
+    expect(sec).not.toContain("GHSA-2m5v-pch6-74hx");
+    expect(sec).not.toMatch(/accepted until \d{4}/);
   });
 });
 

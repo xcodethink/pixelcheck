@@ -6,6 +6,10 @@ import { HistoryFileError, loadHistory, type HistoryEntry } from "./history.js";
 import { getLogger } from "./logger.js";
 import { escapeHtml } from "./html-escape.js";
 import { isRunScored, isUnitScored, NOT_SCORED_TEXT } from "./unit-score.js";
+import { networkGuardLines } from "./net-guard/run-guard.js";
+import { reportLink } from "./report-links.js";
+import { spaT } from "./reporter-spa-i18n.js";
+import { CALLER_TAG } from "./run-dir.js";
 
 /**
  * Write JSON report (machine-readable, primary source of truth).
@@ -83,6 +87,13 @@ export function writeMarkdownSummary(
   lines.push(`| Total issues | ${audit.summary.total_issues} |`);
   lines.push(`| Critical issues | ${audit.summary.critical_issues} |`);
   lines.push("");
+  const guardLines = networkGuardLines(audit.network_guard);
+  if (guardLines.length > 0) {
+    lines.push("## Network guard");
+    lines.push("");
+    for (const line of guardLines) lines.push(`- ${escapeMdCell(line)}`);
+    lines.push("");
+  }
   lines.push("## Results");
   lines.push("");
   for (const r of audit.results) {
@@ -143,7 +154,8 @@ export function writeHtmlReport(
  */
 function loadTrendHistory(reportsDir: string, project: string): HistoryEntry[] {
   try {
-    return loadHistory(reportsDir, { limit: 20, project });
+    // Scores the calling AI gave are not comparable with this run's.
+    return loadHistory(reportsDir, { limit: 20, project }).filter((run) => run.tag !== CALLER_TAG);
   } catch (err) {
     if (!(err instanceof HistoryFileError)) throw err;
     getLogger("reporter").warn(
@@ -403,7 +415,8 @@ function renderHtml(
     Cost: $${audit.summary.total_cost_usd.toFixed(3)}
   </div>
 </header>
-${renderRunWarnings(warnings)}
+<p style="margin:12px 32px 0;color:var(--fg-dim);font-size:13px">${escapeHtml(spaT("en", "before_sharing"))}</p>
+${renderRunWarnings([...networkGuardLines(audit.network_guard), ...warnings])}
 <div class="container">
   <div class="summary">
     <div class="card"><div class="num">${audit.summary.total}</div><div class="label">Total</div></div>
@@ -449,14 +462,10 @@ function renderUnit(r: ScenarioRunResult, runDir: string): string {
     )
     .join("");
   const screenshots = r.steps
-    .filter((s) => s.screenshot)
     .map((s) => {
-      // Always emit forward-slash URLs in HTML — `path.relative` returns
-      // platform-native separators (backslash on Windows) which produce
-      // both broken hyperlinks AND test asserts that mismatch by character
-      // (e.g. expected `shots/01.png` vs actual `shots\01.png`).
-      const rel = path.relative(runDir, s.screenshot!).split(path.sep).join("/");
-      return `<a href="${escapeHtml(rel)}" target="_blank"><img src="${escapeHtml(rel)}" alt="${escapeHtml(s.step_id)}" loading="lazy" /></a>`;
+      const link = s.screenshot === undefined ? undefined : reportLink(runDir, s.screenshot);
+      if (link === undefined) return "";
+      return `<a href="${escapeHtml(link)}" target="_blank" rel="noopener"><img src="${escapeHtml(link)}" alt="${escapeHtml(s.step_id)}" loading="lazy" /></a>`;
     })
     .join("");
 

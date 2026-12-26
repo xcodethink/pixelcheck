@@ -23,6 +23,7 @@
 import type { Frame, Page, Request } from "playwright";
 
 import { redactConsoleError } from "./console-redaction.js";
+import { removableListeners } from "./removable-listeners.js";
 import type { ConsoleError } from "./types.js";
 
 /** How many distinct errors are kept. */
@@ -129,8 +130,11 @@ export function consoleErrorCount(list: ConsoleError[]): number {
  * 204 or 205 response, one the page stopped) leaves nothing behind. A
  * request cancelled while such a navigation still waits for its response is
  * dropped all the same: until then, it cannot be told from one that will.
+ *
+ * Returns a function that stops listening.
  */
-export function listenForConsoleErrors(page: Pick<Page, "on">, add: (entry: ConsoleError) => void): void {
+export function listenForConsoleErrors(target: Pick<Page, "on">, add: (entry: ConsoleError) => void): () => void {
+  const page = removableListeners(target);
   const reports = new FailureReports();
   const navigations = new Navigations();
   page.on("console", (msg) => {
@@ -180,6 +184,7 @@ export function listenForConsoleErrors(page: Pick<Page, "on">, add: (entry: Cons
       timestamp: new Date().toISOString(),
     });
   });
+  return page.removeAll;
 }
 
 /** The kinds of report Chromium gives for one failed request, one bit each. */
@@ -209,6 +214,20 @@ function failedAddress(
   const cors = CORS_BLOCKED.exec(text);
   // A request the CORS policy blocked fails with net::ERR_FAILED.
   return cors ? { url: cors[1]!, kind: CORS_MESSAGE, error: "net::ERR_FAILED" } : undefined;
+}
+
+/** Chromium's message for a WebSocket that did not open; its location is the script's, not the address's. */
+const WEBSOCKET_FAILED = /^WebSocket connection to '([^']+)' failed/;
+
+/** The address a browser's own console message says failed to load, if it is such a message. */
+export function addressOfFailure(text: string, location: string | undefined): string | undefined {
+  return failedAddress(text, location)?.url ?? WEBSOCKET_FAILED.exec(text)?.[1];
+}
+
+/** The address a kept entry says failed, whichever of the browser's reports it was made from. */
+export function failedAddressOf(entry: ConsoleError): string | undefined {
+  if (entry.type === "requestfailed") return /^\S+ (\S+)$/.exec(entry.text)?.[1];
+  return entry.type === "console" ? addressOfFailure(entry.text, entry.location) : undefined;
 }
 
 /** How many addresses, and failures of one address, are kept to match reports. */

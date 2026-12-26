@@ -157,6 +157,8 @@ describe("Real MCP server stdio: 5 parallel list_personas calls", () => {
       env: {
         ...process.env,
         AUDIT_COST_GUARD_DISABLED: "1", // No real LLM here, but be safe.
+        // The folder is outside the project.
+        PIXELCHECK_SCENARIO_DIRS: tmpPersonasDir,
       },
     });
 

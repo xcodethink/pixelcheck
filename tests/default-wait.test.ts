@@ -287,8 +287,11 @@ describe("settleAfterLoad", () => {
   }
 
   it("splits its budget so the three timed phases add up to it", async () => {
+    // The budget is what is left until a deadline: on a slow machine a
+    // millisecond passes before the split.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
     const { page, waitForLoadState, evaluate } = phasedPage({ networkIdle: true, domStable: true, contentReady: true });
-    await settleAfterLoad(page);
+    await settleAfterLoad(page).finally(() => clock.mockRestore());
     const third = SETTLE_BUDGET_MS / 3;
     expect(waitForLoadState).toHaveBeenCalledWith("networkidle", { timeout: third });
     expect(evaluate.mock.calls[0]![1]).toBe(third); // DOM phase

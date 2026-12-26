@@ -59,6 +59,25 @@ describe("mutateDecompose", () => {
     expect(result.instructions[1]).toContain("Japanese");
   });
 
+  it("answers quickly for a very long instruction, whichever pattern it almost matches", () => {
+    const n = 100_000;
+    const nearMisses = [
+      "a" + " ".repeat(n) + "x",
+      "click a" + " and".repeat(n / 4),
+      "click " + "a ".repeat(n / 2) + "and",
+      "fill" + " ".repeat(n) + "x",
+      "fill " + "a ".repeat(n / 2),
+      "select a from " + "from ".repeat(n / 5) + "drop dropdow",
+      "select" + " x from".repeat(n / 7) + " dropdown",
+      ", ".repeat(n / 2) + "then",
+    ];
+    for (const text of nearMisses) {
+      const start = performance.now();
+      mutateDecompose(text);
+      expect(performance.now() - start, text.slice(0, 24)).toBeLessThan(500);
+    }
+  });
+
   it("falls back to rephrase for simple instructions", () => {
     const result = mutateDecompose("Click the login button");
     expect(result.type).toBe("rephrase");

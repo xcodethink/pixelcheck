@@ -1,11 +1,12 @@
 import { z } from "zod";
+import { UnitIdSchema } from "./unit-id.js";
 
 // ─────────────────────────────────────────────────────────────
 // Persona
 // ─────────────────────────────────────────────────────────────
 
 export const PersonaSchema = z.object({
-  id: z.string().min(1),
+  id: UnitIdSchema,
   display_name: z.string(),
   country: z.string().length(2),
   language: z.string().min(2),
@@ -21,6 +22,8 @@ export const PersonaSchema = z.object({
       height: z.number().int().positive(),
     })
     .optional(),
+  /** How fast this person's connection is: a name in NETWORK_PROFILES (src/core/network-profiles.ts). */
+  network_profile: z.string().optional(),
   payment_tier: z.enum(["free", "pro", "max", "power"]),
   proxy_env: z.string().optional(),
   mental_model: z.string(),
@@ -320,7 +323,7 @@ export const ScoringDimensionEnum = z.enum([
 
 export const ScenarioSchema = z
   .object({
-    id: z.string().min(1),
+    id: UnitIdSchema,
     name: z.string(),
     priority: z.enum(["P0", "P1", "P2", "P3"]),
     goal: z.string(),
@@ -548,6 +551,8 @@ export interface ScenarioRunResult {
     criteria_missed: string[];
     convergence_reason: "goal_met" | "budget_exceeded" | "max_actions" | "max_replans" | "no_progress" | "error";
   };
+  /** Dimensions the AI that did the audit could not judge; not in `overall_score`. */
+  not_scored?: Array<{ dimension: string; reason: string }>;
 }
 
 export interface AuditRun {
@@ -577,6 +582,41 @@ export interface AuditRun {
     critical_issues: number;
   };
   config: ProjectConfig;
+  /**
+   * What the network guard did in a run it was asked for (`run`, `explore`,
+   * `runAudit({ netGuard })`). Absent otherwise: inside an MCP tool call,
+   * whose own guard is reported in the reply, and in the library's default.
+   */
+  network_guard?: NetworkGuardSummary;
+  /** `caller`: the AI that called PixelCheck walked the site and scored it. Absent: a model did, or nothing was scored. */
+  judged_by?: "caller" | "model";
   /** Patterns the reporter should redact from output */
   redact_patterns?: string[];
+}
+
+/** What the network guard did in a run. */
+export interface NetworkGuardSummary {
+  /** `on`: every unit went through the guard; `partial`: some did; `off`: none. */
+  status: "on" | "partial" | "off";
+  /** The hosts, with any port, that the config, the scenarios and the command line name. The guard let these through. */
+  allowed?: string[];
+  /** The addresses the pages tried to reach and were refused, one entry per address and unit. */
+  blocked: Array<{
+    /** Scheme, host and port, or `host:port` for https and WebSocket requests. */
+    address: string;
+    /** What the address is, such as "a private network address". */
+    reason: string;
+    /** The address the name led to, when that is what was refused. */
+    resolved_to?: string;
+    /** How many requests were refused. */
+    requests: number;
+    /** What to put in PIXELCHECK_ALLOW_HOSTS to allow it. Absent when nothing does. */
+    allow_hosts_entry?: string;
+    scenario_id: string;
+    persona_id: string;
+  }>;
+  /** Refused requests past the first ones of a unit, counted but not listed. */
+  requests_not_listed?: number;
+  /** What the guard could not do, such as why some units ran without it. */
+  notes?: string[];
 }

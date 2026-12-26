@@ -19,6 +19,9 @@
  *   - explore_url       (preset)    — autonomous agent run with a goal
  *   - see               (primitive) — one-shot navigation snapshot (N-1)
  *   - act               (primitive) — execute a sequence of actions (N-2)
+ *   - session           (meta)      — the browsers see and act keep open, and their saved sign-ins
+ *   - handoff           (meta)      — give a session's browser window to a person
+ *   - wait_for_human    (meta)      — wait until that person is done
  *   - extract           (primitive) — schema-bound structured extraction (N-4)
  *   - judge             (primitive) — rubric-driven page critic (N-8)
  *   - compare           (primitive) — A/B page comparison (N-3)
@@ -29,6 +32,7 @@
  *   - calibrate_critic  (meta)      — run the critic calibration gate
  *   - get_last_report   (meta)      — read the most recent audit summary
  *   - doctor            (meta)      — diagnose / self-heal the environment
+ *   - run_tests         (preset)    — run the project's Playwright tests
  *
  * Adding a new tool: drop a file under `src/mcp/tools/<name>.ts` exporting
  * a `ToolDefinition`, then push it into the `ALL_TOOLS` array below.
@@ -61,22 +65,37 @@ import {
 import { getLogger, registerSecret } from "../core/logger.js";
 import { buildRedactPatterns } from "../core/secrets.js";
 import { withCostRun } from "../core/cost-guard.js";
+import { cancelledBrowsersClosed } from "../core/browser/close-on-cancel.js";
 import { runInCallScope } from "../core/call-scope.js";
 import { argNotice, argProblems, argRefusal } from "./arg-check.js";
+import { simulationRefusal } from "./simulation.js";
+import { boundArgs, boundsNotice } from "./bounded-args.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { clipFirstLine, describeError } from "../core/error-text.js";
+import { markQuotes, newPageTextMarker } from "./page-text.js";
 
 /**
  * The reply when a tool handler throws (a bad argument, a blocked address,
  * an unexpected fault). Its first line says what failed and what to do
  * next, without colour codes or Playwright's call log, in at most 200
- * characters; detail lines follow.
+ * characters; detail lines follow. The parts that quote the page or a
+ * model's reply are fenced as page text from `url`. What a browser session
+ * refuses is said whole, with its code: it ends with what to do next. So is
+ * what an audit by the calling AI refuses.
  */
-export function thrownToolError(name: string, err: unknown): ToolResult {
-  return errorResult(clipFirstLine(`${name} failed: ${describeError(err)}`));
+export function thrownToolError(name: string, err: unknown, url?: unknown): ToolResult {
+  if (err instanceof SessionError) return errorResult(`${name} failed: ${err.code}: ${err.message}`);
+  if (err instanceof SessionArgumentError || err instanceof CallerAuditError) return errorResult(`${name} failed: ${err.message}`);
+  const text = `${name} failed: ${describeError(err)}`;
+  const marker = newPageTextMarker();
+  const fenced = markQuotes(text, (quoted) => marker.wrap(quoted, typeof url === "string" ? url : ""), { fitFirstLine: true });
+  return errorResult(fenced === text ? clipFirstLine(text) : fenced);
 }
+import { CallerAuditError } from "../core/caller-audit/store.js";
 import { getPackageVersion, PACKAGE_JSON_PATH } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
+import { SessionArgumentError, SessionError, stopBrowserSessions, sweepAbandonedSessions } from "../core/session/index.js";
+import { sweepAtStart } from "../core/temp-dir.js";
 import { ToolRegistry, type ToolCallContext, type ToolDefinition } from "./registry.js";
 import { auditUrlTool } from "./tools/audit-url.js";
 import { exploreUrlTool } from "./tools/explore-url.js";
@@ -92,10 +111,14 @@ import { listCapabilitiesTool } from "./tools/list-capabilities.js";
 import { calibrateCriticTool } from "./tools/calibrate-critic.js";
 import { getLastReportTool } from "./tools/get-last-report.js";
 import { doctorTool } from "./tools/doctor.js";
+import { sessionTool } from "./tools/session.js";
+import { handoffTool, waitForHumanTool } from "./tools/handoff.js";
+import { runTestsTool } from "./tools/run-tests.js";
 import { toMcpTool } from "./annotations.js";
 import { policyFromEnv } from "../core/net-guard/policy.js";
 import { blockedNotice, closeScope, failedNotice, runWithNetGuard } from "../core/net-guard/scope.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
+import { CLIENT_GONE_LIMIT_MS, exitServer, SESSION_CLOSE_GRACE_MS, Shutdown, watchForClient } from "./shutdown.js";
 import { exitOnStopSignals } from "./signal-exit.js";
 import { exitWhenStdoutCloses } from "./stdout-close.js";
 import { makeDataNotice, modelToolNames } from "./data-notice.js";
@@ -121,11 +144,14 @@ for (const p of buildRedactPatterns([])) registerSecret(p);
  * Exported so unit tests can iterate and assert per-tool invariants
  * without spinning up the transport.
  */
-export const ALL_TOOLS: readonly ToolDefinition[] = [
+export const ALL_TOOLS: readonly ToolDefinition<ToolContent>[] = [
   auditUrlTool,
   exploreUrlTool,
   seeTool,
   actTool,
+  sessionTool,
+  handoffTool,
+  waitForHumanTool,
   extractTool,
   judgeTool,
   compareTool,
@@ -136,11 +162,12 @@ export const ALL_TOOLS: readonly ToolDefinition[] = [
   calibrateCriticTool,
   getLastReportTool,
   doctorTool,
+  runTestsTool,
 ];
 
 /** Build a fresh registry containing every shipped tool. */
-export function buildDefaultRegistry(): ToolRegistry {
-  const registry = new ToolRegistry();
+export function buildDefaultRegistry(): ToolRegistry<ToolContent> {
+  const registry = new ToolRegistry<ToolContent>();
   registry.registerAll(ALL_TOOLS);
   return registry;
 }
@@ -277,16 +304,19 @@ export function makeCallToolHandler(
 ): (req: CallToolRequest, extra: CallExtra) => Promise<ServerResult> {
   const pageCalls = new PageCallQueue();
   return (req, extra) => {
-    const { name, arguments: args = {} } = req.params;
+    const { name, arguments: given = {} } = req.params;
     const ctx = toolCallContext(extra, clientInfo());
     return withCostRun(async () => {
       let result: ToolResult<ToolContent>;
       let problems: string[] = [];
+      let bounds: string[] = [];
       // Every browser context the call opens goes through the network guard
       // (src/core/net-guard), and what it refused is said in the reply.
       const guard = runWithNetGuard(policyFromEnv(), async (): Promise<ToolResult<ToolContent>> => {
         const tool = registry.get(name);
-        const refusal = tool?.strictArgs ? argRefusal(tool, args) : null;
+        const { args, notes } = tool ? boundArgs(tool, given) : { args: given, notes: [] };
+        bounds = notes;
+        const refusal = tool ? (tool.strictArgs ? argRefusal(tool, args) : simulationRefusal(tool, args)) : null;
         if (tool && !tool.strictArgs) problems = argProblems(tool, args);
         if (refusal) return errorResult(refusal);
         // The call scope carries the cancel signal to the browser launcher,
@@ -295,23 +325,28 @@ export function makeCallToolHandler(
         // then runs under its time limit (call-time-limit.ts), which aborts
         // that signal too.
         return tool
-          ? await pageCalls.run(tool, ctx.signal, () =>
-              runWithinCallLimit(callTimeLimit(tool, args), ctx, (callCtx) =>
-                runInCallScope(callCtx.signal, () => tool.handler(args, callCtx)),
-              ),
+          ? await pageCalls.run(
+              tool,
+              ctx.signal,
+              () =>
+                runWithinCallLimit(callTimeLimit(tool, args), ctx, (callCtx) =>
+                  runInCallScope(callCtx.signal, () => tool.handler(args, callCtx)),
+                ),
+              args,
             )
           : errorResult(`unknown tool: ${name}`);
       });
       try {
         result = await guard.result;
       } catch (err) {
-        result = thrownToolError(name, err);
+        result = thrownToolError(name, err, given.url);
       } finally {
         await closeScope(guard.scope);
       }
       // Arguments the tool could not use: listed after its own blocks and
-      // before the server's notices, never corrected (arg-check.ts).
-      const checked = withNotice(result, argNotice(name, problems));
+      // before the server's notices, never corrected (arg-check.ts). Only
+      // numbers out of range are, each with a note (bounded-args.ts).
+      const checked = withNotice(withNotice(result, argNotice(name, problems)), boundsNotice(name, bounds));
       const refused = withNotice(checked, blockedNotice(guard.scope.blocked, guard.scope.policy.invalidHosts) ?? null);
       // What the upstream proxy could not carry, naming the proxy, not the page.
       const guarded = withNotice(refused, failedNotice(guard.scope.failed) ?? null);
@@ -322,8 +357,10 @@ export function makeCallToolHandler(
 
 export async function runMcpServer(): Promise<void> {
   installProcessGuards();
-  exitOnStopSignals();
-  exitWhenStdoutCloses();
+  const shutdown = new Shutdown();
+  exitOnStopSignals({ finish: () => shutdown.stop(), exit: exitServer });
+  exitWhenStdoutCloses({ exit: exitServer });
+  watchForClient({ onGone: (why) => shutdown.leave(why, 0, CLIENT_GONE_LIMIT_MS) });
   const version = getPackageVersion();
   // stderr, not the logger: this line is for a person, whatever LOG_LEVEL
   // says, and stdout belongs to the protocol.
@@ -338,6 +375,14 @@ export async function runMcpServer(): Promise<void> {
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
 
+  // Closing the connection cancels every call in flight and takes no new one.
+  // A call can end before the browser its cancel is closing.
+  shutdown.onStop(async () => {
+    await server.close();
+    await cancelledBrowsersClosed();
+  });
+  shutdown.onStop(() => stopBrowserSessions(SESSION_CLOSE_GRACE_MS));
+
   const registry = buildDefaultRegistry();
 
   // List tools. Map down to the spec-compliant subset plus annotations
@@ -351,10 +396,8 @@ export async function runMcpServer(): Promise<void> {
 
   // Dispatch tool calls, each with its own context (cancel signal,
   // progress, client, request id, deadline).
-  server.setRequestHandler(
-    CallToolRequestSchema,
-    makeCallToolHandler(registry, () => server.getClientVersion(), dataNotice, installedVersionNotice),
-  );
+  const callTool = makeCallToolHandler(registry, () => server.getClientVersion(), dataNotice, installedVersionNotice);
+  server.setRequestHandler(CallToolRequestSchema, (req, extra) => shutdown.track(callTool(req, extra)));
 
   // Lazy prune of stale primitive artifact dirs.
   // At-most-once-per-24h via prune-stamp.json so we don't burn CPU on
@@ -392,6 +435,9 @@ export async function runMcpServer(): Promise<void> {
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
+
+  // The browsers first: a folder is not deleted while one is using it.
+  void sweepAbandonedSessions().then(sweepAtStart);
 }
 
 // ─────────────────────────────────────────────────────────────

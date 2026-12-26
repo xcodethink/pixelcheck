@@ -13,11 +13,12 @@
 #   3. The verify command from docs/INSTALLATION.md ("Verifying your install")
 #      passes and reports this version. npm is offline for it, so npx cannot
 #      fall back to a published copy.
-#   4. scripts/smoke-mcp-calls.mjs: the handshake, `see` on a local page, and
-#      `audit_url` with a fake key against a local stand-in for the model API.
+#   4. scripts/smoke-mcp-calls.mjs: the handshake, `see` on a local page,
+#      `pixelcheck install agent`, and `audit_url` with a fake key against a
+#      local stand-in for the model API.
 #
-# Linux and macOS. Needs no API key and spends nothing. The work folder is
-# printed and left in place.
+# Linux, macOS and Windows (Git Bash). Needs no API key and spends nothing.
+# The work folder is printed and left in place.
 
 set -euo pipefail
 
@@ -41,16 +42,24 @@ unset XDG_CACHE_HOME NODE_OPTIONS
 
 WORK="$(mktemp -d)"
 export HOME="$WORK/home"
+mkdir -p "$HOME" "$WORK/verify" "$WORK/mcp"
+case "$(uname -s)" in
+  Darwin) BROWSERS="$HOME/Library/Caches/ms-playwright"; BIN="$HOME/.npm-global/bin" ;;
+  MINGW* | MSYS* | CYGWIN*)
+    # Windows programs read these instead of HOME, in Windows path form, and
+    # npm puts global commands in the prefix itself.
+    export USERPROFILE="$(cygpath -w "$HOME")"
+    export LOCALAPPDATA="$USERPROFILE\\AppData\\Local" APPDATA="$USERPROFILE\\AppData\\Roaming"
+    mkdir -p "$HOME/AppData/Local" "$HOME/AppData/Roaming"
+    BROWSERS="$HOME/AppData/Local/ms-playwright"
+    BIN="$HOME/.npm-global"
+    ;;
+  *) BROWSERS="$HOME/.cache/ms-playwright"; BIN="$HOME/.npm-global/bin" ;;
+esac
 export npm_config_cache="$HOME/.npm"
 export npm_config_prefix="$HOME/.npm-global"
-export PATH="$npm_config_prefix/bin:$PATH"
-mkdir -p "$HOME" "$WORK/verify" "$WORK/mcp"
+export PATH="$BIN:$PATH"
 echo "Fresh-install smoke for pixelcheck $VERSION in $WORK"
-
-case "$(uname -s)" in
-  Darwin) BROWSERS="$HOME/Library/Caches/ms-playwright" ;;
-  *) BROWSERS="$HOME/.cache/ms-playwright" ;;
-esac
 
 echo "--- 1. npm install -g into the empty HOME"
 if ! env -u CI npm install -g --foreground-scripts "$TARBALL" > "$WORK/install.log" 2>&1; then
@@ -77,7 +86,7 @@ cat "$WORK/verify.log"
 grep -q "Ready\." "$WORK/verify.log" || fail "the verify command did not report Ready."
 grep -q "pixelcheck-mcp $VERSION answered" "$WORK/verify.log" || fail "the verify command did not run pixelcheck-mcp $VERSION"
 
-echo "--- 4. an MCP client: handshake, see, audit_url with a fake key"
+echo "--- 4. an MCP client: handshake, see, install agent, audit_url with a fake key"
 (cd "$WORK/mcp" && node "$REPO/scripts/smoke-mcp-calls.mjs" "$VERSION")
 
 echo "Fresh-install smoke passed for pixelcheck $VERSION."

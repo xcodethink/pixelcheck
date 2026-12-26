@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AV Fixture — Loading data</title>
+</head>
+<body>
+<h1>Metrics</h1>
+<!-- The message says what is loading. Nothing else tells: no request, no
+     ARIA state, no changing markup. The content comes 1.5 s after load. -->
+<div id="app"><p>Loading data…</p></div>
+<script>
+  setTimeout(function () {
+    document.getElementById("app").innerHTML = "<p>Active users: 1,284</p>";
+  }, 1500);
+</script>
+</body>
+</html>

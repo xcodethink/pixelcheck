@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/extract-result.schema.json",
   "title": "ExtractResult",
   "description": "MCP tool envelope returned by `extract` (N-4 primitive). Schema-bound structured extraction: caller passes a JSON Schema describing the desired shape, the primitive runs Stagehand's extract() and returns matching `data` plus DOM summary, console errors, and screenshot.",
-  "x-result-schema-version": "2.1.0",
+  "x-result-schema-version": "3.0.0",
   "$ref": "#/definitions/ExtractResult",
   "definitions": {
     "ExtractResult": {
@@ -37,7 +37,10 @@
         },
         "engine": {
           "type": "string",
-          "const": "stagehand"
+          "enum": [
+            "stagehand",
+            "caller"
+          ]
         },
         "data": {},
         "schema_used": {},
@@ -189,6 +192,9 @@
             "horizontal_overflow": {
               "type": "boolean"
             },
+            "horizontal_scrollable": {
+              "type": "boolean"
+            },
             "viewport_screenshot": {
               "type": "object",
               "properties": {
@@ -230,6 +236,33 @@
         },
         "may_still_be_loading": {
           "type": "boolean"
+        },
+        "page_problem": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "captcha",
+                "bot_check",
+                "blocked",
+                "captcha_in_form",
+                "blank"
+              ]
+            },
+            "evidence": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "evidence"
+          ],
+          "additionalProperties": false
         },
         "persona_id": {
           "type": "string"
@@ -385,6 +418,10 @@
                       },
                       "from_cache": {
                         "type": "boolean"
+                      },
+                      "mocked": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "required": [
@@ -413,6 +450,10 @@
                       },
                       "error_text": {
                         "type": "string"
+                      },
+                      "mocked": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "required": [
@@ -619,6 +660,101 @@
                 "window_ms": {
                   "type": "number",
                   "minimum": 0
+                },
+                "lcp_breakdown": {
+                  "type": "object",
+                  "properties": {
+                    "loads": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "lcp_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "lcp_ms_of_loads": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "element": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "first_byte_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "load_delay_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "load_duration_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "render_delay_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "slowest_part": {
+                      "type": "string",
+                      "enum": [
+                        "first_byte",
+                        "load_delay",
+                        "load_duration",
+                        "render_delay"
+                      ]
+                    },
+                    "slow": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "script",
+                              "request"
+                            ]
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "ms": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "blocks_rendering": {
+                            "type": "boolean",
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "url",
+                          "ms"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "loads",
+                    "lcp_ms",
+                    "lcp_ms_of_loads",
+                    "slow",
+                    "note"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -752,6 +888,26 @@
                     "additionalProperties": false
                   }
                 },
+                "not_scored": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "criterion_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "criterion_id",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
                 "overall_score": {
                   "anyOf": [
                     {
@@ -790,6 +946,42 @@
                 "summary"
               ],
               "additionalProperties": false
+            },
+            "summary": {
+              "type": "string"
+            },
+            "failures": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "mocked": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "file": {
+              "type": "string"
             }
           },
           "additionalProperties": false

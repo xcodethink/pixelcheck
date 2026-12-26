@@ -1,5 +1,5 @@
 /**
- * The page-settle, page-stability and whitebox modules loaded the way
+ * The page-settle, page-stability, block-page and whitebox modules loaded the way
  * `npm run audit` and the other tsx entry points load them.
  *
  * tsx compiles with esbuild's keepNames, which wraps a function assigned to a
@@ -21,6 +21,7 @@ import { tsImport } from "tsx/esm/api";
 
 type SettleModule = typeof import("../../src/core/page-settle.js");
 type StabilityModule = typeof import("../../src/core/page-stability.js");
+type BlockPageModule = typeof import("../../src/core/block-page.js");
 type WhiteboxModule = typeof import("../../src/core/whitebox-collector.js");
 
 const ORIGIN = "http://pixelcheck.test";
@@ -68,6 +69,21 @@ it("does not take a page showing only a loading message as settled when loaded t
     expect(await mod.settleAfterLoad(plain)).toBe(true);
   } finally {
     await loading.close();
+    await plain.close();
+  }
+});
+
+it("tells a blank page when loaded through tsx", async () => {
+  const mod = (await tsImport("../../src/core/block-page.ts", import.meta.url)) as BlockPageModule;
+  const blank = await pageWith(`<div id="app"></div>`);
+  const plain = await pageWith(`<p>Plans</p>`);
+  try {
+    const findings = { stillLoading: false, consoleErrors: [] };
+    expect((await mod.findPageProblem(blank, findings))?.kind).toBe("blank");
+    expect(await mod.findPageProblem(plain, findings)).toBeUndefined();
+    expect((await mod.readSigns(plain))?.textLength).toBe(5);
+  } finally {
+    await blank.close();
     await plain.close();
   }
 });

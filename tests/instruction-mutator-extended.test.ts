@@ -382,8 +382,8 @@ describe("autoDiscoverSelectors", () => {
     );
     const stagehand = {
       observe: vi.fn(async () => [
-        { description: "Sign In button", selector: "#sign-in" },
-        { description: "Email input", selector: 'input[type="email"]' },
+        { description: "Sign In button", selector: "#sign-in", method: "click" },
+        { description: "Email input", selector: 'input[type="email"]', method: "click" },
       ]),
     };
     const result = await autoDiscoverSelectors("Click sign in", stagehand);
@@ -391,7 +391,7 @@ describe("autoDiscoverSelectors", () => {
     expect(stagehand.observe).toHaveBeenCalledWith({ instruction: "Click sign in" });
   });
 
-  it("returns the elements when every suggested action is a click", async () => {
+  it("returns the elements suggested for a click, and leaves out one without an action", async () => {
     vi.resetModules();
     const { autoDiscoverSelectors } = await import(
       "../src/core/instruction-mutator.js"
@@ -404,7 +404,7 @@ describe("autoDiscoverSelectors", () => {
       ]),
     };
     const result = await autoDiscoverSelectors("Click search", stagehand);
-    expect(result).toEqual(["#go", "#icon", "#help"]);
+    expect(result).toEqual(["#go", "#help"]);
   });
 
   it("returns nothing when any suggested action is not a click", async () => {
@@ -443,10 +443,10 @@ describe("autoDiscoverSelectors", () => {
     );
     const stagehand = {
       observe: vi.fn(async () => [
-        { description: "Some btn", selector: "#btn" },
-        { description: "no selector" },
-        { description: "empty", selector: "" },
-        { description: "another", selector: ".cta" },
+        { description: "Some btn", selector: "#btn", method: "click" },
+        { description: "no selector", method: "click" },
+        { description: "empty", selector: "", method: "click" },
+        { description: "another", selector: ".cta", method: "click" },
       ]),
     };
     const result = await autoDiscoverSelectors("x", stagehand);
@@ -460,7 +460,7 @@ describe("autoDiscoverSelectors", () => {
     );
     const stagehand = {
       observe: vi.fn(async () =>
-        Array.from({ length: 10 }, (_, i) => ({ selector: `#el-${i}` })),
+        Array.from({ length: 10 }, (_, i) => ({ selector: `#el-${i}`, method: "click" })),
       ),
     };
     const result = await autoDiscoverSelectors("x", stagehand);

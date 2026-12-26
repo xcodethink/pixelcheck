@@ -246,8 +246,10 @@ _pixelcheck "$@"
 `;
 }
 
+/** Text for a single-quoted `_arguments` or `_describe` spec. */
 function escapeZsh(s: string): string {
-  return s.replace(/'/g, "'\\''").replace(/\[/g, "\\[").replace(/\]/g, "\\]");
+  // Backslashes first, or the ones added below would be doubled too.
+  return s.replace(/\\/g, "\\\\").replace(/'/g, "'\\''").replace(/\[/g, "\\[").replace(/\]/g, "\\]");
 }
 
 // ── Fish ────────────────────────────────────────────────────
@@ -313,8 +315,9 @@ function generateFish(
   return lines.join("\n");
 }
 
+/** Text for a single-quoted fish string, where only `\\` and `\'` are escapes. */
 function escapeFish(s: string): string {
-  return s.replace(/'/g, "\\'");
+  return s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 }
 
 // ─────────────────────────────────────────────────────────────

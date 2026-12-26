@@ -22,8 +22,11 @@
  *   - "Delete call directories whose mtime is older than the retention
  *     window." mtime not ctime → robust against clock skew on shared
  *     filesystems.
- *   - Only call directories: a folder whose name has the form every
- *     primitive gives its calls (`<UTC time>-<6 hex>`). A directory
+ *   - Only what PixelCheck made: a folder whose name has the form every
+ *     primitive gives its calls (`<UTC time>-<6 hex>`), for `audits` the
+ *     folders caller-audit/store.ts names (`<16 hex>`), and for
+ *     `judgements`, which has no folders, the files judgement/store.ts
+ *     names (`<16 hex>.json`, `<16 hex>.answer.json`). A directory
  *     variable can point at a folder that holds other things too; those
  *     are never deleted, whatever their age.
  *   - Top-level entry granularity only — we never recurse into a call's
@@ -62,7 +65,9 @@ export type ArtifactKind =
   | "extracts"
   | "judges"
   | "compares"
-  | "diagnoses";
+  | "diagnoses"
+  | "judgements"
+  | "audits";
 
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   "sees",
@@ -71,6 +76,8 @@ export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   "judges",
   "compares",
   "diagnoses",
+  "judgements",
+  "audits",
 ] as const;
 
 /** The `<STEM>` in `AUDIT_<STEM>_DIR` and `AUDIT_<STEM>_RETENTION_DAYS`. */
@@ -100,6 +107,18 @@ const CALL_DIR_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f]{6}$/
 /** True when `name` has the form of a call directory a primitive created. */
 export function isCallDirName(name: string): boolean {
   return CALL_DIR_NAME.test(name);
+}
+
+/** The files of a judgement: its material, its answer, and an answer cut short while it was written. */
+const JUDGEMENT_FILE_NAME = /^[0-9a-f]{16}(?:\.answer)?\.json(?:\.\d+-[0-9a-f]{6})?$/;
+
+/** The folder of an audit the calling AI does. */
+const AUDIT_DIR_NAME = /^[0-9a-f]{16}$/;
+
+/** Whether PixelCheck made this entry of the folder of `kind`. */
+function isOwnEntry(kind: ArtifactKind, entry: fs.Dirent): boolean {
+  if (kind === "judgements") return entry.isFile() && JUDGEMENT_FILE_NAME.test(entry.name);
+  return entry.isDirectory() && (kind === "audits" ? AUDIT_DIR_NAME.test(entry.name) : isCallDirName(entry.name));
 }
 
 /**
@@ -134,7 +153,7 @@ export interface PruneEntry {
   retentionDays: number;
   scanned: number;
   deleted: number;
-  /** Entries in the directory that are not call directories; never deleted. */
+  /** Entries in the directory that PixelCheck did not make; never deleted. */
   leftAlone: number;
   bytesFreed: number;
   errors: string[];
@@ -223,7 +242,7 @@ export function pruneOneKind(
   }
 
   for (const dirent of dirents) {
-    if (!dirent.isDirectory() || !isCallDirName(dirent.name)) {
+    if (!isOwnEntry(kind, dirent)) {
       entry.leftAlone++;
       continue;
     }
@@ -232,7 +251,7 @@ export function pruneOneKind(
     try {
       const stat = fs.statSync(full);
       if (stat.mtimeMs >= cutoffMs) continue;
-      const bytes = dirSizeBytes(full);
+      const bytes = dirent.isDirectory() ? dirSizeBytes(full) : stat.size;
       fs.rmSync(full, { recursive: true, force: true });
       entry.deleted++;
       entry.bytesFreed += bytes;
@@ -249,7 +268,7 @@ export function pruneOneKind(
 }
 
 /**
- * Prune all 5 artifact kinds. Writes the stamp file unless
+ * Prune every artifact kind. Writes the stamp file unless
  * `skipStamp: true` is passed (the CLI does so to allow a back-to-back
  * `pixelcheck prune; pixelcheck prune` to actually run twice).
  */
@@ -335,12 +354,12 @@ export function renderPruneReport(result: PruneResult): string[] {
           ? `retention disabled (${retentionEnvVar(entry.kind)}=0)`
           : "directory missing";
       lines.push(
-        `  ${entry.kind.padEnd(9)} skipped — ${reason} (${entry.dir})`,
+        `  ${entry.kind.padEnd(10)} skipped — ${reason} (${entry.dir})`,
       );
       continue;
     }
     lines.push(
-      `  ${entry.kind.padEnd(9)} kept ${entry.scanned - entry.deleted} / deleted ${
+      `  ${entry.kind.padEnd(10)} kept ${entry.scanned - entry.deleted} / deleted ${
         entry.deleted
       } (freed ${formatBytes(entry.bytesFreed)}, retention ${entry.retentionDays}d)`,
     );

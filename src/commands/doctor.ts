@@ -33,10 +33,12 @@ import * as path from "node:path";
 import { createRequire } from "node:module";
 import { request } from "node:https";
 import { URL, fileURLToPath } from "node:url";
+import { AGENT_INSTALL_COMMAND, findAgentComponent, type AgentLookup } from "../core/agent-component.js";
 import { pixelcheckHome } from "../core/home-dir.js";
 import { redactText } from "../core/url-redaction.js";
 import { proxyVariable } from "../core/net-guard/policy.js";
-import { SECTION_TITLES, sectionFailures, type DoctorSection } from "./doctor-sections.js";
+import { SECTION_TITLES, keyMissing, sectionFailures, type DoctorSection } from "./doctor-sections.js";
+import { isShippedAgent } from "./install-agent.js";
 import {
   browsersRoot,
   cftPlatformToken,
@@ -214,11 +216,11 @@ function checkApiKey(): DoctorCheck {
   if (!key) {
     return {
       name: "ANTHROPIC_API_KEY",
-      status: "fail",
-      message: "not set",
-      remedy:
-        "Get a key at https://console.anthropic.com → Set " +
-        "ANTHROPIC_API_KEY=sk-ant-... in your shell or .env file.",
+      status: "skip",
+      message:
+        "not set, and most uses do not need it: the AI that calls PixelCheck does the reviews and the audits. " +
+        "The command line needs it for run, explore, benchmark and calibrate, and the MCP tools for " +
+        "calibrate_critic and the act and note steps of act.",
     };
   }
   if (looksLikePlaceholder(key)) {
@@ -227,7 +229,7 @@ function checkApiKey(): DoctorCheck {
       status: "warn",
       message: "set to a placeholder, not a real key",
       remedy:
-        "Replace it with a key from https://console.anthropic.com/settings/keys.",
+        "Unset it, or replace it with a key from https://console.anthropic.com/settings/keys.",
     };
   }
   if (!key.startsWith("sk-ant-")) {
@@ -600,7 +602,8 @@ async function checkKeyAccepted(
           ? "rejected by the Anthropic API (HTTP 401: the key is invalid or revoked)"
           : "rejected by the Anthropic API (HTTP 403: the key lacks permission)",
       remedy:
-        "Create a key at https://console.anthropic.com/settings/keys and set ANTHROPIC_API_KEY to it.",
+        "Create a key at https://console.anthropic.com/settings/keys and set ANTHROPIC_API_KEY to it, " +
+        "or unset it: the AI that calls PixelCheck then does the reviews.",
     };
   }
   return {
@@ -944,6 +947,45 @@ function checkHeadlessShellBinary(): DoctorCheck {
   };
 }
 
+/**
+ * The optional natural-language component. Not having it is neither a failure
+ * nor a warning: everything else works without it. A copy that cannot be
+ * used, or that is not the one this release installs, is a warning.
+ */
+export async function checkAgentComponent(lookup?: AgentLookup): Promise<DoctorCheck> {
+  const name = "Natural-language component (optional)";
+  const result = await findAgentComponent(lookup);
+  if (!result.found) {
+    if (result.installed) {
+      return {
+        name,
+        status: "warn",
+        message: `there, but it cannot be used. ${result.problem}`,
+        remedy: `Run \`${AGENT_INSTALL_COMMAND}\`.`,
+      };
+    }
+    return {
+      name,
+      status: "skip",
+      message:
+        "not installed. Only natural-language steps (act, extract, observe) and audits a model does " +
+        `need it; \`${AGENT_INSTALL_COMMAND}\` installs it`,
+    };
+  }
+  const what = `Stagehand${result.version ? ` ${result.version}` : ""}`;
+  const detail = result.dir ? `Path: ${result.dir}` : undefined;
+  if (result.from === "pixelcheck" && !isShippedAgent(result.dir!)) {
+    return {
+      name,
+      status: "warn",
+      message: `${what}, installed by another release of PixelCheck with other package versions`,
+      remedy: `Run \`${AGENT_INSTALL_COMMAND}\` to get the ones this release was tested with.`,
+      detail,
+    };
+  }
+  return { name, status: "ok", message: what, detail };
+}
+
 // ─────────────────────────────────────────────────────────────
 // Public API
 // ─────────────────────────────────────────────────────────────
@@ -974,6 +1016,7 @@ export async function runDoctor(
   audit(checkConfigYaml(projectDir));
   audit(checkScenariosDir(projectDir));
   audit(checkPersonasDir(projectDir));
+  audit(await checkAgentComponent());
   const profiles = checkBrowserProfilesInReports(projectDir);
   if (profiles) audit(profiles);
 
@@ -1116,19 +1159,21 @@ export function renderDoctorReport(
     lines.push(SECTION_TITLES[section]);
     for (const c of inSection) renderCheck(c);
     const failures = sectionFailures(inSection, section);
-    lines.push(failures === 0 ? "  Ready." : `  Not ready: ${failures} blocking failure(s).`);
+    if (failures > 0) lines.push(`  Not ready: ${failures} blocking failure(s).`);
+    else if (section === "audit" && keyMissing(inSection)) lines.push("  Not ready: ANTHROPIC_API_KEY is not set.");
+    else lines.push("  Ready.");
   }
 
   const failCount = report.checks.filter((c) => c.status === "fail").length;
   const warnCount = report.checks.filter((c) => c.status === "warn").length;
+  const readyFor = keyMissing(report.checks)
+    ? "The MCP tools are ready, audits and reviews by your AI included; `pixelcheck run` needs ANTHROPIC_API_KEY."
+    : undefined;
   lines.push("");
   if (failCount === 0 && warnCount === 0) {
-    lines.push("All checks passed. You're ready to run `pixelcheck run`.");
+    lines.push(`All checks passed. ${readyFor ?? "You're ready to run `pixelcheck run`."}`);
   } else if (failCount === 0) {
-    lines.push(
-      `${warnCount} warning(s) — review the remedies above. ` +
-        "Headless audits are ready to run.",
-    );
+    lines.push(`${warnCount} warning(s): review the remedies above. ${readyFor ?? "Headless audits are ready to run."}`);
   } else {
     lines.push(
       `${failCount} blocking failure(s); fix the [FAIL] items above before ` +

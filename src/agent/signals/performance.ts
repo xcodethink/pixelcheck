@@ -14,8 +14,9 @@
  * Zero LLM cost.
  */
 
-import type { Page } from "playwright";
+import type { Disposable, Page } from "playwright";
 
+import type { LcpBreakdown } from "../../core/lcp-breakdown.js";
 import { withinReadLimit } from "../../core/page-read-limit.js";
 
 export interface PerformanceSignal {
@@ -38,6 +39,8 @@ export interface PerformanceSignal {
   transfer_bytes: number;
   /** Collection window (ms since attach) */
   window_ms: number;
+  /** Where the time to the largest paint went. Only in a `diagnose` result. */
+  lcp_breakdown?: LcpBreakdown;
 }
 
 /**
@@ -134,6 +137,7 @@ const COLLECTOR_SCRIPT = `
 
 export class PerformanceSignalCollector {
   private _attached = false;
+  private _initScript: Disposable | undefined;
 
   constructor(private _page: Page) {}
 
@@ -145,9 +149,20 @@ export class PerformanceSignalCollector {
     if (this._attached) return;
     this._attached = true;
     // Install for every document (including post-navigation)
-    await this._page.addInitScript(COLLECTOR_SCRIPT);
+    this._initScript = await this._page.addInitScript(COLLECTOR_SCRIPT);
     // Also try to install into current document in case page already loaded
     await this._page.evaluate(COLLECTOR_SCRIPT).catch(() => {});
+  }
+
+  /**
+   * Stop adding the script to new documents, for a page that stays open
+   * after the call. The document that has it keeps measuring, and a later
+   * collector on the page reads the same measurements.
+   */
+  async detach(): Promise<void> {
+    await this._initScript?.dispose().catch(() => undefined);
+    this._initScript = undefined;
+    this._attached = false;
   }
 
   /**

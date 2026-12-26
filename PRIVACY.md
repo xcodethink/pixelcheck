@@ -60,7 +60,7 @@ The tool does **not**:
 
 ## Where data is stored
 
-Three locations, all on your local filesystem:
+All on your local filesystem:
 
 | Path | What's there | Permissions | Retention default |
 |---|---|---|---|
@@ -69,6 +69,8 @@ Three locations, all on your local filesystem:
 | `~/.pixelcheck/cost-ledger.json` | Daily cost counter for budget enforcement | `0600` | TTL 30d, auto-pruned |
 | `~/.pixelcheck/plan-cache.db` | Cached autonomous plans by site host + DOM hash | `0600` | TTL 7d, auto-pruned |
 | `~/.pixelcheck/memory.db` | Per-site facts learned across runs | `0600` | TTL 30d, auto-pruned |
+| `~/.pixelcheck/profiles/<name>/` | Only when a call passes `profile`: the cookies and page storage of that browser session, so its sign-ins. Not encrypted; use test accounts | `0700` | Until you delete it with the action `forget` of the MCP tool `session` |
+| `~/.pixelcheck/run/` | Which browser sessions are open: their names, process ids and profile names | `0700` | Until the session closes |
 | `~/.pixelcheck/consent.json` | Records that you acknowledged the first-run consent prompt | `0600` | Forever (delete to re-prompt) |
 | `~/.pixelcheck/notices/page-content-sent-to-model` | Records when the MCP server showed its one-time note on where page content goes; not a record of consent | `0600` | Forever (delete to see the note again) |
 
@@ -182,6 +184,16 @@ with the audit), set `AUDIT_REDACT_INPUTS=0`, or for an audit run:
 ai-audit run --no-redact-inputs
 ```
 
+### While a person has the browser (`handoff`)
+
+From the call to the MCP tool `handoff` until the person is done,
+PixelCheck takes no screenshot of that browser and records no console
+message, request, dialog, address or key, so a password typed there is in
+no tool result, log or file of PixelCheck. When it is over, the calling
+model sees the page that is open then, with password fields masked as
+above. A session with a `profile` keeps the cookies and storage the sites
+have set, as always.
+
 ### Restricting which URLs to audit
 
 Don't run `ai-audit` against pages that contain user PII, financial
@@ -260,7 +272,9 @@ If you audited a page that included data subject to a deletion request:
 1. Delete the per-run report directory: `rm -rf reports/<runId>`
 2. Wipe the result cache: `rm ~/.pixelcheck/result-cache.db`
 3. Wipe the memory db (if the page contributed facts): `rm ~/.pixelcheck/memory.db`
-4. (Optional) Forward the deletion request to Anthropic per their published
+4. Delete the saved profiles that were signed in there, with the action
+   `forget` of the MCP tool `session`
+5. (Optional) Forward the deletion request to Anthropic per their published
    process: https://www.anthropic.com/privacy#user-rights
 
 The tool itself never retains the data once deleted from these locations.

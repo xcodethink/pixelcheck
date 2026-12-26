@@ -12,6 +12,7 @@ For **troubleshooting**, jump to the [Common errors](#common-install-errors--fix
 
 - [System requirements](#system-requirements)
 - [Standard install](#standard-install-macos--linux--windows)
+- [The optional natural-language component](#the-optional-natural-language-component)
 - [Per-platform prereqs](#per-platform-prereqs)
   - [macOS (Intel + Apple Silicon)](#macos-intel--apple-silicon)
   - [Linux (Ubuntu / Debian)](#linux-ubuntu--debian)
@@ -30,11 +31,11 @@ For **troubleshooting**, jump to the [Common errors](#common-install-errors--fix
 
 | Resource | Minimum | Recommended | Why |
 |---|---|---|---|
-| **Node.js** | 22.12.0 | **22.x or 24.x** | declared in `package.json > engines.node`. 22.12 is the oldest 22.x that the browser-automation engine (Stagehand) supports. Node 20 reached end-of-life on 2026-04-30 and was dropped in v2.0.0: it no longer receives security patches, and `better-sqlite3` stopped shipping a prebuilt binary for it after 12.9.0, so installing on Node 20 meant compiling from source |
+| **Node.js** | 22.12.0 | **22.x or 24.x** | declared in `package.json > engines.node`. 22.12 is the oldest 22.x that the optional natural-language component (Stagehand) supports. Node 20 reached end-of-life on 2026-04-30 and was dropped in v2.0.0: it no longer receives security patches, and `better-sqlite3` stopped shipping a prebuilt binary for it after 12.9.0, so installing on Node 20 meant compiling from source |
 | **npm** | 9.0.0 | latest bundled with Node 22+ | `package.json > engines.npm` |
 | **OS** | macOS 13 / Ubuntu 20.04 / Windows 10 / Alpine 3.18 | latest stable | Chromium prebuilt binaries available |
 | **CPU** | x64 or arm64 | — | `package.json > cpu: ["x64", "arm64"]` |
-| **Disk space** | ~500 MB | 1 GB | node_modules (~280 MB) + Chromium runtime (~200 MB) |
+| **Disk space** | ~500 MB | 1 GB | node_modules (~105 MB) + Chromium runtime (~200 MB) + the optional natural-language component (~125 MB) |
 | **RAM** | 2 GB free | 4 GB free | Chromium spawn + audit pipeline |
 | **Network** | HTTPS to api.anthropic.com + npmjs.org + cdn.playwright.dev | — | npm install + Chromium download + Claude API |
 
@@ -76,6 +77,48 @@ pixelcheck run
 ```
 
 After install, run `npx pixelcheck doctor` to verify your environment.
+
+---
+
+## The optional natural-language component
+
+Steps written as instructions ("Click Save") are carried out by
+[Stagehand](https://github.com/browserbase/stagehand). It is not part of the
+default install, because it nearly doubles its size and most uses of
+PixelCheck do not need it.
+
+| Needs it | Does not |
+|---|---|
+| Scenario steps `act`, `extract`, `observe` | Every other scenario step |
+| Autonomous scenarios, `pixelcheck explore`, `pixelcheck benchmark` | `pixelcheck run` with scenarios made of the other steps |
+| MCP tools `audit_url`, `explore_url` and `extract` when a model does them, and `act` calls with an `act` step | The same three when your agent does them, `see`, `judge`, `compare`, `diagnose`, `act` calls with fixed steps, and the rest |
+
+These steps also need `ANTHROPIC_API_KEY`.
+
+```bash
+npx pixelcheck install agent
+```
+
+This installs into `~/.pixelcheck/agent` (`$PIXELCHECK_HOME/agent` when that
+is set in your environment; a project's `.env` cannot move it) and changes
+nothing in your project. The versions come from a lockfile inside the
+PixelCheck package. npm checks every download against the checksum recorded
+there, and no package's install script runs. It uses your npm settings, so
+a proxy, a registry mirror or a custom CA works as it does for
+`npm install`. After you upgrade PixelCheck, `pixelcheck doctor` says when
+the component should be installed again.
+
+To remove it, delete the folder.
+
+A copy in your own project is used first when it is a supported version:
+
+```bash
+npm install -D @browserbasehq/stagehand@~3.7.4
+```
+
+That way your package manager chooses the versions of its dependencies; run
+`npm audit` on them. See [SECURITY.md](../SECURITY.md) for why that tree can
+differ from the one `pixelcheck install agent` installs.
 
 ---
 
@@ -366,7 +409,8 @@ npm run build
 #    Add --headed to also cache full Chromium for headed runs.
 npx pixelcheck install
 
-# 4. Bundle everything
+# 4. Bundle everything. `npm ci` in the repository also installed the optional
+#    natural-language component, which is a development dependency there.
 tar czf pixelcheck-offline-v1.0.0.tar.gz \
   pixelcheck/ \
   ~/.cache/ms-playwright/   # Linux
@@ -427,10 +471,12 @@ know the constraint.
 | `node-gyp rebuild` failure on Alpine | Missing python3 / make / g++ | `apk add --no-cache python3 make g++` |
 | `Cannot find module 'better-sqlite3'` after Node major upgrade | Stale native binding from old Node ABI | `npm rebuild better-sqlite3` (or `npm rebuild` for everything) |
 | `Error: ENOENT: no such file or directory ... chromium` | `npm install` skipped the browser download | `npx pixelcheck install` (or `pixelcheck doctor --fix`) |
+| `Stagehand not installed` | A natural-language step, or a run the model drives, without the optional component | `npx pixelcheck install agent`. In CI, run it before `pixelcheck run` |
 | `Video was not recorded: ffmpeg is missing` in a report or reply | Only the browser was downloaded (older installs, or a cache copied without `ffmpeg-<rev>/`) | `npx pixelcheck install` (or `pixelcheck doctor --fix`) |
 | `request to https://api.anthropic.com failed, reason: self-signed certificate in certificate chain` | Corporate MITM proxy without trusted CA | Set `NODE_EXTRA_CA_CERTS=/path/to/corp-ca.pem` |
 | `request failed, reason: getaddrinfo ENOTFOUND api.anthropic.com` | Outbound DNS / firewall blocking | Set `HTTPS_PROXY` env var or whitelist `api.anthropic.com` in firewall |
 | `Error [ERR_REQUIRE_ESM]: require() of ES Module` | Trying to use the package as CommonJS | This is an ESM-only package; use `import` or set `"type": "module"` in your project |
+| `npm error code ERESOLVE` naming `@browserbasehq/stagehand` | Your project has a Stagehand version PixelCheck does not work with | Install PixelCheck globally (`npm install -g pixelcheck`), or in a folder of its own, and use `pixelcheck install agent` |
 | `npm error code ERESOLVE — peer dep mismatch` | Conflicting peer dep version with another package in your project | Try `npm install --legacy-peer-deps` (last resort); ideally pin the conflicting package |
 
 ---
@@ -444,7 +490,7 @@ npx pixelcheck doctor --for mcp
 ```
 
 It launches the headless browser and opens a page, starts the MCP server and
-lists its tools. Exit code 0 and `Ready.` under "MCP page tools" mean the
+lists its tools. Exit code 0 and `Ready.` under "MCP page tools and reviews" mean the
 install works. npm 7 and later hide what install scripts print, so this is
 also how you see that the browser download happened.
 
@@ -455,7 +501,7 @@ Then, once the server is registered with your AI client (see the
 
 The answer should be "Example Domain".
 
-To check audits and the tools that call a model, set `ANTHROPIC_API_KEY` and
+Audits are judged by a model. To check that they can run, set `ANTHROPIC_API_KEY` and
 run `npx pixelcheck doctor` without `--for mcp`; the "Audits and model calls"
 part then checks the key with Anthropic (listing models, which costs
 nothing). The [Quick Start in the README](../README.md#quick-start) walks

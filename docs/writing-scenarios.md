@@ -5,7 +5,7 @@ A scenario is a YAML file in `scenarios/` that describes a goal-oriented user jo
 ## Schema
 
 ```yaml
-id: 01-google-oauth-signup                   # required, unique
+id: 01-google-oauth-signup                   # required, unique: 1 to 80 letters, digits, "-", "_" and ".", not starting with "."
 name: Google OAuth Signup End-to-End         # required, human readable
 priority: P0                                 # P0 | P1 | P2 | P3
 goal: |                                      # required, fed to the critic for context
@@ -49,6 +49,11 @@ steps:
 | `computer_use` | Full Computer Use task | Computer Use API | yes |
 | `custom` | TypeScript file with default-exported handler | user code | depends |
 
+The three Stagehand steps need the optional natural-language component. Run
+`npx pixelcheck install agent` once; without it, a run that contains one of
+them stops before any browser opens. A `custom` step gets the component as
+`ctx.stagehand` when it is installed.
+
 ## Common step fields
 
 ```yaml
@@ -61,6 +66,34 @@ steps:
   timeout: 15000                    # per-step timeout in ms (overrides default)
   fallback: computer_use            # what to do on terminal failure: computer_use | skip | fail
 ```
+
+### When an `act` step fails
+
+`act` steps also take a `selector_hint`, a CSS selector for the element:
+
+```yaml
+- id: save
+  type: act
+  instruction: Click Save
+  selector_hint: "#save"
+```
+
+- **Another way is tried only after an error that proves nothing was done**,
+  such as an element that was not found or not visible. The step then goes on
+  to the hint, to a rewritten instruction, to a selector found on the page,
+  and to `fallback`.
+- **After any other error the action may already have happened**: a timeout, a
+  navigation, a lost connection, a failed model call. The step ends, is not a
+  pass, and its error starts with `timeout_maybe_applied`, also with
+  `fallback: skip`. Look at the page before you run it again.
+- **When Stagehand answers that it could not perform the action**, the step
+  ends with that answer, or is skipped with `fallback: skip`. No other way is
+  tried.
+- **The hint is for clicks.** It is used when the instruction starts with
+  click, tap, press, open, choose or check and asks for nothing more. For
+  "Type hello into the name box" a click would do only half of it, so the hint
+  is not used. "Check" ticks a checkbox and leaves one alone that is already
+  ticked.
 
 ## Template substitution
 
@@ -103,11 +136,16 @@ API key, the `PIXELCHECK_` and `AUDIT_` settings and the other variables
 PixelCheck reads itself, such as the `STRIPE_TEST_*` values behind
 `${stripe.*}`); any other variable kept there is not loaded.
 
+PixelCheck's own secrets cannot be read: a scenario or persona that names
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ADMIN_COOKIE`, `SLACK_WEBHOOK`,
+`TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` does not load. If the site under
+test needs the same value, set it under another name.
+
 ### Treat a scenario you did not write as code
 
-`${env.VAR_NAME}` reads any variable this process can read — there is no
-allowlist — and the result can go into a URL, an `act` instruction, an email
-assertion or a `computer_use` task. A step declaring
+`${env.VAR_NAME}` reads any other variable this process can read, and the
+result can go into a URL, an `act` instruction, an email assertion or a
+`computer_use` task. A step declaring
 
 ```yaml
 - action: visit
@@ -188,6 +226,12 @@ The auditor automatically creates a mail.tm temp inbox at scenario start if any 
   inputs:
     extension_path: ../../my-extension/dist
 ```
+
+A handler is a program that runs on your machine, so a run loads none unless
+you pass `--allow-custom-handlers` to `pixelcheck run` (in a program,
+`runAudit({ allowCustomHandlers: true })`). Without it the file is not loaded,
+the step fails, and the message names the file. The network guard does not
+cover connections a handler opens by itself.
 
 Custom handlers are loaded at runtime via `await import(handlerPath)`, so the
 file must be runnable JavaScript on your Node (ship `.js`/`.mjs`, not `.ts`,

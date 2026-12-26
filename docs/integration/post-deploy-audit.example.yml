@@ -62,6 +62,11 @@ jobs:
         # pixelcheck runs (a bare `npx playwright install` can pull a mismatch).
         run: npx playwright install-deps chromium && npx pixelcheck install
 
+      - name: Install the natural-language component
+        # Only for scenarios with act, extract or observe steps; remove it if
+        # yours have none.
+        run: pixelcheck install agent
+
       - name: Run audit
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

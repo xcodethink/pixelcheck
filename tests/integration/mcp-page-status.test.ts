@@ -15,6 +15,7 @@ import * as path from "node:path";
 
 import { buildDefaultRegistry } from "../../src/mcp/server.js";
 import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
+import { textOf } from "../helpers/reply-text.js";
 
 const ENV_KEYS = ["ANTHROPIC_API_KEY", "PIXELCHECK_HOME", "PIXELCHECK_ALLOW_PRIVATE"] as const;
 const savedEnv: Record<string, string | undefined> = {};
@@ -57,7 +58,7 @@ describe("page tools on a page that answers 404", () => {
     const tool = registry.get(name)!;
     const missing = await tool.handler(argsFor(`${fixture.url}/no-such-page`));
     expect(missing.isError).toBeFalsy();
-    expect(JSON.parse(missing.content[0]!.text as string).status).toBe("ok");
+    expect(JSON.parse(textOf(missing.content[0])).status).toBe("ok");
     expect(missing.content.at(-1)).toEqual({ type: "text", text: NOT_FOUND });
 
     const found = await tool.handler(argsFor(`${fixture.url}/index.html`));

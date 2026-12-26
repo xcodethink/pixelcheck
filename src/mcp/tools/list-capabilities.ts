@@ -35,7 +35,7 @@
  */
 
 import { ListCapabilitiesResultSchema } from "../../core/result-schema.js";
-import { stampedTextResult, type ToolResult } from "../result.js";
+import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import {
   defaultDbPath as defaultResultCacheDbPath,
 } from "../../core/result-cache.js";
@@ -61,8 +61,7 @@ const inputSchema = {
  * — NEVER list values, only names + scope + default.
  *
  * Anthropic / OpenAI etc. live under `auth`. A row with `default: ""`
- * means there is no built-in fallback (e.g. ANTHROPIC_API_KEY must be
- * set for any LLM-using tool). Cost-guard knobs land under
+ * means there is no built-in fallback (e.g. ANTHROPIC_API_KEY). Cost-guard knobs land under
  * `cost_guard` so AI agents can filter to one subsystem.
  *
  * IMPORTANT: callers may NOT use `required: true` to determine
@@ -91,7 +90,15 @@ function envTable(): Array<{
     {
       name: "ANTHROPIC_API_KEY",
       description:
-        "Anthropic API key, for the tools that call a model: audit_url, explore_url, judge, compare, extract, diagnose, calibrate_critic, see with a goal, and the act and note steps of act. Without it, see without a goal, act with fixed steps, doctor and the list and report tools still work.",
+        "Needed by calibrate_critic and act's act and note steps. With it, a model, not the calling AI, does audits, reviews, extraction and see's goal.",
+      scope: "auth",
+      default: "",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_JUDGE_BY",
+      description:
+        "Who judges: caller (the calling AI) or model. Default: model when the key is set. A call's `judge_by` wins.",
       scope: "auth",
       default: "",
       required: false,
@@ -100,7 +107,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_PRIVATE",
       description:
-        "Set to 1 to let the tools open private network addresses, which are blocked otherwise; link-local addresses (169.254.0.0/16) stay blocked unless PIXELCHECK_ALLOW_HOSTS names them. It does not open this machine: localhost, 127.0.0.1 and [::1] open without it, and other spellings such as 0.0.0.0 stay closed. Restart the MCP server after changing it.",
+        "1: tools may open private addresses; a link-local one (169.254.0.0/16) needs PIXELCHECK_ALLOW_HOSTS. localhost, 127.0.0.1 and [::1] open without it.",
       scope: "network",
       default: "",
       required: false,
@@ -108,7 +115,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_HOSTS",
       description:
-        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it.",
+        "Private hosts that tools and pages may reach, comma-separated: `staging.internal, 10.0.0.5:8080`. One on this machine needs its port (`localhost:8080`), a link-local one the address itself. A name counts wherever it resolves to: name only hosts you control. Cloud metadata stays blocked.",
       scope: "network",
       default: "",
       required: false,
@@ -116,7 +123,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_UPSTREAM_RESOLVES",
       description:
-        "Set to 1 when the tools reach the web through an http:// proxy (HTTPS_PROXY or HTTP_PROXY) that must look names up itself, such as a corporate proxy for names this machine cannot resolve. Without it, the network guard sends that proxy only the addresses it checked. With it, the proxy gets the name, and must refuse private and local addresses itself. Restart the MCP server after changing it.",
+        "1: the http:// proxy in HTTPS_PROXY or HTTP_PROXY looks names up. It gets the name, not the address the guard checked, and must refuse private and local ones itself.",
       scope: "network",
       default: "",
       required: false,
@@ -124,15 +131,23 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_BLOCK_LOOPBACK",
       description:
-        "Set to 1 to refuse localhost, 127.0.0.1, [::1] and every other address of this machine, whatever else is set. Restart the MCP server after changing it.",
+        "1: refuse this machine's addresses, localhost too, whatever else is set.",
       scope: "network",
+      default: "",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_SCENARIO_DIRS",
+      description:
+        "More folders `scenarios_dir` and `personas_dir` may name, separated as in PATH.",
+      scope: "artifacts",
       default: "",
       required: false,
     },
     {
       name: "PIXELCHECK_SKIP_BROWSER_DOWNLOAD",
       description:
-        "Set to 1 to skip the browser download when the package is installed (PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 works too). Install it later with `pixelcheck install`.",
+        "1: installing the package downloads no browser; `pixelcheck install` does.",
       scope: "browser",
       default: "",
       required: false,
@@ -140,7 +155,28 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_STEALTH",
       description:
-        "1: audits hide that the browser is automated (webdriver, plugins, WebGL, canvas and audio noise). Default off.",
+        "1: audits hide that the browser is automated.",
+      scope: "browser",
+      default: "",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_MAX_SESSIONS",
+      description: "Most sessions open at once.",
+      scope: "browser",
+      default: "3",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_SESSION_IDLE_MINUTES",
+      description: "Minutes an unused session stays open.",
+      scope: "browser",
+      default: "30",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_UPLOAD_DIR",
+      description: "Folder whose files act may upload.",
       scope: "browser",
       default: "",
       required: false,
@@ -148,16 +184,31 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_HOME",
       description:
-        "Folder for PixelCheck's own files: caches, the cost ledger, per-call screenshots and notices.",
+        "PixelCheck's own files: caches, cost ledger, screenshots, notices.",
       scope: "artifacts",
       default: "~/.pixelcheck",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_DIAGNOSTICS",
+      description:
+        "full: `see` and `act` reply with all page diagnostics. A call's `diagnostics` wins.",
+      scope: "artifacts",
+      default: "summary",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_INLINE_IMAGE",
+      description: "1: `see` and `act` reply with the screenshot. A call's `inline_image` wins.",
+      scope: "artifacts",
+      default: "",
       required: false,
     },
     // ── cache ─────────────────────────────────────────────
     {
       name: "AUDIT_RESULT_CACHE_PATH",
       description:
-        "SQLite file backing the result cache.",
+        "The result cache (SQLite file).",
       scope: "cache",
       default: "~/.pixelcheck/result-cache.db",
       required: false,
@@ -165,7 +216,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_RESULT_CACHE_TTL_MS",
       description:
-        "Default time-to-live for cache entries. Per-call `cache_ttl_ms` overrides this.",
+        "How long a cached result is used; a call's `cache_ttl_ms` wins.",
       scope: "cache",
       default: String(DEFAULT_RESULT_CACHE_TTL_MS),
       required: false,
@@ -173,7 +224,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_RESULT_CACHE_DISABLED",
       description:
-        "Set to 1/true/yes to globally bypass the result cache (no read, no write).",
+        "1/true/yes: no result cache.",
       scope: "cache",
       default: "",
       required: false,
@@ -182,28 +233,28 @@ function envTable(): Array<{
     {
       name: "AUDIT_COST_LEDGER_PATH",
       description:
-        "JSON ledger backing the per-day USD cap.",
+        "JSON ledger for the daily USD cap.",
       scope: "cost_guard",
       default: "~/.pixelcheck/cost-ledger.json",
       required: false,
     },
     {
       name: "AUDIT_COST_MAX_RUN_USD",
-      description: "Per-run USD cap enforced inside withCostRun(). Default $5.",
+      description: "USD cap per run.",
       scope: "cost_guard",
       default: "5",
       required: false,
     },
     {
       name: "AUDIT_COST_MAX_DAILY_USD",
-      description: "Per-day (UTC) USD cap enforced via the ledger. Default $50.",
+      description: "USD cap per day (UTC).",
       scope: "cost_guard",
       default: "50",
       required: false,
     },
     {
       name: "AUDIT_COST_GUARD_DISABLED",
-      description: "Set to 1/true/yes to globally bypass cost guard (every check no-ops).",
+      description: "1/true/yes: no cost guard.",
       scope: "cost_guard",
       default: "",
       required: false,
@@ -211,43 +262,42 @@ function envTable(): Array<{
     // ── artifacts (per-primitive) ────────────────────────────────
     {
       name: "AUDIT_SEES_DIR",
-      description: "Artifacts root for `see` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "Artifacts of `see`, a folder per call. Give it its own folder: prune deletes old ones.",
       scope: "artifacts",
       default: "~/.pixelcheck/sees",
       required: false,
     },
     {
       name: "AUDIT_ACTS_DIR",
-      description: "Artifacts root for `act` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "The same for `act`.",
       scope: "artifacts",
       default: "~/.pixelcheck/acts",
       required: false,
     },
     {
       name: "AUDIT_EXTRACTS_DIR",
-      description:
-        "Artifacts root for `extract` (one subdir per call, with data.json sidecar). Use a folder of its own; prune deletes old call folders.",
+      description: "The same for `extract` (data.json too).",
       scope: "artifacts",
       default: "~/.pixelcheck/extracts",
       required: false,
     },
     {
       name: "AUDIT_JUDGES_DIR",
-      description: "Artifacts root for `judge` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "The same for `judge`.",
       scope: "artifacts",
       default: "~/.pixelcheck/judges",
       required: false,
     },
     {
       name: "AUDIT_COMPARES_DIR",
-      description: "Artifacts root for `compare` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "The same for `compare`.",
       scope: "artifacts",
       default: "~/.pixelcheck/compares",
       required: false,
     },
     {
       name: "AUDIT_DIAGNOSE_DIR",
-      description: "Artifacts root for `diagnose` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "The same for `diagnose`.",
       scope: "artifacts",
       default: "~/.pixelcheck/diagnoses",
       required: false,
@@ -255,7 +305,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_WHITEBOX_RAW_VALUES",
       description:
-        "Debugging only. Set to 1 to include cookie and storage values in the diagnostics of see / act / extract / diagnose; by default every cookie value is [REDACTED] and every storage value is [REDACTED:<length>]. Values under names such as session, token or password stay redacted either way.",
+        "Debugging only. 1: page diagnostics show cookie and storage values, except under secret-looking names.",
       scope: "artifacts",
       default: "",
       required: false,
@@ -263,28 +313,28 @@ function envTable(): Array<{
     // ── memory / plan cache ──────────────────────────────────────
     {
       name: "AUDIT_MEMORY_PATH",
-      description: "SQLite file backing the agent memory store.",
+      description: "Agent memory (SQLite file).",
       scope: "memory",
       default: "~/.pixelcheck/memory.db",
       required: false,
     },
     {
       name: "AUDIT_MEMORY_DISABLED",
-      description: "Set to 1/true/yes to bypass agent memory entirely.",
+      description: "1/true/yes: no agent memory.",
       scope: "memory",
       default: "",
       required: false,
     },
     {
       name: "AUDIT_PLAN_CACHE_PATH",
-      description: "SQLite file backing the planner's cache.",
+      description: "The planner's cache (SQLite file).",
       scope: "memory",
       default: "~/.pixelcheck/plan-cache.db",
       required: false,
     },
     {
       name: "AUDIT_PLAN_CACHE_DISABLED",
-      description: "Set to 1/true/yes to bypass the planner's cache.",
+      description: "1/true/yes: no planner cache.",
       scope: "memory",
       default: "",
       required: false,
@@ -292,21 +342,21 @@ function envTable(): Array<{
     // ── logging ───────────────────────────────────────────
     {
       name: "LOG_LEVEL",
-      description: "pino log level: trace | debug | info | warn | error | fatal. Default info.",
+      description: "trace | debug | info | warn | error | fatal.",
       scope: "logging",
       default: "info",
       required: false,
     },
     {
       name: "LOG_PRETTY",
-      description: "Force pretty-printed logs (1) vs JSON (0). Default: TTY-aware.",
+      description: "1: readable logs, 0: JSON. Default: readable on a terminal.",
       scope: "logging",
       default: "",
       required: false,
     },
     {
       name: "LOG_FILE",
-      description: "Append all log lines to this file as well as stderr.",
+      description: "Also write the log to this file.",
       scope: "logging",
       default: "",
       required: false,
@@ -358,7 +408,7 @@ function snapshotCacheInfo(): {
  * can fetch a published JSON Schema by this title", absent means
  * "freeform / undocumented body".
  */
-function describeTool(def: ToolDefinition): Record<string, unknown> {
+function describeTool(def: ToolDefinition<ToolContent>): Record<string, unknown> {
   const cap: Record<string, unknown> = {
     name: def.name,
     kind: def.kind,
@@ -370,6 +420,7 @@ function describeTool(def: ToolDefinition): Record<string, unknown> {
     },
     requires: {
       api_keys: [...def.requires.apiKeys],
+      ...(def.requires.optionalApiKeys ? { optional_api_keys: [...def.requires.optionalApiKeys] } : {}),
       browser: def.requires.browser,
       ...(def.requires.personasDir !== undefined
         ? { personas_dir: def.requires.personasDir }
@@ -384,7 +435,7 @@ function describeTool(def: ToolDefinition): Record<string, unknown> {
 }
 
 export function buildCapabilities(
-  tools: readonly ToolDefinition[],
+  tools: readonly ToolDefinition<ToolContent>[],
 ): Record<string, unknown> {
   return {
     server: { name: SERVER_NAME, version: getPackageVersion() },
@@ -405,14 +456,13 @@ async function handler(_args: Record<string, unknown>): Promise<ToolResult> {
     "ListCapabilitiesResult",
     ListCapabilitiesResultSchema,
     capabilities,
-    { compact: true },
   );
 }
 
 export const listCapabilitiesTool: ToolDefinition = {
   name: "list_capabilities",
   description:
-    "Lists every tool with its kind, what it needs (API keys, a browser, project folders), its result schema and its cost band per call; the environment variables PixelCheck reads; and the result cache state. Compact JSON without each tool's description and arguments, which the tool list already has. No LLM, no browser, no secret values. Call it to find out which tools need an API key, what a call may cost, or which environment variables apply.",
+    "Lists every tool with its kind, what it needs (API keys, a browser, project folders), its result schema and its cost band per call; the environment variables PixelCheck reads (restart the MCP server after changing one); and the result cache state. Compact JSON without each tool's description and arguments, which the tool list already has. No LLM, no browser, no secret values.",
   kind: "meta",
   resultSchema: "ListCapabilitiesResult",
   cacheable: false,

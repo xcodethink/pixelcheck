@@ -6,9 +6,18 @@
  * and the places that open a browser context start a guard proxy only when
  * they find one. The CLI, the library and tests that drive a real browser
  * at 127.0.0.1 run outside a scope and are unchanged.
+ *
+ * A browser that stays open between calls has a scope of its own, which
+ * lives as long as the browser does ({@link newNetGuardScope}). What such a
+ * call does with the browser runs inside that scope
+ * ({@link runInNetGuardScope}), and the requests refused meanwhile are also
+ * recorded in the call's own ({@link recordAlsoIn}), whose lists start
+ * empty, so its reply names these and no older ones.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { BrowserContext } from "playwright";
 
+import type { SiteScope } from "../session/site-scope.js";
 import { loopbackBlocked, NAME_FOLLOWS_DNS, reachesThisMachine } from "../url-guard.js";
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
 import {
@@ -29,7 +38,9 @@ import {
   type FailedRequest,
   type GuardProxy,
 } from "./proxy.js";
-import { addGuardRecord, guardRecordKinds, guardRecordsLeftOut, newGuardRecords } from "./records.js";
+import { HostLookups } from "./lookups.js";
+import { watchRequests } from "./seen-requests.js";
+import { addGuardRecord, guardRecordKinds, guardRecordSince, guardRecordsLeftOut, newGuardRecords } from "./records.js";
 
 export interface NetGuardScope {
   policy: NetGuardPolicy;
@@ -48,20 +59,53 @@ export interface NetGuardScope {
    * partway through the call is refused in each of its browser contexts.
    */
   publicNames: Set<string>;
+  /** Hosts the user wrote for a run that led to this machine during it (proxy.ts). */
+  localNames: Set<string>;
+  /** The call's name lookups, shared by the check of a tool's URL and every guard proxy (lookups.ts). */
+  lookups: HostLookups;
+  /** The only sites its pages may go to: a browser session's `sites`. */
+  sites?: SiteScope;
+  /** A person has the lasting scope's browser: of each tab only its last navigation counts (navigation.ts). */
+  withPerson?: boolean;
+  /** The call that is using a lasting scope's browser now: it gets every record too. */
+  alsoIn?: NetGuardScope;
 }
 
 const storage = new AsyncLocalStorage<NetGuardScope>();
 
-export function runWithNetGuard<T>(policy: NetGuardPolicy, fn: () => T): { scope: NetGuardScope; result: T } {
+/** A scope with nothing in it yet. Whoever makes it closes it ({@link closeScope}). */
+export function newNetGuardScope(policy: NetGuardPolicy): NetGuardScope {
   // Findable: a navigation looks up its own record in them (navigation.ts).
-  const scope: NetGuardScope = {
+  return {
     policy,
     blocked: newGuardRecords<BlockedRequest>(true, blockedKind),
     failed: newGuardRecords<FailedRequest>(true),
     proxies: [],
     publicNames: new Set(),
+    localNames: new Set(),
+    lookups: new HostLookups(),
   };
+}
+
+export function runWithNetGuard<T>(policy: NetGuardPolicy, fn: () => T): { scope: NetGuardScope; result: T } {
+  const scope = newNetGuardScope(policy);
   return { scope, result: storage.run(scope, fn) };
+}
+
+/** Run `fn` with `scope`, made earlier, as the current guard. */
+export function runInNetGuardScope<T>(scope: NetGuardScope, fn: () => T): T {
+  return storage.run(scope, fn);
+}
+
+/**
+ * Record what a lasting `scope` refuses from now on in `call` as well, in
+ * place of the call before it. Returns a function that ends it.
+ */
+export function recordAlsoIn(scope: NetGuardScope, call: NetGuardScope): () => void {
+  scope.alsoIn = call;
+  return () => {
+    if (scope.alsoIn === call) scope.alsoIn = undefined;
+  };
 }
 
 export function currentNetGuard(): NetGuardScope | undefined {
@@ -80,8 +124,16 @@ export async function startScopedGuardProxy(upstream?: URL): Promise<GuardProxy 
     policy: scope.policy,
     ...(upstream ? { upstream } : {}),
     publicNames: scope.publicNames,
-    onBlock: (b) => addGuardRecord(scope.blocked, b),
-    onFail: (f) => addGuardRecord(scope.failed, f),
+    localNames: scope.localNames,
+    lookups: scope.lookups,
+    onBlock: (b) => {
+      addGuardRecord(scope.blocked, b);
+      if (scope.alsoIn) addGuardRecord(scope.alsoIn.blocked, b);
+    },
+    onFail: (f) => {
+      addGuardRecord(scope.failed, f);
+      if (scope.alsoIn) addGuardRecord(scope.alsoIn.failed, f);
+    },
   });
   scope.proxies.push(proxy);
   return proxy;
@@ -96,11 +148,32 @@ export async function closeScope(scope: NetGuardScope): Promise<void> {
   await Promise.all(scope.proxies.map((p) => p.close()));
 }
 
+/**
+ * The refusal of a request to `url` during `scope`, if there was one: what
+ * the browser then reports about that address (a failed request, a 403, a
+ * console error) is the guard's doing, not the page's.
+ */
+export function refusedBy(scope: NetGuardScope, url: string): BlockedRequest | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  // Plain http is recorded with its path, a tunnel (https, wss, ws) as host:port.
+  const secure = parsed.protocol === "https:" || parsed.protocol === "wss:";
+  const target =
+    parsed.protocol === "http:" ? `${parsed.origin}${parsed.pathname}` : `${parsed.hostname}:${parsed.port || (secure ? "443" : "80")}`;
+  return guardRecordSince(scope.blocked, { index: 0, seq: 0 }, target);
+}
+
 const byContext = new WeakMap<object, GuardProxy>();
 
-/** Remember which guard proxy a browser context goes through. */
+/** Remember which guard proxy a browser context goes through; a run's is told of the context's requests from now on. */
 export function registerGuard(context: object, proxy: GuardProxy | undefined): void {
-  if (proxy) byContext.set(context, proxy);
+  if (!proxy) return;
+  byContext.set(context, proxy);
+  if (proxy.seen) watchRequests(context as BrowserContext, proxy.seen);
 }
 
 /**
@@ -122,7 +195,7 @@ const MAX_HOST_CHARS = 60;
  * outside the fence that marks page text, so a page must not be able to
  * write into it; a host can be the page's choice too, so a long one is cut.
  */
-function placeOf(target: string): { key: string; shown: string } {
+export function placeOf(target: string): { key: string; shown: string } {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) {
     try {
       const u = new URL(target);

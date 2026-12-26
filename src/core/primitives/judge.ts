@@ -28,6 +28,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 
 import { getLogger } from "../logger.js";
+import type { PageProblem } from "../block-page.js";
 import { callVision, extractJson, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti } from "../image.js";
 import { readScreenshotFile } from "../screenshot-file.js";
@@ -36,9 +37,32 @@ import type {
   JudgeCriterionSpec,
   JudgeFinding,
   JudgeRubricKind,
+  JudgementRequest,
   JudgeResultShape,
   JudgeVerdict,
+  NotScored,
 } from "../result-schema.js";
+import type { Schema } from "../schema-problems.js";
+import {
+  CANNOT_TELL_RULE,
+  checkedAnswer,
+  criterionEntryFormat,
+  criterionProblems,
+  judgeFindingFormat,
+  judgeFindingsIn,
+  mayAnswerCannotTell,
+  notScoredIn,
+  verdictsIn,
+} from "../judgement/answer.js";
+import {
+  CALLER_MODEL,
+  lookAtImages,
+  READING_RULES,
+  requestJudgement,
+  sendAnswer,
+  writeImageParts,
+  type BaseMaterial,
+} from "../judgement/request.js";
 import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import {
   see,
@@ -352,120 +376,128 @@ export async function judge(opts: JudgeOptions): Promise<JudgeResult> {
   });
 }
 
-async function computeJudge(opts: JudgeOptions): Promise<JudgeResult> {
-  const t0 = Date.now();
-  const startedAt = new Date().toISOString();
+/** The page a judgment is about, and what it is judged by. */
+export interface JudgeSubject {
+  criteria: JudgeCriterionSpec[];
+  rubrics: JudgeRubricKind[];
+  url_input: string;
+  url_final: string;
+  title: string;
+  loaded_at: string;
+  dom: JudgeResult["dom"];
+  console: JudgeResult["console"];
+  screenshot: JudgeResult["screenshot"];
+  page_problem?: PageProblem;
+  persona_id: string;
+  artifacts_dir: string;
+}
 
+/** What came of judging a {@link JudgeSubject}. */
+export interface JudgeOutcome {
+  /** Set when the judgment failed. */
+  error?: string;
+  verdicts: JudgeVerdict[];
+  findings: JudgeFinding[];
+  summary: string | null;
+  /** The criteria the AI judging could not decide. */
+  notScored?: NotScored[];
+  model: string;
+  costUsd: number;
+  durationMs: number;
+}
+
+/** The subject of a call, before its page was captured, with a folder for its files. */
+export function judgeSubject(opts: JudgeOptions): JudgeSubject {
   if (!opts.url && !opts.capture) {
     throw new Error("judge: either `url` or `capture` is required");
   }
-
   const { criteria, rubrics } = resolveCriteria(opts);
-  const model = opts.model ?? DEFAULT_JUDGE_MODEL;
-  const personaId = opts.persona?.id ?? DEFAULT_JUDGE_PERSONA_ID;
-
   const artifactsRoot = opts.artifactsRoot ?? defaultJudgeArtifactsRoot();
   fs.mkdirSync(artifactsRoot, { recursive: true, mode: 0o700 });
-  const runDir = makeRunDir(artifactsRoot);
+  const { capture } = opts;
+  const urlInput = capture?.url_input ?? opts.url ?? "";
+  return {
+    criteria,
+    rubrics,
+    url_input: urlInput,
+    url_final: capture?.url_final ?? urlInput,
+    title: capture?.title ?? "",
+    loaded_at: capture?.loaded_at ?? new Date().toISOString(),
+    dom: capture?.dom ?? null,
+    console: capture?.console ?? null,
+    screenshot: null,
+    persona_id: opts.persona?.id ?? DEFAULT_JUDGE_PERSONA_ID,
+    artifacts_dir: makeRunDir(artifactsRoot),
+  };
+}
 
-  let urlInput = opts.capture?.url_input ?? opts.url ?? "";
-  let urlFinal = opts.capture?.url_final ?? urlInput;
-  let title = opts.capture?.title ?? "";
-  let loadedAt = opts.capture?.loaded_at ?? startedAt;
-  let dom: JudgeResult["dom"] = opts.capture?.dom ?? null;
-  let consoleSection: JudgeResult["console"] = opts.capture?.console ?? null;
-  let screenshotMeta: JudgeResult["screenshot"] = null;
-  let screenshotBuf: Buffer | null = null;
-  let costUsd = 0;
-  let status: JudgeResult["status"] = "ok";
-  let errorMsg: string | undefined;
-  let verdicts: JudgeVerdict[] = [];
-  let findings: JudgeFinding[] = [];
-  let summary: string | null = null;
-
-  try {
-    if (opts.capture) {
-      // Re-read the existing screenshot. judge does not reproduce the
-      // capture; it reads the file only when it is a PNG, JPEG or WebP
-      // image, since the path comes from the caller.
-      screenshotBuf = readScreenshotFile(opts.capture.screenshot_path);
-      const shaHex = crypto.createHash("sha256").update(screenshotBuf).digest("hex");
-      screenshotMeta = {
-        path: opts.capture.screenshot_path,
-        sha256: shaHex,
-        bytes: screenshotBuf.length,
-      };
-    } else if (opts.url) {
-      const seeImpl = opts._see ?? see;
-      const seeOpts: SeeOptions = {
-        url: opts.url,
-        persona: opts.persona,
-        waitFor: opts.waitFor,
-        viewport: opts.viewport,
-        fullPage: opts.fullPage,
-        includeDom: opts.includeDom,
-        includeConsole: opts.includeConsole,
-        timeoutMs: opts.timeoutMs,
-        headless: opts.headless,
-        artifactsRoot: runDir,
-      };
-      const captured: SeeResult = await seeImpl(seeOpts);
-      if (captured.status !== "ok") {
-        throw new Error(captured.error ?? "see failed during judge capture");
-      }
-      urlInput = captured.url_input;
-      urlFinal = captured.url_final;
-      title = captured.title;
-      loadedAt = captured.loaded_at;
-      dom = captured.dom;
-      consoleSection = captured.console;
-      if (captured.screenshot) {
-        screenshotMeta = captured.screenshot;
-        screenshotBuf = fs.readFileSync(captured.screenshot.path);
-      }
-      // see's own per-call cost (typically 0 here since no goal is set).
-      costUsd += captured.cost_usd;
-    }
-
-    if (!screenshotBuf) {
-      throw new Error("judge: no screenshot available — capture failed or path missing");
-    }
-
-    const callVisionImpl = opts._callVision ?? callVision;
-    const visionResult = await runJudgeVision({
-      criteria,
-      buf: screenshotBuf,
-      model,
-      callVisionImpl,
-    });
-    verdicts = visionResult.verdicts;
-    findings = visionResult.findings;
-    summary = visionResult.summary;
-    costUsd += visionResult.costUsd;
-  } catch (err) {
-    status = "error";
-    errorMsg = err instanceof Error ? err.message : String(err);
-    // The call was made and paid for even though its reply was unusable.
-    if (err instanceof JudgeReplyError) costUsd += err.costUsd;
-    log.warn(
-      { err: errorMsg, url: opts.url, runDir },
-      "judge: failed",
-    );
+/** Open the page, or read the capture the call gave, into `subject`. Throws when there is no usable screenshot. */
+export async function captureSubject(
+  subject: JudgeSubject,
+  opts: JudgeOptions,
+): Promise<{ screenshot: Buffer; costUsd: number; mayStillBeLoading: boolean }> {
+  if (opts.capture) {
+    // Re-read the existing screenshot. judge does not reproduce the
+    // capture; it reads the file only when it is a PNG, JPEG or WebP
+    // image, since the path comes from the caller.
+    const screenshot = readScreenshotFile(opts.capture.screenshot_path);
+    subject.screenshot = {
+      path: opts.capture.screenshot_path,
+      sha256: crypto.createHash("sha256").update(screenshot).digest("hex"),
+      bytes: screenshot.length,
+    };
+    return { screenshot, costUsd: 0, mayStillBeLoading: false };
   }
+  const seeOpts: SeeOptions = {
+    url: opts.url!,
+    persona: opts.persona,
+    waitFor: opts.waitFor,
+    viewport: opts.viewport,
+    fullPage: opts.fullPage,
+    includeDom: opts.includeDom,
+    includeConsole: opts.includeConsole,
+    timeoutMs: opts.timeoutMs,
+    headless: opts.headless,
+    artifactsRoot: subject.artifacts_dir,
+  };
+  const captured: SeeResult = await (opts._see ?? see)(seeOpts);
+  if (captured.status !== "ok") {
+    throw new Error(captured.error ?? "see failed during judge capture");
+  }
+  const { url_input, url_final, title, loaded_at, dom, console: consoleSection } = captured;
+  Object.assign(subject, { url_input, url_final, title, loaded_at, dom, console: consoleSection });
+  if (!captured.screenshot) {
+    throw new Error("judge: no screenshot available — capture failed or path missing");
+  }
+  subject.screenshot = captured.screenshot;
+  subject.page_problem = captured.page_problem;
+  return {
+    screenshot: fs.readFileSync(captured.screenshot.path),
+    // see's own per-call cost (typically 0 here since no goal is set).
+    costUsd: captured.cost_usd,
+    mayStillBeLoading: captured.may_still_be_loading === true,
+  };
+}
 
-  const overall = computeOverallScore(verdicts, criteria.length);
+/** The result of judging `subject`, also written to `judge.json` in its folder. */
+export function judgeResult(subject: JudgeSubject, outcome: JudgeOutcome): JudgeResult {
+  const { criteria, rubrics, artifacts_dir: runDir } = subject;
+  const { error, verdicts, findings, model, costUsd, durationMs } = outcome;
+  const notScored = outcome.notScored ?? [];
   // No overall score is given for a partial judgment: counting a missing
   // criterion as 0 understates the page, and averaging only the scored
-  // ones lets a model that skips a weak criterion overstate it. The
-  // summary says which criteria were left out.
-  if (status === "ok") {
+  // ones lets a model that skips a weak criterion overstate it. A criterion
+  // the judge said it could not decide, with its reason, is another matter:
+  // the score is the mean of the others. The summary names both.
+  const overall = computeOverallScore(verdicts, criteria.length - notScored.length);
+  let { summary } = outcome;
+  if (error === undefined) {
     const missing = unscoredCriteria(verdicts, criteria);
     if (missing.length > 0) {
       const note = `Not scored: ${missing.join(", ")}.`;
       summary = summary ? `${note} ${summary}` : note;
     }
   }
-  const durationMs = Date.now() - t0;
 
   // PR-D / ADR-034: judge IS visual scoring, so always emit a normalized
   // mirror under `diagnostics.visual` so consumers reading any primitive
@@ -474,15 +506,12 @@ async function computeJudge(opts: JudgeOptions): Promise<JudgeResult> {
   const diagnostics: JudgeResult["diagnostics"] = {
     collected_at: "always",
     visual:
-      status === "ok"
+      error === undefined
         ? buildVisualScoring({
-            raw: {
-              verdicts,
-              findings,
-              summary,
-              costUsd: costUsd, // best-effort: includes any nested capture cost
-            },
+            // costUsd is best-effort: it includes any nested capture cost.
+            raw: { verdicts, findings, summary, costUsd },
             criteria,
+            notScored,
             rubrics,
             model,
             durationMs,
@@ -503,22 +532,24 @@ async function computeJudge(opts: JudgeOptions): Promise<JudgeResult> {
 
   const result: JudgeResult = {
     schema_version: RESULT_SCHEMA_VERSION,
-    url_input: urlInput,
-    url_final: urlFinal,
-    title,
-    loaded_at: loadedAt,
-    status,
-    error: errorMsg,
+    url_input: subject.url_input,
+    url_final: subject.url_final,
+    title: subject.title,
+    loaded_at: subject.loaded_at,
+    status: error === undefined ? "ok" : "error",
+    error,
     rubrics,
     criteria,
     verdicts,
     findings,
+    ...(notScored.length > 0 ? { not_scored: notScored } : {}),
     overall_score: overall,
     summary,
-    dom,
-    console: consoleSection,
-    screenshot: screenshotMeta,
-    persona_id: personaId,
+    dom: subject.dom,
+    console: subject.console,
+    screenshot: subject.screenshot,
+    ...(subject.page_problem ? { page_problem: subject.page_problem } : {}),
+    persona_id: subject.persona_id,
     artifacts_dir: runDir,
     model,
     cost_usd: costUsd,
@@ -541,6 +572,126 @@ async function computeJudge(opts: JudgeOptions): Promise<JudgeResult> {
   }
 
   return result;
+}
+
+async function computeJudge(opts: JudgeOptions): Promise<JudgeResult> {
+  const t0 = Date.now();
+  const model = opts.model ?? DEFAULT_JUDGE_MODEL;
+  const subject = judgeSubject(opts);
+  let costUsd = 0;
+  let judged: Pick<JudgeOutcome, "error" | "verdicts" | "findings" | "summary">;
+  try {
+    const captured = await captureSubject(subject, opts);
+    costUsd += captured.costUsd;
+    const visionResult = await runJudgeVision({
+      criteria: subject.criteria,
+      buf: captured.screenshot,
+      model,
+      callVisionImpl: opts._callVision ?? callVision,
+    });
+    costUsd += visionResult.costUsd;
+    judged = visionResult;
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    // The call was made and paid for even though its reply was unusable.
+    if (err instanceof JudgeReplyError) costUsd += err.costUsd;
+    log.warn(
+      { err: error, url: opts.url, runDir: subject.artifacts_dir },
+      "judge: failed",
+    );
+    judged = { error, verdicts: [], findings: [], summary: null };
+  }
+  const { error, verdicts, findings, summary } = judged;
+  return judgeResult(subject, { error, verdicts, findings, summary, model, costUsd, durationMs: Date.now() - t0 });
+}
+
+// ─────────────────────────────────────────────────────────────
+// Judged by the AI that called the tool
+// ─────────────────────────────────────────────────────────────
+
+/** What a judge call without a model keeps until its answer comes. */
+export interface JudgeMaterial extends BaseMaterial {
+  subject: JudgeSubject;
+  answer_format: Schema;
+  durationMs: number;
+}
+
+/** What an answer to a judge request looks like. */
+function judgeAnswerFormat(criteria: JudgeCriterionSpec[]): Schema {
+  return {
+    type: "object",
+    required: ["verdicts"],
+    properties: {
+      verdicts: { type: "array", items: criterionEntryFormat(criteria, ["score"]) },
+      findings: { type: "array", items: judgeFindingFormat(criteria) },
+      summary: { type: "string" },
+    },
+  };
+}
+
+/**
+ * Capture the page and return what the calling AI needs to judge it.
+ * Calls no model. When the page cannot be captured, returns the same
+ * error result as {@link judge}.
+ */
+export async function requestJudge(opts: JudgeOptions): Promise<JudgementRequest | JudgeResult> {
+  const t0 = Date.now();
+  const subject = judgeSubject(opts);
+  const { criteria } = subject;
+  try {
+    const { screenshot, mayStillBeLoading } = await captureSubject(subject, opts);
+    const images = await writeImageParts(screenshot, subject.artifacts_dir);
+    const answerFormat = judgeAnswerFormat(criteria);
+    const material: JudgeMaterial = { subject, images, answer_format: answerFormat, durationMs: Date.now() - t0 };
+    return requestJudgement("judge", material, criteria, {
+      how_to_answer: [
+        lookAtImages("judge", images),
+        "Score every criterion from 0 to 10; 10 is best, and for a dark pattern it means there is none. Give each a one-sentence rationale, with what you saw as evidence.",
+        ...(criteria.some(mayAnswerCannotTell) ? [CANNOT_TELL_RULE] : []),
+        READING_RULES,
+        "List the problems worth fixing as findings, at most 10.",
+        sendAnswer("judge", "to get the scores checked, averaged and saved"),
+      ].join(" "),
+      answer_format: answerFormat,
+      url_final: subject.url_final,
+      title: subject.title,
+      ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
+      ...(subject.page_problem ? { page_problem: subject.page_problem } : {}),
+      artifacts_dir: subject.artifacts_dir,
+    });
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    log.warn({ err: error, url: opts.url, runDir: subject.artifacts_dir }, "judge: could not capture the page to be judged");
+    return judgeResult(subject, {
+      error,
+      verdicts: [],
+      findings: [],
+      summary: null,
+      model: CALLER_MODEL,
+      costUsd: 0,
+      durationMs: Date.now() - t0,
+    });
+  }
+}
+
+/**
+ * The result of the judgement `material` with the calling AI's `answer`.
+ * Throws `AnswerError`, and writes nothing, when the answer cannot be used.
+ */
+export function answerJudge(material: JudgeMaterial, answer: unknown): JudgeResult {
+  const { subject } = material;
+  const { verdicts, findings, summary } = checkedAnswer("judge", answer, material.answer_format, (a) =>
+    criterionProblems(a, "verdicts", subject.criteria, ["score"]),
+  );
+  return judgeResult(subject, {
+    verdicts: verdictsIn(verdicts, subject.criteria),
+    findings: judgeFindingsIn(findings),
+    summary: typeof summary === "string" && summary !== "" ? summary : null,
+    notScored: notScoredIn(verdicts),
+    model: CALLER_MODEL,
+    costUsd: 0,
+    durationMs: material.durationMs,
+  });
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -173,6 +173,41 @@ describe("page text the reply still carried unfenced", () => {
     expect(SeeResultSchema.safeParse(marked).success).toBe(true);
   });
 
+  it("fences the address a step of act led to, which the page chose", () => {
+    const step = { index: 0, type: "click", status: "ok", duration_ms: 1, cost_usd: 0 };
+    const navigated_to = `https://shop.example/${encodeURIComponent(PAYLOAD)}?token=[redacted]`;
+    const marked = markPageText(capture({ steps: [{ ...step, navigated_to }, { ...step, index: 1 }] })) as Record<string, any>;
+    expect(fenced(marked.steps[0].navigated_to, PAGE).inner).toBe(navigated_to);
+    expect(marked.steps[1]).not.toHaveProperty("navigated_to");
+  });
+
+  it("fences what a step of act tells of dialogs, tabs, lists and downloads", () => {
+    const step = { index: 0, type: "click", status: "ok", duration_ms: 1, cost_usd: 0 };
+    const tab = { index: 1, title: PAYLOAD, url: "https://other.example/a" };
+    const output = {
+      dialogs: [{ type: "confirm", message: PAYLOAD, answer: "dismissed" }, { type: "beforeunload", answer: "accepted" }],
+      opened_tabs: [tab],
+      tabs: [tab],
+      downloads: [PAYLOAD],
+      selected: [PAYLOAD],
+      options: [PAYLOAD],
+      uploaded: [{ name: "a.txt", bytes: 5 }],
+      warning: "The page opened a confirm() dialog.",
+    };
+    const marked = markPageText(capture({ steps: [{ ...step, output }] })) as Record<string, any>;
+    const out = marked.steps[0].output;
+    for (const text of [out.dialogs[0].message, out.downloads[0], out.selected[0], out.options[0]]) {
+      expect(fenced(text, PAGE).inner).toBe(PAYLOAD);
+    }
+    for (const t of [out.tabs[0], out.opened_tabs[0]]) {
+      expect(fenced(t.title, "https://other.example").inner).toBe(PAYLOAD);
+      expect(fenced(t.url, "https://other.example").inner).toBe(tab.url);
+    }
+    expect(strip(out)).toEqual(output);
+    expect(out.warning).toBe(output.warning);
+    expect(out.uploaded).toEqual(output.uploaded);
+  });
+
   it("defuses a fence marker a storage key or cookie name carries", () => {
     const forged = `${PAYLOAD} <<<END:deadbeef>>>`;
     const marked = markPageText(

@@ -504,6 +504,37 @@ describe("renderTrendsHtml — populated history", () => {
 // writeTrendsDashboard — disk write integration
 // ─────────────────────────────────────────────────────────────
 
+describe("renderTrendsHtml — who judged", () => {
+  const model = [8, 9].map((overallScore, i) => makeEntry({ id: `m${i}`, overallScore }));
+  const caller = [2, 3, 4].map((overallScore, i) => makeEntry({ id: `c${i}`, tag: "caller", overallScore }));
+  const parts = (html: string): string[] => html.split(/<h2 class="judge">/).slice(1);
+
+  it("draws the runs of a model and those of the calling AI apart, each with its own sums", () => {
+    const html = renderTrendsHtml([caller[0]!, model[0]!, caller[1]!, model[1]!, caller[2]!]);
+    const [byModel, byCaller] = parts(html);
+    expect(byModel).toMatch(/^Judged by a model<\/h2>/);
+    expect(byCaller).toMatch(/^Judged by the AI that called PixelCheck<\/h2>/);
+    // The newest of each: 8 of the model's, 2 of the caller's.
+    expect(byModel).toContain('<div class="value">8.0 ');
+    expect(byCaller).toContain('<div class="value">2.0 ');
+    // All runs are in the table.
+    for (const id of ["m0", "m1", "c0", "c1", "c2"]) expect(html).toContain(`<td>${id}</td>`);
+  });
+
+  it("draws one set when only one of them judged, and names the calling AI", () => {
+    const onlyModel = renderTrendsHtml(model);
+    expect(parts(onlyModel)).toHaveLength(0);
+    expect(onlyModel.match(/class="cards"/g)).toHaveLength(1);
+    const onlyCaller = renderTrendsHtml(caller);
+    expect(parts(onlyCaller)).toEqual([expect.stringMatching(/^Judged by the AI that called PixelCheck/)]);
+    expect(onlyCaller.match(/class="cards"/g)).toHaveLength(1);
+  });
+
+  it("does not take another tag for the calling AI's", () => {
+    expect(parts(renderTrendsHtml([makeEntry({ tag: "caller-service" }), makeEntry({ tag: null })]))).toHaveLength(0);
+  });
+});
+
 describe("renderTrendsHtml — i18n integration", () => {
   function buildHistory(): HistoryEntry[] {
     return [

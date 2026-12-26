@@ -15,12 +15,16 @@ export const PAGE_READ_LIMIT_MS = 10_000;
 
 /** Thrown when the page did not answer a read within its limit. */
 export class PageNotAnsweringError extends Error {
+  /** What happened, without the advice to retry: a key that was sent must not simply be sent again. */
+  readonly reason: string;
+
   constructor(what: string, ms: number) {
-    super(
+    const reason =
       `The page did not answer within ${ms / 1000} s while ${what}: it is busy running a script, ` +
-        "or still navigating to an address that has not answered. Retry once the page has finished loading.",
-    );
+      "or still navigating to an address that has not answered.";
+    super(`${reason} Retry once the page has finished loading.`);
     this.name = "PageNotAnsweringError";
+    this.reason = reason;
   }
 }
 

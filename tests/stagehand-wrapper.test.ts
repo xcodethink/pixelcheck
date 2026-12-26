@@ -687,6 +687,10 @@ describe("createStagehandWrapper — delegated AI calls (v2-style → v3 adapter
 // ─────────────────────────────────────────────────────────────
 
 describe("createStagehandWrapper — failure modes", () => {
+  // A component installed on this machine must not stand in for the missing one.
+  beforeEach(() => void vi.stubEnv("PIXELCHECK_HOME", scratch));
+  afterEach(() => void vi.unstubAllEnvs());
+
   it("throws a clear error when the @browserbasehq/stagehand module exports no Stagehand", async () => {
     mockState.capture.StagehandShouldBeUndefined = true;
     await expect(

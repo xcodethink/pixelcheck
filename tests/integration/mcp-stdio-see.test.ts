@@ -73,7 +73,7 @@ describe("see over stdio against a real browser", () => {
       url_final: string;
       dom: { headings: string[]; text_excerpt?: string } | null;
       screenshot: { path: string; width?: number; height?: number } | null;
-      diagnostics?: { network?: unknown };
+      diagnostics?: { summary?: string; file?: string };
       cost_usd: number;
     };
     expect(result.status).toBe("ok");
@@ -88,7 +88,10 @@ describe("see over stdio against a real browser", () => {
     expect(result.screenshot).not.toBeNull();
     expect(fs.existsSync(result.screenshot!.path)).toBe(true);
     expect(result.screenshot!.width).toBeGreaterThan(0);
-    expect(result.diagnostics?.network).toBeDefined();
+    // The reply counts the requests; the file it names lists them.
+    expect(result.diagnostics?.summary).toMatch(/^network \d+ request/);
+    const full = JSON.parse(fs.readFileSync(result.diagnostics!.file!, "utf8")) as { network?: unknown };
+    expect(full.network).toBeDefined();
     expect(result.cost_usd).toBe(0);
   }, 120_000);
 });

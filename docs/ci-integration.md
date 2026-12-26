@@ -24,7 +24,7 @@ Set these in your GitHub repo Settings → Secrets and variables → Actions:
 
 | Secret | Purpose |
 |---|---|
-| `ANTHROPIC_API_KEY` | LLM access for Stagehand, critic, Computer Use |
+| `ANTHROPIC_API_KEY` | LLM access for natural-language steps, critic, Computer Use |
 | `TEST_GOOGLE_US`, `TEST_GOOGLE_US_PASSWORD` | Dedicated Google OAuth test account for `01-google-oauth-signup` (US persona) |
 | `TEST_GOOGLE_JP`, `TEST_GOOGLE_JP_PASSWORD` | Same for JP persona |
 | `AUDIT_SLACK_WEBHOOK` | Optional, for completion notifications |
@@ -57,9 +57,14 @@ The CLI emits CI-friendly exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | All scenarios pass |
-| 1 | One or more scenarios failed (critical issues or critical step failures) |
+| 1 | One or more scenarios failed (critical issues or critical step failures), or the network guard refused an address a page asked for |
 | 2 | All scenarios passed but with warn-level issues |
 | 3 | Quality-gate regression: overall score below `--min-score` (no hard failure) |
+
+The network guard refuses private and local addresses that your config and
+scenarios do not name. The terminal and the report list each one with the
+`PIXELCHECK_ALLOW_HOSTS` entry that opens it; set that variable on the job, or
+pass `--no-guard` to run without the guard.
 
 A hard scenario failure (1) takes precedence over a gate regression (3), which
 takes precedence over warnings (2). Code 3 lets CI distinguish a score
@@ -125,7 +130,7 @@ Failure summaries include the minimum repro command for each failing unit so on-
 
 | Symptom | Likely cause |
 |---|---|
-| All units fail with "Stagehand not installed" | npm install didn't run, or `--with-deps` flag missing on `playwright install` |
+| The run stops with "Stagehand not installed" | A scenario has a natural-language step (`act`, `extract`, `observe`), and the optional component is not on the runner. Add `npx pixelcheck install agent` before the run |
 | OAuth scenarios fail with "captcha" | Google challenged the test account; rotate or rerun later |
 | Localization scenario reports false English mixins | Brand names like your product name should be in the critic's exempt list — verify the prompt template |
 | Budget exhausted before all units run | Increase `--budget` or use `--scenario` to filter |

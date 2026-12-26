@@ -1,0 +1,239 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/audit-brief.schema.json",
+  "title": "AuditBrief",
+  "description": "First reply of `audit_url` and `explore_url` when the AI that called does the audit instead of a model: who to be, what to try, the browser session to do it in, what to score, and the format of the verdict to send back with `audit_id`.",
+  "x-result-schema-version": "3.0.0",
+  "$ref": "#/definitions/AuditBrief",
+  "definitions": {
+    "AuditBrief": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "schema": {
+          "type": "string",
+          "const": "AuditBrief"
+        },
+        "status": {
+          "type": "string",
+          "const": "awaiting_walkthrough"
+        },
+        "audit_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "session": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "how_to": {
+          "type": "string"
+        },
+        "persona": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "display_name": {
+              "type": "string"
+            },
+            "locale": {
+              "type": "string"
+            },
+            "timezone": {
+              "type": "string"
+            },
+            "device": {
+              "type": "string"
+            },
+            "viewport": {
+              "type": "string"
+            },
+            "mental_model": {
+              "type": "string"
+            },
+            "critical_concerns": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "display_name",
+            "locale",
+            "timezone",
+            "device",
+            "mental_model",
+            "critical_concerns"
+          ],
+          "additionalProperties": false
+        },
+        "sites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dimensions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "0": {
+                "type": "string"
+              },
+              "10": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "what_to_look_for": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "0",
+              "10",
+              "id",
+              "what_to_look_for"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "decided_by": {
+                "type": "string",
+                "enum": [
+                  "pixelcheck",
+                  "you"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "description",
+              "decided_by"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "verdict_format": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "limits": {
+          "type": "object",
+          "properties": {
+            "min_steps": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "max_steps": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "expires_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "min_steps",
+            "max_steps",
+            "expires_at"
+          ],
+          "additionalProperties": false
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string",
+                "enum": [
+                  "see",
+                  "act"
+                ]
+              },
+              "did": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "error"
+                ]
+              },
+              "screenshot": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "tool",
+              "did",
+              "status",
+              "screenshot"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "cost_usd": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "schema",
+        "status",
+        "audit_id",
+        "session",
+        "url",
+        "goal",
+        "how_to",
+        "persona",
+        "sites",
+        "dimensions",
+        "criteria",
+        "verdict_format",
+        "limits",
+        "cost_usd"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

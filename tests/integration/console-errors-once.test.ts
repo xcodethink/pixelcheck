@@ -21,13 +21,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { see } from "../../src/core/primitives/see.js";
 import type { ConsoleError } from "../../src/core/types.js";
 import { markPageText } from "../../src/mcp/page-text.js";
+import { CLOSED_PORT } from "../fixtures/closed-port.js";
 
 let workspace: string;
 const servers: http.Server[] = [];
 const timers: NodeJS.Timeout[] = [];
 let page: string;
 let other: string;
-let closedPort: number;
 
 async function listen(handler: http.RequestListener): Promise<string> {
   const server = http.createServer(handler);
@@ -43,12 +43,6 @@ function html(res: http.ServerResponse, body: string): void {
 
 beforeAll(async () => {
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "console-once-"));
-  // A port nothing listens on: a request to it is refused.
-  const probe = http.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  closedPort = (probe.address() as AddressInfo).port;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-
   // Another site: answers without CORS headers, and writes errors of its own.
   other = await listen((req, res) => {
     if (req.url === "/data") {
@@ -146,7 +140,7 @@ beforeAll(async () => {
         return html(
           res,
           `<script src="/missing.js"></script>
-<img src="http://127.0.0.1:${closedPort}/refused.png" alt="">
+<img src="http://127.0.0.1:${CLOSED_PORT}/refused.png" alt="">
 <script>
   fetch(${JSON.stringify(`${other}/data`)}).catch(() => {});
   console.assert(1 === 2, "one is not two");
@@ -201,7 +195,7 @@ describe("see, against a real Chromium", () => {
     const errors = r.console!.errors;
     const shown = JSON.stringify(errors, null, 1);
     expect(naming(errors, "/missing.js"), shown).toHaveLength(1);
-    expect(naming(errors, `:${closedPort}/refused.png`), shown).toHaveLength(1);
+    expect(naming(errors, `:${CLOSED_PORT}/refused.png`), shown).toHaveLength(1);
     expect(naming(errors, `${other}/data`), shown).toHaveLength(1);
     expect(naming(errors, `${other}/data`)[0]!.text, shown).toMatch(/blocked by CORS policy/);
     expect(errors.filter((e) => e.text === "Assertion failed: one is not two"), shown).toHaveLength(1);

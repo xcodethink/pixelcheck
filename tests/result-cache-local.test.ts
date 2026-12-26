@@ -168,7 +168,7 @@ describe("a reply served from the cache", () => {
     const value = { ...base, cache: { hit: true, age_ms: 600_000, key: "k", cost_saved_usd: 0.01 } };
     const text = (stampedTextResult("JudgeResult", z.any(), value).content[0] as { text: string })
       .text;
-    expect(text.startsWith('{\n  "cache": {\n    "hit": true,\n    "age_ms": 600000')).toBe(true);
+    expect(text.startsWith('{"cache":{"hit":true,"age_ms":600000')).toBe(true);
     expect(JSON.parse(text)).toEqual({ ...value, schema_version: expect.any(String) });
   });
 

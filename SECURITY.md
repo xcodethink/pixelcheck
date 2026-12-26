@@ -130,7 +130,8 @@ user's `npm install pixelcheck` resolves every version range again and can get
 versions the lockfile never had. So the tarball dogfood workflow also runs the
 gate against the tree it installs from the packed tarball
 (`scripts/check-audit.ts --installed-tree <dir>`), with its own list of
-exceptions, recorded below like the others.
+exceptions, recorded below like the others. `npm run check:audit` also audits
+the lockfile of the optional component.
 
 When `@browserbasehq/stagehand` ships a new minor / patch that bumps
 its own internal langsmith / uuid pins, the `overrides` block can be
@@ -141,62 +142,34 @@ unnecessary once upstream catches up).
 
 ## Accepted with an expiry
 
-In the repository's lockfile, none at present. The last entry there, zod 3
-(GHSA-mrhx-c7xc-m3w5, high, memory exhaustion while validating oversized
-collections), was removed when the package moved to zod 4.6.7, the first line
-the advisory does not cover. In the tree a fresh install produces, one chain is
-accepted, below. The gate in `scripts/check-audit.ts` fails on any new finding
-at moderate or above, in either tree, until it is fixed or added here with an
-expiry and a reason.
+None at present, in any of the three trees the gate in
+`scripts/check-audit.ts` covers: the repository's lockfile, the tree a fresh
+`npm install pixelcheck` produces, and the lockfile of the optional
+natural-language component. The gate fails on any new finding at moderate or
+above until it is fixed or added here with an expiry and a reason.
 
-### undici 5 in a fresh install — 15 advisories (6 high) — accepted until 2027-03-07
+The last two entries were:
 
-These are not in the repository's lockfile, which pins `@ai-sdk/provider-utils`
-3.0.30. A fresh `npm install pixelcheck` resolves it to the newest 3.0.x, and
-from 3.0.40 that release depends on `undici@^5.29.0`. undici 5 has no release
-with these fixes (they are in 6.x), so nothing a pixelcheck release can choose
-removes them while it depends on `@browserbasehq/stagehand` 3.x. Every published
-release up to 2.2.0 installs the same tree.
+- zod 3 (GHSA-mrhx-c7xc-m3w5, high, memory exhaustion while validating
+  oversized collections), removed when the package moved to zod 4.6.7, the
+  first line the advisory does not cover.
+- undici 5, in a fresh install only. It came with `@browserbasehq/stagehand`,
+  which since 5.0 is an optional component and not installed by default.
 
-| Advisory | Severity | Package |
-|---|---|---|
-| [GHSA-2m5v-pch6-74hx](https://github.com/advisories/GHSA-2m5v-pch6-74hx) — TLS certificate validation bypass via dropped tls options in Agent | high | `undici` |
-| [GHSA-qrxm-fqhp-jwvm](https://github.com/advisories/GHSA-qrxm-fqhp-jwvm) — denial of service via TLS 1.2 certificate-changing renegotiation | high | `undici` |
-| [GHSA-v9p9-hfj2-hcw8](https://github.com/advisories/GHSA-v9p9-hfj2-hcw8) — unhandled exception in the WebSocket client (`server_max_window_bits`) | high | `undici` |
-| [GHSA-vrm6-8vpv-qv8q](https://github.com/advisories/GHSA-vrm6-8vpv-qv8q) — unbounded memory in WebSocket permessage-deflate decompression | high | `undici` |
-| [GHSA-vxpw-j846-p89q](https://github.com/advisories/GHSA-vxpw-j846-p89q) — WebSocket client denial of service via fragment count bypass | high | `undici` |
-| [GHSA-2mjp-6q6p-2qxm](https://github.com/advisories/GHSA-2mjp-6q6p-2qxm) — HTTP request/response smuggling | moderate | `undici` |
-| [GHSA-4992-7rv2-5pvq](https://github.com/advisories/GHSA-4992-7rv2-5pvq) — CRLF injection via the `upgrade` option | moderate | `undici` |
-| [GHSA-8xcm-r25x-g524](https://github.com/advisories/GHSA-8xcm-r25x-g524) — response desynchronization via the retry interceptor | moderate | `undici` |
-| [GHSA-9fm3-97px-rjf6](https://github.com/advisories/GHSA-9fm3-97px-rjf6) — WebSocket client denial of service via unbounded PONG buffering | moderate | `undici` |
-| [GHSA-g9mf-h72j-4rw9](https://github.com/advisories/GHSA-g9mf-h72j-4rw9) — unbounded decompression chain via `Content-Encoding` | moderate | `undici` |
-| [GHSA-m8rv-5g2x-5cg5](https://github.com/advisories/GHSA-m8rv-5g2x-5cg5) — CRLF injection via a blob-like body `type` | moderate | `undici` |
-| [GHSA-p88m-4jfj-68fv](https://github.com/advisories/GHSA-p88m-4jfj-68fv) — header injection via `Set-Cookie` percent-decoding | moderate | `undici` |
-| [GHSA-v3r7-h72x-cjcm](https://github.com/advisories/GHSA-v3r7-h72x-cjcm) — cookie attribute injection via unsanitized domain | moderate | `undici` |
-| [GHSA-x8mw-p69m-v3mx](https://github.com/advisories/GHSA-x8mw-p69m-v3mx) — denial of service via a prototype-named multipart header | high | `@fastify/busboy` (a dependency of undici 5) |
-| [GHSA-gxm5-99cw-xjw9](https://github.com/advisories/GHSA-gxm5-99cw-xjw9) — CRLF injection via multipart `Content-Disposition` | moderate | `@fastify/busboy` |
+### The optional natural-language component
 
-Three low advisories in the same undici release are below the gate. The 17
-`@ai-sdk/*` packages and `ai` are flagged only because they depend on
-`@ai-sdk/provider-utils`.
+`pixelcheck install agent` installs Stagehand from
+`agent-component/package-lock.json`, which ships in the package and names every
+package at one version with its SHA-512 checksum. npm refuses a download whose
+checksum differs, and no package's own install script runs. That tree pins
+`@ai-sdk/provider-utils` 3.0.30, which does not depend on undici, and CI audits
+it like the other two.
 
-**What the advisories can reach here.** An assessment from reading the code,
-not a test. `@ai-sdk/provider-utils` loads undici only for fetches of URLs it
-has to validate first — a file a model message refers to by URL, and the
-redirects that follow — which it sends through an undici `Agent` with a DNS
-check. Requests to the model APIs themselves use the global `fetch`. PixelCheck
-sends screenshots to the model as image data, not as URLs, and nothing in its
-own source imports undici; none of the code paths it uses is known to reach the
-validated-URL fetch.
-
-**When it clears.** `@browserbasehq/stagehand` 4 no longer depends on the AI
-SDK provider packages, so moving to it removes the whole chain; that move is
-planned separately because it changes the browser automation layer. If
-`@ai-sdk/provider-utils` drops undici 5 first, the installed-tree audit stops
-matching these entries and fails until they are removed from
-`scripts/check-audit.ts` and from this section. If 2027-03-07 arrives first,
-the gate fails and the entries are renewed here with a reason, or the chain is
-gone.
+A copy you add to your own project (`npm install @browserbasehq/stagehand`)
+is resolved by your own package manager. It can get a newer
+`@ai-sdk/provider-utils` 3.0.x, which from 3.0.40 depends on undici 5; undici 5
+has open advisories and no release that fixes them. Run `npm audit` in your
+project, or use `pixelcheck install agent` instead.
 
 ## Known low advisories (2026-06-02 audit)
 
@@ -353,43 +326,98 @@ no longer reported.
 
 ---
 
-## The network guard covers MCP tool calls only
+## What the network guard covers
 
-Inside an MCP tool call, every request the browser makes goes through
-PixelCheck's network guard, which refuses private network and cloud
+PixelCheck's network guard is a proxy in the PixelCheck process that a
+browser sends every request through. It refuses private network and cloud
 metadata addresses, and this machine's addresses for a page that came from
-elsewhere (the README's Safety section describes it). The command line and
-the library run without it:
+elsewhere (the README's Safety section describes it).
 
-- In an AI-driven command-line run (`audit`, `explore`, an autonomous
-  scenario), a visit the model writes is checked by its address and by the
-  page the browser is on when the navigation ends, and nothing after that.
-  The page can still send the browser elsewhere with a meta refresh or a
-  script, and the requests it makes go out unchecked. PixelCheck looks the
-  name up and the browser looks it up again, so a name whose DNS answer
-  changes in between reaches what the second answer says.
-- The library's `see`, `act`, `extract`, `judge`, `compare` and `diagnose`
-  open the address they are given without a check.
+| Where a page is opened | Guard | Changed with |
+|---|---|---|
+| An MCP tool call | on | `PIXELCHECK_ALLOW_HOSTS`, `PIXELCHECK_ALLOW_PRIVATE` |
+| `pixelcheck run`, `explore`, `benchmark` | on | the same, `--no-guard`, `--guard` |
+| `runAudit` in your own program | off | `netGuard: "auto"` or `"on"` |
+| The library's `see`, `act`, `extract`, `judge`, `compare`, `diagnose` | off | nothing |
+| The project's own tests: `pixelcheck test`, the MCP tool `run_tests` | off | nothing |
 
-So a page opened from the command line or the library can reach a service
-on this machine or your network, and show it to the model or put it in a
-report.
+**Runs from the command line.** You wrote the config and the scenario, so
+the addresses in them open, on their port, on this machine and on your
+network: `base_url`, `admin_url`, a scenario's `start_url`, each step's
+`url`, a benchmark task's URLs, and `--url`. An address that a page or an
+email supplied during the run (`${store.x}` as the host) is not one of them.
+Everything else a page reaches for is judged as in a tool call: a redirect,
+an iframe, an image, a WebSocket or a script's request to another private or
+local address is refused before it is made. The address check before a run
+goes by the same rule at each redirect.
 
-- Use the command line and the library on sites you own or trust.
-- To let an AI browse sites you do not trust, use the MCP server.
+- A page on this machine may use this machine's other local servers, under
+  whatever name it calls them: images, scripts, frames, `fetch`, WebSockets,
+  links and redirects. PixelCheck knows such a request by what the browser
+  says of it: the page that made it and every redirect on its way are on
+  this machine. A request that a site elsewhere made or passed on is
+  refused, also when it goes through a local server that redirects.
+- A page that hides where a request comes from (`Referrer-Policy:
+  no-referrer`) is taken to be on this machine only while no page from
+  elsewhere has been opened in that unit. After one has, its images and
+  links to a local server under another host name are refused.
+- An `https` port of this machine that you wrote, or that a page on this
+  machine called, takes a connection from any page of the unit, because the
+  guard cannot read inside TLS.
+- To open what is refused, name it in `PIXELCHECK_ALLOW_HOSTS` with its port.
+- Cloud metadata endpoints are never opened, also when a scenario names one.
 
-Putting the command line and the library behind the guard would refuse the
-local and private addresses they open today, which existing setups rely
-on. This release keeps that behaviour and states the boundary instead.
+**When it cannot be used.** The guard forwards only through an `http://`
+proxy. When a persona or a proxy variable names a `socks5://` or `https://`
+proxy, or this machine's network settings name a proxy (which the browser
+would no longer use), the pages open without the guard, and the terminal and
+the report say so. `--guard` stops the run instead. Behind a proxy in the
+network settings, `--guard` connects directly; set `HTTPS_PROXY` and
+`HTTP_PROXY` to have both.
+
+**What it does not cover.** The code of a `custom` step, and a program of
+yours that opens connections itself. With `--no-guard`, and in the library
+functions above, a page can reach any service on this machine and your
+network, and show it to the model or put it in a report. A visit the model
+writes is then still checked by its address and by the page the browser is
+on when the navigation ends, and nothing after that. To let an AI browse
+sites you do not trust, use the MCP server or leave the guard on.
+
+**The project's own tests.** `pixelcheck test` runs the project's own
+Playwright tests. So does the MCP tool `run_tests`, the one tool whose
+browser is not behind the guard: test files are code that runs with your
+user's rights, and a guard on their browser would not contain them. The tool
+runs only tests of the folder the server was started in, and its annotations
+tell the client that it can change things, so that the client can ask you
+first. Read the tests of a project you did not write before you let anything
+run them.
+
+---
+
+## Files and folders a client or a scenario can name
+
+- **Custom step handlers.** A `custom` step names a JavaScript file that
+  runs in the PixelCheck process, with everything your account can do.
+  `pixelcheck run` loads none unless you pass `--allow-custom-handlers`
+  (`allowCustomHandlers: true` in `runAudit`): the step fails, and the
+  message names the file. Pass it only for scenarios you trust.
+- **Folders an MCP client names.** `scenarios_dir` and `personas_dir` of
+  `list_scenarios`, `list_personas` and `audit_url` are read when their real
+  path, links followed, is in the project the server was started in, in the
+  folders that come with PixelCheck, or in one that
+  `PIXELCHECK_SCENARIO_DIRS` names. The list tools name only files that are
+  scenarios or personas, and count the others.
 
 ---
 
 ## While a browser is open: its debugging port
 
-Audits and explorations (`audit_url`, `explore_url` and the CLI),
-`extract`, and `act` calls that contain an `act` step drive the browser
-through Stagehand, which connects to Chromium's DevTools debugging port.
-Chromium opens that port on `127.0.0.1`, without a password, for as long
+Runs that use the optional natural-language component drive the browser
+through Stagehand, which connects to Chromium's DevTools debugging port:
+`audit_url`, `explore_url`, `extract`, `act` calls that contain an `act`
+step, and scenarios with an `act`, `extract` or `observe` step, a mode that
+lets the model choose the steps, or a `custom` step while the component is
+installed. Chromium opens that port on `127.0.0.1`, without a password, for as long
 as the browser is open, usually the length of one call or one audit unit.
 While it is open, a program on the same machine that finds the port can
 connect to the browser and read what it holds, including the cookies of
@@ -401,9 +429,11 @@ the sites it visited.
   is open. On a machine you share with other users, run these tools under
   an account of their own, or in a container.
 - The port is not reachable from other machines.
-- `see`, `judge`, `compare`, `diagnose`, and `act` calls without an `act`
-  step do not open the port: Playwright drives their browser through a
-  pipe.
+- Everything else opens no port: `see`, `judge`, `compare`, `diagnose`,
+  `act` calls without an `act` step, and scenarios whose steps are all
+  scripted. Playwright drives their browser through a pipe.
+- The first time a process opens the port, PixelCheck logs a line that says
+  so.
 
 ---
 

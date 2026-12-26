@@ -1,6 +1,7 @@
 /**
- * What the network guard lets a page reach, read from the MCP server's
- * environment once per tool call.
+ * What the network guard lets a page reach, read from the environment once
+ * per tool call of the MCP server and once per unit of a run (run-guard.ts),
+ * which also opens the addresses the user wrote ({@link writtenRules}).
  *
  * - `PIXELCHECK_ALLOW_PRIVATE=1` allows every private network, but not
  *   link-local addresses and not this machine, which only the proxy's
@@ -26,6 +27,7 @@
  * Cloud metadata endpoints stay blocked under every setting.
  */
 import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine } from "../url-guard.js";
+import { isOwnAddress } from "./own-addresses.js";
 
 export interface HostRule {
   /** Lower-case hostname, IPv4 address, or bracketed IPv6 address, as `URL.hostname` gives it. */
@@ -57,6 +59,19 @@ export interface NetGuardPolicy {
    * judged, and does not send a name this machine could not look up.
    */
   upstreamResolves?: boolean;
+  /**
+   * The addresses the user wrote for a run ({@link writtenRules}): open to
+   * every request of the run, on their port, whatever kind they are.
+   */
+  written?: HostRule[];
+  /**
+   * This is a run started by a command or the library, not an MCP tool call:
+   * nobody but the user chose where it starts, and messages speak of the
+   * environment instead of the MCP server's.
+   */
+  run?: true;
+  /** How long a plain request may sit idle, instead of the guard's own limit. */
+  idleLimitMs?: number;
 }
 
 /** Normalise a host the way `URL.hostname` does, or null when it is not a host. */
@@ -129,6 +144,48 @@ export function hostAllowed(rules: readonly HostRule[], host: string, port: numb
 export function namesPort(rules: readonly HostRule[], host: string, port: number): boolean {
   const h = host.toLowerCase().replace(/\.+$/, "");
   return rules.some((r) => r.host === h && r.port === port);
+}
+
+/**
+ * The rules for the http(s) URLs a user wrote: each opens its host on its
+ * port. One written without a port opens the host's ports 80 and 443, since
+ * a site often sends one to the other.
+ */
+export function writtenRules(urls: readonly string[]): HostRule[] {
+  const rules = new Map<string, HostRule>();
+  for (const raw of urls) {
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+    const host = url.hostname.replace(/\.+$/, "");
+    if (host === "") continue;
+    for (const port of url.port ? [Number(url.port)] : [80, 443]) rules.set(`${host}:${port}`, { host, port });
+  }
+  return [...rules.values()];
+}
+
+/** Whether `host` spells this machine itself: a loopback address, 0.0.0.0, [::], one of its own addresses, or a localhost name. */
+function spellsThisMachine(host: string): boolean {
+  const cls = classifyHost(host);
+  return (cls !== null && reachesThisMachine(cls)) || isOwnAddress(host);
+}
+
+/**
+ * Whether the user wrote `host:port` for this run. An address of this
+ * machine counts under each of its spellings, since the same server answers
+ * them (a page at 0.0.0.0:3000 calling localhost:3000); a name that only
+ * resolves to this machine counts as itself, since anyone can point a name
+ * here. Cloud metadata is refused before this is asked.
+ */
+export function isWritten(policy: NetGuardPolicy, host: string, port: number): boolean {
+  const h = host.toLowerCase().replace(/\.+$/, "");
+  return (policy.written ?? []).some(
+    (r) => r.port === port && (r.host === h || (spellsThisMachine(r.host) && spellsThisMachine(h))),
+  );
 }
 
 /** A proxy address as URL; a bare `host:port` is taken as http://. Undefined when empty or not a URL. */
