@@ -81,6 +81,7 @@ describe("argProblems on the real tools", () => {
         engine: "playwright",
         stop_on_error: false,
       },
+      session: { action: "close", session: "shop" },
       extract: { url: "https://example.com", schema: { type: "object", anything: true }, instruction: "x", selector: "main" },
       judge: { capture: SEE_RESULT, rubrics: ["aesthetic", "custom"], custom_criteria: [{ id: "a", label: "A", description: "d" }] },
       compare: { a: { url: "https://example.com", viewport_width: 390, viewport_height: 844 }, b: { capture: SEE_RESULT }, mode: "fast" },

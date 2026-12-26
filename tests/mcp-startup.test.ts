@@ -44,8 +44,8 @@ describe("server instructions", () => {
     }
   });
 
-  it("state the limits: a new browser per call, which tools need a key, private addresses", () => {
-    expect(SERVER_INSTRUCTIONS).toMatch(/Every call starts a new browser/);
+  it("state the limits: a new browser per call without a session, which tools need a key, private addresses", () => {
+    expect(SERVER_INSTRUCTIONS).toMatch(/Every call starts a new browser and keeps nothing, unless see or act names a session/);
     expect(SERVER_INSTRUCTIONS).toMatch(/No API key unless you pass goal/);
     expect(SERVER_INSTRUCTIONS).toMatch(/Deterministic steps need no API key/);
     expect(SERVER_INSTRUCTIONS).toMatch(/PIXELCHECK_ALLOW_PRIVATE=1/);

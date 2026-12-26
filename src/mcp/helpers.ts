@@ -108,7 +108,7 @@ function loadErrorOnOneLine(message: string, max = 400): string {
 }
 
 /** The `network_profile` value that opens a page at full speed whatever the persona. */
-const FULL_SPEED = "none";
+export const FULL_SPEED = "none";
 
 /** The `network_profile` parameter of the page tools. */
 export const NETWORK_PROFILE_PARAM = {
@@ -116,6 +116,9 @@ export const NETWORK_PROFILE_PARAM = {
   enum: [FULL_SPEED],
   description: "none: ignore the persona's network speed.",
 };
+
+/** A persona's hints, or what was wrong with the id: `problem` has no full stop, `known` lists the ids there are. */
+type PersonaLookup = { hints?: SeePersonaHints; problem?: undefined } | { hints?: undefined; problem: string; known?: string };
 
 /**
  * Look up the persona a page tool (`see`, `act`, `extract`, `judge`,
@@ -133,27 +136,28 @@ export async function loadPersonaHints(
   id: string | undefined,
   networkProfile?: unknown,
 ): Promise<PersonaHintsResult> {
+  const found = await lookUpPersona(id, networkProfile);
+  if (found.problem === undefined) return found;
+  return { notice: [`${found.problem}, ${NO_PERSONA}`, found.known].filter(Boolean).join(" ") };
+}
+
+/** The same for a call that cannot go on without the persona it names. */
+export async function lookUpPersona(id: string | undefined, networkProfile?: unknown): Promise<PersonaLookup> {
   if (!id) return {};
   const dir = resolvePersonasDir();
   if (!fs.existsSync(dir)) {
-    return {
-      notice: `Persona ${quoteId(id)} was not found: the persona folder ${dir} does not exist, ${NO_PERSONA}`,
-    };
+    return { problem: `Persona ${quoteId(id)} was not found: the persona folder ${dir} does not exist` };
   }
   let personas: Map<string, Persona>;
   try {
     personas = await loadPersonas(dir);
   } catch (err) {
     const reason = loadErrorOnOneLine(err instanceof Error ? err.message : String(err));
-    return {
-      notice: `Persona ${quoteId(id)} could not be loaded (${reason}), ${NO_PERSONA}`,
-    };
+    return { problem: `Persona ${quoteId(id)} could not be loaded (${reason})` };
   }
   const p = personas.get(id);
   if (!p) {
-    return {
-      notice: `Persona ${quoteId(id)} was not found, ${NO_PERSONA} ${knownIdsSentence(personas)}`,
-    };
+    return { problem: `Persona ${quoteId(id)} was not found`, known: knownIdsSentence(personas) };
   }
   return {
     hints: {

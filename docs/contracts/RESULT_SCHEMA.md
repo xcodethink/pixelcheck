@@ -149,6 +149,30 @@ is not checked.
 Up to pixelcheck 3.0.0, the default was `networkidle`, and the field was
 never set.
 
+### `error_code`
+
+A failed `see` or `act` can say what kind of failure it was, next to the
+sentence in `error`:
+
+- `timeout_maybe_applied`, on an `act` step and on its result: the time ran
+  out after the click, text or key was sent to the page, so it may have taken
+  effect. Look at the page before repeating the step.
+- `session_lost`, on the result: the browser of the session went away during
+  the call.
+
+A call that a session refuses before it starts has no result. Its reply is an
+MCP error whose text is `<tool> failed: <code>: <what happened>`, with
+`session_busy`, `session_limit` or `session_lost`.
+
+### The `session` tool
+
+`SessionResult` has `sessions`, the open browser sessions of this server: the
+`name`, the `url` of the current tab (`null` before a page was opened, fenced
+like other page text), the number of `tabs`, `headless`, and `unused_seconds`,
+or `busy_with` while a call is using it. After `close` it also has the names
+in `closed` and, in `not_closed`, those it could not close and why; the reply
+is an MCP error when one of these is still open.
+
 ### Visual state and key elements on `see`
 
 When `see` is given a goal, it makes a second vision call on the same
@@ -323,7 +347,9 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   there by default; `summary`, `failures` and `file` stand for them (see
   "Diagnostics in the replies of `see` and `act`" above). The published
   schemas only gained optional fields: these three, `inline_image`,
-  `navigated_to` on an `act` step, and `horizontal_scrollable` in `layout`. The library's results have `diagnostics` as in 2.x.
+  `navigated_to` on an `act` step, `error_code` on `see` and `act` results
+  and on an `act` step, and `horizontal_scrollable` in `layout`.
+  `SessionResult` is new, for the `session` tool. The library's results have `diagnostics` as in 2.x.
   **Migration**: a consumer that reads those four fields from
   an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
   in the server's environment, or reads them from the JSON at

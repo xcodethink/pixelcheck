@@ -2,7 +2,7 @@
  * What the tools say about their limits, and the one-time note on where
  * page content goes when a tool uses a model.
  *
- * - The `see` and `act` descriptions say each call is a new browser; the
+ * - The `see` and `act` descriptions say each call without a session is a new browser; the
  *   model-backed tools say they need ANTHROPIC_API_KEY; every `headless`
  *   option says `false` needs `pixelcheck install --headed`. No tool
  *   mentions a local model, which none of them uses.
@@ -39,13 +39,12 @@ describe("tool descriptions state the limits", () => {
     return t;
   };
 
-  it("see and act say each call opens a new browser", () => {
+  it("see and act say a call opens a new browser unless it names a session", () => {
     for (const name of ["see", "act"]) {
       expect(tool(name).description).toContain(
-        "Each call opens a new browser: cookies, logins and page state are not kept between calls.",
+        "Each call opens a new browser, so cookies, logins and page state are not kept between calls, unless it names a `session`.",
       );
     }
-    expect(tool("act").description).toContain("Do a login and the steps that need it in one act call.");
   });
 
   it("say which calls need ANTHROPIC_API_KEY", () => {

@@ -16,6 +16,7 @@
  *     install banner and the colour codes removed.
  */
 
+import { sentBeforeTimeout, UnconfirmedKeyError } from "./action-timeout.js";
 import { MISSING_API_KEY_MESSAGE } from "./llm.js";
 
 export const ERROR_LINE_MAX = 200;
@@ -167,9 +168,12 @@ function capitalized(word: string): string {
   return word.length === 0 ? word : word[0]!.toUpperCase() + word.slice(1);
 }
 
-function summarize(message: string, log: string, ctx: ErrorContext): string | null {
-  const url = ctx.url ? clipText(ctx.url, 80) : undefined;
+/** What to do after an action that may have taken effect although its time ran out: not the same again. */
+const MAY_HAVE_TAKEN_EFFECT =
+  "and it may have taken effect. Look at the page before you repeat it: a second try could do it twice.";
 
+function summarize(message: string, log: string, ctx: ErrorContext, sent: boolean): string | null {
+  const url = ctx.url ? clipText(ctx.url, 80) : undefined;
 
   const missing = /Executable doesn't exist at ([^\n]+)/.exec(message);
   if (missing) {
@@ -222,6 +226,7 @@ function summarize(message: string, log: string, ctx: ErrorContext): string | nu
     }
     const action = ctx.action ?? method;
     const sel = clipText(ctx.selector ?? /waiting for (locator\(.*?\)|getBy\w+\(.*?\))/.exec(log)?.[1] ?? "the target", 50);
+    if (sent) return `${capitalized(action)} on ${sel} did not finish within ${ms} ms, ${MAY_HAVE_TAKEN_EFFECT}`;
     const blocker = /- (<.+?>) intercepts pointer events/.exec(log)?.[1];
     if (blocker) {
       return `${capitalized(action)} on ${sel} did not happen: ${clipText(blocker, 50)} is covering it. Dismiss that first (its close or accept button, or Escape), then retry.`;
@@ -259,7 +264,10 @@ export function describeError(err: unknown, ctx: ErrorContext = {}): string {
   // same layout): keep it, so describing twice changes nothing.
   if (/^Detail: /m.test(cleaned)) return clipFirstLine(cleaned);
   const summary =
-    modelErrorSummary(err, raw) ?? summarize(raw.replace(ANSI_PATTERN, ""), callLog(raw), ctx);
+    err instanceof UnconfirmedKeyError
+      ? `The key press did not finish within ${err.limitMs} ms, ${MAY_HAVE_TAKEN_EFFECT}`
+      : (modelErrorSummary(err, raw) ??
+        summarize(raw.replace(ANSI_PATTERN, ""), callLog(raw), ctx, sentBeforeTimeout(err)));
   if (summary) {
     const detail = firstLine(cleaned);
     const head = clipText(summary, ERROR_LINE_MAX);

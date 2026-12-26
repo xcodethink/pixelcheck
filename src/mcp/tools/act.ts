@@ -27,7 +27,9 @@ import { pageStatusNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { INLINE_IMAGE_ARGS, inlineImage, wantedPart, withInlineImage } from "../inline-image.js";
 import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
-import { requireString, loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
+import { requireString, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
+import { runInPlace, SESSION_ARGS, sessionArg, urlArg, withNotices } from "../session-call.js";
+import { SessionArgumentError } from "../../core/session/index.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
@@ -125,8 +127,10 @@ const inputSchema = {
   properties: {
     url: {
       type: "string",
-      description: "Initial URL to load before the first step runs.",
+      description:
+        "Initial URL to load before the first step runs. Leave out in a `session` to go on with the page it has open.",
     },
+    ...SESSION_ARGS,
     steps: {
       type: "array",
       description: `Ordered sequence of actions, at most ${MAX_ACT_STEPS}.`,
@@ -143,7 +147,8 @@ const inputSchema = {
     viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
     full_page: {
       type: "boolean",
-      description: "Final-screenshot full-page vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true, `layout.horizontal_scrollable` says whether a visitor can scroll to the rest, and `layout.viewport_screenshot` shows just the viewport.",
+      description:
+        "Final screenshot full-page vs viewport-only. Default true. On a page wider than the viewport, `layout.horizontal_overflow` is true, `horizontal_scrollable` says whether a visitor can scroll to the rest, and `viewport_screenshot` shows just the viewport.",
     },
     include_dom: {
       type: "boolean",
@@ -181,7 +186,7 @@ const inputSchema = {
         "Force the engine. Default: auto — 'stagehand' if any step.type='act', else 'playwright'.",
     },
   },
-  required: ["url", "steps"],
+  required: ["steps"],
 };
 
 const KNOWN_WAIT_LITERALS = new Set(["load", "domcontentloaded", "networkidle"]);
@@ -288,29 +293,23 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
 }
 
 async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
-  const url = requireString(args.url, "url");
-  const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
-  await assertSafeUrlResolved(url);
+  const url = await urlArg(args);
   const steps = coerceSteps(args.steps);
   // Validate goto step URLs too
+  const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
   for (const step of steps) {
     if (step.type === "goto") await assertSafeUrlResolved(step.url);
   }
-  const personaId =
-    typeof args.persona === "string" && args.persona.length > 0 ? args.persona : undefined;
-  const { hints: persona } = await loadPersonaHints(personaId, args.network_profile);
+  if (sessionArg(args) !== undefined) refuseStagehand(steps, args.engine);
 
-  const opts: ActOptions = {
-    url,
+  const opts: Omit<ActOptions, "url"> = {
     steps,
-    persona,
     waitFor: parseWaitFor(args.wait_for),
     fullPage: typeof args.full_page === "boolean" ? args.full_page : undefined,
     includeDom: typeof args.include_dom === "boolean" ? args.include_dom : undefined,
     includeConsole:
       typeof args.include_console === "boolean" ? args.include_console : undefined,
     timeoutMs: typeof args.timeout_ms === "number" ? args.timeout_ms : undefined,
-    headless: typeof args.headless === "boolean" ? args.headless : undefined,
     stopOnError:
       typeof args.stop_on_error === "boolean" ? args.stop_on_error : undefined,
     engine:
@@ -319,22 +318,33 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
         : undefined,
   };
 
-  const w = typeof args.viewport_width === "number" ? args.viewport_width : undefined;
-  const h = typeof args.viewport_height === "number" ? args.viewport_height : undefined;
-  if (w && h) opts.viewport = { width: w, height: h };
-
-  const result = await act(opts);
+  const { result, notices } = await runInPlace("act", args, url, (place) => act({ ...opts, ...place }));
   const image = await inlineImage(result, wantedPart(args));
   const reply = pageReply(image.result, diagnosticsMode(args.diagnostics));
   const text = stampedTextResult("ActResult", ActResultSchema, reply.result);
   const stamped = withNotice(withInlineImage(text, image.blocks), reply.notice);
-  return withNotice(stamped, pageStatusNotice(result));
+  return withNotices(withNotice(stamped, pageStatusNotice(result)), notices);
+}
+
+/**
+ * Stagehand, which carries out natural-language steps, starts a browser of
+ * its own and cannot work in a session's.
+ */
+function refuseStagehand(steps: ActStep[], engine: unknown): void {
+  const at = steps.findIndex((step) => step.type === "act");
+  if (at === -1 && engine !== "stagehand") return;
+  const what = at === -1 ? 'engine "stagehand"' : `steps[${at}] (type "act", a natural-language step)`;
+  throw new SessionArgumentError(
+    `${what} does not work in a session: it needs a browser of its own. Nothing was run. ` +
+      "Use click, fill, press and the other fixed steps with a selector from dom.summary, or leave out `session`. " +
+      'A "note" step, which asks a question about the page, does work in a session.',
+  );
 }
 
 export const actTool: ToolDefinition<ToolContent> = {
   name: "act",
   description:
-    "Execute a sequence of actions on a URL: goto / click / fill / press / wait / wait_for / scroll / screenshot, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'. The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key. Each call opens a new browser: cookies, logins and page state are not kept between calls. Do a login and the steps that need it in one act call.",
+    "Execute a sequence of actions on a URL: goto / click / fill / press / wait / wait_for / scroll / screenshot, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'. The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key. Each call opens a new browser, so cookies, logins and page state are not kept between calls, unless it names a `session`.",
   kind: "primitive",
   resultSchema: "ActResult",
   cacheable: false,

@@ -27,18 +27,23 @@ import { pageStatusNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { INLINE_IMAGE_ARGS, inlineImage, wantedPart, withInlineImage } from "../inline-image.js";
 import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
-import { requireString, loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
+import { NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
+import { runInPlace, SESSION_ARGS, urlArg, withNotices } from "../session-call.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
 const inputSchema = {
   type: "object",
   properties: {
-    url: { type: "string", description: "The URL to load." },
+    url: {
+      type: "string",
+      description: "The URL to load. Leave out in a `session` to look at the page it has open.",
+    },
+    ...SESSION_ARGS,
     goal: {
       type: "string",
       description:
-        "Optional natural-language question. When set, one vision call answers it from the screenshot in `note`, and a second reads `visual_state` and `key_elements`. About $0.015 for a short page; a long page costs more.",
+        "Optional question. When set, one vision call answers it from the screenshot in `note`, and a second reads `visual_state` and `key_elements`. About $0.015 for a short page; a long page costs more.",
     },
     persona: {
       type: "string",
@@ -61,7 +66,8 @@ const inputSchema = {
     },
     full_page: {
       type: "boolean",
-      description: "Capture full-page screenshot vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true, `layout.horizontal_scrollable` says whether a visitor can scroll to the rest, and `layout.viewport_screenshot` shows just the viewport.",
+      description:
+        "Full-page screenshot vs viewport-only. Default true. On a page wider than the viewport, `layout.horizontal_overflow` is true, `horizontal_scrollable` says whether a visitor can scroll to the rest, and `viewport_screenshot` shows just the viewport.",
     },
     include_dom: {
       type: "boolean",
@@ -98,7 +104,6 @@ const inputSchema = {
         "Per-call cache TTL override (ms). Default: AUDIT_RESULT_CACHE_TTL_MS env or 24h.",
     },
   },
-  required: ["url"],
 };
 
 const KNOWN_WAIT_LITERALS = new Set(["load", "domcontentloaded", "networkidle"]);
@@ -111,46 +116,36 @@ function parseWaitFor(value: unknown): WaitFor | undefined {
 }
 
 async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
-  const url = requireString(args.url, "url");
-  const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
-  await assertSafeUrlResolved(url);
+  const url = await urlArg(args);
   const goal = typeof args.goal === "string" && args.goal.length > 0 ? args.goal : undefined;
-  const personaId =
-    typeof args.persona === "string" && args.persona.length > 0 ? args.persona : undefined;
-  const { hints: persona } = await loadPersonaHints(personaId, args.network_profile);
 
-  const opts: SeeOptions = {
-    url,
+  const opts: Omit<SeeOptions, "url"> = {
     goal,
-    persona,
     waitFor: parseWaitFor(args.wait_for),
     fullPage: typeof args.full_page === "boolean" ? args.full_page : undefined,
     includeDom: typeof args.include_dom === "boolean" ? args.include_dom : undefined,
     includeConsole:
       typeof args.include_console === "boolean" ? args.include_console : undefined,
     timeoutMs: typeof args.timeout_ms === "number" ? args.timeout_ms : undefined,
-    headless: typeof args.headless === "boolean" ? args.headless : undefined,
     cache: typeof args.cache === "boolean" ? args.cache : undefined,
     cacheBust: typeof args.cache_bust === "boolean" ? args.cache_bust : undefined,
     cacheTtlMs: typeof args.cache_ttl_ms === "number" ? args.cache_ttl_ms : undefined,
   };
 
-  const w = typeof args.viewport_width === "number" ? args.viewport_width : undefined;
-  const h = typeof args.viewport_height === "number" ? args.viewport_height : undefined;
-  if (w && h) opts.viewport = { width: w, height: h };
-
-  const result = await see(opts);
+  const { result, notices } = await runInPlace("see", args, url, (place) =>
+    see({ ...opts, ...place, ...(place._open ? { cache: false } : {}) }),
+  );
   const image = await inlineImage(result, wantedPart(args));
   const reply = pageReply(image.result, diagnosticsMode(args.diagnostics));
   const text = stampedTextResult("SeeResult", SeeResultSchema, reply.result);
   const stamped = withNotice(withInlineImage(text, image.blocks), reply.notice);
-  return withNotice(stamped, pageStatusNotice(result));
+  return withNotices(withNotice(stamped, pageStatusNotice(result)), notices);
 }
 
 export const seeTool: ToolDefinition<ToolContent> = {
   name: "see",
   description:
-    "Look at a URL once and return a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, 2 vision calls when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser: cookies, logins and page state are not kept between calls.",
+    "Look at a URL once and return a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, 2 vision calls when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser, so cookies, logins and page state are not kept between calls, unless it names a `session`.",
   kind: "primitive",
   resultSchema: "SeeResult",
   cacheable: true,

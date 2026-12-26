@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A browser can stay open between calls.** Give `see` and `act` a
+  `session` name, and the next call with that name goes on in the same
+  browser: signed in, on the same page. Without a `url` it uses the page as
+  it is. The new tool `session` lists the open sessions and closes them.
+  A session closes after 30 minutes without a call
+  (`PIXELCHECK_SESSION_IDLE_MINUTES`); a server keeps up to 3
+  (`PIXELCHECK_MAX_SESSIONS`). When its browser has gone or its tab had to be
+  replaced, the reply says so. No API key is needed. Natural-language steps
+  do not work in a session. Calls without `session` work as before.
+- `see` and `act` take `locale` and `timezone`, which win over the persona's.
+- **`act` says when a step may have taken effect although it timed out.** A
+  click on an order button whose page then stops answering was reported as
+  timed out, with the advice to retry. The step and the result now have
+  `error_code: "timeout_maybe_applied"`, and the error says to look at the
+  page first.
 - **The screenshot can be in the reply.** `see` and `act` take
   `inline_image: true` and put it in the reply as a JPEG, so its file need
   not be opened in a second call. A page taller than about 1,700 px is cut
