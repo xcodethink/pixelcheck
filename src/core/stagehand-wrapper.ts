@@ -12,6 +12,7 @@ import { reserveDebuggingPort, waitForCdpWsEndpoint } from "./browser/debugging-
 import { launchContext, type LaunchContextOptions } from "./browser/launch-context.js";
 import { launchWithBrowserAutoInstall } from "./browser-install.js";
 import { cancelOr } from "./call-scope.js";
+import type { AgentNeed } from "./needs-agent.js";
 
 export { waitForCdpWsEndpoint };
 
@@ -54,12 +55,19 @@ interface StagehandLogLine {
 export interface StagehandWrapperOptions extends Omit<LaunchContextOptions, "debuggingPort"> {
   modelName?: string;
   apiKey?: string;
+  /**
+   * Whether this run uses Stagehand (see needs-agent.ts). Without it the
+   * browser opens no debugging port, and the wrapper's `stagehand` rejects
+   * every call. Default "required".
+   */
+  agent?: AgentNeed;
 }
 
 export interface StagehandWrapper {
   /** Adapter that exposes Stagehand v3's act/extract/observe with the
    * v2-style object-arg signature our handlers expect. Lets the rest of
-   * the codebase ignore v3's positional API. */
+   * the codebase ignore v3's positional API. In a run opened without
+   * Stagehand, each of them rejects and says how to install it. */
   stagehand: StagehandLike;
   /** The active Playwright Page (owned by us, not by Stagehand) */
   page: Page;
@@ -387,48 +395,52 @@ function stagehandAdapter(
 }
 
 /**
- * Open the browser context an audit unit runs in, with Stagehand attached.
+ * Stands in for Stagehand in a run opened without it. A custom step's
+ * handler still gets `ctx.stagehand`; calling it says what is missing.
+ */
+function noAgent(page: Page, context: BrowserContext): StagehandLike {
+  const refuse = (method: string) => async (): Promise<never> => {
+    throw new Error(
+      `stagehand.${method}() needs the natural-language component, and this browser was opened without it. ` +
+        "Install it with `pixelcheck install agent`, then run the scenario again.",
+    );
+  };
+  return {
+    page,
+    context,
+    act: refuse("act"),
+    extract: refuse("extract"),
+    observe: refuse("observe"),
+    close: async () => undefined,
+  };
+}
+
+/** Load Stagehand's class, or null when the package is not installed. */
+async function loadStagehand(): Promise<StagehandCtor | null> {
+  const mod = (await import("@browserbasehq/stagehand").catch(() => null)) as { Stagehand?: StagehandCtor } | null;
+  return mod?.Stagehand ?? null;
+}
+
+/**
+ * Open the browser context an audit unit runs in, with Stagehand attached
+ * when the run needs it.
  */
 export async function createStagehandWrapper(
   opts: StagehandWrapperOptions,
 ): Promise<StagehandWrapper> {
-  const { modelName, apiKey, ...launch } = opts;
+  const { modelName, apiKey, agent = "required", ...launch } = opts;
 
-  // Dynamic-import Stagehand so the project still typechecks if the package
-  // is missing in odd environments. Checked BEFORE launching Chromium: a
-  // missing package used to throw after launch and leave the browser running.
-  const mod = (await import("@browserbasehq/stagehand").catch(() => null)) as
-    | { Stagehand?: new (...args: unknown[]) => unknown }
-    | null;
-
-  if (!mod || !mod.Stagehand) {
+  // Checked BEFORE launching Chromium: a missing package used to throw after
+  // launch and leave the browser running.
+  const Stagehand = agent === "none" ? null : await loadStagehand();
+  if (!Stagehand && agent === "required") {
     throw new Error(
       "Stagehand not installed. Run `npm install @browserbasehq/stagehand`.",
     );
   }
 
-  const browser = await launchContext({ ...launch, debuggingPort: true });
-  // Until this returns the wrapper, the caller has no `close()` to call: a
-  // failed attach must close the browser, or a wedged init leaks Chromium
-  // past the runner's per-unit deadline.
-  let stagehand: StagehandV3Instance;
-  try {
-    stagehand = await attachStagehandToCdp(mod.Stagehand as StagehandCtor, browser.debuggingUrl!, {
-      modelName,
-      apiKey,
-    });
-  } catch (err) {
-    await browser.discard();
-    throw err;
-  }
-
-  return {
-    stagehand: stagehandAdapter(
-      stagehand,
-      modelName ?? DEFAULT_STAGEHAND_MODEL,
-      browser.page,
-      browser.context,
-    ),
+  const browser = await launchContext({ ...launch, debuggingPort: Stagehand !== null });
+  const session = {
     page: browser.page,
     context: browser.context,
     fingerprint: browser.fingerprint,
@@ -436,6 +448,30 @@ export async function createStagehandWrapper(
     videoDir: browser.videoDir,
     tracesDir: browser.tracesDir,
     warnings: browser.warnings,
+  };
+  if (!Stagehand) {
+    return { ...session, stagehand: noAgent(browser.page, browser.context), close: () => browser.close() };
+  }
+
+  // Until this returns the wrapper, the caller has no `close()` to call: a
+  // failed attach must close the browser, or a wedged init leaks Chromium
+  // past the runner's per-unit deadline.
+  let stagehand: StagehandV3Instance;
+  try {
+    stagehand = await attachStagehandToCdp(Stagehand, browser.debuggingUrl!, { modelName, apiKey });
+  } catch (err) {
+    await browser.discard();
+    throw err;
+  }
+
+  return {
+    ...session,
+    stagehand: stagehandAdapter(
+      stagehand,
+      modelName ?? DEFAULT_STAGEHAND_MODEL,
+      browser.page,
+      browser.context,
+    ),
     // Stagehand is disconnected before the context closes. It does not own
     // the browser, since we launched it, so its close only ends its own CDP
     // session.

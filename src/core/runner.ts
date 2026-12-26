@@ -18,6 +18,7 @@ import type {
   DimensionScore,
 } from "./types.js";
 import { createStagehandWrapper } from "./stagehand-wrapper.js";
+import { agentNeed } from "./needs-agent.js";
 import { Recorder } from "./recorder.js";
 import { screenshotMasked } from "./masked-screenshot.js";
 import { PAGE_READ_LIMIT_MS } from "./page-read-limit.js";
@@ -546,6 +547,7 @@ async function runOne(
       artifactsDir: unitDir,
       modelName: opts.config.models.default,
       apiKey: process.env.ANTHROPIC_API_KEY,
+      agent: agentNeed(opts.scenario),
       headless: opts.headless,
       cookies: adminCookies,
       userDataDir,

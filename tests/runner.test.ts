@@ -261,6 +261,40 @@ describe("runAudit — report hygiene", () => {
   });
 });
 
+describe("runAudit — the natural-language component", () => {
+  // The browser of a unit that does not use it opens no debugging port.
+  it("is asked for per unit, by what the unit's steps use", async () => {
+    vi.mocked(createStagehandWrapper).mockClear();
+    mockAutonomousLoop.mockResolvedValue({
+      stepResults: [],
+      criticResults: [],
+      issues: [],
+      agent_summary: {},
+    });
+    const persona = mkPersona();
+    const scenarios = [
+      mkScenario({ id: "scripted" }),
+      mkScenario({ id: "worded", steps: [{ id: "s1", type: "act", instruction: "Click Save" }] as Scenario["steps"] }),
+      mkScenario({ id: "own-code", steps: [{ id: "s1", type: "custom", handler: "./h.js" }] as Scenario["steps"] }),
+      mkScenario({ id: "driven", mode: "autonomous", steps: undefined }),
+    ];
+    await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios,
+      matrix: scenarios.map((scenario) => ({ scenario, personaId: persona.id })),
+      outputRoot: tmp,
+    });
+    const asked = vi.mocked(createStagehandWrapper).mock.calls.map(([o]) => [path.basename(o.artifactsDir), o.agent]);
+    expect(asked).toEqual([
+      ["us-desktop__scripted", "none"],
+      ["us-desktop__worded", "required"],
+      ["us-desktop__own-code", "if-installed"],
+      ["us-desktop__driven", "required"],
+    ]);
+  });
+});
+
 describe("runAudit — persistent browser profile", () => {
   interface Seen {
     dir?: string;

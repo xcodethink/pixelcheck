@@ -13,6 +13,7 @@ import type { TaskExecution } from "./runner.js";
 import type { Persona, ProjectConfig, Scenario } from "../core/types.js";
 import { ScenarioSchema } from "../core/types.js";
 import { createStagehandWrapper } from "../core/stagehand-wrapper.js";
+import { agentNeed } from "../core/needs-agent.js";
 import { Recorder } from "../core/recorder.js";
 import { AgentEventBus } from "../agent/events.js";
 import { runAutonomousLoop } from "../agent/agent-loop.js";
@@ -44,6 +45,7 @@ export async function executeBenchmarkTask(
     wrapper = await createStagehandWrapper({
       persona: resolvedPersona,
       artifactsDir: tmpOut,
+      agent: agentNeed(scenario),
       headless: true,
     });
     const recorder = new Recorder(wrapper.page, tmpOut);

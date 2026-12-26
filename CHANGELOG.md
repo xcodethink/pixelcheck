@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **An audit without natural-language steps opens no debugging port.**
+  Every browser an audit opened also listened on a local debugging port, for
+  the component that carries out `act`, `extract` and `observe` steps. While
+  the browser was open, any program on the machine could connect to that
+  port and read the page's cookies. The component is now attached only to a
+  run that uses it: a scenario with one of those three steps, an autonomous
+  scenario, and `benchmark`. A scenario with a `custom` step still gets it,
+  since the step's code may call `ctx.stagehand`. Every other scenario is
+  driven over a pipe only the audit itself can use, and gives the same
+  results.
+
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 
 ### Changed
