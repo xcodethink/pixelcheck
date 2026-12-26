@@ -57,10 +57,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { estimateCost } from "./llm.js";
+import { estimateCost, UNPRICED_MODEL_RATE } from "./llm.js";
 import { withFileLockSync } from "./file-lock.js";
 import { pixelcheckHome } from "./home-dir.js";
 import { getLogger } from "./logger.js";
+import { asTokenCount } from "./token-count.js";
 
 const log = getLogger("cost-guard");
 
@@ -233,6 +234,24 @@ function todayKey(now: Date): string {
 
 function emptyDay(): DayEntry {
   return { input_tokens: 0, output_tokens: 0, usd: 0 };
+}
+
+/**
+ * `usd` when it is a number, else the cost of the tokens at the rate of a
+ * model without a price, which no listed model is dearer than. JSON has no
+ * NaN: a total that is not a number is written as null, and null is over
+ * no limit.
+ */
+function knownUsd(usd: number, inputTokens: number, outputTokens: number): number {
+  if (typeof usd === "number" && Number.isFinite(usd)) return usd;
+  return (inputTokens * UNPRICED_MODEL_RATE.in + outputTokens * UNPRICED_MODEL_RATE.out) / 1_000_000;
+}
+
+/** A day's totals as numbers. Version 4.0 could write null for one of them. */
+function dayTotals(entry: DayEntry | undefined): DayEntry {
+  const input_tokens = asTokenCount(entry?.input_tokens) ?? 0;
+  const output_tokens = asTokenCount(entry?.output_tokens) ?? 0;
+  return { input_tokens, output_tokens, usd: entry ? knownUsd(entry.usd, input_tokens, output_tokens) : 0 };
 }
 
 function addDays(a: DayEntry, b: DayEntry): DayEntry {
@@ -579,10 +598,12 @@ export class CostGuard {
    */
   recordUsage(
     model: string,
-    inputTokens: number,
-    outputTokens: number,
+    input: number,
+    output: number,
   ): { usd: number; runUsd: number; dailyUsd: number } {
-    const usd = estimateCost(model, inputTokens, outputTokens);
+    const inputTokens = asTokenCount(input) ?? 0;
+    const outputTokens = asTokenCount(output) ?? 0;
+    const usd = knownUsd(estimateCost(model, inputTokens, outputTokens), inputTokens, outputTokens);
     if (this.disabled) {
       return { usd, runUsd: 0, dailyUsd: 0 };
     }
@@ -615,7 +636,7 @@ export class CostGuard {
           // Never write over a ledger that cannot be read.
           if (!read.ok) return { unreadable: read };
           const ledger = pruneLedger(read.ledger, this.now());
-          const day = ledger.days[dayKey] ?? emptyDay();
+          const day = { ...ledger.days[dayKey], ...dayTotals(ledger.days[dayKey]) };
           day.input_tokens += inputTokens;
           day.output_tokens += outputTokens;
           day.usd += usd;
@@ -718,7 +739,7 @@ export class CostGuard {
   private readToday(): { day: DayEntry; unreadable: LedgerFailure | null } {
     const dayKey = todayKey(this.now());
     const read = loadLedger(this.ledgerPath);
-    const fromLedger = read.ok ? (read.ledger.days[dayKey] ?? emptyDay()) : emptyDay();
+    const fromLedger = read.ok ? dayTotals(read.ledger.days[dayKey]) : emptyDay();
     return {
       day: addDays(fromLedger, this.unwrittenOn(dayKey)),
       unreadable: read.ok ? null : read,

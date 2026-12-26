@@ -122,7 +122,7 @@ export class AnthropicProvider implements LLMProvider {
         ? systemMessages.map((m) => m.content).join("\n")
         : undefined;
 
-    const { response, costUsd } = await chargedCall(
+    const { response, usage, costUsd } = await chargedCall(
       {
         model,
         max_tokens: maxTokens,
@@ -142,8 +142,8 @@ export class AnthropicProvider implements LLMProvider {
 
     return {
       text,
-      inputTokens: response.usage.input_tokens,
-      outputTokens: response.usage.output_tokens,
+      inputTokens: usage.input_tokens,
+      outputTokens: usage.output_tokens,
       costUsd,
       provider: "anthropic",
     };

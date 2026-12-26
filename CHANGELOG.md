@@ -103,6 +103,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `history.db` into the page as they were. All of them are now escaped, and
   a value that should be a number and is not is shown as a dash and left
   out of the totals.
+- **Spend is always recorded as a number.** With a model named like a
+  property every JavaScript object has, such as `constructor`, a call's cost
+  was not a number, the ledger's total for the day became `null`, and the
+  daily limit no longer stopped anything. Such a name is now charged like
+  any model without a published price, a reply that leaves out its token
+  counts is charged the most the call could have used, and a `null` left in
+  today's entry is replaced by the cost of its tokens.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 

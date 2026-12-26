@@ -15,6 +15,7 @@
 import { callSignal } from "./call-scope.js";
 import { BudgetExceededError, getCostGuard, type PlannedCall } from "./cost-guard.js";
 import { estimateCost } from "./llm.js";
+import { asTokenCount } from "./token-count.js";
 
 /** The largest number of tokens the API counts for one image, on any model (checked 2026-12-26). */
 const IMAGE_TOKENS = 4_784;
@@ -97,6 +98,17 @@ export async function withBudgetHeld<T>(planned: PlannedCall, work: () => Promis
 }
 
 /**
+ * What a response says it used. A gateway between here and the API can
+ * leave a count out; the call is then taken to have used the most it could.
+ */
+function usageOf(response: { usage?: Partial<TokenUsage> | null }, planned: PlannedCall): TokenUsage {
+  return {
+    input_tokens: asTokenCount(response.usage?.input_tokens) ?? planned.inputTokens,
+    output_tokens: asTokenCount(response.usage?.output_tokens) ?? planned.outputTokens,
+  };
+}
+
+/**
  * Send `request` with `send` under the cost guard, and charge what the
  * response says it used. `onUsage` gets that before it is recorded, for a
  * caller whose own total must hold the call whatever happens next.
@@ -105,11 +117,13 @@ export async function chargedCall<Q extends CostedRequest, R extends { usage: To
   request: Q,
   send: (request: Q) => Promise<R>,
   onUsage?: (usage: TokenUsage) => void,
-): Promise<{ response: R; costUsd: number }> {
-  return withBudgetHeld(mostItCanUse(request), async () => {
+): Promise<{ response: R; usage: TokenUsage; costUsd: number }> {
+  const planned = mostItCanUse(request);
+  return withBudgetHeld(planned, async () => {
     const response = await send(request);
-    onUsage?.(response.usage);
-    const costUsd = chargeCompleted(request.model, response.usage.input_tokens, response.usage.output_tokens);
-    return { response, costUsd };
+    const usage = usageOf(response, planned);
+    onUsage?.(usage);
+    const costUsd = chargeCompleted(request.model, usage.input_tokens, usage.output_tokens);
+    return { response, usage, costUsd };
   });
 }
