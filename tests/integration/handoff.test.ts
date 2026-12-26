@@ -153,7 +153,6 @@ describe.skipIf(!POSIX)("a browser handed to a person", () => {
 
     await person("done");
     expect((await waiting).json).toEqual({
-      schema_version: expect.any(String),
       session: "shop",
       status: "done",
       message: "The person is done, and the browser is yours again. Look at the page with see before you go on.",

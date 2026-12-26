@@ -24,6 +24,7 @@ import * as path from "node:path";
 import { clipText } from "../core/error-text.js";
 import type { SeeResult } from "../core/primitives/see.js";
 import { markPageText, newPageTextMarker } from "./page-text.js";
+import { repliesAsV4 } from "./reply-shape.js";
 
 type Diagnostics = NonNullable<SeeResult["diagnostics"]>;
 type Popup = NonNullable<Diagnostics["popups"]>[number];
@@ -70,10 +71,11 @@ export const DIAGNOSTICS_ARG = {
     'Page diagnostics (network, cookies, storage, performance). "summary" (default): one line of counts, the first failed requests, and the path of a JSON file with everything. "full": everything in the reply.',
 } as const;
 
-/** The call's argument, else `PIXELCHECK_DIAGNOSTICS`, else the short form. */
+/** The call's argument, else what the environment says (`PIXELCHECK_REPLY=v4` has everything, as 4.0 had), else the short form. */
 export function diagnosticsMode(arg: unknown): DiagnosticsMode {
   if (arg === "summary" || arg === "full") return arg;
-  return (process.env.PIXELCHECK_DIAGNOSTICS ?? "").trim().toLowerCase() === "full" ? "full" : "summary";
+  const full = repliesAsV4() || (process.env.PIXELCHECK_DIAGNOSTICS ?? "").trim().toLowerCase() === "full";
+  return full ? "full" : "summary";
 }
 
 function count(n: number, one: string, many = `${one}s`): string {

@@ -124,8 +124,7 @@
                   }
                 },
                 "required": [
-                  "path",
-                  "sha256"
+                  "path"
                 ],
                 "additionalProperties": false
               },
@@ -145,8 +144,7 @@
               "index",
               "type",
               "status",
-              "duration_ms",
-              "cost_usd"
+              "duration_ms"
             ],
             "additionalProperties": false
           }
@@ -176,7 +174,6 @@
               },
               "required": [
                 "interactive_count",
-                "headings",
                 "summary"
               ],
               "additionalProperties": false
@@ -267,8 +264,7 @@
                 }
               },
               "required": [
-                "path",
-                "sha256"
+                "path"
               ],
               "additionalProperties": false
             },
@@ -366,8 +362,7 @@
                 }
               },
               "required": [
-                "path",
-                "sha256"
+                "path"
               ],
               "additionalProperties": false
             }
@@ -1235,19 +1230,14 @@
         }
       },
       "required": [
-        "url_input",
         "url_final",
         "title",
-        "started_at",
-        "finished_at",
         "status",
         "engine",
         "steps",
         "dom",
         "console",
         "screenshot",
-        "persona_id",
-        "artifacts_dir",
         "cost_usd",
         "duration_ms"
       ],

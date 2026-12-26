@@ -13,6 +13,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import sharp from "sharp";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -64,18 +65,16 @@ async function see(args: Record<string, unknown>): Promise<Block[]> {
   return reply.content as Block[];
 }
 
-/** The result without what differs from run to run (times, paths, hashes, timings). */
-function stable(block: Block): Record<string, unknown> {
+/** The result without what differs from run to run (paths and timings), and the size of its picture. */
+async function stable(block: Block): Promise<Record<string, unknown>> {
   // Page text is fenced with a token that is new in every reply; the origin
   // and the text inside the fence must still match exactly.
   const text = block.text!.replace(/<<<(UNTRUSTED|END):[0-9a-f]{8}\b/g, "<<<$1:token");
   const result = JSON.parse(text) as Record<string, unknown>;
-  const screenshot = result.screenshot as Record<string, unknown>;
-  delete result.loaded_at;
-  delete result.artifacts_dir;
   delete result.duration_ms;
   delete result.diagnostics;
-  result.screenshot = { width: screenshot.width, height: screenshot.height };
+  const { width, height } = await sharp((result.screenshot as { path: string }).path).metadata();
+  result.screenshot = { width, height };
   return result;
 }
 
@@ -86,10 +85,10 @@ describe("see over stdio: arguments that do not match the schema", () => {
 
     expect(plain.map((b) => b.type)).toEqual(["text"]);
     expect(odd.map((b) => b.type)).toEqual(["text", "text"]);
-    expect(stable(odd[0]!)).toEqual(stable(plain[0]!));
+    expect(await stable(odd[0]!)).toEqual(await stable(plain[0]!));
     // Today's behaviour, unchanged: one side of a viewport is not applied,
     // and a full_page that is not a boolean leaves the default (full page).
-    const shot = stable(odd[0]!).screenshot as { width: number; height: number };
+    const shot = (await stable(odd[0]!)).screenshot as { width: number; height: number };
     expect(shot.width).toBe(1280);
     expect(shot.height).toBeGreaterThan(2000);
 

@@ -93,7 +93,7 @@ function problems(schema: "see" | "act", result: unknown): unknown {
 }
 
 /** What the page showed. */
-const shown = (reply: Reply): string => (reply.json.dom ? `${reply.json.dom.headings.join(" ")} ${reply.json.dom.text_excerpt}` : "");
+const shown = (reply: Reply): string => (reply.json.dom ? `${reply.json.dom.summary} ${reply.json.dom.text_excerpt}` : "");
 const said = (reply: Reply, start: string): string | undefined => reply.texts.slice(1).find((t) => t.startsWith(start));
 
 describe("see with a rule", () => {

@@ -234,7 +234,8 @@ All report formats pass through the redaction layer (`secrets.redactDeep`) befor
 |---|---|
 | `server.ts` | Transport lifecycle, secret bootstrap, ALL_TOOLS catalog, ListTools mapping, CallTool dispatcher (`makeCallToolHandler`: builds each call's context, wraps the call in `withCostRun` + try/catch, adds the server's notices). |
 | `registry.ts` | `ToolDefinition` record, `ToolCallContext` (what a handler gets besides its arguments) + `ToolRegistry` class (register / get / has / list / size / describe). Side-effect-free, trivially unit-testable. |
-| `result.ts` | `ToolResult` shape (text blocks, or text and image blocks for a tool that declares it) + `textResult` / `errorResult` / `stampedTextResult`. Last one stamps `schema_version` and runs `validateResult` per [ADR-007](decisions/ADR-007-result-schema-versioning.md). |
+| `result.ts` | `ToolResult` shape (text blocks, or text and image blocks for a tool that declares it) + `textResult` / `errorResult` / `stampedTextResult`. Last one stamps `schema_version`, runs `validateResult` per [ADR-007](decisions/ADR-007-result-schema-versioning.md), and passes the result through `reply-shape.ts`. |
+| `reply-shape.ts` | The one place that decides which fields of a result a reply leaves out, and `PIXELCHECK_REPLY=v4`, which leaves none out. Library results and files are whole. |
 | `helpers.ts` | `requireString` (argument coercion) + `resolvePersona` (id → persona with sensible fallback). |
 | `tools/<name>.ts` | One file per tool. Exports a `ToolDefinition` with `name` / `description` / `inputSchema` / `kind` / optional `resultSchema` / `handler`. |
 

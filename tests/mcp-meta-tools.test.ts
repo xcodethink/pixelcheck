@@ -59,6 +59,19 @@ describe("MCP meta tool: doctor", () => {
     mockRender.mockReturnValue(["[OK] Node", "[OK] API key"]);
   });
 
+  it("names a setting of the server that cannot be used", async () => {
+    mockRunDoctor.mockResolvedValue({ checks: [], exitCode: 0 });
+    vi.stubEnv("PIXELCHECK_REPLY", "v3");
+    try {
+      const { content, isError } = await doctorTool.handler({});
+      expect(isError).toBeUndefined();
+      expect(content.at(-1)!.text).toMatch(/^PIXELCHECK_REPLY is "v3", /);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect((await doctorTool.handler({})).content).toHaveLength(1);
+  });
+
   it("launches the browser and checks the key, but starts no second MCP server", async () => {
     mockRunDoctor.mockResolvedValue({ checks: [], exitCode: 0 });
     await doctorTool.handler({});

@@ -32,6 +32,7 @@
 import { randomBytes } from "node:crypto";
 
 import { clipFirstLine, clipText, ERROR_LINE_MAX } from "../core/error-text.js";
+import { repliesAsV4 } from "./reply-shape.js";
 
 /** One reply's fence: a fresh random token. */
 export interface PageTextMarker {
@@ -164,7 +165,7 @@ function markValue(value: unknown, marker: PageTextMarker): unknown {
 /**
  * A cookie path that is left bare: nearly every cookie's is `/`, and a fence
  * around it is 60 characters that say nothing. Without white space, and this
- * short, it holds no instruction.
+ * short, it holds no instruction. 4.0 fenced it too.
  */
 const PLAIN_PATH = /^\/[A-Za-z0-9/_-]{0,32}$/;
 
@@ -278,11 +279,12 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   }
 
   if (Array.isArray(diagnostics.cookies)) {
+    const fenceAll = repliesAsV4();
     for (const cookie of diagnostics.cookies) {
       if (!isObject(cookie)) continue;
       if (typeof cookie.name === "string") cookie.name = wrap(cookie.name);
       // A page sets its cookies' paths, and a path can hold a sentence.
-      if (typeof cookie.path === "string" && !PLAIN_PATH.test(cookie.path)) cookie.path = wrap(cookie.path);
+      if (typeof cookie.path === "string" && (fenceAll || !PLAIN_PATH.test(cookie.path))) cookie.path = wrap(cookie.path);
     }
   }
 

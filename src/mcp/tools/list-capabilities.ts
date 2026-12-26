@@ -41,6 +41,7 @@ import {
 } from "../../core/result-cache.js";
 import { RESULT_SCHEMA_VERSION } from "../../core/result-schema.js";
 import { getPackageVersion } from "../../core/version.js";
+import { settingProblems } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 
 // Server identity — kept in sync with src/mcp/server.ts. The version is
@@ -60,8 +61,8 @@ const inputSchema = {
  * Public env-var documentation table. Rows are read-only metadata
  * — NEVER list values, only names + scope + default.
  *
- * Anthropic / OpenAI etc. live under `auth`. A row with `default: ""`
- * means there is no built-in fallback (e.g. ANTHROPIC_API_KEY). Cost-guard knobs land under
+ * Anthropic / OpenAI etc. live under `auth`. A row without `default`
+ * has no built-in fallback (e.g. ANTHROPIC_API_KEY). Cost-guard knobs land under
  * `cost_guard` so AI agents can filter to one subsystem.
  *
  * `required: true` is for a variable PixelCheck does not work without;
@@ -84,7 +85,7 @@ function envTable(): Array<{
     | "reports"
     | "network"
     | "browser";
-  default: string;
+  default?: string;
   required?: true;
 }> {
   return [
@@ -94,14 +95,12 @@ function envTable(): Array<{
       description:
         "Needed by calibrate_critic and act's act and note steps. With it, a model, not the calling AI, does audits, reviews, extraction and see's goal.",
       scope: "auth",
-      default: "",
     },
     {
       name: "PIXELCHECK_JUDGE_BY",
       description:
         "Who judges: caller (the calling AI) or model. Default: model when the key is set. A call's `judge_by` wins.",
       scope: "auth",
-      default: "",
     },
     // ── network / browser / home ─────────────────────────────────
     {
@@ -109,56 +108,48 @@ function envTable(): Array<{
       description:
         "1: tools may open private addresses; a link-local one (169.254.0.0/16) needs PIXELCHECK_ALLOW_HOSTS. localhost, 127.0.0.1 and [::1] open without it.",
       scope: "network",
-      default: "",
     },
     {
       name: "PIXELCHECK_ALLOW_HOSTS",
       description:
         "Private hosts that tools and pages may reach, comma-separated: `staging.internal, 10.0.0.5:8080`. One on this machine needs its port (`localhost:8080`), a link-local one the address itself. A name counts wherever it resolves to: name only hosts you control. Cloud metadata stays blocked.",
       scope: "network",
-      default: "",
     },
     {
       name: "PIXELCHECK_UPSTREAM_RESOLVES",
       description:
         "1: the proxy in HTTPS_PROXY or HTTP_PROXY (http:// or socks5://) looks names up. It gets the name, not the address the guard checked, and must refuse private and local ones itself.",
       scope: "network",
-      default: "",
     },
     {
       name: "PIXELCHECK_USE_SYSTEM_PROXY",
       description:
         "1: without a proxy variable, pages go through the proxy of the macOS or Windows network settings; a PAC file is not supported.",
       scope: "network",
-      default: "",
     },
     {
       name: "PIXELCHECK_BLOCK_LOOPBACK",
       description:
         "1: refuse this machine's addresses, localhost too, whatever else is set.",
       scope: "network",
-      default: "",
     },
     {
       name: "PIXELCHECK_SCENARIO_DIRS",
       description:
         "More folders `scenarios_dir` and `personas_dir` may name, separated as in PATH.",
       scope: "artifacts",
-      default: "",
     },
     {
       name: "PIXELCHECK_SKIP_BROWSER_DOWNLOAD",
       description:
         "1: installing the package downloads no browser; `pixelcheck install` does.",
       scope: "browser",
-      default: "",
     },
     {
       name: "PIXELCHECK_STEALTH",
       description:
         "1: audits hide that the browser is automated.",
       scope: "browser",
-      default: "",
     },
     {
       name: "PIXELCHECK_MAX_SESSIONS",
@@ -176,7 +167,6 @@ function envTable(): Array<{
       name: "PIXELCHECK_UPLOAD_DIR",
       description: "Folder whose files act may upload.",
       scope: "browser",
-      default: "",
     },
     {
       name: "PIXELCHECK_HOME",
@@ -193,10 +183,14 @@ function envTable(): Array<{
       default: "summary",
     },
     {
+      name: "PIXELCHECK_REPLY",
+      description: "v4: replies have every field they had in 4.0, and all page diagnostics.",
+      scope: "artifacts",
+    },
+    {
       name: "PIXELCHECK_INLINE_IMAGE",
       description: "1: `see` and `act` reply with the screenshot. A call's `inline_image` wins.",
       scope: "artifacts",
-      default: "",
     },
     // ── cache ─────────────────────────────────────────────
     {
@@ -218,7 +212,6 @@ function envTable(): Array<{
       description:
         "1/true/yes: no result cache.",
       scope: "cache",
-      default: "",
     },
     // ── cost guard ────────────────────────────────────────
     {
@@ -244,7 +237,6 @@ function envTable(): Array<{
       name: "AUDIT_COST_GUARD_DISABLED",
       description: "1/true/yes: no cost guard.",
       scope: "cost_guard",
-      default: "",
     },
     // ── artifacts (per-primitive) ────────────────────────────────
     {
@@ -288,7 +280,6 @@ function envTable(): Array<{
       description:
         "Debugging only. 1: page diagnostics show cookie and storage values, except under secret-looking names.",
       scope: "artifacts",
-      default: "",
     },
     // ── memory / plan cache ──────────────────────────────────────
     {
@@ -301,7 +292,6 @@ function envTable(): Array<{
       name: "AUDIT_MEMORY_DISABLED",
       description: "1/true/yes: no agent memory.",
       scope: "memory",
-      default: "",
     },
     {
       name: "AUDIT_PLAN_CACHE_PATH",
@@ -313,7 +303,6 @@ function envTable(): Array<{
       name: "AUDIT_PLAN_CACHE_DISABLED",
       description: "1/true/yes: no planner cache.",
       scope: "memory",
-      default: "",
     },
     // ── logging ───────────────────────────────────────────
     {
@@ -326,13 +315,11 @@ function envTable(): Array<{
       name: "LOG_PRETTY",
       description: "1: readable logs, 0: JSON. Default: readable on a terminal.",
       scope: "logging",
-      default: "",
     },
     {
       name: "LOG_FILE",
       description: "Also write the log to this file.",
       scope: "logging",
-      default: "",
     },
   ];
 }
@@ -410,9 +397,11 @@ function describeTool(def: ToolDefinition<ToolContent>): Record<string, unknown>
 export function buildCapabilities(
   tools: readonly ToolDefinition<ToolContent>[],
 ): Record<string, unknown> {
+  const warnings = settingProblems();
   return {
     server: { name: SERVER_NAME, version: getPackageVersion() },
     result_schema_version: RESULT_SCHEMA_VERSION,
+    ...(warnings.length > 0 ? { warnings } : {}),
     tools: tools.map(describeTool),
     env: envTable(),
     cache: snapshotCacheInfo(),

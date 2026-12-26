@@ -169,7 +169,7 @@ describe("a reply served from the cache", () => {
     const text = (stampedTextResult("JudgeResult", z.any(), value).content[0] as { text: string })
       .text;
     expect(text.startsWith('{"cache":{"hit":true,"age_ms":600000')).toBe(true);
-    expect(JSON.parse(text)).toEqual({ ...value, schema_version: expect.any(String) });
+    expect(JSON.parse(text)).toEqual(value);
   });
 
   it("keeps the usual order when the result was not served from the cache", () => {

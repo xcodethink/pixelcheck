@@ -40,12 +40,43 @@ type, written to be read in full by a client that truncates long errors:
   report paths; `error` is cut to 500 characters;
 - fields that only matter when the call worked are emptied: a `compare`
   side's `judge` is `null`, echoed `criteria` are `[]`, and a screenshot
-  keeps only `path` and `sha256`;
+  keeps only `path`;
 - if the body is still too long, `diagnostics` lists are cut, then
   `diagnostics` is dropped and `dom` set to `null`, then other lists and
   text are shortened. A second line of `error` says what was cut.
 
 Every reply is JSON without indentation.
+
+### What an MCP reply leaves out
+
+The library returns a result whole, and the files it writes are whole. An MCP
+reply is read by an AI that pays for its length, so it leaves out what is of
+no use to that reader or is in the reply already:
+
+| Field | Left out of | When |
+|---|---|---|
+| `schema_version` | every reply with one JSON object, and `judge` in each side of a comparison | always; `list_capabilities` has `result_schema_version` |
+| `artifacts_dir` | results that describe a page (`see`, `act`, `extract`, `judge`, `compare` and its sides, `diagnose`), and a `JudgementRequest` | always: each file has its path. `run_tests` keeps it, since the paths of its failures start there |
+| `loaded_at`, `started_at`, `finished_at` | the same results | always; `duration_ms` stays, and so do a job's times |
+| `url_input` | the same results | when it is the address of `url_final`, or none was given |
+| `persona_id` | the same results | when the call named no persona |
+| `sha256`, `bytes`, `width`, `height` of a picture | `screenshot`, `layout.viewport_screenshot`, the screenshots of `act` steps | always; `path` stays |
+| `dom.headings` | `see`, `act`, `extract`, `judge` | when `dom.summary` lists all of them, which it does unless it was cut |
+| `steps[].cost_usd` | `act` | when the call's `cost_usd` is 0 |
+| `schema_used`, `instruction_used`, `selector_used` | `extract` | always: the call gave them |
+| `diagnostics.visual` | `judge`, and `judge` in each side of a comparison | always: it holds the scores and findings of the result in a second form. `diagnostics` goes too when nothing else is in it |
+| `findings_by_dimension` | `diagnose` | always: each finding names its `dimension` |
+| `url_input`, `url_final`, `title`, `screenshot`, `page_problem`, `rubrics`, `criteria`, `model` | `judge` in each side of a comparison | when the side, or the comparison, says the same |
+
+Those fields are optional in the published schemas. What went wrong, warnings,
+notices, the fences around page text and the paths of files are never left
+out.
+
+`PIXELCHECK_REPLY=v4` in the server's environment turns this off and makes
+`diagnostics: "full"` the default: a reply then has every field it had in
+4.0, and some new optional ones. It will be removed in 6.0. A value that is
+not known changes nothing; the server says so when it starts, and so do
+`list_capabilities` (`warnings`) and `doctor`.
 
 ### Screenshots and page layout in primitive results
 
@@ -54,7 +85,7 @@ step screenshots and on `layout.viewport_screenshot`) are the pixel size of
 the PNG file at `path`, read from its header. They are not the viewport: a
 full-page capture is as tall as the page, as wide as the page when it is
 wider than the viewport, and scaled by the device pixel ratio. They are
-absent only when the file's header cannot be read.
+absent when the file's header cannot be read, and in MCP replies.
 
 Before a full-page capture, `see`, `act` (its final capture, `screenshot`
 steps with `full_page` and `note` steps), `extract` and the tools built on
@@ -295,7 +326,7 @@ returns them all in `diagnostics`. An MCP reply holds, by default:
 - `popups` when the page opened any: the first five, each with the first 500
   characters of its text.
 - `visual`, unchanged, when visual scoring was asked for.
-- `file`: the path of `diagnostics.json` in the call's `artifacts_dir`, which
+- `file`: the path of `diagnostics.json` in the folder of the call, which
   holds the full object, redacted and fenced as a full reply is, readable by
   its owner only.
 
@@ -315,7 +346,7 @@ after the JSON, and the result has `inline_image`:
 - `width` and `height`: the image's own size, smaller than what it shows when
   it was scaled down.
 
-The parts are `image-part-1.jpg` and so on in the call's `artifacts_dir`. A
+The parts are `image-part-1.jpg` and so on in the folder of the call. A
 reply that has no image although one was asked for says why and has no
 `inline_image`. The library never sets the field.
 
@@ -540,13 +571,17 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   several loads, the engine `caller` on
   `ExtractResult`, `mocks`, `offline` and `mocked` (see "Simulated answers"
   above), `saved_test` on `ActResult` (see "Saved tests" above), and `optional_api_keys` in a tool's requirements. `EnvVarDoc.required` is
-  optional: a row without it is an optional variable.
+  optional: a row without it is an optional variable, and one without `default` has none.
   `CompareResult.overall_winner` is now always the side that won more
   criteria. The library's results have `diagnostics` as in 2.x.
+  MCP replies leave out the fields listed in "What an MCP reply leaves out"
+  above, which are optional in the schemas now, and `list_capabilities` can
+  have `warnings`.
   **Migration**: a consumer that reads those four fields from
   an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
   in the server's environment, or reads them from the JSON at
-  `diagnostics.file`.
+  `diagnostics.file`. One that reads a left-out field sets
+  `PIXELCHECK_REPLY=v4` until it no longer does.
 
 - **1.4.0** (additive minor) — added optional `summary.planned` on `AuditRun`:
   the number of units the matrix asked for, alongside `summary.total`, which
@@ -564,7 +599,7 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
 - **1.3.0** (additive minor) — added optional `diagnostics?: DiagnosticsSchema` field on four primitive result envelopes (`SeeResult`, `ActResult`, `ExtractResult`, `CompareResult`). Carries multi-dimensional audit data: `popups`, `network`, `cookies`, `storage` (PR-B fills), `performance` (PR-C), `visual` (PR-D). Sub-schemas in this release are intentionally permissive placeholders (`passthrough()`); subsequent PRs in Phase 0 fill concrete fields without further version bumps. No existing envelope or field changed shape. See [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md).
 
 
-Stamped at the top of every emitted result object via `attachSchemaVersion(...)` and validated against the corresponding Zod schema by `validateResult(...)`. The constant is the **single source of truth** — every emitted artefact (audit.json, MCP responses, benchmark/calibration JSON, generated JSON Schemas, the SQLite `audit_runs.schema_version` column) reflects this value.
+Stamped at the top of every result object that is written to a file, and of MCP replies with `PIXELCHECK_REPLY=v4`, via `attachSchemaVersion(...)` and validated against the corresponding Zod schema by `validateResult(...)`. The constant is the **single source of truth** — every emitted artefact (audit.json, benchmark/calibration JSON, generated JSON Schemas, the SQLite `audit_runs.schema_version` column) reflects this value.
 
 ## 3. SemVer policy
 

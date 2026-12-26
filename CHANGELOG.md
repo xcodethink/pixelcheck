@@ -279,8 +279,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `diagnostics: "full"` or set `PIXELCHECK_DIAGNOSTICS=full` in the server's
   environment. If the file cannot be written, the reply holds everything and
   says so. The library's results are unchanged.
-- **Replies are JSON without indentation**, for every tool. The content is
-  the same.
+- **Replies leave out what the calling AI has no use for or has been told
+  already**: the version of the result format, the folder of the call, times
+  of day, the size and checksum of a screenshot, the address you gave when
+  the page is at that address, the default persona, headings that the page
+  summary lists, and copies of a result's own scores and findings. A `see`
+  reply for an ordinary page went from 2,243 to 1,603 characters. Errors,
+  warnings, notices and file paths are never left out.
+  `PIXELCHECK_REPLY=v4` in the server's environment brings all of it back,
+  with full page diagnostics; it goes away in 6.0. The library's results and
+  report files are unchanged. [MIGRATION.md](MIGRATION.md) names every field.
+- **Replies are JSON without indentation**, for every tool.
 - **A cookie path such as `/` or `/app` is no longer fenced** as page text
   in a reply. Longer paths, and paths with other characters, still are.
 - The result contract is now 3.0.0; the published schemas gained optional

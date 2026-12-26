@@ -19,6 +19,7 @@
 import { runDoctor, renderDoctorReport } from "../../commands/doctor.js";
 import { auditsReady, exitCodeFor } from "../../commands/doctor-sections.js";
 import { textResult, type ToolResult } from "../result.js";
+import { settingProblems, withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
@@ -58,7 +59,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     `exitCode: ${report.exitCode} for everything (\`pixelcheck doctor\`), ${pageToolsCode} for the page tools ` +
       "alone (`pixelcheck doctor --for mcp`); 0 = ready, 1 = a blocking failure",
   ].join("\n");
-  const result = textResult(body);
+  const result = withNotice(textResult(body), settingProblems().join("\n"));
   return pageToolsReady ? result : { ...result, isError: true };
 }
 

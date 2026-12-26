@@ -195,7 +195,7 @@ describe("an audit without a key", () => {
     await step("s1", "see", { session, url: `${base}/plans` });
     const bought = await call("act", { session, steps: [{ type: "click", selector: "button" }] });
     expect(textOf(bought)).toContain("audit_step: recorded as s2. That was the last step");
-    expect(json(bought).dom.headings).toContainEqual(expect.stringContaining("Thank you"));
+    expect(json(bought).dom.summary).toContain("Thank you");
     const more = await call("see", { session });
     expect(textOf(more)).toContain("all of its 2 steps");
 

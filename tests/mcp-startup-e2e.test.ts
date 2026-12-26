@@ -49,11 +49,11 @@ function env(): Record<string, string> {
 }
 
 /** Connect a client to `entry`, collecting the server's stderr. */
-async function connect(entry: string): Promise<{ client: Client; stderr: () => string; close: () => Promise<void> }> {
+async function connect(entry: string, more: Record<string, string> = {}): Promise<{ client: Client; stderr: () => string; close: () => Promise<void> }> {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [entry],
-    env: env(),
+    env: { ...env(), ...more },
     stderr: "pipe",
   });
   let stderr = "";
@@ -74,6 +74,20 @@ describe("pixelcheck-mcp handshake and startup", () => {
       expect(s.stderr()).toContain(`pixelcheck-mcp ${VERSION} running on stdio, waiting for an MCP client`);
       // Not a terminal: no "run by hand" line.
       expect(s.stderr()).not.toContain("not run by hand");
+    } finally {
+      await s.close();
+    }
+  }, 30_000);
+});
+
+describe("a setting it cannot use", () => {
+  it("is said on stderr and by list_capabilities, and the server works", async () => {
+    const s = await connect(SERVER_ENTRY, { PIXELCHECK_REPLY: "v3" });
+    try {
+      const { content } = (await s.client.callTool({ name: "list_capabilities", arguments: {} })) as { content: Array<{ text: string }> };
+      const said = 'PIXELCHECK_REPLY is "v3", which it does not know, so replies have their usual fields. Its one value is v4: the fields of 4.0.';
+      expect((JSON.parse(content[0]!.text) as { warnings: string[] }).warnings).toEqual([said]);
+      expect(s.stderr()).toContain(`${said}\n`);
     } finally {
       await s.close();
     }
