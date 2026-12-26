@@ -104,7 +104,8 @@ import { getLogger } from "./logger.js";
  *           `diagnostics.network`, `cookies`, `storage` and `performance`
  *           by default: `summary`, `failures` and `file` stand for them.
  *           `diagnostics: "full"` and the library's results keep them. The
- *           schemas themselves only gained optional fields.
+ *           schemas themselves only gained optional fields, among them
+ *           `network_guard` on AuditRun and BenchmarkReport.
  */
 export const RESULT_SCHEMA_VERSION = "3.0.0";
 
@@ -507,6 +508,25 @@ export const ScenarioRunResultSchema = z.object({
   agent_summary: AgentSummarySchema.optional(),
 });
 
+/** What the network guard did in a run that asked for it. */
+export const NetworkGuardSummarySchema = z.object({
+  status: z.enum(["on", "partial", "off"]),
+  allowed: z.array(z.string()).optional(),
+  blocked: z.array(
+    z.object({
+      address: z.string(),
+      reason: z.string(),
+      resolved_to: z.string().optional(),
+      requests: z.number().int().positive(),
+      allow_hosts_entry: z.string().optional(),
+      scenario_id: z.string(),
+      persona_id: z.string(),
+    }),
+  ),
+  requests_not_listed: z.number().int().positive().optional(),
+  notes: z.array(z.string()).optional(),
+});
+
 export const AuditRunSchema = z.object({
   schema_version: SchemaVersionField,
   run_id: z.string(),
@@ -530,6 +550,7 @@ export const AuditRunSchema = z.object({
     critical_issues: z.number().int().nonnegative(),
   }),
   config: ProjectConfigSchema,
+  network_guard: NetworkGuardSummarySchema.optional(),
   redact_patterns: z.array(z.string()).optional(),
 });
 
@@ -711,6 +732,7 @@ export const BenchmarkReportSchema = z.object({
     navigator: z.string(),
     navigator_economy: z.string(),
   }),
+  network_guard: NetworkGuardSummarySchema.optional(),
 });
 
 // ─────────────────────────────────────────────────────────────

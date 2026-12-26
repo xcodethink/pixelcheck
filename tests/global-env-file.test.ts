@@ -141,6 +141,7 @@ describe("loadGlobalEnvFile", () => {
     NODE_ENV: "Node's convention",
     NODE_EXTRA_CA_CERTS: "Node's own, read as Node starts",
     PLAYWRIGHT_BROWSERS_PATH: "Playwright's own",
+    XDG_CURRENT_DESKTOP: "the desktop's (Linux)",
   };
 
   it("accepts every variable the source reads by name", () => {

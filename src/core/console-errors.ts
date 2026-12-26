@@ -211,6 +211,20 @@ function failedAddress(
   return cors ? { url: cors[1]!, kind: CORS_MESSAGE, error: "net::ERR_FAILED" } : undefined;
 }
 
+/** Chromium's message for a WebSocket that did not open; its location is the script's, not the address's. */
+const WEBSOCKET_FAILED = /^WebSocket connection to '([^']+)' failed/;
+
+/** The address a browser's own console message says failed to load, if it is such a message. */
+export function addressOfFailure(text: string, location: string | undefined): string | undefined {
+  return failedAddress(text, location)?.url ?? WEBSOCKET_FAILED.exec(text)?.[1];
+}
+
+/** The address a kept entry says failed, whichever of the browser's reports it was made from. */
+export function failedAddressOf(entry: ConsoleError): string | undefined {
+  if (entry.type === "requestfailed") return /^\S+ (\S+)$/.exec(entry.text)?.[1];
+  return entry.type === "console" ? addressOfFailure(entry.text, entry.location) : undefined;
+}
+
 /** How many addresses, and failures of one address, are kept to match reports. */
 const ADDRESSES_KEPT = 200;
 const FAILURES_KEPT_PER_ADDRESS = 20;

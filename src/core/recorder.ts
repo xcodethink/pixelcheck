@@ -3,13 +3,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Page, Frame } from "playwright";
 import type { ConsoleError } from "./types.js";
-import { ConsoleErrorLog, listenForConsoleErrors } from "./console-errors.js";
+import { ConsoleErrorLog, failedAddressOf, listenForConsoleErrors } from "./console-errors.js";
 // The previous version of the redaction pass swallowed its failures under a
 // comment saying the caller should log them, to avoid coupling this file to
 // the logger. No caller did, so a security control could fail for the life of
 // the code without saying so. runner.ts and stagehand-wrapper.ts both import
 // this; the coupling is the house style and costs less than the silence.
 import { getLogger } from "./logger.js";
+import { currentNetGuard, refusedBy } from "./net-guard/scope.js";
 import { scrollForLazyContent } from "./lazy-scroll.js";
 import { takeMaskingTurn } from "./masking-turn.js";
 import { SAFE_FIELD_WORDS, SENSITIVE_FIELD_HINT } from "../agent/dom-summary.js";
@@ -36,8 +37,14 @@ export class Recorder {
   }
 
   private attachListeners(): void {
-    // Each problem once, as `see` and `act` collect them.
-    listenForConsoleErrors(this.page, (entry) => this.consoleErrors.add(entry));
+    // Each problem once, as `see` and `act` collect them. What the network
+    // guard refused is not the page's problem: the run reports it itself.
+    const guard = currentNetGuard();
+    listenForConsoleErrors(this.page, (entry) => {
+      const failed = guard && failedAddressOf(entry);
+      if (guard && failed && refusedBy(guard, failed)) return;
+      this.consoleErrors.add(entry);
+    });
   }
 
   async screenshot(

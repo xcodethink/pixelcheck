@@ -19,6 +19,7 @@ import type { AuditRun } from "./types.js";
 import { redactDeep } from "./secrets.js";
 import { escapeHtml, ESCAPE_HTML_BROWSER_SOURCE } from "./html-escape.js";
 import { renderRunWarnings } from "./reporter.js";
+import { networkGuardLines } from "./net-guard/run-guard.js";
 import {
   SPA_I18N,
   SPA_DEFAULT_LOCALE,
@@ -153,7 +154,7 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   <span class="meta" id="metaProject"></span>
   <span class="meta" id="metaRun"></span>
 </header>
-${renderRunWarnings(warnings)}
+${renderRunWarnings([...networkGuardLines(audit.network_guard), ...warnings])}
 
 <div class="container">
   <div class="summary" id="summary"></div>

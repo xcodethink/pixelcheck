@@ -111,7 +111,10 @@ describe("steps that act on the page run once", () => {
     );
     const g = globalThis as { __customRuns?: number };
     g.__customRuns = 0;
-    const result = await executeStep(step("custom", { handler: pathToFileURL(handler).href }), makeCtx());
+    const result = await executeStep(step("custom", { handler: pathToFileURL(handler).href }), {
+      ...makeCtx(),
+      allowCustomHandlers: true,
+    });
     expect(result.status).not.toBe("pass");
     expect(g.__customRuns).toBe(1);
   });

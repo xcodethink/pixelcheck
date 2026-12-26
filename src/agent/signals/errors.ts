@@ -14,6 +14,8 @@
  */
 
 import type { Page, ConsoleMessage, Request } from "playwright";
+import { addressOfFailure } from "../../core/console-errors.js";
+import { currentNetGuard, refusedBy } from "../../core/net-guard/scope.js";
 import { redactText, redactUrl } from "../../core/url-redaction.js";
 
 export interface ErrorRecord {
@@ -60,6 +62,7 @@ export class ErrorSignalCollector {
     if (t !== "error" && t !== "warning") return;
     const text = safeText(msg);
     if (this._isIgnored(text)) return;
+    if (this._refused(addressOfFailure(text, msg.location().url))) return;
     this._records.push(redactRecord({
       type: "console",
       severity: t === "error" ? "error" : "warning",
@@ -80,6 +83,7 @@ export class ErrorSignalCollector {
     }));
   };
   private _onRequestFailed = (req: Request): void => {
+    if (this._refused(req.url())) return;
     const text = `${req.method()} ${req.url()} — ${req.failure()?.errorText ?? "failed"}`;
     if (this._isIgnored(text)) return;
     this._records.push(redactRecord({
@@ -97,6 +101,7 @@ export class ErrorSignalCollector {
     // Skip XHR/fetch — those are handled by application code and tracked in NetworkSignal.
     const rtype = req.resourceType();
     if (rtype === "xhr" || rtype === "fetch") return;
+    if (this._refused(res.url())) return;
     const text = `${status} on ${rtype} ${res.url()}`;
     if (this._isIgnored(text)) return;
     this._records.push(redactRecord({
@@ -108,7 +113,15 @@ export class ErrorSignalCollector {
     }));
   };
 
+  /** The guard the page is behind, if any: what it refused is not the page's error. */
+  private readonly _guard = currentNetGuard();
+
   constructor(private _page: Page) {}
+
+  /** Whether the failure of `url` is the network guard's refusal. */
+  private _refused(url: string | undefined): boolean {
+    return url !== undefined && this._guard !== undefined && refusedBy(this._guard, url) !== undefined;
+  }
 
   setIgnorePatterns(patterns: string[]): void {
     this._ignorePatterns = patterns.map((p) => new RegExp(p));

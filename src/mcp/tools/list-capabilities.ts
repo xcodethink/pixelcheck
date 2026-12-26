@@ -100,7 +100,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_PRIVATE",
       description:
-        "Set to 1 to let the tools open private network addresses, which are blocked otherwise; link-local addresses (169.254.0.0/16) stay blocked unless PIXELCHECK_ALLOW_HOSTS names them. It does not open this machine: localhost, 127.0.0.1 and [::1] open without it, and other spellings such as 0.0.0.0 stay closed.",
+        "Set to 1 to let the tools open private network addresses. Link-local addresses (169.254.0.0/16) stay blocked unless PIXELCHECK_ALLOW_HOSTS names them. It does not cover this machine: localhost, 127.0.0.1 and [::1] open without it; 0.0.0.0 stays closed.",
       scope: "network",
       default: "",
       required: false,
@@ -108,7 +108,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_HOSTS",
       description:
-        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked.",
+        "Private hosts the tools may open and pages may reach: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`); one for a link-local address must name the address itself. A name is allowed at any private address it resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked.",
       scope: "network",
       default: "",
       required: false,
@@ -116,7 +116,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_UPSTREAM_RESOLVES",
       description:
-        "Set to 1 when the tools reach the web through an http:// proxy (HTTPS_PROXY or HTTP_PROXY) that must look names up itself, such as a corporate proxy for names this machine cannot resolve. Without it, the network guard sends that proxy only the addresses it checked. With it, the proxy gets the name, and must refuse private and local addresses itself.",
+        "Set to 1 when the http:// proxy in HTTPS_PROXY or HTTP_PROXY must look names up itself, such as a corporate one for names this machine cannot resolve. Without it, that proxy gets only the addresses the network guard checked. With it, the proxy must refuse private and local addresses itself.",
       scope: "network",
       default: "",
       required: false,
@@ -124,15 +124,23 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_BLOCK_LOOPBACK",
       description:
-        "Set to 1 to refuse localhost, 127.0.0.1, [::1] and every other address of this machine, whatever else is set.",
+        "Set to 1 to refuse every address of this machine, localhost included, whatever else is set.",
       scope: "network",
+      default: "",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_SCENARIO_DIRS",
+      description:
+        "Folders outside the project that `scenarios_dir` and `personas_dir` may name, separated as in PATH.",
+      scope: "artifacts",
       default: "",
       required: false,
     },
     {
       name: "PIXELCHECK_SKIP_BROWSER_DOWNLOAD",
       description:
-        "Set to 1 to skip the browser download when the package is installed (PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 works too). Install it later with `pixelcheck install`.",
+        "Set to 1 to install the package without its browser (PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 works too); `pixelcheck install` gets it later.",
       scope: "browser",
       default: "",
       required: false,

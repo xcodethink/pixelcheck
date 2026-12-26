@@ -227,6 +227,12 @@ The auditor automatically creates a mail.tm temp inbox at scenario start if any 
     extension_path: ../../my-extension/dist
 ```
 
+A handler is a program that runs on your machine, so a run loads none unless
+you pass `--allow-custom-handlers` to `pixelcheck run` (in a program,
+`runAudit({ allowCustomHandlers: true })`). Without it the file is not loaded,
+the step fails, and the message names the file. The network guard does not
+cover connections a handler opens by itself.
+
 Custom handlers are loaded at runtime via `await import(handlerPath)`, so the
 file must be runnable JavaScript on your Node (ship `.js`/`.mjs`, not `.ts`,
 unless you run pixelcheck under a TS loader). Don't import from pixelcheck's

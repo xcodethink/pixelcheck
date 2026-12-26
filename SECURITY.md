@@ -326,34 +326,77 @@ no longer reported.
 
 ---
 
-## The network guard covers MCP tool calls only
+## What the network guard covers
 
-Inside an MCP tool call, every request the browser makes goes through
-PixelCheck's network guard, which refuses private network and cloud
+PixelCheck's network guard is a proxy in the PixelCheck process that a
+browser sends every request through. It refuses private network and cloud
 metadata addresses, and this machine's addresses for a page that came from
-elsewhere (the README's Safety section describes it). The command line and
-the library run without it:
+elsewhere (the README's Safety section describes it).
 
-- In an AI-driven command-line run (`audit`, `explore`, an autonomous
-  scenario), a visit the model writes is checked by its address and by the
-  page the browser is on when the navigation ends, and nothing after that.
-  The page can still send the browser elsewhere with a meta refresh or a
-  script, and the requests it makes go out unchecked. PixelCheck looks the
-  name up and the browser looks it up again, so a name whose DNS answer
-  changes in between reaches what the second answer says.
-- The library's `see`, `act`, `extract`, `judge`, `compare` and `diagnose`
-  open the address they are given without a check.
+| Where a page is opened | Guard | Changed with |
+|---|---|---|
+| An MCP tool call | on | `PIXELCHECK_ALLOW_HOSTS`, `PIXELCHECK_ALLOW_PRIVATE` |
+| `pixelcheck run`, `explore`, `benchmark` | on | the same, `--no-guard`, `--guard` |
+| `runAudit` in your own program | off | `netGuard: "auto"` or `"on"` |
+| The library's `see`, `act`, `extract`, `judge`, `compare`, `diagnose` | off | nothing |
 
-So a page opened from the command line or the library can reach a service
-on this machine or your network, and show it to the model or put it in a
-report.
+**Runs from the command line.** You wrote the config and the scenario, so
+the addresses in them open, on their port, on this machine and on your
+network: `base_url`, `admin_url`, a scenario's `start_url`, each step's
+`url`, a benchmark task's URLs, and `--url`. An address that a page or an
+email supplied during the run (`${store.x}` as the host) is not one of them.
+Everything else a page reaches for is judged as in a tool call: a redirect,
+an iframe, an image, a WebSocket or a script's request to another private or
+local address is refused before it is made. The address check before a run
+goes by the same rule at each redirect.
 
-- Use the command line and the library on sites you own or trust.
-- To let an AI browse sites you do not trust, use the MCP server.
+- A page on this machine may use this machine's other local servers, under
+  whatever name it calls them: images, scripts, frames, `fetch`, WebSockets,
+  links and redirects. PixelCheck knows such a request by what the browser
+  says of it: the page that made it and every redirect on its way are on
+  this machine. A request that a site elsewhere made or passed on is
+  refused, also when it goes through a local server that redirects.
+- A page that hides where a request comes from (`Referrer-Policy:
+  no-referrer`) is taken to be on this machine only while no page from
+  elsewhere has been opened in that unit. After one has, its images and
+  links to a local server under another host name are refused.
+- An `https` port of this machine that you wrote, or that a page on this
+  machine called, takes a connection from any page of the unit, because the
+  guard cannot read inside TLS.
+- To open what is refused, name it in `PIXELCHECK_ALLOW_HOSTS` with its port.
+- Cloud metadata endpoints are never opened, also when a scenario names one.
 
-Putting the command line and the library behind the guard would refuse the
-local and private addresses they open today, which existing setups rely
-on. This release keeps that behaviour and states the boundary instead.
+**When it cannot be used.** The guard forwards only through an `http://`
+proxy. When a persona or a proxy variable names a `socks5://` or `https://`
+proxy, or this machine's network settings name a proxy (which the browser
+would no longer use), the pages open without the guard, and the terminal and
+the report say so. `--guard` stops the run instead. Behind a proxy in the
+network settings, `--guard` connects directly; set `HTTPS_PROXY` and
+`HTTP_PROXY` to have both.
+
+**What it does not cover.** The code of a `custom` step, and a program of
+yours that opens connections itself. With `--no-guard`, and in the library
+functions above, a page can reach any service on this machine and your
+network, and show it to the model or put it in a report. A visit the model
+writes is then still checked by its address and by the page the browser is
+on when the navigation ends, and nothing after that. To let an AI browse
+sites you do not trust, use the MCP server or leave the guard on.
+
+---
+
+## Files and folders a client or a scenario can name
+
+- **Custom step handlers.** A `custom` step names a JavaScript file that
+  runs in the PixelCheck process, with everything your account can do.
+  `pixelcheck run` loads none unless you pass `--allow-custom-handlers`
+  (`allowCustomHandlers: true` in `runAudit`): the step fails, and the
+  message names the file. Pass it only for scenarios you trust.
+- **Folders an MCP client names.** `scenarios_dir` and `personas_dir` of
+  `list_scenarios`, `list_personas` and `audit_url` are read when their real
+  path, links followed, is in the project the server was started in, in the
+  folders that come with PixelCheck, or in one that
+  `PIXELCHECK_SCENARIO_DIRS` names. The list tools name only files that are
+  scenarios or personas, and count the others.
 
 ---
 

@@ -24,6 +24,9 @@ import { screenshotMasked } from "./masked-screenshot.js";
 import { PAGE_READ_LIMIT_MS } from "./page-read-limit.js";
 import { executeStep, type StepContext } from "../handlers/index.js";
 import { readInterpolatedEnvKeys } from "./scenario.js";
+import { RunGuard, type NetGuardMode } from "./net-guard/run-guard.js";
+import { writtenUrls } from "./written-urls.js";
+import { handlersNotLoaded } from "./custom-handlers.js";
 import { resolvePersonaSecrets } from "./persona.js";
 import { ensureReportsGitignore } from "./report-dir.js";
 import { isSecretCredentialName } from "./url-redaction.js";
@@ -75,6 +78,19 @@ export interface RunnerOptions {
   observerPort?: number;
   /** Verbose event logging. Default: false */
   verbose?: boolean;
+  /**
+   * The network guard (src/core/net-guard/run-guard.ts): each unit's pages
+   * reach the addresses in the config and the scenario, and no other private
+   * or local address. `auto` guards every unit it can be used for, `on`
+   * throws when it cannot be used, `off` (the default) opens everything.
+   * Inside an MCP tool call the call's own guard applies whatever this says.
+   */
+  netGuard?: NetGuardMode;
+  /**
+   * Load the handler files that `custom` steps name, and run their code on
+   * this machine. Default false: such a step fails and says how to allow it.
+   */
+  allowCustomHandlers?: boolean;
 }
 
 /**
@@ -129,6 +145,11 @@ async function runAuditInner(
   warnings: string[];
 }> {
   await requireAgentFor(opts.matrix.map((m) => m.scenario));
+  // Before anything is written: with "on", a run the guard cannot be used for does not start.
+  const guard = await RunGuard.prepare(
+    opts.netGuard ?? "off",
+    new Set(opts.matrix.flatMap((m) => opts.personas.get(m.personaId) ?? [])),
+  );
 
   const concurrency = opts.concurrency ?? opts.config.default_concurrency;
   const limit = pLimit(concurrency);
@@ -192,6 +213,12 @@ async function runAuditInner(
   const results: ScenarioRunResult[] = [];
   const executionFailures: UnitExecutionFailure[] = [];
   const runWarnings = new Set<string>();
+  if (!opts.allowCustomHandlers) {
+    for (const { scenario } of opts.matrix) {
+      const notLoaded = handlersNotLoaded(scenario);
+      if (notLoaded) runWarnings.add(notLoaded);
+    }
+  }
   const totalCost = { value: 0 };
   let stoppedForBudget = false;
 
@@ -230,20 +257,25 @@ async function runAuditInner(
         );
       }
       const { result, executionFailure } = await throttle.run(origin, () =>
-        runOne({
-          config: opts.config,
-          persona: unitPersona,
-          scenario,
-          runDir,
-          headless: opts.headless ?? true,
-          stripeSecrets,
-          redactPatterns,
-          baselineDir: opts.baselineDir,
-          recordTrace: opts.recordTrace ?? false,
-          eventBus: unitBus,
-          observer,
-          warnings: runWarnings,
-        }),
+        guard.run(
+          { persona: unitPersona, scenarioId: scenario.id, urls: () => writtenUrls(opts.config, scenario, unitPersona, stripeSecrets) },
+          () =>
+            runOne({
+              config: opts.config,
+              persona: unitPersona,
+              scenario,
+              runDir,
+              headless: opts.headless ?? true,
+              stripeSecrets,
+              redactPatterns,
+              baselineDir: opts.baselineDir,
+              recordTrace: opts.recordTrace ?? false,
+              eventBus: unitBus,
+              observer,
+              warnings: runWarnings,
+              allowCustomHandlers: opts.allowCustomHandlers ?? false,
+            }),
+        ),
       );
       totalCost.value += result.cost_usd;
       if (totalCost.value >= budget) {
@@ -346,6 +378,9 @@ async function runAuditInner(
     );
   }
 
+  const guardSummary = opts.netGuard === undefined ? undefined : guard.summary();
+  if (guardSummary) audit.network_guard = guardSummary;
+
   audit.redact_patterns = withInterpolatedEnvValues(redactPatterns);
   return { audit, eventBus: runEventBus, executionFailures, warnings: [...runWarnings] };
 }
@@ -396,6 +431,7 @@ interface RunOneOpts {
   observer?: ObserverServer;
   /** The run's warnings; the unit adds what it could not do. */
   warnings?: Set<string>;
+  allowCustomHandlers: boolean;
 }
 
 /** Best-effort screenshot of the page at the point a unit stopped. */
@@ -602,6 +638,7 @@ async function runOne(
       stripeSecrets: opts.stripeSecrets,
       baselineDir: opts.baselineDir,
       diffResults,
+      allowCustomHandlers: opts.allowCustomHandlers,
     };
 
     // ── Mode branching: scripted vs autonomous ──────────────────

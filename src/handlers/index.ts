@@ -19,6 +19,7 @@ import { parseAxeTags, expandAxeStandard } from "../core/wcag.js";
 import { runComputerUseTask } from "../core/computer-use.js";
 import { ComputerUseLimitError } from "../core/computer-use-limit.js";
 import { substituteTemplate, substituteTemplateForModel } from "../core/scenario.js";
+import { hostIsOpen } from "../core/written-urls.js";
 import { fileNamePart } from "../core/unit-id.js";
 import { withRetry } from "../core/retry.js";
 import { waitForMessage } from "../core/email.js";
@@ -33,6 +34,7 @@ import {
 } from "../core/stagehand-act-result.js";
 import { ActMaybeAppliedError, clickVerb, provesNothingDone, type ClickVerb } from "../core/act-fallback.js";
 import { CallCancelledError, cancelOr } from "../core/call-scope.js";
+import { CustomHandlerRefusedError } from "../core/custom-handlers.js";
 
 export interface StepContext {
   page: Page;
@@ -54,6 +56,8 @@ export interface StepContext {
   baselineDir?: string;
   /** Diff results accumulator */
   diffResults: DiffResult[];
+  /** Whether a `custom` step may load its handler file. Without it the step fails, and the file is not loaded. */
+  allowCustomHandlers?: boolean;
 }
 
 /**
@@ -133,7 +137,8 @@ export async function executeStep(
     return {
       step_id: step.id,
       step_type: step.type,
-      status: step.critical ? "fail" : "warn",
+      // Code that was not allowed to run is not a step that passed with a warning.
+      status: step.critical || err instanceof CustomHandlerRefusedError ? "fail" : "warn",
       duration_ms: Date.now() - startedAt,
       error: message,
       retries_used: retriesUsed,
@@ -182,7 +187,7 @@ async function dispatch(step: Step, ctx: StepContext, origin: StepOrigin): Promi
     case "computer_use":
       return await handleComputerUse(step, ctx, origin);
     case "custom":
-      return await handleCustom(step, ctx);
+      return await handleCustom(step, ctx, origin);
     default: {
       const _exhaustive: never = step;
       throw new Error(`Unknown step type: ${(_exhaustive as Step).type}`);
@@ -232,8 +237,11 @@ async function handleVisit(
     // in the chain the run began.
     await assertModelVisitAllowed(url, ctx.scenario.start_url);
   } else {
-    // A scenario's visit starts a new chain for the network guard.
-    beginChainFor(ctx.page, url);
+    // A scenario's visit starts a new chain for the network guard, unless
+    // what an earlier step read (a link in a page or an email) chose the
+    // host: that is not an address the user wrote.
+    const written = substituteTemplate(step.url, { ...tplCtx(ctx), store: undefined });
+    if (!hostIsOpen(written)) beginChainFor(ctx.page, url);
   }
   const before = ctx.page.url();
   // Whether the main frame committed a page for this visit: a redirect can
@@ -316,11 +324,11 @@ function withoutHash(url: string): string {
 
 /**
  * A redirect can land a model-written visit somewhere the URL check
- * refuses. Inside an MCP call the guard's proxy judged every hop; from the
- * command line there is no proxy, so check where the navigation ended, and
- * leave a refused page at once. This is the only check there: a page can
- * still send the browser elsewhere after it, with a meta refresh or a
- * script.
+ * refuses. Behind the network guard its proxy judged every hop; in a run
+ * without it (`--no-guard`, or a proxy the guard cannot use) there is no
+ * proxy, so check where the navigation ended, and leave a refused page at
+ * once. This is the only check there: a page can still send the browser
+ * elsewhere after it, with a meta refresh or a script.
  */
 async function leaveIfRefused(ctx: StepContext, url: string): Promise<void> {
   const landed = ctx.page.url();
@@ -1150,10 +1158,12 @@ async function handleComputerUse(
 async function handleCustom(
   step: Extract<Step, { type: "custom" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
   // Custom handlers are loaded via dynamic import. They must export a default
   // async function (step, ctx) => Partial<StepResult>.
   const handlerPath = step.handler;
+  if (origin === "model" || !ctx.allowCustomHandlers) throw new CustomHandlerRefusedError(handlerPath, origin);
   try {
     const mod = (await import(handlerPath)) as {
       default?: (s: typeof step, c: StepContext) => Promise<Partial<StepResult>>;

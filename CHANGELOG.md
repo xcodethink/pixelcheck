@@ -35,6 +35,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`pixelcheck run`, `explore` and `benchmark` have the network guard on.**
+  A page cannot reach a private or local address that the config, the
+  scenario or the command line does not name, by a redirect, a frame, an
+  image or a WebSocket. A page on this machine may use its other local
+  servers. A refused address is listed in the terminal and in every report
+  with the way to allow it, is not counted as a problem of the page, and
+  makes the exit code 1. `--no-guard` turns the guard off, `--guard` refuses
+  to run where it cannot be used, and `runAudit` takes `netGuard`. The
+  report has the details under `network_guard`. See
+  [MIGRATION.md](MIGRATION.md#v4x--v500).
+- **A `custom` step's file is loaded only with `--allow-custom-handlers`**
+  (`allowCustomHandlers` in `runAudit`). Without it the step fails and the
+  message names the file.
+- **`list_scenarios`, `list_personas` and `audit_url` read folders inside the
+  project only**, those that come with PixelCheck, and the ones
+  `PIXELCHECK_SCENARIO_DIRS` names.
 - **The accessibility table is complete for WCAG 2.1 A and AA and for the
   criteria 2.2 adds.** 3.2.3, 3.2.4, 3.3.3, 3.3.4, 2.4.12, 2.4.13 and 3.3.9
   were missing, so an issue under one of them was counted as unmapped.

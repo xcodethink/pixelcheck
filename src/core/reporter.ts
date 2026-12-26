@@ -6,6 +6,7 @@ import { HistoryFileError, loadHistory, type HistoryEntry } from "./history.js";
 import { getLogger } from "./logger.js";
 import { escapeHtml } from "./html-escape.js";
 import { isRunScored, isUnitScored, NOT_SCORED_TEXT } from "./unit-score.js";
+import { networkGuardLines } from "./net-guard/run-guard.js";
 
 /**
  * Write JSON report (machine-readable, primary source of truth).
@@ -83,6 +84,13 @@ export function writeMarkdownSummary(
   lines.push(`| Total issues | ${audit.summary.total_issues} |`);
   lines.push(`| Critical issues | ${audit.summary.critical_issues} |`);
   lines.push("");
+  const guardLines = networkGuardLines(audit.network_guard);
+  if (guardLines.length > 0) {
+    lines.push("## Network guard");
+    lines.push("");
+    for (const line of guardLines) lines.push(`- ${escapeMdCell(line)}`);
+    lines.push("");
+  }
   lines.push("## Results");
   lines.push("");
   for (const r of audit.results) {
@@ -403,7 +411,7 @@ function renderHtml(
     Cost: $${audit.summary.total_cost_usd.toFixed(3)}
   </div>
 </header>
-${renderRunWarnings(warnings)}
+${renderRunWarnings([...networkGuardLines(audit.network_guard), ...warnings])}
 <div class="container">
   <div class="summary">
     <div class="card"><div class="num">${audit.summary.total}</div><div class="label">Total</div></div>

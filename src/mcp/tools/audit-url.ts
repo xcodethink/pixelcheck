@@ -11,6 +11,7 @@ import * as path from "node:path";
 import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { AuditUrlResultSchema } from "../../core/result-schema.js";
+import { assertFolderAllowed } from "../allowed-folder.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { presetFailureFields } from "../preset-failure.js";
 import { requireString, resolvePersonaWithNotice } from "../helpers.js";
@@ -51,6 +52,7 @@ const inputSchema = {
 
 async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const url = requireString(args.url, "url");
+  if (typeof args.personas_dir === "string") assertFolderAllowed(args.personas_dir);
   // SSRF guard: an MCP client is untrusted. Block private/internal/metadata
   // targets unless the operator explicitly opts in.
   const { assertSafeUrlResolved } = await import("../../core/url-guard.js");

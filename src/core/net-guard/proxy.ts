@@ -35,11 +35,12 @@ import * as net from "node:net";
 import type { Duplex } from "node:stream";
 
 import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
-import { hostOf, judgeHost } from "./judge.js";
+import { hostOf, judgeHost, type Verdict } from "./judge.js";
 import { HostLookups } from "./lookups.js";
 import { isOwnAddress } from "./own-addresses.js";
-import { bypassesUpstream, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
+import { bypassesUpstream, isWritten, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
 import { addGuardRecord, clipTarget, newGuardRecords } from "./records.js";
+import { SeenRequests } from "./seen-requests.js";
 
 export interface BlockedRequest {
   /**
@@ -84,6 +85,8 @@ export interface GuardProxy {
    * origin, and to no other.
    */
   beginChain(url: string): void;
+  /** For a run: the browser's own account of its requests, which whoever opens the context has to feed (seen-requests.ts). */
+  readonly seen?: SeenRequests;
   /** Requests refused so far, oldest first: the first 50, and the rest only counted (records.ts). */
   readonly blocked: readonly BlockedRequest[];
   /** Requests the upstream proxy could not carry so far, oldest first: the first 50, and the rest only counted. */
@@ -102,6 +105,8 @@ export interface GuardProxyOptions {
    * keeps its own.
    */
   publicNames?: Set<string>;
+  /** Hosts the user wrote for a run that led to this machine during it, shared the same way: their pages count as pages of this machine. */
+  localNames?: Set<string>;
   /** The call's name lookups, shared the same way (lookups.ts). */
   lookups?: HostLookups;
   onBlock?: (blocked: BlockedRequest) => void;
@@ -159,6 +164,39 @@ function reach(host: string): { host: string; autoSelectFamilyAttemptTimeout?: n
   return host === "localhost" ? { host, autoSelectFamilyAttemptTimeout: CONNECT_TIMEOUT_MS } : { host };
 }
 
+/** Where to connect: an address, and a name's other allowed addresses to try after it. */
+interface Destination {
+  address: string;
+  more?: readonly string[];
+}
+
+/** How long a name's address may take to answer before the next one is tried. */
+const NEXT_ADDRESS_AFTER_MS = 2_000;
+
+/**
+ * Connection options for `to`: a name with several addresses is tried at
+ * each in turn, since a server may listen on only one of them, or only one
+ * of them may be reachable from here.
+ */
+function reachAny(to: Destination): net.TcpNetConnectOpts | { host: string; autoSelectFamilyAttemptTimeout?: number } {
+  if (!to.more || to.more.length === 0) return reach(dial(to.address));
+  const all = [to.address, ...to.more].map((a) => {
+    const address = dial(a);
+    return { address, family: address.includes(":") ? 6 : 4 };
+  });
+  return {
+    // Not one address, so that `lookup` is asked, and different for each set
+    // of addresses, so that they do not share pooled connections.
+    host: all.map((a) => a.address).join(","),
+    lookup: (_host: string, options: { all?: boolean }, answer: (err: null, address: unknown, family?: number) => void) => {
+      if (options.all) answer(null, all);
+      else answer(null, all[0]!.address, all[0]!.family);
+    },
+    autoSelectFamily: true,
+    autoSelectFamilyAttemptTimeout: NEXT_ADDRESS_AFTER_MS,
+  } as unknown as net.TcpNetConnectOpts;
+}
+
 /** Where to connect for an explicit loopback host: Node picks IPv4 or IPv6 for `localhost`. */
 function loopbackAddress(host: string): string {
   return host.startsWith("[") ? host.slice(1, -1) : host;
@@ -168,14 +206,14 @@ function loopbackAddress(host: string): string {
  * Whether the request's Origin header names a page on this machine: an
  * explicit loopback host, a `*.localhost` name (the browser sends those to
  * this machine without asking DNS, so a page there was served from here,
- * and it counts `app.localhost` cross-site to `localhost`), or `host` itself
- * when that is a name an entry opened (a page at `lvh.me:3000` calling
- * `lvh.me:4000`). The browser sets it; a page cannot.
+ * and it counts `app.localhost` cross-site to `localhost`), or a host
+ * `alsoLocal` says is one: a name an entry opened, or one a run's user
+ * wrote. The browser sets it; a page cannot.
  */
-function originIsLoopback(headers: Headers, host: string): boolean {
+function originIsLoopback(headers: Headers, alsoLocal: (origin: string) => boolean): boolean {
   try {
     const origin = new URL(header(headers, "origin")).hostname;
-    return isExplicitLoopback(origin) || isLocalhostName(origin) || origin === host.toLowerCase();
+    return isExplicitLoopback(origin) || isLocalhostName(origin) || alsoLocal(origin);
   } catch {
     return false;
   }
@@ -457,9 +495,9 @@ function tunnelVia(up: URL, target: string): Promise<net.Socket> {
   });
 }
 
-function connectDirect(address: string, port: number): Promise<net.Socket> {
+function connectDirect(to: Destination, port: number): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
-    const socket = net.connect({ ...reach(dial(address)), port });
+    const socket = net.connect({ ...reachAny(to), port });
     socket.setTimeout(CONNECT_TIMEOUT_MS, () => socket.destroy(new Error("connection timed out")));
     socket.once("connect", () => {
       socket.setTimeout(0);
@@ -474,6 +512,16 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   const { policy } = opts;
   const publicNames = opts.publicNames ?? new Set<string>();
   const lookups = opts.lookups ?? new HostLookups();
+  const localNames = opts.localNames ?? new Set<string>();
+  /** Judge a request, and note a written host that led to this machine. */
+  const judge = async (host: string, port: number): Promise<Verdict> => {
+    const verdict = await judgeHost(policy, host, port, publicNames, lookups);
+    if (verdict.allow && verdict.address !== undefined && isWritten(policy, host, port)) {
+      const cls = verdict.address === "localhost" ? "loopback" : classifyHost(hostOf(verdict.address));
+      if ((cls !== null && reachesThisMachine(cls)) || isOwnAddress(verdict.address)) localNames.add(host.toLowerCase());
+    }
+    return verdict;
+  };
 
   const username = `pc-${randomBytes(6).toString("hex")}`;
   const password = randomBytes(18).toString("base64url");
@@ -491,6 +539,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   let chain = new Set<string>();
   const beginChain = (raw: string): void => {
     chain = new Set();
+    seen?.forgetTunnels();
     try {
       const u = new URL(raw);
       if (isExplicitLoopback(u.hostname)) {
@@ -500,6 +549,25 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       // Not a URL: the chain stays empty.
     }
   };
+
+  /** Whether a run's page at `host` was served from this machine. */
+  const servedHere = (host: string): boolean =>
+    isExplicitLoopback(host) ||
+    isLocalhostName(host) ||
+    isOwnAddress(host) ||
+    (localNames.has(host.toLowerCase()) && !publicNames.has(host.toLowerCase().replace(/\.+$/, "")));
+  const seen = policy.run ? new SeenRequests(servedHere) : undefined;
+
+  /**
+   * The other hosts whose pages may call `host:port` as pages of this
+   * machine: `host` itself when an entry names it with this port (a page at
+   * `lvh.me:3000` calling `lvh.me:4000`), and the hosts the user wrote for
+   * a run that led here.
+   */
+  const localOrigin =
+    (host: string, port: number) =>
+    (origin: string): boolean =>
+      (policy.run === true && servedHere(origin)) || (origin === host.toLowerCase() && namesPort(policy.allowHosts, host, port));
 
   /**
    * A plain request to an explicit loopback host. The page's own requests
@@ -514,7 +582,10 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   const loopbackRequestAllowed = (headers: Headers, scheme: "http" | "https", host: string, port: number): boolean => {
     const site = header(headers, "sec-fetch-site");
     if (site === "same-origin" || site === "same-site") return true;
-    if (site === "cross-site" && originIsLoopback(headers, host)) return true;
+    if (site === "cross-site" && originIsLoopback(headers, localOrigin(host, port))) return true;
+    // Over plain http to a name, or to this machine's network address, the
+    // browser sends no Fetch Metadata; the Origin alone says it for a run.
+    if (site === "" && policy.run && originIsLoopback(headers, localOrigin(host, port))) return true;
     const topLevel = header(headers, "sec-fetch-mode") === "navigate" && header(headers, "sec-fetch-dest") === "document";
     return (site === "none" || site === "cross-site") && topLevel && navigableBack(scheme, host, port);
   };
@@ -534,12 +605,37 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       (r) => r.port === port && (isExplicitLoopback(r.host) ? isExplicitLoopback(host) : namesPort([r], host, port)),
     );
 
-  /** What a tunnel to this machine carries decides it: TLS by chain, a WebSocket by its Origin. */
-  const loopbackTunnelAllowed = (first: Buffer, host: string, port: number): boolean => {
-    if (first[0] === 0x16) return navigableBack("https", host, port);
+  /**
+   * A run's plain request to this machine that {@link loopbackRequestAllowed}
+   * refused, when the browser says a page here made it. One that names a page
+   * elsewhere, in its Origin or its Referer, is refused without asking.
+   */
+  const pageHereAsks = async (method: string, url: URL, headers: Headers): Promise<boolean> => {
+    if (!seen) return false;
+    const origin = header(headers, "origin");
+    if (origin !== "" && origin !== "null") return false;
+    const referer = header(headers, "referer");
+    if (referer !== "" && !originIsLoopback({ origin: referer }, servedHere)) return false;
+    return seen.asksFor(method, url, header(headers, "sec-fetch-site"));
+  };
+
+  /**
+   * What a page here opens belongs to what the user is testing: a run may
+   * come back to it from a sign-in elsewhere, and a host that is not
+   * localhost counts as one of this machine's from now on.
+   */
+  const openedFromHere = (scheme: "http" | "https", host: string, port: number, headers?: Headers): void => {
+    if (!policy.run) return;
+    localNames.add(host.toLowerCase());
+    if (headers && header(headers, "sec-fetch-dest") === "document") chain.add(`${scheme}:${port}`);
+  };
+
+  /** What a tunnel to this machine carries decides it: TLS by chain, or by what a run's pages here called; a WebSocket by its Origin. */
+  const loopbackTunnelAllowed = async (first: Buffer, host: string, port: number): Promise<boolean> => {
+    if (first[0] === 0x16) return navigableBack("https", host, port) || (seen !== undefined && (await seen.opensTunnel(host, port)));
     const headers = parseHead(first);
     if (!headers) return false;
-    if (/^websocket$/i.test(header(headers, "upgrade"))) return originIsLoopback(headers, host);
+    if (/^websocket$/i.test(header(headers, "upgrade"))) return originIsLoopback(headers, localOrigin(host, port));
     return loopbackRequestAllowed(headers, "http", host, port);
   };
   /**
@@ -551,12 +647,19 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
    * `.test` name in /etc/hosts) gets through only in a tunnel (https, wss,
    * ws), where TLS goes by the entry and a WebSocket by its Origin. 0.0.0.0
    * and [::] never do.
+   *
+   * In a run, every host that leads to this machine goes by them, so that a
+   * page the user is testing here may call another local server by any name,
+   * as it can by localhost: its Origin says where it is. A name that led to
+   * a public address earlier is left out, since its site could point it here.
    */
   const chainRules = (host: string, port: number, verdict: { allow: boolean; cls?: HostClass }, tunnel: boolean): boolean =>
     !verdict.allow &&
-    verdict.cls === "loopback" &&
+    (verdict.cls === "loopback" || (policy.run === true && verdict.cls === "unspecified")) &&
     !policy.blockLoopback &&
-    (isExplicitLoopback(host) || (namesPort(policy.allowHosts, host, port) && (tunnel || isLocalhostName(host))));
+    (isExplicitLoopback(host) ||
+      (namesPort(policy.allowHosts, host, port) && (tunnel || isLocalhostName(host))) ||
+      (policy.run === true && !publicNames.has(host.toLowerCase().replace(/\.+$/, ""))));
   /** Where to connect for a request the chain rules let through. */
   const chainAddress = (host: string, verdict: { address?: string }): string =>
     isExplicitLoopback(host) ? loopbackAddress(host) : (verdict.address ?? "localhost");
@@ -623,8 +726,12 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       const port = Number(url.port || 80);
-      let verdict = await judgeHost(policy, url.hostname, port, publicNames, lookups);
-      if (chainRules(url.hostname, port, verdict, false) && loopbackRequestAllowed(req.headers, "http", url.hostname, port)) {
+      let verdict = await judge(url.hostname, port);
+      if (
+        chainRules(url.hostname, port, verdict, false) &&
+        (loopbackRequestAllowed(req.headers, "http", url.hostname, port) || (await pageHereAsks(req.method ?? "GET", url, req.headers)))
+      ) {
+        openedFromHere("http", url.hostname, port, req.headers);
         verdict = { allow: true, address: chainAddress(url.hostname, verdict) };
       }
       if (!verdict.allow) {
@@ -687,7 +794,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       } else if (up) {
         target = { ...upstreamHost(up), path: url.href, headers: { ...headers, ...upstreamAuth(up) }, agent: false };
       } else if (verdict.address) {
-        target = { ...reach(dial(verdict.address)), port, path: `${url.pathname}${url.search}`, headers, agent };
+        target = { ...reachAny({ address: verdict.address, more: verdict.more }), port, path: `${url.pathname}${url.search}`, headers, agent };
       } else {
         // The header lets the navigation fail and say so, instead of
         // returning this text as the page.
@@ -776,7 +883,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             .end(`PixelCheck could not pass on the answer from ${url.host}: it switched protocols on a plain request.`);
         });
         out.on("socket", (socket) => whenConnected(socket, () => (reached = true)));
-        out.setTimeout(requestTimeoutMs, () => {
+        out.setTimeout(policy.idleLimitMs ?? requestTimeoutMs, () => {
           timedOut = true;
           out.destroy(new Error("timed out"));
         });
@@ -842,19 +949,19 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       }
       const port = Number(url.port || 443);
       const target = `${url.hostname}:${port}`;
-      const verdict = await judgeHost(policy, url.hostname, port, publicNames, lookups);
+      const verdict = await judge(url.hostname, port);
       if (chainRules(url.hostname, port, verdict, true)) {
         // Answer first: the client says what the tunnel is for only once it is open.
         socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         const first = await peek(socket, head);
-        if (!first || !loopbackTunnelAllowed(first, url.hostname, port)) {
-          if (first) block({ target, cls: "loopback", ...(isExplicitLoopback(url.hostname) || !verdict.address ? {} : { address: verdict.address }) });
+        if (!first || !(await loopbackTunnelAllowed(first, url.hostname, port))) {
+          if (first) block({ target, cls: verdict.allow ? "loopback" : verdict.cls, ...(isExplicitLoopback(url.hostname) || !verdict.address ? {} : { address: verdict.address }) });
           socket.destroy();
           return;
         }
         let remote: net.Socket;
         try {
-          remote = await connectDirect(chainAddress(url.hostname, verdict), port);
+          remote = await connectDirect({ address: chainAddress(url.hostname, verdict) }, port);
         } catch {
           socket.destroy();
           return;
@@ -899,7 +1006,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       let remote: net.Socket;
       try {
         if (up) remote = await tunnelVia(up, byName ? target : `${hostOf(verdict.address!)}:${port}`);
-        else if (verdict.address) remote = await connectDirect(verdict.address, port);
+        else if (verdict.address) remote = await connectDirect({ address: verdict.address, more: verdict.more }, port);
         else throw new Error(`could not resolve ${url.hostname}`);
       } catch (err) {
         if (up) {
@@ -941,6 +1048,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   return {
     proxy: { server: `http://127.0.0.1:${port}`, username, password, bypass: "<-loopback>" },
     beginChain,
+    ...(seen ? { seen } : {}),
     blocked,
     failed,
     close() {

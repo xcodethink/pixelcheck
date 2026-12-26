@@ -15,6 +15,7 @@
  * empty, so its reply names these and no older ones.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { BrowserContext } from "playwright";
 
 import { loopbackBlocked, NAME_FOLLOWS_DNS, reachesThisMachine } from "../url-guard.js";
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
@@ -37,7 +38,8 @@ import {
   type GuardProxy,
 } from "./proxy.js";
 import { HostLookups } from "./lookups.js";
-import { addGuardRecord, guardRecordKinds, guardRecordsLeftOut, newGuardRecords } from "./records.js";
+import { watchRequests } from "./seen-requests.js";
+import { addGuardRecord, guardRecordKinds, guardRecordSince, guardRecordsLeftOut, newGuardRecords } from "./records.js";
 
 export interface NetGuardScope {
   policy: NetGuardPolicy;
@@ -56,6 +58,8 @@ export interface NetGuardScope {
    * partway through the call is refused in each of its browser contexts.
    */
   publicNames: Set<string>;
+  /** Hosts the user wrote for a run that led to this machine during it (proxy.ts). */
+  localNames: Set<string>;
   /** The call's name lookups, shared by the check of a tool's URL and every guard proxy (lookups.ts). */
   lookups: HostLookups;
   /** The call that is using a lasting scope's browser now: it gets every record too. */
@@ -73,6 +77,7 @@ export function newNetGuardScope(policy: NetGuardPolicy): NetGuardScope {
     failed: newGuardRecords<FailedRequest>(true),
     proxies: [],
     publicNames: new Set(),
+    localNames: new Set(),
     lookups: new HostLookups(),
   };
 }
@@ -114,6 +119,7 @@ export async function startScopedGuardProxy(upstream?: URL): Promise<GuardProxy 
     policy: scope.policy,
     ...(upstream ? { upstream } : {}),
     publicNames: scope.publicNames,
+    localNames: scope.localNames,
     lookups: scope.lookups,
     onBlock: (b) => {
       addGuardRecord(scope.blocked, b);
@@ -137,11 +143,32 @@ export async function closeScope(scope: NetGuardScope): Promise<void> {
   await Promise.all(scope.proxies.map((p) => p.close()));
 }
 
+/**
+ * The refusal of a request to `url` during `scope`, if there was one: what
+ * the browser then reports about that address (a failed request, a 403, a
+ * console error) is the guard's doing, not the page's.
+ */
+export function refusedBy(scope: NetGuardScope, url: string): BlockedRequest | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  // Plain http is recorded with its path, a tunnel (https, wss, ws) as host:port.
+  const secure = parsed.protocol === "https:" || parsed.protocol === "wss:";
+  const target =
+    parsed.protocol === "http:" ? `${parsed.origin}${parsed.pathname}` : `${parsed.hostname}:${parsed.port || (secure ? "443" : "80")}`;
+  return guardRecordSince(scope.blocked, { index: 0, seq: 0 }, target);
+}
+
 const byContext = new WeakMap<object, GuardProxy>();
 
-/** Remember which guard proxy a browser context goes through. */
+/** Remember which guard proxy a browser context goes through; a run's is told of the context's requests from now on. */
 export function registerGuard(context: object, proxy: GuardProxy | undefined): void {
-  if (proxy) byContext.set(context, proxy);
+  if (!proxy) return;
+  byContext.set(context, proxy);
+  if (proxy.seen) watchRequests(context as BrowserContext, proxy.seen);
 }
 
 /**
@@ -163,7 +190,7 @@ const MAX_HOST_CHARS = 60;
  * outside the fence that marks page text, so a page must not be able to
  * write into it; a host can be the page's choice too, so a long one is cut.
  */
-function placeOf(target: string): { key: string; shown: string } {
+export function placeOf(target: string): { key: string; shown: string } {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) {
     try {
       const u = new URL(target);

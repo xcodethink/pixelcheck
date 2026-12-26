@@ -179,6 +179,7 @@ async function run(s: Scenario, personaFile: string, need?: AgentNeed): Promise<
       matrix: [{ scenario: s, personaId: persona.id }],
       outputRoot,
       recordTrace: true,
+      allowCustomHandlers: true,
     });
     const unitDir = path.join(outputRoot, audit.run_id, `p__${s.id}`);
     const files = (fs.readdirSync(unitDir, { recursive: true }) as string[])

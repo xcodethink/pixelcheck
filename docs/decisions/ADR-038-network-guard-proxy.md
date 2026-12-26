@@ -61,7 +61,7 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
    `judge`, `compare`, `diagnose`) and the audit session launcher
    (`stagehand-wrapper.ts`: `audit_url`, `explore_url`) start a proxy only
    when they find a scope. The CLI, the library, and tests that drive a
-   browser directly are unchanged.
+   browser directly are unchanged (the CLI until 5.0.0; see item 9).
 5. **Settings.** `PIXELCHECK_ALLOW_PRIVATE=1` allows private networks
    (and `100.64.0.0/10`), but not this machine (item 8) or link-local
    addresses. New: `PIXELCHECK_ALLOW_HOSTS`, a list of `host` or
@@ -153,6 +153,41 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
      people set it mostly to open `localhost`, which now needs no setting.
      This machine goes by the chain rules under every setting, and
      `0.0.0.0` and `[::]` never open.
+9. **Runs from the command line.** Added 2026-12-26, for 5.0.0. The guard
+   was left out of them (item 4) because it would have refused the local and
+   private addresses they open. It is on for `run`, `explore` and
+   `benchmark`, with a policy of its own that avoids that:
+   - The addresses the user wrote (config, scenario steps, benchmark task,
+     command line) open on their port to any request, this machine's and
+     `https` ones included. Nobody but the user chose them, so there is no
+     chain to protect. Cloud metadata stays refused, and a written name that
+     has led to a public address does not open at a private one.
+   - Every name that leads to this machine goes by the chain rules, since
+     people test at `myapp.test` or their LAN address. Chromium sends no
+     Fetch Metadata there over plain http, so the `Origin` decides.
+   - The browser's own account of a request decides where its headers do not
+     (`seen-requests.ts`). Measured with a page here that uses a second
+     local server in 14 ways, under ten pairs of host names: the chain
+     rules alone refused its images, stylesheets, scripts and frames in the
+     eight pairs whose names differ, and a redirect to that server in all
+     four pairs tried, since these say "cross-site" or "none" just as a
+     site elsewhere does. The `Referer` alone would not do: it still names
+     the page here when a server elsewhere redirects the request to this
+     machine. So the redirects behind a request, which Playwright reports
+     and the proxy cannot see, must all have been here too. The MCP server
+     keeps the stricter rules: its addresses come from an AI client.
+   - A `PIXELCHECK_ALLOW_HOSTS` entry with a port counts as written.
+   - Each unit of a run has its own scope, so refusals and remembered names
+     do not carry over. A request may sit idle for 15 minutes, as a browser
+     without a proxy would wait.
+   - Where the guard would change which proxy the browser uses (a proxy in
+     the system's network settings) or cannot forward (socks5, https), the
+     run goes on without it and says so; `--guard` stops it instead.
+   - `runAudit` keeps it off unless asked (`netGuard`): there the program
+     around it is in control.
+   - Rejected: on only for scenarios the model drives, since the same page
+     would then open in one scenario and not in the next; and off with a
+     notice, since nobody reads one in CI.
 
 ## Alternatives rejected
 
@@ -218,9 +253,17 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
     in `PIXELCHECK_ALLOW_HOSTS`. Over plain http the browser sends such a
     name no Fetch Metadata, so the chain rules cannot tell the page's own
     requests from another site's.
-  - The command line and the library run without the guard: only the URL
-    a command is given is checked, and, for a step an AI agent wrote, the
-    page it lands on.
+  - The library's functions run without the guard, and so does a command with
+    `--no-guard`: for a step an AI agent wrote, its address and the page it
+    lands on are checked, and nothing else.
+  - In a run, a page on this machine that sends no `Referer` cannot load an
+    image, a stylesheet or a classic script from this machine under another
+    host name, at a port nobody wrote, once a page from elsewhere (a frame
+    counts) has been opened in the unit: nothing tells the two apart. An
+    entry in `PIXELCHECK_ALLOW_HOSTS` with that port opens it.
+  - In a run, an `https` port of this machine that a page here has called is
+    open to the unit's other pages until the next visit, for the same reason
+    as the next point.
   - Once the caller opens a local `https` page, anything in that call can
     reach that origin over TLS, including a cross-site frame, because the
     request inside the tunnel cannot be read.

@@ -276,7 +276,7 @@ describe("registry routing smoke", () => {
     expect(tool).toBeDefined();
 
     const result = await tool!.handler({
-      scenarios_dir: "/tmp/definitely-no-scenarios-here-" + Date.now(),
+      scenarios_dir: "./definitely-no-scenarios-here-" + Date.now(),
     });
     expect(result.isError).toBeUndefined();
     expect(textOf(result.content[0])).toMatch(/no scenarios directory/);

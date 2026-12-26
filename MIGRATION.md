@@ -19,6 +19,35 @@ breaking changes only land in major version bumps.
 
 ## v4.x → v5.0.0
 
+- **`pixelcheck run`, `explore` and `benchmark` have the network guard on.**
+  A page they open can no longer reach a private or local address that you
+  did not name. Most setups need no change:
+  - The addresses you wrote open as before, on your machine and your network
+    too: `base_url`, `admin_url`, `start_url`, each step's `url`, a benchmark
+    task's URLs and `--url`.
+  - A page on your machine may use your other local servers.
+
+  What is refused is another private address that a page or a redirect leads
+  to, such as an internal API or image server your scenario does not
+  mention. The run goes on without it, **exits with code 1**, and the
+  terminal and the report name the address and the setting that opens it:
+  `PIXELCHECK_ALLOW_HOSTS=10.0.0.5:8080`. `--no-guard` runs as 4.x did;
+  `--guard` stops the run where the guard cannot be used. Cloud metadata
+  addresses are never opened.
+
+  These commands now use the proxy in `HTTPS_PROXY` and `HTTP_PROXY` when it
+  is an `http://` one, and leave out what `NO_PROXY` names. Behind another
+  kind of proxy, or one in the network settings of macOS, Windows or GNOME,
+  they run without the guard and say so. `runAudit` in your own program is
+  unchanged unless you pass `netGuard`.
+- **`custom` steps do not run unless you allow them.** Add
+  `--allow-custom-handlers` to `pixelcheck run` (in a program,
+  `runAudit({ allowCustomHandlers: true })`) if your scenarios have such
+  steps. Without it the file they name is not loaded and the step fails.
+- **`scenarios_dir` and `personas_dir` of the MCP tools stay in the
+  project.** A folder elsewhere is refused unless `PIXELCHECK_SCENARIO_DIRS`
+  names it in the MCP server's environment. `list_scenarios` and
+  `list_personas` count the files that do not load instead of naming them.
 - **Natural-language steps need one more command.** Stagehand, which carries
   them out, is no longer installed with PixelCheck. If you use any of these,
   run `pixelcheck install agent` once per machine, and once per CI job before

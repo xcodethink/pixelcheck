@@ -8,6 +8,7 @@
  * nothing listens, and the page failed with a 502.
  */
 import * as diagnostics from "node:diagnostics_channel";
+import * as dns from "node:dns";
 import * as http from "node:http";
 import * as net from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -25,6 +26,13 @@ const tunnels: net.Socket[] = [];
 /** How many connections were left waiting that way. */
 let attempts = 0;
 
+/**
+ * The order Node gives the two addresses in. A busy process drops the
+ * connection to the first of them; the server listens on the IPv4 one, and
+ * some machines list ::1 first, so the tests put the IPv4 one first.
+ */
+const order = dns.getDefaultResultOrder();
+
 /** Do nothing else for 300 ms right after a connection to `localhost` has been started. */
 function getBusy(message: unknown): void {
   const { socket } = message as { socket: net.Socket };
@@ -39,6 +47,7 @@ function getBusy(message: unknown): void {
 }
 
 beforeEach(async () => {
+  dns.setDefaultResultOrder("ipv4first");
   _setResolverForTests(async (host) => {
     if (host === "public.test") return ["93.184.216.34"];
     throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" });
@@ -58,6 +67,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   diagnostics.unsubscribe("net.client.socket", getBusy);
+  dns.setDefaultResultOrder(order);
   _setResolverForTests(null);
   await g?.close();
   g = undefined;

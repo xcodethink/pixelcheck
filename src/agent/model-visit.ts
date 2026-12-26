@@ -7,15 +7,15 @@
  * it. It does not start a new chain for the network guard, so on this
  * machine it may only return to the scheme and port the run started on.
  *
- * Inside an MCP tool call the guard's proxy also judges every redirect and
- * the address each name resolves to. From the command line there is no
- * proxy: the visit's URL and the page the browser is on when its navigation
- * ends (also in a timeout) are checked here, and nothing after that, not
- * even a page that arrives after the timeout. The page can still send the
- * browser elsewhere with a meta refresh or a script, and the requests it
- * makes are not checked. The name is looked up here and again by the
- * browser, so a name whose DNS answer changes in between is not caught
- * either.
+ * Behind the network guard (an MCP tool call, and a run by default) its
+ * proxy also judges every redirect and the address each name resolves to.
+ * In a run without it there is no proxy: the visit's URL and the page the
+ * browser is on when its navigation ends (also in a timeout) are checked
+ * here, and nothing after that, not even a page that arrives after the
+ * timeout. The page can still send the browser elsewhere with a meta
+ * refresh or a script, and the requests it makes are not checked. The name
+ * is looked up here and again by the browser, so a name whose DNS answer
+ * changes in between is not caught either.
  */
 
 import {

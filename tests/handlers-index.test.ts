@@ -13,8 +13,12 @@
  * Coverage target: ≥ 80% stmt for src/handlers/index.ts.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { Step, StepResult, Persona, Scenario } from "../src/core/types.js";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { StepSchema, type Step, type StepResult, type Persona, type Scenario } from "../src/core/types.js";
 
 // ─────────────────────────────────────────────────────────────
 // Module-level mocks
@@ -1504,8 +1508,50 @@ describe("computer use that uses all its turns without finishing", () => {
 // ─────────────────────────────────────────────────────────────
 
 describe("handleCustom", () => {
+  let dir: string;
+  let handler: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "custom-handler-"));
+    handler = path.join(dir, "own.mjs");
+    // Loading it leaves a file, so a test can tell whether it was loaded.
+    fs.writeFileSync(
+      handler,
+      'import * as fs from "node:fs";\n' +
+        'fs.writeFileSync(new URL("./loaded", import.meta.url), "");\n' +
+        'export default async (step) => ({ status: "pass", output: { got: step.inputs.word } });\n',
+    );
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const own = (more: Record<string, unknown> = {}): Step =>
+    StepSchema.parse({ id: "c1", type: "custom", handler: pathToFileURL(handler).href, inputs: { word: "hi" }, retry: 0, critical: true, ...more });
+
+  it("does not load the file unless the run allows it: the step fails and says how to", async () => {
+    for (const critical of [true, false]) {
+      const result = await executeStep(own({ critical }), makeCtx());
+      // Failed also when the step is not critical: its code did not run, so it did not pass with a warning.
+      expect(result.status).toBe("fail");
+      expect(result.error).toContain(pathToFileURL(handler).href);
+      expect(result.error).toContain("--allow-custom-handlers");
+      expect(fs.existsSync(path.join(dir, "loaded"))).toBe(false);
+    }
+  });
+
+  it("loads and runs it when the run allows it", async () => {
+    const result = await executeStep(own(), makeCtx({ allowCustomHandlers: true }));
+    expect(result).toMatchObject({ status: "pass", output: { got: "hi" } });
+    expect(fs.existsSync(path.join(dir, "loaded"))).toBe(true);
+  });
+
+  it("never loads one for a step the agent's model wrote", async () => {
+    const result = await executeStep(own(), makeCtx({ allowCustomHandlers: true }), "model");
+    expect(result.status).toBe("fail");
+    expect(fs.existsSync(path.join(dir, "loaded"))).toBe(false);
+  });
+
   it("returns a fail result when the handler module path is invalid", async () => {
-    const ctx = makeCtx();
+    const ctx = makeCtx({ allowCustomHandlers: true });
     const result = await executeStep(
       {
         id: "c1",
