@@ -120,6 +120,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   severity.
 - A run that ended before it had a plan left the plan cache's file open,
   so a server that stayed up held more files open with every such run.
+- **A page or proxy on `localhost` opens also when PixelCheck is busy.**
+  When the process had no time to look at a new connection for a quarter of
+  a second, the network guard dropped a connection the local server had
+  accepted, tried the machine's other address, and the page failed with a
+  502.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 

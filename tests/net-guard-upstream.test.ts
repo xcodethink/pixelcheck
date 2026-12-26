@@ -28,6 +28,7 @@ import {
 import { currentNetGuard, failedNotice, runWithNetGuard, startScopedGuardProxy } from "../src/core/net-guard/scope.js";
 import { textResult } from "../src/mcp/result.js";
 import { makeCallToolHandler } from "../src/mcp/server.js";
+import { CLOSED_PORT } from "./fixtures/closed-port.js";
 
 const policy = (over: Partial<NetGuardPolicy> = {}): NetGuardPolicy => ({
   allowPrivate: false,
@@ -95,14 +96,6 @@ function close(server: http.Server | net.Server): Promise<void> {
   return new Promise((r) => server.close(() => r()));
 }
 
-/** A port on 127.0.0.1 with nothing listening. */
-async function deadPort(): Promise<number> {
-  const s = net.createServer();
-  const port = await listen(s);
-  await close(s);
-  return port;
-}
-
 describe("an upstream the guard cannot chain", () => {
   let g: GuardProxy | undefined;
   afterEach(async () => {
@@ -161,15 +154,14 @@ describe("an upstream that fails", () => {
   });
 
   it("does not give the proxy's address in the page it answers with", async () => {
-    const port = await deadPort();
-    const dead = new URL(`http://127.0.0.1:${port}`);
+    const dead = new URL(`http://127.0.0.1:${CLOSED_PORT}`);
     g = await startGuardProxy({ policy: policy({ upstream: { https: dead, http: dead, noProxy: [] } }) });
     const plain = await viaProxy(g, "http://public.test/x");
     expect(plain.status).toBe(502);
     expect(plain.body).toBe("PixelCheck could not reach public.test: the proxy refused the connection: nothing is listening there.");
-    expect(plain.body).not.toContain(String(port));
+    expect(plain.body).not.toContain(String(CLOSED_PORT));
     // The reply names it, from the record.
-    expect(g.failed[0]?.via).toBe(`http://127.0.0.1:${port}`);
+    expect(g.failed[0]?.via).toBe(`http://127.0.0.1:${CLOSED_PORT}`);
   });
 
   it("does not pass Node's message for an error it has no words for to the page", async () => {
@@ -193,7 +185,7 @@ describe("an upstream that fails", () => {
   });
 
   it("records a proxy with nothing listening, for tunnels and plain requests, without its login", async () => {
-    const dead = new URL(`http://user:s3cret@127.0.0.1:${await deadPort()}`);
+    const dead = new URL(`http://user:s3cret@127.0.0.1:${CLOSED_PORT}`);
     g = await startGuardProxy({ policy: policy({ upstream: { https: dead, http: dead, noProxy: [] } }) });
     const tunnel = await connectVia(g, "public.test:443");
     tunnel.socket.destroy();
@@ -281,7 +273,7 @@ describe("an upstream that fails", () => {
   it("does not record a failure when no upstream is in the way", async () => {
     _setDialForTests((address) => (address === "203.0.113.10" ? "127.0.0.1" : address));
     g = await startGuardProxy({ policy: policy() });
-    const tunnel = await connectVia(g, `203.0.113.10:${await deadPort()}`);
+    const tunnel = await connectVia(g, `203.0.113.10:${CLOSED_PORT}`);
     tunnel.socket.destroy();
     expect(tunnel.status).toBe(502);
     expect(g.failed).toEqual([]);

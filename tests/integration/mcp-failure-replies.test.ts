@@ -15,12 +15,12 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import * as fs from "node:fs";
-import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 
 import { buildDefaultRegistry } from "../../src/mcp/server.js";
 import { FAILURE_REPLY_MAX_CHARS, type ToolResult } from "../../src/mcp/result.js";
+import { CLOSED_PORT } from "../fixtures/closed-port.js";
 import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
 
 const ENV_KEYS = [
@@ -33,15 +33,7 @@ const savedEnv: Record<string, string | undefined> = {};
 let savedCwd: string;
 let workspace: string;
 let fixture: FixtureServer;
-let closedUrl: string;
-
-async function closedPortUrl(): Promise<string> {
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as net.AddressInfo).port;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return `http://127.0.0.1:${port}/`;
-}
+const closedUrl = `http://127.0.0.1:${CLOSED_PORT}/`;
 
 beforeAll(async () => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
@@ -55,7 +47,6 @@ beforeAll(async () => {
   savedCwd = process.cwd();
   process.chdir(workspace);
   fixture = await startFixtureServer();
-  closedUrl = await closedPortUrl();
 }, 60_000);
 
 afterAll(async () => {

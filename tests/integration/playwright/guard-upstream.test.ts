@@ -20,10 +20,10 @@ import { _setResolverForTests } from "../../../src/core/net-guard/judge.js";
 import { UpstreamProxyError } from "../../../src/core/net-guard/navigation.js";
 import type { NetGuardPolicy } from "../../../src/core/net-guard/policy.js";
 import { closeScope, runWithNetGuard } from "../../../src/core/net-guard/scope.js";
+import { CLOSED_PORT } from "../../fixtures/closed-port.js";
 
 let server: http.Server;
 let PORT = 0;
-let DEAD = 0;
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -33,10 +33,6 @@ test.beforeAll(async () => {
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   PORT = (server.address() as net.AddressInfo).port;
-  const probe = net.createServer();
-  await new Promise<void>((r) => probe.listen(0, "127.0.0.1", () => r()));
-  DEAD = (probe.address() as net.AddressInfo).port;
-  await new Promise<void>((r) => probe.close(() => r()));
   _setResolverForTests(async (host) => {
     if (host === "remote.test") return ["93.184.216.34"];
     throw Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" });
@@ -96,10 +92,10 @@ test("a page elsewhere fails, naming the socks5 proxy the guard cannot use", asy
 });
 
 test("a plain http page behind a proxy that is down fails, naming the proxy", async () => {
-  const { error } = await openGuarded(policyWith(new URL(`http://127.0.0.1:${DEAD}`)), "http://remote.test/");
+  const { error } = await openGuarded(policyWith(new URL(`http://127.0.0.1:${CLOSED_PORT}`)), "http://remote.test/");
   expect(error).toBeInstanceOf(UpstreamProxyError);
   expect(String((error as Error).message).split("\n")[0]).toBe(
-    `Could not open http://remote.test/: the proxy http://127.0.0.1:${DEAD} refused the connection: nothing is listening there.`,
+    `Could not open http://remote.test/: the proxy http://127.0.0.1:${CLOSED_PORT} refused the connection: nothing is listening there.`,
   );
 });
 
@@ -115,11 +111,11 @@ test("a local page that sends the browser elsewhere over https fails, naming the
 });
 
 test("a local page that sends the browser elsewhere over http fails, naming the proxy that is down", async () => {
-  const { error } = await openGuarded(policyWith(new URL(`http://127.0.0.1:${DEAD}`)), `http://127.0.0.1:${PORT}/to-remote`, true);
+  const { error } = await openGuarded(policyWith(new URL(`http://127.0.0.1:${CLOSED_PORT}`)), `http://127.0.0.1:${PORT}/to-remote`, true);
   expect(error).toBeInstanceOf(UpstreamProxyError);
   const [head, detail] = String((error as Error).message).split("\n");
   expect(head).toBe(
-    `Could not open http://127.0.0.1:${PORT}/to-remote: the proxy http://127.0.0.1:${DEAD} refused the connection: nothing is listening there.`,
+    `Could not open http://127.0.0.1:${PORT}/to-remote: the proxy http://127.0.0.1:${CLOSED_PORT} refused the connection: nothing is listening there.`,
   );
   expect(detail).toContain("The page sent the browser to http://remote.test.");
 });
