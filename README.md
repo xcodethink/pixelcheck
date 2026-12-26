@@ -1330,7 +1330,7 @@ A process-wide spend cap protects against runaway LLM bills. Every Anthropic API
 - **Per-run** — single audit / MCP tool invocation. Reset at run start.
 - **Per-day** — UTC-day total persisted across processes in a JSON ledger (default `~/.pixelcheck/cost-ledger.json`, override via `AUDIT_COST_LEDGER_PATH`).
 
-Once a cap is reached, the next model call throws `BudgetExceededError` before it is sent. The call that reached it is recorded and its result delivered, so spend can end past the cap by the cost of that one call. Calls running at the same time cannot pass a cap together: each holds the most it can cost while it runs. That is per process; other processes see only what is in the ledger. The ledger auto-prunes entries older than 30 days.
+Once a cap is reached, the next model call throws `BudgetExceededError` before it is sent. The call that reached it is recorded and its result delivered, so spend can end past the cap by the cost of that one call. Calls running at the same time cannot pass a cap together: each holds the most it can cost while it runs. For the daily cap this holds across processes, through `cost-ledger.held.json` next to the ledger. A call that was cut off because its process was killed counts as spent, at the most it can have cost. The ledger auto-prunes entries older than 30 days.
 
 | Env var | Default | Effect |
 |---|---|---|

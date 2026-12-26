@@ -367,18 +367,20 @@ The CLI rendering layer (`src/cli.ts`) provides `safePrint` / `safeError` helper
 Every Anthropic API call is intercepted by a process-wide cost guard (`src/core/cost-guard.ts`) that enforces two limits:
 
 - **Per-run** — single audit / MCP tool invocation. Reset by `runAudit()` at run start and by the MCP `CallToolRequestSchema` dispatcher at the start of every tool call.
-- **Per-day** — UTC-day total persisted to a JSON ledger (default `~/.pixelcheck/cost-ledger.json`, override via `AUDIT_COST_LEDGER_PATH`). Survives process restart and is shared across concurrent processes via last-write-wins atomic temp + rename.
+- **Per-day** — UTC-day total persisted to a JSON ledger (default `~/.pixelcheck/cost-ledger.json`, override via `AUDIT_COST_LEDGER_PATH`). Survives process restart and is shared across concurrent processes; every change is made under a lock file.
 
 Hook pattern at every call site:
 
 ```ts
-const guard = getCostGuard();
-guard.checkBudget();                                    // pre: throw if already over
+const hold = guard.checkBudget(planned);                // pre: throw if over, else hold the most it can cost
 const response = await client.messages.create({ ... }); // the only thing that costs money
-guard.recordUsage(model, in_tokens, out_tokens);        // post: persist + throw if this call straddled the cap
+guard.recordUsage(model, in_tokens, out_tokens);        // post: add it to the ledger
+hold.release();                                         // whatever happened: give back what was held
 ```
 
-Six call sites are wrapped this way: `core/llm.ts:callVision`, `core/computer-use.ts` beta loop, `core/instruction-mutator.ts:llmRewrite`, `agent/planner.ts` (`createPlan` + `microReplan`), `agent/navigator.ts:decideNextStep`. Convergence's visual criterion check inherits via `callVision`.
+`chargedCall` in `core/charged-call.ts` does this. What is held is also written to `<ledger>.held.json` (`core/cost-holds.ts`), checked and written in one turn at the ledger's lock, so calls of several processes cannot pass the daily cap together. An entry whose process is gone was cut off: the next process books it as spent, at the most it could cost. An entry runs out after an hour. When the lock or the file cannot be used, a process holds only its own calls against each other and logs that once.
+
+These call sites are wrapped this way: `core/llm.ts:callVision`, `core/computer-use.ts` beta loop, `core/instruction-mutator.ts:llmRewrite`, `agent/planner.ts` (`createPlan` + `microReplan`), `agent/navigator.ts:decideNextStep`. Convergence's visual criterion check inherits via `callVision`.
 
 `BudgetExceededError` carries a `kind` (`run-usd` / `run-tokens` / `daily-usd` / `daily-tokens`), the `current` total, and the `limit`. The error message includes the exact env var name to override and the `AUDIT_COST_GUARD_DISABLED=1` bypass for CI / tests.
 

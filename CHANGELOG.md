@@ -265,9 +265,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also holds the most it can cost while it runs, so several calls at once
   no longer all pass the check and end far over. A call that would pass
   the limit together with the ones still running is refused with a message
-  that says to retry when they have ended. This holds within one process:
-  another process sees what has been spent, not what is still running. The
-  ledger file and its format are unchanged.
+  that says to retry when they have ended. For the daily limit this holds
+  across processes: running calls are listed in `cost-ledger.held.json`,
+  next to the ledger, whose format is unchanged. When a process is killed
+  during a call, the next process books the most that call can have cost
+  as spent.
 - **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
   letters, digits, `-`, `_` and `.`, and does not start with `.`. A persona
   or scenario file with another id does not load; the error names the file.
