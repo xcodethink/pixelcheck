@@ -21,6 +21,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import type { PerformanceSignalCollector } from "../../agent/signals/performance.js";
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
 import { endsWithCall, settlesWithin } from "../call-scope.js";
+import { emulateSpeed, setMocks, setOffline, type CheckedMocks } from "../mocks.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf } from "./close-on-cancel.js";
 import type { GuardProxy } from "../net-guard/proxy.js";
 import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
@@ -46,6 +47,10 @@ export interface OpenPageConfig {
   settle?: boolean;
   /** Called with the new page before it navigates, to listen for what happens while it loads. */
   onPage?: (page: Page) => void;
+  /** Rules that answer requests in place of the server. Without them a browser session keeps those it has. */
+  mocks?: CheckedMocks;
+  /** Cut the connection once the page has loaded. False gives a browser session its connection back. */
+  offline?: boolean;
 }
 
 export interface OpenedPage {
@@ -131,12 +136,14 @@ async function openGuardedPage(
     ...(guard ? { proxy: guard.proxy } : {}),
   });
   registerGuard(context, guard);
+  if (cfg.mocks) await setMocks(context, cfg.mocks);
   guard?.beginChain(cfg.url);
   const page = await context.newPage();
   cfg.onPage?.(page);
 
   const { consoleErrors, whitebox, performance } = await watchPage(context, page, cfg.networkProfile);
-  const settled = await load(page, cfg);
+  let settled = await load(page, cfg);
+  if (cfg.offline) settled = await cutOff(page, settled);
 
   return {
     context,
@@ -177,17 +184,7 @@ async function watchPage(context: BrowserContext, page: Page, networkProfile: st
     if (networkProfile) {
       const { resolveNetworkProfile } = await import("../network-profiles.js");
       const profile = resolveNetworkProfile(networkProfile);
-      if (profile) {
-        const cdp = await context.newCDPSession(page);
-        // The speed is this connection's: it ends with it.
-        stops.push(() => cdp.detach());
-        await cdp.send("Network.emulateNetworkConditions", {
-          offline: profile.offline,
-          downloadThroughput: profile.downloadThroughput,
-          uploadThroughput: profile.uploadThroughput,
-          latency: profile.latency,
-        });
-      }
+      if (profile) stops.push(await emulateSpeed(context, page, profile));
     }
 
     const { WhiteboxCollector } = await import("../whitebox-collector.js");
@@ -239,6 +236,19 @@ async function waitForOpenPage(page: Page, cfg: OpenPageConfig, requests: Reques
   return settled;
 }
 
+/** Take the browser offline and give the page a moment to show it. Returns `settled`, or false when the page is still changing. */
+async function cutOff(page: Page, settled: boolean | undefined): Promise<boolean | undefined> {
+  const requests = trackRequests(page);
+  try {
+    await withinReadLimit(setOffline(page.context(), true), "taking it offline");
+    const quiet = await settleAfterStep(page, requests);
+    // Undefined after an explicit wait, which does not say whether the page settled.
+    return settled === undefined ? undefined : settled && quiet;
+  } finally {
+    requests.stop();
+  }
+}
+
 /** How long taking the collectors off a page may hold up the reply. A page that does not answer never confirms it. */
 const DETACH_LIMIT_MS = 1_000;
 
@@ -281,6 +291,9 @@ export async function openPageInSession(
   }
   const close = async (): Promise<void> => void (await settlesWithin(watch.stop(), DETACH_LIMIT_MS));
   try {
+    if (cfg.mocks) await withinReadLimit(setMocks(context, cfg.mocks), "setting the rules for its requests");
+    // A page that is to load first needs the connection until it has.
+    if (cfg.offline === false || (cfg.offline && !stay)) await withinReadLimit(setOffline(context, false), "taking it back online");
     let settled: boolean | undefined;
     if (stay) {
       const requests = trackRequests(page, { navigations: true });
@@ -293,6 +306,7 @@ export async function openPageInSession(
       beginChainFor(page, cfg.url);
       settled = await load(page, cfg);
     }
+    if (cfg.offline) settled = await cutOff(page, settled);
     const { consoleErrors, whitebox, performance } = watch;
     return {
       context,

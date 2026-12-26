@@ -135,7 +135,8 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
  * `page_text` and `measurements`. Everything else is left as it is:
  * addresses (`url_final`, request and popup URLs), `extract`'s `data` and
  * `schema_used` and a request's `answer_format` (nothing in them is taken
- * for a page capture), ids and selectors, scores, and PixelCheck's own words.
+ * for a page capture), the caller's rules in `mocks`, ids and selectors,
+ * scores, and PixelCheck's own words.
  */
 export function markPageText<T>(result: T, marker: PageTextMarker = newPageTextMarker()): T {
   return markValue(result, marker) as T;

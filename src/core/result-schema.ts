@@ -191,6 +191,9 @@ export const NetworkRequestEntrySchema = z.object({
   size_bytes: z.number().int().nonnegative().nullable(),
   /** From-cache flag for response, when known. */
   from_cache: z.boolean().optional(),
+  /** Added in 3.0.0. A rule of the call (`mocks`) answered it, and the
+   *  server never got it. */
+  mocked: z.literal(true).optional(),
 });
 
 /** Per-entry shape inside `NetworkLogSchema.failures`. */
@@ -200,6 +203,8 @@ export const NetworkFailureEntrySchema = z.object({
   resource_type: z.string().optional(),
   /** Playwright failure error text (e.g. "net::ERR_FAILED"). */
   error_text: z.string(),
+  /** Added in 3.0.0. A rule of the call (`mocks`) failed it. */
+  mocked: z.literal(true).optional(),
 });
 
 /** Network log — request + failure counts plus per-entry metadata. We
@@ -378,6 +383,8 @@ export const FailedRequestSchema = z.object({
   status: z.number().int().optional(),
   /** Why there was no answer (e.g. "net::ERR_CONNECTION_REFUSED"). */
   error: z.string().optional(),
+  /** A rule of the call (`mocks`) made it fail. */
+  mocked: z.literal(true).optional(),
 });
 
 export const DiagnosticsSchema = z.object({
@@ -901,6 +908,21 @@ export const KeyElementSchema = z.object({
 /** At most this many key elements are returned. */
 export const KEY_ELEMENTS_MAX = 5;
 
+/** Added in 3.0.0. The rules (`mocks`) that answered requests in place of
+ *  the server, each as `<method> <url> → <answer>`: made-up data, to be told
+ *  from the site's own. */
+export const MocksReportSchema = z.object({
+  /** Every rule in use, in order. */
+  active: z.array(z.string()),
+  /** What they answered in this call, by rule and method. */
+  used: z.array(z.object({ rule: z.string(), method: z.string(), count: z.number().int().positive() })),
+  /** The rules that answered nothing in this call. */
+  unused: z.array(z.string()),
+});
+
+/** Added in 3.0.0. Set when the browser had no network connection at the end of the call. */
+const OfflineField = z.literal(true).optional();
+
 export const SeeResultSchema = z.object({
   schema_version: SchemaVersionField,
   url_input: z.string(),
@@ -916,6 +938,8 @@ export const SeeResultSchema = z.object({
   /** Added in 3.0.0. In an MCP reply that holds the screenshot as an image. */
   inline_image: InlineImageSchema.optional(),
   layout: PageLayoutSchema.optional(),
+  mocks: MocksReportSchema.optional(),
+  offline: OfflineField,
   may_still_be_loading: MayStillBeLoadingField,
   note: z.string().nullable(),
   /** Added in 3.0.0. In an MCP reply to a call with a goal that no model
@@ -1020,6 +1044,10 @@ export const ActStepSchema = z.discriminatedUnion("type", [
     timeout_ms: z.number().int().positive().optional(),
   }),
   actStep({
+    type: z.literal("offline"),
+    offline: z.boolean().optional(),
+  }),
+  actStep({
     type: z.literal("wait"),
     ms: z.number().int().nonnegative(),
   }),
@@ -1063,6 +1091,7 @@ export const ActStepResultSchema = z.object({
     "drag",
     "tab",
     "back",
+    "offline",
     "wait",
     "wait_for",
     "scroll",
@@ -1101,6 +1130,8 @@ export const ActResultSchema = z.object({
   /** Added in 3.0.0. In an MCP reply that holds the screenshot as an image. */
   inline_image: InlineImageSchema.optional(),
   layout: PageLayoutSchema.optional(),
+  mocks: MocksReportSchema.optional(),
+  offline: OfflineField,
   may_still_be_loading: MayStillBeLoadingField,
   persona_id: z.string(),
   artifacts_dir: z.string(),

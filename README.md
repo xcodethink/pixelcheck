@@ -904,6 +904,7 @@ Each step kind:
 | `drag` | 0 | Drags what the selector `from` matches onto what `to` matches. |
 | `tab` | 0 | `do`: `list`, `switch` or `close`, with the tab's number in `index`. After a switch the steps, the final screenshot and the page fields are that tab's. |
 | `back` | 0 | Goes back one page. Fails when there is none. |
+| `offline` | 0 | Cut the network, or give it back with `offline: false`. See [below](#simulating-the-network-mocks-and-offline). |
 | `screenshot` | 0 | Writes `<label>.png` (default `step-<index>.png`) into the per-call artefacts dir; a name already used in the call gets `-2`, `-3`, and so on. |
 | `act` | ~1 LLM call | Stagehand-resolved natural-language action. Forces the engine to Stagehand for the whole session. Needs the optional component (`pixelcheck install agent`). |
 | `note` | ~$0.005 | One vision call against the current page. Works on either engine. |
@@ -918,7 +919,7 @@ Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas
 
 A step that ran out of time after it was sent to the page (a `click`, `fill`, `press`, `select`, `upload` or `drag`) has `error_code: "timeout_maybe_applied"`, on the step and on the result: the page was too busy to confirm it, and it may have taken effect. Look at the page before you repeat it, or an order can be placed twice.
 
-After a step that acts on the page (`click`, `fill`, `press`, `select`, `upload`, `drag`, `back`, `act`, or a `tab` step that switches or closes), the page gets up to 3 seconds to settle before it is captured (the final capture, or a `screenshot` or `note` step that comes next), so the reply shows what the step led to and not a "Processing…" on the way. A page still busy then is captured as it is, with `may_still_be_loading: true`. Pass `wait_for` to turn these waits off.
+After a step that acts on the page (`click`, `fill`, `press`, `select`, `upload`, `drag`, `back`, `offline`, `act`, or a `tab` step that switches or closes), the page gets up to 3 seconds to settle before it is captured (the final capture, or a `screenshot` or `note` step that comes next), so the reply shows what the step led to and not a "Processing…" on the way. A page still busy then is captured as it is, with `may_still_be_loading: true`. Pass `wait_for` to turn these waits off.
 
 #### `session` — keep the browser open between calls
 
@@ -951,6 +952,56 @@ The tool `session` lists the open ones and closes them:
 - **Not in a session**: natural-language `act` steps, which need a browser of their own (`note` steps work), and the result cache.
 - A reply that has something to say about the session ends with a line that starts with a code: `session_lost` (the browser crashed or was closed, so its tabs and sign-ins are gone; a call with a `url` opens a new one), `session_idle_closed`, `session_evicted`, `call_cancelled` (the last call was stopped in the middle of a step, which may have taken effect), `tab_replaced` (the page did not answer in two calls in a row, or crashed), `tab_closed` or `tab_limit`.
 - Console errors and page diagnostics are those of the call, not of the whole session.
+
+#### Simulating the network: `mocks` and `offline`
+
+`see` and `act` can answer a page's requests in place of the server, so you can look at an error, a slow answer or a lost connection without touching the backend:
+
+```jsonc
+// MCP tools/call arguments
+{
+  "url": "http://localhost:3000/orders",
+  "mocks": [
+    { "url": "**/api/orders", "status": 500, "json": { "error": "boom" } },
+    { "url": "**/api/slow", "delay_ms": 4000, "json": [] },
+    { "url": "**/api/dead", "fail": true }
+  ]
+}
+```
+
+The reply ends with what happened, and `mocks` in the result holds the same:
+
+```
+Simulated: GET **/api/orders → 500 (2 times); GET **/api/dead → connection failed (1 time).
+Not used: **/api/slow → 200 after 4000 ms.
+```
+
+| Field of a rule | |
+|---|---|
+| `url` | Required. The whole address, with wildcards as in Playwright's `page.route`: `*` is any text without a slash, `**` any text, `{a,b}` one of these. No regular expressions. `**/api/orders` does not match `/api/orders?page=2`; `**/api/orders*` does. |
+| `method` | Any when left out. |
+| `status`, `headers` | 200 to 599, default 200. |
+| `json`, `body` or `body_file` | The content, one of the three, at most 1 MB. `body_file` is a file of the project, under the rules for [uploads](#uploads). |
+| `delay_ms` | 0 to 30,000. After more than about 3 seconds the reply says `may_still_be_loading`, because the page still is. |
+| `fail` | `true`: the connection fails. Not together with an answer. |
+
+A call takes up to 20 rules, and the first one that matches a request answers it. That request does not reach the server. Every other request goes its usual way, and the network guard checks it as always. The address you open is checked before any rule, so a rule cannot open one that is blocked.
+
+`offline: true` cuts the network once the page has loaded. In `act`, a step does it on the way, and rules stop answering too:
+
+```jsonc
+"steps": [
+  { "type": "offline" },
+  { "type": "click", "selector": "#save" },
+  { "type": "offline", "offline": false }
+]
+```
+
+- **In a session**, rules stay until a call gives others, or `"mocks": []` for none, and the browser stays offline until a call passes `offline: false`. Every reply lists the rules in use, so that you do not take made-up data for real.
+- **In the network log** (`diagnostics`), a request that a rule answered has `mocked: true`.
+- **Service workers are off while there are rules**, since they could answer from their own store. Without rules they work as usual, also offline.
+- **Not simulated**: WebSockets, requests of a shared worker, and the address a redirect leads to, which the browser asks the server for. While there are rules, the browser's question whether another site allows a request (CORS preflight) is always answered with yes.
+- **Only in `see` and `act`.** A call to another tool, or a scenario file, that has `mocks` or `offline` is refused: reviews and audits are about the real site. The result cache is not used either.
 
 #### `extract` — schema-bound structured extraction
 
@@ -1155,7 +1206,7 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 | `PIXELCHECK_INLINE_IMAGE` | unset | `1` puts the screenshot in the replies of `see` and `act` as an image. A call's `inline_image` argument wins over it. |
 | `PIXELCHECK_MAX_SESSIONS` | `3` | How many browser sessions one MCP server keeps open at once. All servers on the machine together keep at most 6, or this number when it is higher. |
 | `PIXELCHECK_SESSION_IDLE_MINUTES` | `30` | Minutes without a call after which a session is closed. |
-| `PIXELCHECK_UPLOAD_DIR` | the folder the server was started in | Folder whose files an `upload` step of `act` may give to a page. A project's `.env` cannot set it. |
+| `PIXELCHECK_UPLOAD_DIR` | the folder the server was started in | Folder whose files an `upload` step of `act` may give to a page, and a rule in `mocks` may answer with. A project's `.env` cannot set it. |
 | `PIXELCHECK_ALLOW_PRIVATE` | unset | `1` lets the tools open private network addresses, but not this machine or link-local addresses (169.254.0.0/16, fe80::/10). `localhost`, `127.0.0.1` and `[::1]` open without it; `0.0.0.0` and this machine's own network addresses stay refused, and a page from another site still cannot reach this machine's servers. Restart the MCP server after changing it. |
 | `PIXELCHECK_ALLOW_HOSTS` | unset | Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of `host` or `host:port`, such as `staging.internal, 10.0.0.5:8080`. A link-local address opens only when an entry names the address itself. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). Over plain http and `ws` it does not open that port to pages from elsewhere; an `https` or `wss` port it names takes a connection from any page, because the guard cannot read inside TLS. An entry that is none of these is ignored, and a refusal names it. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it. |
 | `PIXELCHECK_BLOCK_LOOPBACK` | unset | `1` refuses `localhost`, `127.0.0.1`, `[::1]` and every other address of this machine, whatever else is set. Restart the MCP server after changing it. |
@@ -1244,7 +1295,7 @@ A persistent local cache memoises successful results so repeated identical calls
 |---|---|---|
 | `judge`   | ✅ | Same URL + rubrics + custom criteria + persona/model → same verdict. |
 | `extract` | ✅ | Same URL + schema + instruction + selector + persona/model → same `data`. |
-| `see`     | ✅ when `goal` is set | Without a goal there is no LLM cost — caching a snapshot would risk staleness. |
+| `see`     | ✅ when `goal` is set | Without a goal there is no LLM cost — caching a snapshot would risk staleness. Not with `mocks` or `offline`. |
 | `act`     | ❌ | State-changing semantics; always runs fresh. |
 | `compare` | Transparent | Its two per-side `judge` calls hit cache automatically; the synthesis call is not separately cached. |
 | `diagnose` | ✅ | Same URL + wait + persona/viewport + models + visual rubrics → same diagnosis. |

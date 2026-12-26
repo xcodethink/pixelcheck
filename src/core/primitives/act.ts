@@ -47,6 +47,7 @@ import { gotoChecked, isGuardStop, throwIfGuardRefused } from "../net-guard/navi
 import { beginChainFor } from "../net-guard/scope.js";
 import { endsWithCall, orCancelled, throwIfCallCancelled } from "../call-scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
+import { checkMocks, setOffline, takeSimulation, type CheckedMocks, type MockRule, type SimulationReport } from "../mocks.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
 import { readDomSummary, SAFE_FIELD_WORDS, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
 import {
@@ -118,6 +119,8 @@ type ActStepAction =
   | { type: "tab"; do: "list" | "switch" | "close"; index?: number; timeout_ms?: number }
   /** Go back one page in the tab. */
   | { type: "back"; timeout_ms?: number }
+  /** Cut the browser's connection, rules (`mocks`) included, or give it back with `offline: false`. */
+  | { type: "offline"; offline?: boolean }
   | { type: "wait"; ms: number }
   | {
       type: "wait_for";
@@ -168,6 +171,10 @@ export interface ActOptions {
   criticModel?: string;
   /** Force the engine. Default: auto (stagehand if any `act` step, else playwright). */
   engine?: ActEngine;
+  /** Rules that answer requests of the page in place of the server. See `SeeOptions.mocks`. */
+  mocks?: readonly MockRule[] | CheckedMocks;
+  /** Take the browser offline once the page has loaded, before the first step. See `SeeOptions.offline`. */
+  offline?: boolean;
 
   /**
    * Rubric-based visual scoring (PR-D / ADR-034). See `SeeOptions.visualScoring`
@@ -217,7 +224,7 @@ export interface ActStepResult {
   cost_usd: number;
 }
 
-export interface ActResult {
+export interface ActResult extends SimulationReport {
   schema_version: string;
   url_input: string;
   url_final: string;
@@ -322,6 +329,8 @@ export interface OpenConfig {
   settle?: boolean;
   /** Called with the new page before it navigates, to listen for what happens while it loads. */
   onPage?: (page: Page) => void;
+  mocks?: CheckedMocks;
+  offline?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -379,6 +388,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   const fullPage = opts.fullPage ?? true;
   const stopOnError = opts.stopOnError ?? true;
   const engine: ActEngine = opts.engine ?? pickEngine(opts.steps);
+  const mocks = opts.mocks && checkMocks(opts.mocks);
 
   const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot();
   fs.mkdirSync(artifactsRoot, { recursive: true, mode: 0o700 });
@@ -410,11 +420,15 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   // loads is counted too; a test seam that does not call `onPage` gets the
   // listener once the page is open.
   let dialogs: DialogWatch | undefined;
+  let context: BrowserContext | undefined;
   try {
     const opened = await openSession(engine, {
       onPage: (p) => {
         dialogs = watchDialogs(p);
+        context = p.context();
       },
+      mocks,
+      offline: opts.offline,
       url: opts.url,
       viewport,
       locale,
@@ -722,6 +736,8 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     console: consoleSection,
     screenshot: finalScreenshot,
     ...(layout ? { layout } : {}),
+    // Also after a failure, which a rule may be the reason for.
+    ...(context ? takeSimulation(context) : {}),
     ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
     persona_id: personaId,
     artifacts_dir: runDir,
@@ -764,7 +780,7 @@ function changesPage(step: ActStep): boolean {
   return step.type === "tab" ? step.do !== "list" : CHANGES_PAGE.has(step.type);
 }
 
-const CHANGES_PAGE: ReadonlySet<ActStepKind> = new Set(["click", "fill", "press", "select", "upload", "drag", "back", "act"]);
+const CHANGES_PAGE: ReadonlySet<ActStepKind> = new Set(["click", "fill", "press", "select", "upload", "drag", "back", "offline", "act"]);
 
 /** How long a step with `on_dialog` waits for a dialog that has not opened when it is done. */
 const DIALOG_WAIT_MS = 1_000;
@@ -1111,6 +1127,9 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         } else if (step.do === "close") await tabs.close(step.index);
         return done({ tabs: await tabs.list() });
       }
+      case "offline":
+        await withinReadLimit(setOffline(ctx.page.context(), ctx.step.offline ?? true), "changing its connection");
+        return done();
       case "wait": {
         await orCancelled(ctx.page.waitForTimeout(ctx.step.ms));
         return { ...base, duration_ms: Date.now() - t0 };

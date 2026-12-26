@@ -71,6 +71,7 @@
                   "drag",
                   "tab",
                   "back",
+                  "offline",
                   "wait",
                   "wait_for",
                   "scroll",
@@ -378,6 +379,58 @@
           ],
           "additionalProperties": false
         },
+        "mocks": {
+          "type": "object",
+          "properties": {
+            "active": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "used": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "rule": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "count": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "rule",
+                  "method",
+                  "count"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "unused": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "active",
+            "used",
+            "unused"
+          ],
+          "additionalProperties": false
+        },
+        "offline": {
+          "type": "boolean",
+          "const": true
+        },
         "may_still_be_loading": {
           "type": "boolean"
         },
@@ -535,6 +588,10 @@
                       },
                       "from_cache": {
                         "type": "boolean"
+                      },
+                      "mocked": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "required": [
@@ -563,6 +620,10 @@
                       },
                       "error_text": {
                         "type": "string"
+                      },
+                      "mocked": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "required": [
@@ -982,6 +1043,10 @@
                   },
                   "error": {
                     "type": "string"
+                  },
+                  "mocked": {
+                    "type": "boolean",
+                    "const": true
                   }
                 },
                 "required": [

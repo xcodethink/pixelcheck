@@ -152,8 +152,8 @@ describe("argProblems on the real tools", () => {
   it("offers no argument that the tool does not read", () => {
     // audit_url offered `scenario`, a path to a scenario file, and ignored it.
     const read = (file: string) => fs.readFileSync(new URL(`../src/mcp/${file}`, import.meta.url), "utf-8");
-    // Code that reads arguments for several tools: a judgement's, and those that say where see and act work.
-    const shared = ["judgement-reply", "session-call"];
+    // Code that reads arguments for several tools: a judgement's, those that say where see and act work, and what they simulate.
+    const shared = ["judgement-reply", "session-call", "simulation"];
     // `args.url`, `const { url } = args` or `urlArg(args)`.
     const reads = (arg: string): RegExp => new RegExp(`\\bargs\\.${arg}\\b|\\{[^{}]*\\b${arg}\\b[^{}]*\\} = args\\b|\\b${arg}Arg\\(args\\)`);
     for (const tool of ALL_TOOLS) {
@@ -177,7 +177,7 @@ describe("argProblems on the real tools", () => {
         steps: [{ type: "goto", url: "u", wait_for: "Load" }, { type: "navigate" }, { type: "click", selectr: "#a" }],
       }),
     ).toEqual([
-      '`steps[1].type` must be one of "goto", "click", "fill", "press", "hover", "select", "upload", "drag", "tab", "back", "wait", "wait_for", "scroll", "screenshot", "act", "note", not the string "navigate".',
+      '`steps[1].type` must be one of "goto", "click", "fill", "press", "hover", "select", "upload", "drag", "tab", "back", "offline", "wait", "wait_for", "scroll", "screenshot", "act", "note", not the string "navigate".',
       "`steps[2].selectr` is not a field of `steps[2]` and was ignored. Did you mean `selector`?",
       '`steps[0].wait_for` "Load" is not one of load, domcontentloaded, networkidle, so it was used as a CSS selector. Did you mean "load"?',
     ]);

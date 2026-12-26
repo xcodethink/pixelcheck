@@ -45,6 +45,7 @@ const REQUIRED: Record<string, Record<string, unknown>> = {
   drag: { from: "#a", to: "#b" },
   tab: { do: "switch", index: 0 },
   back: {},
+  offline: {},
   wait: { ms: 1 },
   wait_for: { selector: "#a" },
   scroll: {},

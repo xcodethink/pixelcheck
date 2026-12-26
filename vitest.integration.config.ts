@@ -100,6 +100,7 @@ export default defineConfig({
         "tests/integration/mcp-sessions.test.ts",
         "tests/integration/test-runner.test.ts",
         "tests/integration/mcp-run-tests.test.ts",
+        "tests/integration/mocks.test.ts",
     ],
     // Forks pool — fresh Node process per file.
     // vitest 4+ moved poolOptions to top-level `forks` / `threads` keys.

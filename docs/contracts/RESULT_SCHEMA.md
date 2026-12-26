@@ -125,8 +125,8 @@ selector) is used exactly as before, with no settle step. To wait for a
 specific element, pass it as `wait_for`.
 
 In `act`, a step that acts on the page (`click`, `fill`, `press`, `select`,
-`upload`, `drag`, `back`, a natural-language step, a `tab` step that switches
-or closes) is waited for in the same way, up to 3 seconds, when the page is captured next: before a
+`upload`, `drag`, `back`, `offline`, a natural-language step, a `tab` step
+that switches or closes) is waited for in the same way, up to 3 seconds, when the page is captured next: before a
 `screenshot` or `note` step, and before the final capture. A click that
 opens another page is waited for until that page has settled. When the 3
 seconds run out, the capture is taken as the page stands and the result has
@@ -251,6 +251,19 @@ after the JSON, and the result has `inline_image`:
 The parts are `image-part-1.jpg` and so on in the call's `artifacts_dir`. A
 reply that has no image although one was asked for says why and has no
 `inline_image`. The library never sets the field.
+
+### Simulated answers (`mocks` and `offline`)
+
+`see` and `act` can answer a page's requests by rules, in place of the server,
+and take the browser offline. A result that holds made-up data says so:
+
+- `mocks`: `active`, every rule in use as `<method> <url> → <answer>`; `used`,
+  `{ rule, method, count }` for what they answered in this call; `unused`, the
+  rules that answered nothing. Absent when no rules are in use. In a browser
+  session they stay in use, and are listed, until a call gives others.
+- `offline: true`: the browser had no connection when the call ended.
+- `mocked: true` on an entry of `diagnostics.network` or `failures`: a rule
+  answered or failed that request, and the server did not get it.
 
 ### Reviews the caller judges
 
@@ -402,7 +415,8 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   `layout`, `not_scored` on `JudgeResult`, `CompareResult` and visual
   scoring, `first_side` and the mode `single_pass` on `CompareResult`,
   `dropped_findings` on `DiagnoseResult`, the engine `caller` on
-  `ExtractResult`, and `optional_api_keys` in a tool's requirements.
+  `ExtractResult`, `mocks`, `offline` and `mocked` (see "Simulated answers"
+  above), and `optional_api_keys` in a tool's requirements.
   `CompareResult.overall_winner` is now always the side that won more
   criteria. The library's results have `diagnostics` as in 2.x.
   **Migration**: a consumer that reads those four fields from

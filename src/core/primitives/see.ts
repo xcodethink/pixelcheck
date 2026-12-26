@@ -29,7 +29,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
-import { type Page } from "playwright";
+import type { BrowserContext, Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage } from "../browser/open-page.js";
@@ -49,6 +49,7 @@ import { scrollForLazyContent } from "../lazy-scroll.js";
 import { readTitle, withinReadLimit } from "../page-read-limit.js";
 import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
 import { callVision, isMissingApiKeyError, type VisionResponse } from "../llm.js";
+import { checkMocks, takeSimulation, type CheckedMocks, type MockRule, type SimulationReport } from "../mocks.js";
 import { KEY_ELEMENTS_MAX, KeyElementSchema, VisualStateSchema } from "../result-schema.js";
 import {
   compressForVision,
@@ -142,9 +143,23 @@ export interface SeeOptions {
   visualModel?: string;
 
   /**
+   * Rules that answer requests of the page in place of the server, first
+   * match first. In a browser session they stay for the calls after this
+   * one, until a call gives others, or `[]` for none.
+   */
+  mocks?: readonly MockRule[] | CheckedMocks;
+  /**
+   * Take the browser offline once the page has loaded, rules included, and
+   * look at the page then. In a browser session it stays offline until a
+   * call passes `false`.
+   */
+  offline?: boolean;
+
+  /**
    * Result cache. Only applied when `goal` is set, because
    * without a goal `see` makes no LLM call and a cached snapshot
-   * could mislead the caller with stale page state. Defaults: cache
+   * could mislead the caller with stale page state, and never with
+   * `mocks` or `offline`. Defaults: cache
    * enabled (except that localhost and private network addresses are not cached unless this is `true`), no bust, TTL from env.
    */
   cache?: boolean;
@@ -166,7 +181,7 @@ export interface SeeOptions {
   _read?: (page: Page) => Promise<void>;
 }
 
-export interface SeeResult {
+export interface SeeResult extends SimulationReport {
   schema_version: string;
   url_input: string;
   url_final: string;
@@ -253,6 +268,10 @@ export type OpenFn = (cfg: {
   waitFor: WaitFor;
   /** Wait for the page to settle after `load` (the default wait). */
   settle?: boolean;
+  mocks?: CheckedMocks;
+  offline?: boolean;
+  /** Called with the page before it opens the address. */
+  onPage?: (page: Page) => void;
 }) => Promise<{
   page: Page;
   /** False when the settle step ran out of time. Absent when it did not run. */
@@ -306,7 +325,7 @@ function makeRunDir(root: string): string {
  * for caching purposes. Excludes timeout / headless / artifactsRoot —
  * those affect performance / file location, not the observable result.
  */
-function seeCacheKeyInputs(opts: SeeOptions): unknown {
+function seeCacheKeyInputs(opts: CheckedSeeOptions): unknown {
   const persona = opts.persona ?? {};
   return {
     url: opts.url,
@@ -333,12 +352,17 @@ function seeCacheKeyInputs(opts: SeeOptions): unknown {
   };
 }
 
-export async function see(opts: SeeOptions): Promise<SeeResult> {
+type CheckedSeeOptions = Omit<SeeOptions, "mocks"> & { mocks?: CheckedMocks };
+
+export async function see({ mocks, ...given }: SeeOptions): Promise<SeeResult> {
+  const opts: CheckedSeeOptions = mocks === undefined ? given : { ...given, mocks: checkMocks(mocks) };
   // Cache only when a goal triggered a vision call. Without a goal,
   // see makes no LLM call and the result is a fresh page snapshot —
   // serving a cached one would mislead callers with possibly-stale
   // state.
-  const eligible = typeof opts.goal === "string" && opts.goal.length > 0;
+  // A simulated page is no answer about the real one, now or later.
+  const simulated = opts.offline === true || (opts.mocks?.rules.length ?? 0) > 0;
+  const eligible = typeof opts.goal === "string" && opts.goal.length > 0 && !simulated;
   if (!eligible) {
     return computeSee(opts);
   }
@@ -352,7 +376,7 @@ export async function see(opts: SeeOptions): Promise<SeeResult> {
   });
 }
 
-async function computeSee(opts: SeeOptions): Promise<SeeResult> {
+async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
   const t0 = Date.now();
   const startedAt = new Date().toISOString();
 
@@ -390,6 +414,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
   /** ADR-034 Phase 0 — populated from WhiteboxCollector inside the
    *  inner try, surfaced on the result if collection succeeded. */
   let diagnostics: SeeResult["diagnostics"] = undefined;
+  let context: BrowserContext | undefined;
 
   try {
     const open = opts._open ?? defaultOpen;
@@ -404,6 +429,11 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       timeoutMs,
       waitFor,
       settle,
+      mocks: opts.mocks,
+      offline: opts.offline,
+      onPage: (page) => {
+        context = page.context();
+      },
     });
     mayStillBeLoading = opened.settled === false;
     try {
@@ -607,6 +637,8 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
     console: consoleSection,
     screenshot,
     ...(layout ? { layout } : {}),
+    // Also after a failure, which a rule may be the reason for.
+    ...(context ? takeSimulation(context) : {}),
     ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
     note,
     ...(visualState ? { visual_state: visualState } : {}),

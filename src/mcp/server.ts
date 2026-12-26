@@ -66,6 +66,7 @@ import { withCostRun } from "../core/cost-guard.js";
 import { cancelledBrowsersClosed } from "../core/browser/close-on-cancel.js";
 import { runInCallScope } from "../core/call-scope.js";
 import { argNotice, argProblems, argRefusal } from "./arg-check.js";
+import { simulationRefusal } from "./simulation.js";
 import { boundArgs, boundsNotice } from "./bounded-args.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { clipFirstLine, describeError } from "../core/error-text.js";
@@ -308,7 +309,7 @@ export function makeCallToolHandler(
         const tool = registry.get(name);
         const { args, notes } = tool ? boundArgs(tool, given) : { args: given, notes: [] };
         bounds = notes;
-        const refusal = tool?.strictArgs ? argRefusal(tool, args) : null;
+        const refusal = tool ? (tool.strictArgs ? argRefusal(tool, args) : simulationRefusal(tool, args)) : null;
         if (tool && !tool.strictArgs) problems = argProblems(tool, args);
         if (refusal) return errorResult(refusal);
         // The call scope carries the cancel signal to the browser launcher,
