@@ -65,6 +65,7 @@ import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { consoleErrorCount } from "../console-errors.js";
 import { screenshotMasked } from "../masked-screenshot.js";
 import { captureZoom, type ZoomInfo, type ZoomOptions } from "../zoom.js";
+import { refLines, REFS_FIRST, REFS_LAST, refsFile, takeRefs, type PageRefs } from "../refs/snapshot.js";
 
 const log = getLogger("primitive.see");
 
@@ -116,6 +117,12 @@ export interface SeeOptions {
   zoom?: ZoomOptions;
   /** Include DOM summary in the result. Default true, and false with `zoom`. */
   includeDom?: boolean;
+  /**
+   * List the page's visible, usable controls with a number each, in place of
+   * those in the DOM summary. The numbers stand for the elements as long as
+   * the page stays open, so they are of use in a browser session.
+   */
+  refs?: boolean;
   /** Include console errors in the result. Default true. */
   includeConsole?: boolean;
   /** Per-navigation timeout ms. Default 30000. */
@@ -191,6 +198,24 @@ export interface SeeOptions {
   _read?: (page: Page) => Promise<void>;
 }
 
+export interface SeeRefs {
+  /** Visible, usable controls found, in frames and open shadow roots too. */
+  total: number;
+  /**
+   * One per line: number, role, name and state, such as
+   * `[e3] textbox "Email" (empty)`. A field's value is never given. `*`
+   * before the number: not there when this page was last listed. Past 200
+   * controls, the first 160 and the last 40.
+   */
+  list: string;
+  /** All of them, when `list` leaves some out. */
+  file?: string;
+  /** Origins of other sites whose frames hold some of them. */
+  frames?: string[];
+  /** Why there is no list. */
+  error?: string;
+}
+
 export interface SeeResult extends SimulationReport {
   schema_version: string;
   url_input: string;
@@ -223,6 +248,8 @@ export interface SeeResult extends SimulationReport {
   } | null;
   /** What the screenshot shows, when it is a close-up. */
   zoom?: ZoomInfo;
+  /** The page's controls by number. Only with `refs: true`. */
+  refs?: SeeRefs;
   /** Page width against the viewport; absent when the page could not be measured, and with `zoom`. */
   layout?: PageLayout;
   /** Set only in an MCP reply that holds the screenshot as an image. */
@@ -381,7 +408,8 @@ export async function see({ mocks, ...given }: SeeOptions): Promise<SeeResult> {
   // state.
   // A simulated page is no answer about the real one, now or later.
   const simulated = opts.offline === true || (opts.mocks?.rules.length ?? 0) > 0;
-  const eligible = typeof opts.goal === "string" && opts.goal.length > 0 && !simulated;
+  // Nor do numbers stand for anything once their page is gone.
+  const eligible = typeof opts.goal === "string" && opts.goal.length > 0 && !simulated && opts.refs !== true;
   if (!eligible) {
     return computeSee(opts);
   }
@@ -423,6 +451,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
   let consoleSection: SeeResult["console"] = null;
   let screenshot: SeeResult["screenshot"] = null;
   let zoom: ZoomInfo | undefined;
+  let refs: SeeRefs | undefined;
   let note: string | null = null;
   let layout: PageLayout | undefined;
   let mayStillBeLoading = false;
@@ -485,7 +514,10 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
 
       if (includeDom) {
         try {
-          const summary = await withinReadLimit(readDomSummary(page), "summarizing its content");
+          const summary = await withinReadLimit(
+            readDomSummary(page, undefined, undefined, { withoutControls: opts.refs === true }),
+            "summarizing its content",
+          );
           dom = {
             interactive_count: summary.totalInteractive,
             headings: summary.headings ?? [],
@@ -497,6 +529,16 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
             { err: err instanceof Error ? err.message : String(err) },
             "see: DOM summary extraction failed",
           );
+        }
+      }
+
+      if (opts.refs) {
+        try {
+          refs = saveRefs(await withinReadLimit(takeRefs(page), "listing its controls"), runDir);
+        } catch (err) {
+          throwIfCallCancelled();
+          refs = { total: 0, list: "", error: `The controls could not be listed: ${describeError(err)}` };
+          log.warn({ err: refs.error }, "see: listing the controls failed");
         }
       }
 
@@ -647,6 +689,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
       dom = null;
       screenshot = null;
       zoom = undefined;
+      refs = undefined;
       pageProblem = undefined;
       layout = undefined;
     }
@@ -670,6 +713,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
     console: consoleSection,
     screenshot,
     ...(zoom ? { zoom } : {}),
+    ...(refs ? { refs } : {}),
     ...(layout ? { layout } : {}),
     // Also after a failure, which a rule may be the reason for.
     ...(context ? takeSimulation(context) : {}),
@@ -689,6 +733,18 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
 // ─────────────────────────────────────────────────────────────
 // Internals
 // ─────────────────────────────────────────────────────────────
+
+function saveRefs(found: PageRefs, runDir: string): SeeRefs {
+  const cut = found.total > REFS_FIRST + REFS_LAST;
+  const file = path.join(runDir, "refs.txt");
+  if (cut) fs.writeFileSync(file, refsFile(found), { mode: 0o600 });
+  return {
+    total: found.total,
+    list: refLines(found),
+    ...(cut ? { file } : {}),
+    ...(found.origins.length > 0 ? { frames: found.origins } : {}),
+  };
+}
 
 function safePageUrl(page: Page, fallback: string): string {
   try {

@@ -149,7 +149,7 @@ describe("listCapabilitiesTool — registry dispatch", () => {
     const text = textOf(result.content[0]);
     const parsed = JSON.parse(text);
     expect(() => ListCapabilitiesResultSchema.parse(parsed)).not.toThrow();
-    expect(parsed.schema_version).toBe(RESULT_SCHEMA_VERSION);
+    expect(parsed.result_schema_version).toBe(RESULT_SCHEMA_VERSION);
     expect(parsed.tools.map((t: { name: string }) => t.name)).toEqual(
       ALL_TOOLS.map((t) => t.name),
     );

@@ -105,7 +105,6 @@ describe("see over stdio: page text in the reply", () => {
     expect(paths).toEqual(
       expect.arrayContaining([
         "title",
-        "dom.headings[0]",
         "dom.summary",
         "dom.text_excerpt",
         "console.errors[0].text",

@@ -216,7 +216,6 @@
               },
               "required": [
                 "interactive_count",
-                "headings",
                 "summary"
               ],
               "additionalProperties": false
@@ -307,8 +306,7 @@
                 }
               },
               "required": [
-                "path",
-                "sha256"
+                "path"
               ],
               "additionalProperties": false
             },
@@ -1071,10 +1069,8 @@
         }
       },
       "required": [
-        "url_input",
         "url_final",
         "title",
-        "loaded_at",
         "status",
         "rubrics",
         "criteria",
@@ -1085,8 +1081,6 @@
         "dom",
         "console",
         "screenshot",
-        "persona_id",
-        "artifacts_dir",
         "model",
         "cost_usd",
         "duration_ms"

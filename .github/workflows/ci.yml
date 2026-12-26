@@ -103,9 +103,10 @@ jobs:
         # Four steps below run once per push rather than once per cell, and
         # they say so by naming the lowest version in this list: lint,
         # license:check, check:vendor-integrity and check:vendor-drift. The
-        # run without the optional component names it too, once per platform.
-        # Change this list without re-anchoring them and all five stop
-        # running, with nothing failing to say so.
+        # run without the optional component and the one with the real
+        # password store name it too, once per platform. Change this list
+        # without re-anchoring them and all six stop running, with nothing
+        # failing to say so.
         node: [22, 24]
     steps:
       - name: Checkout
@@ -132,6 +133,25 @@ jobs:
 
       - name: Unit tests (vitest)
         run: npm test
+
+      - name: Real password store
+        # Everywhere else its tests are skipped, so that they never touch the
+        # passwords of the person who runs them. macOS uses a keychain file
+        # that the test makes. A Linux runner has no desktop, so it gets a
+        # Secret Service of its own for this step.
+        if: matrix.node == 22
+        shell: bash
+        env:
+          PIXELCHECK_TEST_PASSWORD_STORE: "1"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq libsecret-tools gnome-keyring dbus
+            mkdir -p ~/.local/share/keyrings
+            dbus-run-session -- bash -c 'printf scratch | gnome-keyring-daemon --unlock --components=secrets > /dev/null && npx vitest run tests/vault-real-store.test.ts'
+          else
+            npx vitest run tests/vault-real-store.test.ts
+          fi
 
       - name: Schemas idempotence
         # `npm run schemas` regenerates docs/schemas/*.json from the

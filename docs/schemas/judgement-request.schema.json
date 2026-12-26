@@ -189,7 +189,6 @@
         "images",
         "answer_format",
         "expires_at",
-        "artifacts_dir",
         "cost_usd"
       ],
       "additionalProperties": false

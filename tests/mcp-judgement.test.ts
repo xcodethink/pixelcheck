@@ -115,7 +115,7 @@ describe("judge without a key", () => {
     expect(JudgeResultSchema.safeParse(result).error).toBeUndefined();
     expect(result).toMatchObject({ status: "ok", model: "caller", cost_usd: 0, overall_score: 7, dom: null, console: null });
     expect(result.diagnostics).toBeUndefined();
-    const file = path.join(asked.artifacts_dir, "judge.json");
+    const file = path.join(folderOf(asked), "judge.json");
     expect(second.content.map(textOf).slice(1)).toEqual([`Saved with the page's text and measurements: ${file}`]);
     expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject({ overall_score: 7, criteria: { length: 8 } });
 
@@ -242,6 +242,9 @@ const captured = async (over: Record<string, unknown> = {}): Promise<Record<stri
   ...over,
 });
 
+/** Where the files of a judgement are: the reply names its images there. */
+const folderOf = (asked: { images: Array<{ path: string }> }): string => path.dirname(asked.images[0]!.path);
+
 const FENCED = /^<<<UNTRUSTED:[0-9a-f]{8} from https:\/\/shop\.example>>>/;
 
 describe("compare, diagnose and extract without a key", () => {
@@ -279,7 +282,7 @@ describe("compare, diagnose and extract without a key", () => {
     expect(result).toMatchObject({ mode: "single_pass", overall_winner: winner, model: "caller", cost_usd: 0 });
     const other = winner === "a" ? "b" : "a";
     expect(textOf(second.content[1])).toBe(
-      `The first page was side ${winner}, the second side ${other}. Saved with the page's text and measurements: ${path.join(asked.artifacts_dir, "compare.json")}`,
+      `The first page was side ${winner}, the second side ${other}. Saved with the page's text and measurements: ${path.join(folderOf(asked), "compare.json")}`,
     );
   });
 
@@ -312,7 +315,7 @@ describe("compare, diagnose and extract without a key", () => {
     });
     expect(result.diagnostics).toBeUndefined();
     expect(second.content.map(textOf).at(-1)).toBe(
-      `Saved with the page's text and measurements: ${path.join(asked.artifacts_dir, "diagnose.json")}`,
+      `Saved with the page's text and measurements: ${path.join(folderOf(asked), "diagnose.json")}`,
     );
   });
 
@@ -336,7 +339,7 @@ describe("compare, diagnose and extract without a key", () => {
     const result = json(second);
     expect(ExtractResultSchema.safeParse(result).error).toBeUndefined();
     expect(result).toMatchObject({ status: "ok", engine: "caller", data: { cheapest: 9 }, dom: null, console: null });
-    expect(JSON.parse(fs.readFileSync(path.join(asked.artifacts_dir, "data.json"), "utf8"))).toEqual({ cheapest: 9 });
+    expect(JSON.parse(fs.readFileSync(path.join(folderOf(asked), "data.json"), "utf8"))).toEqual({ cheapest: 9 });
   });
 
   it.each(["diagnose", "extract"])("%s replies with the error of a page it could not open", async (name) => {

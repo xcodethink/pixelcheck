@@ -32,6 +32,12 @@
         "result_schema_version": {
           "type": "string"
         },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "tools": {
           "type": "array",
           "items": {
@@ -192,8 +198,7 @@
             "required": [
               "name",
               "description",
-              "scope",
-              "default"
+              "scope"
             ],
             "additionalProperties": false
           }

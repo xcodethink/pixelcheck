@@ -1,5 +1,6 @@
 /**
- * Records each `see` or `act` call in an audit's session as a step.
+ * Records each `see` or `act` call in an audit's session as a step. The
+ * evidence of any session (core/evidence) is made of the same steps.
  *
  * What is kept is what the browser gave, not what the AI says about it: the
  * address, the errors, and a copy of the screenshot. What was typed into a
@@ -46,7 +47,7 @@ export interface RecordedCall {
 const text = (value: unknown): string => (typeof value === "string" ? clipText(value, TEXT_MAX) : "");
 
 /** One action of `act`, without what it typed. */
-function described(step: unknown): string {
+export function described(step: unknown): string {
   if (step === null || typeof step !== "object") return "";
   const s = step as Record<string, unknown>;
   const on = text(s.selector);
@@ -86,6 +87,25 @@ function failedRequests(result: RecordedResult): number {
   return network.failure_count + network.requests.filter((r) => r.status !== null && r.status >= 400).length;
 }
 
+/** A finished call as a step: all but its number and its picture, which whoever keeps the step gives it. */
+export function stepOf(call: RecordedCall, result: RecordedResult, now: Date): Omit<AuditStep, "id" | "screenshot" | "screenshot_sha256"> {
+  const errors = result.console?.errors ?? [];
+  return {
+    tool: call.tool,
+    did: whatWasDone(call),
+    status: result.status,
+    ...(result.error !== undefined ? { error: result.error } : {}),
+    url: redactUrl(result.url_final),
+    title: result.title,
+    at: now.toISOString(),
+    duration_ms: result.duration_ms,
+    console_errors: errors.slice(0, ERRORS_KEPT),
+    page_errors: errors.filter((e) => e.type === "pageerror").length,
+    failed_requests: failedRequests(result),
+    ...(result.page_problem ? { page_problem: result.page_problem.kind } : {}),
+  };
+}
+
 /** What the session had to say that belongs in the report. */
 export interface WalkState {
   /** The sites its browser was opened with. */
@@ -112,23 +132,7 @@ export async function recordStep(
     await fs.promises.copyFile(result.screenshot.path, path.join(auditDir(audit.id), file), fs.constants.COPYFILE_FICLONE);
     screenshot = { screenshot: file, screenshot_sha256: result.screenshot.sha256 };
   }
-  const errors = result.console?.errors ?? [];
-  const step: AuditStep = {
-    id,
-    tool: call.tool,
-    did: whatWasDone(call),
-    status: result.status,
-    ...(result.error !== undefined ? { error: result.error } : {}),
-    url: redactUrl(result.url_final),
-    title: result.title,
-    at: now.toISOString(),
-    duration_ms: result.duration_ms,
-    ...screenshot,
-    console_errors: errors.slice(0, ERRORS_KEPT),
-    page_errors: errors.filter((e) => e.type === "pageerror").length,
-    failed_requests: failedRequests(result),
-    ...(result.page_problem ? { page_problem: result.page_problem.kind } : {}),
-  };
+  const step: AuditStep = { id, ...stepOf(call, result, now), ...screenshot };
   // Read again: the verdict may have come while this call ran.
   const current = readAudit(audit.id);
   if (current.reported) return undefined;

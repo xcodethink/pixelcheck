@@ -5,6 +5,8 @@
  *   (or reads a client's server log) sees that it is up and waiting. When
  *   stdin is a terminal it adds that the program is meant to be started by
  *   an MCP client. stdout stays reserved for the protocol.
+ * - A setting in its environment that it cannot use is said there too, and by
+ *   `list_capabilities` and `doctor` ({@link settingProblems}).
  * - `--version` and `--help` print and exit without starting the server.
  * - After an upgrade, a client keeps talking to the old server process
  *   until it reconnects. {@link makeInstalledVersionCheck} notices when the
@@ -13,6 +15,7 @@
  */
 
 import * as fs from "node:fs";
+import { replySettingProblem } from "./reply-shape.js";
 import type { TextContent, ToolContent, ToolResult } from "./result.js";
 
 const SETUP_URL = "https://github.com/xcodethink/pixelcheck#mcp-server";
@@ -26,6 +29,11 @@ export function startupLines(version: string, stdinIsTTY: boolean): string[] {
     );
   }
   return lines;
+}
+
+/** The settings in the server's environment that cannot be used as they are, a sentence or two each. The server starts all the same. */
+export function settingProblems(): string[] {
+  return [replySettingProblem()].filter((problem) => problem !== null);
 }
 
 /** `pixelcheck-mcp --help`. */

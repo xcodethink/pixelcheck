@@ -298,7 +298,7 @@ reports/2026-04-11_post-deploy/
       |-- video/*.webm              # Session recording
 ```
 
-`audit.json` and every MCP tool response carries a top-level `schema_version` field (SemVer). The contract is documented in [docs/contracts/RESULT_SCHEMA.md](./docs/contracts/RESULT_SCHEMA.md); machine-readable JSON Schemas live in [docs/schemas/](./docs/schemas/) and can be regenerated with `npm run schemas`.
+`audit.json` carries a top-level `schema_version` field (SemVer), and `list_capabilities` gives the version for MCP replies as `result_schema_version`. The contract is documented in [docs/contracts/RESULT_SCHEMA.md](./docs/contracts/RESULT_SCHEMA.md); machine-readable JSON Schemas live in [docs/schemas/](./docs/schemas/) and can be regenerated with `npm run schemas`.
 
 ### WCAG compliance reporting
 
@@ -808,7 +808,7 @@ When it connects, the server sends the client a short set of instructions (what 
 | `explore_url` | preset | You have a goal in your own words ("find the cheapest plan") and want to know which of your criteria were met. No API key needed. |
 | `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), and the screenshot itself when you ask for it. No API key needed. |
 | `act` | primitive | You want to drive an action sequence (click / fill / scroll / screenshot / natural-language `act` / vision `note`) and get back per-step status + final DOM + screenshot. |
-| `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused, whether the sign-in is saved), close one or all of them, or delete a saved profile. |
+| `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused, whether the sign-in is saved), close one or all of them, delete a saved profile, or export what was seen in one to a folder, to write a document from. |
 | `handoff` | meta | A page needs a person: a CAPTCHA, a password you should not see, an approval. It gives the window of a session to your user. No API key needed. |
 | `wait_for_human` | meta | You handed a window over and want to know when they are done. One call waits at most 45 seconds. |
 | `extract` | primitive | You want a typed payload back from a URL — pricing tiers, feature lists, FAQ entries — shaped exactly the way you asked for. Hand the tool a JSON Schema; your agent finds the data in the page's text and the tool checks it against the schema. No API key needed. |
@@ -905,7 +905,7 @@ In every page tool, `timeout_ms` is kept between 100 ms and 10 minutes, an `act`
 
 Every page tool also takes `persona`, an id from `list_personas`. It sets the viewport, locale, timezone and network speed: a page opened as a `3g` persona loads at 1.6 Mbps, so a 1 MB page takes about 5 seconds. Pass `network_profile: "none"` to keep the persona and load at full speed.
 
-Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (post-redirect), `title`, `dom` (interactive count + headings + summary), `console.errors`, `screenshot` (path, sha256, width and height), `diagnostics`, and `note` (the goal answer when set). Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
+Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (and `url_input` when the page is at another address than the one you gave), `title`, `dom` (interactive count + summary with the headings + visible text), `console.errors`, `screenshot` (its path), `diagnostics`, and `note` (the goal answer when set). Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
 
 With `inline_image: true`, a `see` or `act` reply also holds the screenshot as a JPEG of at most 1 MB, for a client whose model can look at images. A page taller than about 1,700 px is cut into parts of 1,400 px at full size, because text on a long page scaled down to one image cannot be read. The reply holds part 1, or the one `image_part` names, and gives the files of all the parts. A window wider than 1,568 px is scaled down, and the reply says so. For `act` it is the screenshot taken after the last step. Set `PIXELCHECK_INLINE_IMAGE=1` to make it the default. An error reply holds no image; it names the file.
 
@@ -917,6 +917,17 @@ With `inline_image: true`, a `see` or `act` reply also holds the screenshot as a
 ```
 
 The part is an element, of which the first visible match is taken, or an area in page pixels from the top left. `scale` is 2 unless you pass another, from 1 to 4. The image is at most 1,568 px a side: a larger part is shown at a smaller scale, or cut, and `zoom.note` in the result says so. The page is not told, so its layout stays as it is; a photo on it has no more detail than the page loaded. The image is in the reply, and the page summary is left out unless `include_dom` is `true`. When no element matches the selector, or none of the matches is visible, the call fails and says which.
+
+**The controls by number.** With `refs: true` in a `session`, `see` lists every button, link and field a person could see and use, in frames and open shadow roots too:
+
+```text
+[e3] textbox "Email" (filled)
+[e5] button "Edit" near "Ana Lopez"
+*[e8] button "Pay" (disabled) testid=pay
+[f1e2] textbox "Card number" (empty) (in frame pay.example)
+```
+
+What is in a field is never listed, only whether it is `empty` or `filled`. `*` marks a control that was not there when the page was last listed, such as the buttons of a dialog a click opened. Of more than 200 controls, the reply has the first 160 and the last 40, and `refs.file` has all of them. The numbers hold until the next list, or until the page is left.
 
 In a `see` or `act` reply, `diagnostics` is short:
 
@@ -1036,7 +1047,7 @@ Without `session`, each `see` and `act` call opens a browser and closes it again
 { "session": "shop", "url": "http://localhost:3000/orders" }
 ```
 
-The tool `session` lists the open ones, closes them, and deletes a saved profile (see below):
+The tool `session` lists the open ones, closes them, deletes a saved profile, and exports what was seen (both below):
 
 ```jsonc
 // MCP tools/call arguments
@@ -1071,6 +1082,48 @@ The tool `session` lists the open ones, closes them, and deletes a saved profile
 - It needs `sites`, so that a browser with your sign-ins does not end up somewhere else.
 - `see` and `act` record no video and no copy of the network traffic, in any session.
 - On Windows it has not been tried with a real browser yet.
+
+**Passwords your agent does not see.** You add a password once, in a terminal of your own. It goes into the password store of your system, and PixelCheck keeps only its name and the site it is for:
+
+```bash
+pixelcheck secret add shop-test --site https://test.example.com
+```
+
+- **It asks for the user name and the password**, and shows nothing of the password while you type. It takes none as an option or from a pipe, since your agent, your shell's history and other programs could read it there.
+- **Where it is kept**: in the macOS keychain, in the Windows Credential Manager, or on a Linux desktop in the Secret Service (GNOME Keyring, KWallet), which needs `secret-tool` (package `libsecret-tools`). When that store cannot be used, the command fails; the password is not kept anywhere else instead. On macOS, `--keychain <file>` keeps it in a keychain file other than your own.
+- **`--site`** is one address: protocol, name and port. `http://` works only for this machine.
+- `pixelcheck secret list` shows names and sites. `pixelcheck secret remove <name>` deletes the password from the store too. `--replace` puts a new one in the place of the old.
+- **What it does not protect from**: a program that runs as you can ask the store for the password, as PixelCheck does. That includes an agent with a shell. Use test accounts.
+
+**Export what was seen, to write a document from.** After your agent has walked through a site in a session, the action `export` writes the evidence to a folder. PixelCheck gives the evidence only; your agent writes the document.
+
+```jsonc
+// tool: session
+{ "action": "export", "session": "shop", "folder": "docs/evidence/shop" }
+```
+
+| File | What it is |
+|---|---|
+| `evidence.md` | Each page with its level, headings, links, what was done there, its screenshots and the steps they come from; what was not covered; the network calls; every step |
+| `evidence.json` | The same, for programs |
+| `screenshots/` | The pictures `see` and `act` took |
+| `document-template.md` | A template for the document, with rules for what each level allows it to say |
+
+PixelCheck works out the level of a page from its own record. No argument changes it:
+
+| Level | When |
+|---|---|
+| `checked` | It was seen, something was done on it (a click, a fill), and a `wait_for` step after that in the same call found the result |
+| `seen` | It was opened, and there is a screenshot and a summary of it |
+| `tried` | It was opened, but there was an error, a CAPTCHA or a sign-in page in its place, or no screenshot with a summary was taken |
+| `found` | A page links to it, and it was not opened |
+
+Pages that are `tried` or `found` are listed as not covered, with the reason: not opened, needs a sign-in, blocked, did not work, or no evidence of its content.
+
+- **Network calls** are listed with method, path, status and the names of the fields. Their values are not kept. A part of a path that looks like a value, such as an order number, becomes `{id}`; a plain word is kept.
+- **Left out**: what was typed, passwords and tokens, the full text of the pages, and what a person did after a `handoff`. The screenshots show what the pages showed, and headings and links are the page's own words, so look through the folder before you pass it on.
+- **`folder`** has to be a new one in the project the MCP server was started in. Without it, the export goes to `~/.pixelcheck/exports/`, where it stays until you delete it.
+- **Every session is recorded**, in the server's memory: up to 500 calls, 2,000 links and 1,000 different network calls for each of the last 10 sessions. An export also works after the session was closed, but not after the server has stopped. Calls without a `session` are not recorded.
 
 **Keep a session to certain sites.** With `sites`, its tabs open only these, whether the call, a link, a script, a form, a redirect or a new tab leads elsewhere. It works without a `profile` too.
 
@@ -1334,8 +1387,7 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
 
 ```jsonc
 {
-  "schema_version": "3.0.0",
-  "server": { "name": "pixelcheck", "version": "3.0.0" },
+  "server": { "name": "pixelcheck", "version": "5.0.0" },
   "result_schema_version": "3.0.0",
   "tools": [
     {
@@ -1348,8 +1400,8 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
     /* …one row per tool */
   ],
   "env": [
-    { "name": "ANTHROPIC_API_KEY", "description": "...", "scope": "auth", "default": "" }
-    /* …29 more across auth / network / browser / artifacts / cache / cost_guard / reports / memory / logging */
+    { "name": "ANTHROPIC_API_KEY", "description": "...", "scope": "auth" }
+    /* …37 more across auth / network / browser / artifacts / cache / cost_guard / reports / memory / logging */
   ],
   "cache": { "enabled": true, "ttl_ms_default": 86400000, "path": "~/.pixelcheck/result-cache.db" }
 }
@@ -1357,7 +1409,7 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
 
 **Pure introspection.** No LLM, no browser, no probe of secret presence. Secret env vars are *named* (so you know what to set) but values are never returned. The cache file path *is* exposed because paths are not secrets — agents writing diagnostic / cleanup scripts genuinely need them. See [ADR-016](./docs/decisions/ADR-016-mcp-self-describe.md) for design rationale, including why `tools/list` keeps the strict-spec subset and why runtime secret-presence is deliberately not probed.
 
-Every tool response carries a top-level `schema_version` field per [docs/contracts/RESULT_SCHEMA.md](./docs/contracts/RESULT_SCHEMA.md). Two parallel tool calls in one server process see independent run-USD cost caps (per [ADR-009](./docs/decisions/ADR-009-concurrency-safety.md)) but share the persistent daily ledger.
+Replies leave out what an AI has no use for or has been told already, such as the folder of the call or an address that did not change; [What an MCP reply leaves out](./docs/contracts/RESULT_SCHEMA.md#what-an-mcp-reply-leaves-out) lists every field, and `PIXELCHECK_REPLY=v4` brings them back. Two parallel tool calls in one server process see independent run-USD cost caps (per [ADR-009](./docs/decisions/ADR-009-concurrency-safety.md)) but share the persistent daily ledger.
 
 Adding a new tool: drop a file under `src/mcp/tools/<name>.ts` exporting a `ToolDefinition`, then push it into `ALL_TOOLS` in `src/mcp/server.ts`. See [ADR-010](./docs/decisions/ADR-010-mcp-tool-registry.md) for the registry rationale.
 
@@ -1404,6 +1456,7 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 | `PIXELCHECK_JUDGE_BY` | unset | Who does those five: `caller`, the AI that calls the tool, at no cost, or `model`. Unset, it is a model when `ANTHROPIC_API_KEY` is set and the caller when it is not. A call's `judge_by` argument wins over it. |
 | `PIXELCHECK_HOME` | `~/.pixelcheck` | Folder for PixelCheck's own files: caches, the cost ledger, per-call artifacts and notices. |
 | `PIXELCHECK_DIAGNOSTICS` | `summary` | `full` puts all page diagnostics in the replies of `see` and `act`, in place of a one-line summary and the path of a file. A call's `diagnostics` argument wins over it. |
+| `PIXELCHECK_REPLY` | unset | `v4` makes MCP replies have every field they had in 4.0, page diagnostics included, for scripts that read them. It goes away in 6.0. |
 | `PIXELCHECK_INLINE_IMAGE` | unset | `1` puts the screenshot in the replies of `see` and `act` as an image. A call's `inline_image` argument wins over it. |
 | `PIXELCHECK_MAX_SESSIONS` | `3` | How many browser sessions one MCP server keeps open at once. All servers on the machine together keep at most 6, or this number when it is higher. |
 | `PIXELCHECK_SESSION_IDLE_MINUTES` | `30` | Minutes without a call after which a session is closed. |

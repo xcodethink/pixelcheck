@@ -1,5 +1,8 @@
 /** The `session` tool: what it lists, what it closes, and when that is an error. */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const registry = vi.hoisted(() => ({ list: vi.fn(), close: vi.fn(), forget: vi.fn() }));
 const savedProfiles = vi.hoisted(() => vi.fn());
@@ -9,6 +12,7 @@ vi.mock("../src/core/session/index.js", async (original) => ({
   savedProfiles,
 }));
 
+import { evidenceFor, forgetEvidence } from "../src/core/evidence/record.js";
 import { SessionResultSchema } from "../src/core/result-schema.js";
 import { SessionError } from "../src/core/session/index.js";
 import { argRefusal } from "../src/mcp/arg-check.js";
@@ -149,6 +153,56 @@ describe("session close", () => {
       sessions: [{ name: "mail" }],
       isError: true,
     });
+  });
+});
+
+describe("session export", () => {
+  let home: string;
+  beforeEach(() => {
+    home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "session-export-")));
+    vi.stubEnv("PIXELCHECK_HOME", home);
+    forgetEvidence();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  /** Something is recorded of a session that is not open any more. */
+  function recorded(session: string): void {
+    evidenceFor({ session, opened: true, notices: [], settings: {} as never }).add(
+      { tool: "see", url: "https://shop.example/" },
+      { status: "ok", url_final: "https://shop.example/", title: "Shop", duration_ms: 1, console: null, screenshot: null, dom: null },
+      { documents: [], links: [], requests: [], signInForm: false },
+    );
+  }
+
+  it("writes what is recorded of a session, open or closed, and says how to use it and to look before sharing", async () => {
+    recorded("shop-before");
+    const reply = await sessionTool.handler({ action: "export", session: "shop-before" });
+    const { exported, closed } = SessionResultSchema.strict().parse(JSON.parse(textOf(reply.content[0]!)));
+    expect(closed).toBeUndefined();
+    expect(exported).toMatchObject({ session: "shop-before", steps: 1, pages: { checked: 0, seen: 0, tried: 1, found: 0 }, screenshots: 0, network_calls: 0 });
+    expect(path.dirname(exported!.folder)).toBe(path.join(home, "exports"));
+    expect(fs.existsSync(path.join(exported!.folder, "evidence.md"))).toBe(true);
+    expect(textOf(reply.content[1])).toMatch(/document-template\.md.*personal data.*before you pass it on/s);
+    expect(registry.close).not.toHaveBeenCalled();
+  });
+
+  it("needs a session it knows, and a place it can write to", async () => {
+    await expect(sessionTool.handler({ action: "export" })).rejects.toThrow("export needs `session`");
+    await expect(sessionTool.handler({ action: "export", session: "shop" })).rejects.toThrow("Nothing is recorded of a session shop since this server was started. see and act record");
+    recorded("mail");
+    await expect(sessionTool.handler({ action: "export", session: "shop" })).rejects.toThrow("Recorded are: mail.");
+    await expect(sessionTool.handler({ action: "export", session: "mail", folder: "../out" })).rejects.toThrow('"../out" cannot be used for the export');
+  });
+
+  it("is the only action with a folder", async () => {
+    for (const action of ["list", "close"]) {
+      await expect(sessionTool.handler({ action, folder: "docs/walk" })).rejects.toThrow("`folder` is only for export");
+    }
+    await expect(sessionTool.handler({ action: "export", session: "shop", profile: "p" })).rejects.toThrow("`profile` is only for forget");
+    expect(registry.close).not.toHaveBeenCalled();
   });
 });
 

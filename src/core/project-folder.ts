@@ -28,3 +28,40 @@ export function projectFolder(folder: string = process.cwd()): string | undefine
   const home = realOrGiven(os.homedir());
   return real !== home && !isInside(real, home) && real !== path.parse(real).root ? real : undefined;
 }
+
+/** What is at `p` itself, a link not followed; undefined for nothing, also below a file. */
+export function entryAt(p: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(p);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The part of `p` that is there already, and the names after it. */
+function partThere(p: string): { there: string; missing: string[] } {
+  const missing: string[] = [];
+  let there = p;
+  while (!entryAt(there) && path.dirname(there) !== there) {
+    missing.unshift(path.basename(there));
+    there = path.dirname(there);
+  }
+  return { there, missing };
+}
+
+/** Folders of a project whose content is not the project's own. */
+const NOT_ITS_OWN = new Set([".git", "node_modules"]);
+
+/**
+ * Why nothing new may be written at `full`, a path in full; undefined when it
+ * may. It counts where it will be once it is written: links in the part that
+ * is there are followed.
+ */
+export function refusedPlace(project: string, full: string): { why: "outside" | "not_its_own" } | { why: "below_a_file"; file: string } | undefined {
+  if (!isInside(project, full)) return { why: "outside" };
+  if (path.relative(project, full).split(path.sep).some((part) => NOT_ITS_OWN.has(part.toLowerCase()))) return { why: "not_its_own" };
+  const { there, missing } = partThere(full);
+  if (!fs.existsSync(there) || !isInside(project, path.join(fs.realpathSync(there), ...missing))) return { why: "outside" };
+  if (missing.length > 0 && !fs.statSync(there).isDirectory()) return { why: "below_a_file", file: path.basename(there) };
+  return undefined;
+}

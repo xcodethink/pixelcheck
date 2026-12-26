@@ -22,6 +22,73 @@
         "forgotten": {
           "type": "string"
         },
+        "exported": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string"
+            },
+            "folder": {
+              "type": "string"
+            },
+            "steps": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "pages": {
+              "type": "object",
+              "properties": {
+                "checked": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "seen": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "tried": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "found": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "checked",
+                "seen",
+                "tried",
+                "found"
+              ],
+              "additionalProperties": false
+            },
+            "screenshots": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "network_calls": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "session",
+            "folder",
+            "steps",
+            "pages",
+            "screenshots",
+            "network_calls"
+          ],
+          "additionalProperties": false
+        },
         "not_closed": {
           "type": "array",
           "items": {
