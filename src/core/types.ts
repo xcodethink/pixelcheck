@@ -551,6 +551,8 @@ export interface ScenarioRunResult {
     criteria_missed: string[];
     convergence_reason: "goal_met" | "budget_exceeded" | "max_actions" | "max_replans" | "no_progress" | "error";
   };
+  /** Dimensions the AI that did the audit could not judge; not in `overall_score`. */
+  not_scored?: Array<{ dimension: string; reason: string }>;
 }
 
 export interface AuditRun {
@@ -586,6 +588,8 @@ export interface AuditRun {
    * whose own guard is reported in the reply, and in the library's default.
    */
   network_guard?: NetworkGuardSummary;
+  /** `caller`: the AI that called PixelCheck walked the site and scored it. Absent: a model did, or nothing was scored. */
+  judged_by?: "caller" | "model";
   /** Patterns the reporter should redact from output */
   redact_patterns?: string[];
 }

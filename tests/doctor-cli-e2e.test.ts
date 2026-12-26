@@ -62,9 +62,9 @@ describe("pixelcheck doctor, without an API key", () => {
     expect(r.stderr).not.toContain("unknown option");
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("MCP page tools");
-    expect(r.stdout).toContain("Audits and model calls");
+    expect(r.stdout).toContain("Audits and reviews by a model");
     expect(r.stdout).toContain("[SKIP] ANTHROPIC_API_KEY: not set");
-    const [pageTools, audits] = r.stdout.split("Audits and model calls");
+    const [pageTools, audits] = r.stdout.split("Audits and reviews by a model");
     expect(pageTools).toContain("  Ready.");
     expect(audits).toContain("  Not ready: ANTHROPIC_API_KEY is not set.");
   }, SPAWN_TIMEOUT_MS);

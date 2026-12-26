@@ -2,12 +2,13 @@
  * The two readiness sections of a doctor report.
  *
  * - `mcp`: what the MCP page tools and reviews need. Node, the browser, a
- *   real launch. No API key: the AI that calls the tools does the reviewing.
- * - `audit`: what audits and model calls also need — the API key, the
+ *   real launch. No API key: the AI that calls the tools does the reviewing,
+ *   and the audits.
+ * - `audit`: what audits by a model and model calls also need — the API key, the
  *   Anthropic API, a project's config, scenarios and personas.
  *
  * The key is optional: without it the report has no failure, and says that
- * audits are not ready and what needs the key. Kept apart from doctor.ts so
+ * audits by a model are not ready and what needs the key. Kept apart from doctor.ts so
  * callers (the MCP tool) can read a report without pulling in the checks.
  */
 
@@ -15,8 +16,8 @@ export type DoctorSection = "mcp" | "audit";
 
 /** What a section covers, as its heading in the rendered report. */
 export const SECTION_TITLES: Record<DoctorSection, string> = {
-  mcp: "MCP page tools and reviews (see, act with fixed steps, judge, compare, diagnose, extract; no API key needed)",
-  audit: "Audits and model calls (audit_url, explore_url, calibrate_critic, act/note steps, reviews by a model)",
+  mcp: "MCP page tools, reviews and audits by the AI that calls (see, act with fixed steps, judge, compare, diagnose, extract, audit_url, explore_url; no API key needed)",
+  audit: "Audits and reviews by a model (the command line's run and explore, calibrate_critic, act/note steps)",
 };
 
 interface CheckLike {
@@ -30,12 +31,12 @@ export function sectionFailures(checks: readonly CheckLike[], section: DoctorSec
   return checks.filter((c) => c.section === section && c.status === "fail").length;
 }
 
-/** True when no API key is set: not a failure, but audits cannot run. */
+/** True when no API key is set: not a failure, but no model can be called. */
 export function keyMissing(checks: readonly CheckLike[]): boolean {
   return checks.some((c) => c.name === "ANTHROPIC_API_KEY" && c.status === "skip");
 }
 
-/** True when nothing stops an audit or a model call. */
+/** True when nothing stops an audit by a model, or a model call. */
 export function auditsReady(checks: readonly CheckLike[]): boolean {
   return !keyMissing(checks) && sectionFailures(checks, "audit") === 0;
 }

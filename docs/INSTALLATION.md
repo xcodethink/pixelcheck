@@ -91,7 +91,7 @@ PixelCheck do not need it.
 |---|---|
 | Scenario steps `act`, `extract`, `observe` | Every other scenario step |
 | Autonomous scenarios, `pixelcheck explore`, `pixelcheck benchmark` | `pixelcheck run` with scenarios made of the other steps |
-| MCP tools `audit_url`, `explore_url`, `extract`, and `act` calls with an `act` step | `see`, `judge`, `compare`, `diagnose`, `act` calls with fixed steps, and the rest |
+| MCP tools `audit_url`, `explore_url` and `extract` when a model does them, and `act` calls with an `act` step | The same three when your agent does them, `see`, `judge`, `compare`, `diagnose`, `act` calls with fixed steps, and the rest |
 
 These steps also need `ANTHROPIC_API_KEY`.
 

@@ -218,9 +218,9 @@ function checkApiKey(): DoctorCheck {
       name: "ANTHROPIC_API_KEY",
       status: "skip",
       message:
-        "not set, and most uses do not need it: the AI that calls PixelCheck does the reviews. " +
-        "Audits need it (audit_url, explore_url and calibrate_critic; run, explore, benchmark and calibrate " +
-        "on the command line), and so do the act and note steps of act.",
+        "not set, and most uses do not need it: the AI that calls PixelCheck does the reviews and the audits. " +
+        "The command line needs it for run, explore, benchmark and calibrate, and the MCP tools for " +
+        "calibrate_critic and the act and note steps of act.",
     };
   }
   if (looksLikePlaceholder(key)) {
@@ -968,8 +968,8 @@ export async function checkAgentComponent(lookup?: AgentLookup): Promise<DoctorC
       name,
       status: "skip",
       message:
-        "not installed. Only natural-language steps (act, extract, observe) and audits the model drives " +
-        `(audit_url, explore_url) need it; \`${AGENT_INSTALL_COMMAND}\` installs it`,
+        "not installed. Only natural-language steps (act, extract, observe) and audits a model does " +
+        `need it; \`${AGENT_INSTALL_COMMAND}\` installs it`,
     };
   }
   const what = `Stagehand${result.version ? ` ${result.version}` : ""}`;
@@ -1167,7 +1167,7 @@ export function renderDoctorReport(
   const failCount = report.checks.filter((c) => c.status === "fail").length;
   const warnCount = report.checks.filter((c) => c.status === "warn").length;
   const readyFor = keyMissing(report.checks)
-    ? "The page tools and reviews are ready; audits need ANTHROPIC_API_KEY."
+    ? "The MCP tools are ready, audits and reviews by your AI included; `pixelcheck run` needs ANTHROPIC_API_KEY."
     : undefined;
   lines.push("");
   if (failCount === 0 && warnCount === 0) {

@@ -23,7 +23,8 @@
  *     window." mtime not ctime → robust against clock skew on shared
  *     filesystems.
  *   - Only what PixelCheck made: a folder whose name has the form every
- *     primitive gives its calls (`<UTC time>-<6 hex>`), and for
+ *     primitive gives its calls (`<UTC time>-<6 hex>`), for `audits` the
+ *     folders caller-audit/store.ts names (`<16 hex>`), and for
  *     `judgements`, which has no folders, the files judgement/store.ts
  *     names (`<16 hex>.json`, `<16 hex>.answer.json`). A directory
  *     variable can point at a folder that holds other things too; those
@@ -65,7 +66,8 @@ export type ArtifactKind =
   | "judges"
   | "compares"
   | "diagnoses"
-  | "judgements";
+  | "judgements"
+  | "audits";
 
 export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   "sees",
@@ -75,6 +77,7 @@ export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   "compares",
   "diagnoses",
   "judgements",
+  "audits",
 ] as const;
 
 /** The `<STEM>` in `AUDIT_<STEM>_DIR` and `AUDIT_<STEM>_RETENTION_DAYS`. */
@@ -109,11 +112,13 @@ export function isCallDirName(name: string): boolean {
 /** The files of a judgement: its material, its answer, and an answer cut short while it was written. */
 const JUDGEMENT_FILE_NAME = /^[0-9a-f]{16}(?:\.answer)?\.json(?:\.\d+-[0-9a-f]{6})?$/;
 
+/** The folder of an audit the calling AI does. */
+const AUDIT_DIR_NAME = /^[0-9a-f]{16}$/;
+
 /** Whether PixelCheck made this entry of the folder of `kind`. */
 function isOwnEntry(kind: ArtifactKind, entry: fs.Dirent): boolean {
-  return kind === "judgements"
-    ? entry.isFile() && JUDGEMENT_FILE_NAME.test(entry.name)
-    : entry.isDirectory() && isCallDirName(entry.name);
+  if (kind === "judgements") return entry.isFile() && JUDGEMENT_FILE_NAME.test(entry.name);
+  return entry.isDirectory() && (kind === "audits" ? AUDIT_DIR_NAME.test(entry.name) : isCallDirName(entry.name));
 }
 
 /**

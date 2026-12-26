@@ -84,9 +84,11 @@ describe("runDoctor — individual checks", () => {
     const c = findCheck(r, "ANTHROPIC_API_KEY");
     expect(c.status).toBe("skip");
     expect(c.message).toMatch(/^not set, and most uses do not need it/);
-    for (const user of ["audit_url", "explore_url", "calibrate_critic", "run", "act and note steps"]) {
+    for (const user of ["calibrate_critic", "run", "act and note steps"]) {
       expect(c.message).toContain(user);
     }
+    // The calling AI does these without one.
+    expect(c.message).not.toMatch(/audit_url|explore_url/);
     // Nothing to fix, so nobody is told to go and get a key.
     expect(c.remedy).toBeUndefined();
   });

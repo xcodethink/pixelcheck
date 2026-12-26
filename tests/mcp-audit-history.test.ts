@@ -94,7 +94,7 @@ async function lastReportId(): Promise<string> {
 describe("MCP audits in history", () => {
   it("get_last_report returns the run audit_url just made", async () => {
     runAudit.mockResolvedValue(finishedRun("2026-12-21_1000_mcp", "2026-12-21T10:00:00.000Z"));
-    const r = await auditUrlTool.handler({ url: "https://shop.example/" });
+    const r = await auditUrlTool.handler({ url: "https://shop.example/", judge_by: "model" });
     expect(r.isError).not.toBe(true);
     expect(fs.existsSync(path.join(cwd, "reports", "history.db"))).toBe(true);
     expect(await lastReportId()).toBe("2026-12-21_1000_mcp");
@@ -102,22 +102,22 @@ describe("MCP audits in history", () => {
 
   it("get_last_report returns the run explore_url just made", async () => {
     runAudit.mockResolvedValue(finishedRun("2026-12-21_1100_mcp-explore", "2026-12-21T11:00:00.000Z"));
-    const r = await exploreUrlTool.handler({ url: "https://shop.example/", goal: "find pricing" });
+    const r = await exploreUrlTool.handler({ url: "https://shop.example/", goal: "find pricing", judge_by: "model" });
     expect(r.isError).not.toBe(true);
     expect(await lastReportId()).toBe("2026-12-21_1100_mcp-explore");
   });
 
   it("returns the newer of two runs", async () => {
     runAudit.mockResolvedValueOnce(finishedRun("2026-12-21_0900_mcp", "2026-12-21T09:00:00.000Z"));
-    await auditUrlTool.handler({ url: "https://shop.example/" });
+    await auditUrlTool.handler({ url: "https://shop.example/", judge_by: "model" });
     runAudit.mockResolvedValueOnce(finishedRun("2026-12-21_0930_mcp", "2026-12-21T09:30:00.000Z"));
-    await auditUrlTool.handler({ url: "https://shop.example/" });
+    await auditUrlTool.handler({ url: "https://shop.example/", judge_by: "model" });
     expect(await lastReportId()).toBe("2026-12-21_0930_mcp");
   });
 
   it("git-ignores the reports folder that holds the database", async () => {
     runAudit.mockResolvedValue(finishedRun("2026-12-21_1200_mcp", "2026-12-21T12:00:00.000Z"));
-    await auditUrlTool.handler({ url: "https://shop.example/" });
+    await auditUrlTool.handler({ url: "https://shop.example/", judge_by: "model" });
     const ignore = path.join(cwd, "reports", ".gitignore");
     expect(fs.existsSync(ignore)).toBe(true);
     expect(fs.readFileSync(ignore, "utf8").split("\n")).toContain("*");
@@ -127,7 +127,7 @@ describe("MCP audits in history", () => {
     fs.mkdirSync(path.join(cwd, "reports"), { recursive: true });
     fs.writeFileSync(path.join(cwd, "reports", ".gitignore"), "history.db\n");
     runAudit.mockResolvedValue(finishedRun("2026-12-21_1300_mcp", "2026-12-21T13:00:00.000Z"));
-    await auditUrlTool.handler({ url: "https://shop.example/" });
+    await auditUrlTool.handler({ url: "https://shop.example/", judge_by: "model" });
     expect(fs.readFileSync(path.join(cwd, "reports", ".gitignore"), "utf8")).toBe("history.db\n");
     expect(await lastReportId()).toBe("2026-12-21_1300_mcp");
   });

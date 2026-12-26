@@ -53,6 +53,8 @@ export default defineConfig({
       "tests/integration/file-lock-race.test.ts",
       "tests/integration/playwright/**",
       "tests/integration/agent-loop-e2e.test.ts",
+      "tests/integration/caller-audit.test.ts",
+      "tests/integration/caller-judged.test.ts",
       "tests/integration/signals-e2e.test.ts",
       "tests/integration/whitebox-collector.test.ts",
       "tests/integration/whitebox-act-redaction.test.ts",

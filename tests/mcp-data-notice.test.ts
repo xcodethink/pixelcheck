@@ -58,7 +58,8 @@ describe("tool descriptions state the limits", () => {
       expect(tool(name).requires, name).toMatchObject({ apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"] });
     }
     for (const name of ["audit_url", "explore_url"]) {
-      expect(tool(name).requires.apiKeys, name).toEqual(["ANTHROPIC_API_KEY"]);
+      expect(tool(name).description, name).toMatch(/\bNo API key: you do it\b/);
+      expect(tool(name).requires, name).toMatchObject({ apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"] });
     }
   });
 

@@ -89,7 +89,7 @@ describe("two sections", () => {
     expect(auditAt).toBeGreaterThan(mcpAt);
     expect(lines.slice(mcpAt, auditAt)).toContain("  Ready.");
     expect(lines.slice(auditAt)).toContain("  Not ready: ANTHROPIC_API_KEY is not set.");
-    expect(lines.at(-1)).toMatch(/The page tools and reviews are ready; audits need ANTHROPIC_API_KEY\.$/);
+    expect(lines.at(-1)).toMatch(/The MCP tools are ready, audits and reviews by your AI included; `pixelcheck run` needs ANTHROPIC_API_KEY\.$/);
   });
 
   it("counts the failures of a section that has any", async () => {

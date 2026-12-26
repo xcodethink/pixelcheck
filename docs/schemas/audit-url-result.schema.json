@@ -58,6 +58,32 @@
           "items": {
             "type": "string"
           }
+        },
+        "judged_by": {
+          "type": "string",
+          "enum": [
+            "caller",
+            "model"
+          ]
+        },
+        "not_scored": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dimension": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "dimension",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

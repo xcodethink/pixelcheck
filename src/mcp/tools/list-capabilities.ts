@@ -90,7 +90,7 @@ function envTable(): Array<{
     {
       name: "ANTHROPIC_API_KEY",
       description:
-        "Anthropic API key. Needed by audit_url, explore_url, calibrate_critic, and the act and note steps of act. With it, a model instead of the calling AI does judge, compare, diagnose, extract, and see with a goal.",
+        "Anthropic API key. Needed by calibrate_critic and act's act and note steps. With it, a model instead of the calling AI does the audits, reviews and extraction, and see's goal.",
       scope: "auth",
       default: "",
       required: false,

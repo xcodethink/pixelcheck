@@ -50,6 +50,8 @@ import {
 } from "./call-scope.js";
 import { pageAbandoned } from "./abandoned-pages.js";
 import { uniqueIssues } from "./unique-issues.js";
+import { claimRunDir, runStamp } from "./run-dir.js";
+import { overallScore, runSummary, unitStatus } from "./unit-result.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
 import { redactEvent } from "../observer/redact-event.js";
@@ -57,6 +59,8 @@ import { SessionStore } from "../observer/session-store.js";
 import { SessionRegistry } from "../observer/session-registry.js";
 import { startScreencast, type ScreencastHandle } from "../observer/screencast.js";
 import { runAutonomousLoop } from "../agent/agent-loop.js";
+
+export { claimRunDir } from "./run-dir.js";
 
 export interface RunnerOptions {
   config: ProjectConfig;
@@ -158,7 +162,7 @@ async function runAuditInner(
 
   const { runId, runDir } = claimRunDir(
     opts.outputRoot,
-    timestamp(),
+    runStamp(),
     (opts.tag ?? opts.config.project_name).replace(/[^a-z0-9_-]/gi, "_").toLowerCase(),
   );
   // Reports land in the user's project by default; keep them out of git.
@@ -308,30 +312,7 @@ async function runAuditInner(
   }
 
   const finishedAt = new Date().toISOString();
-  const summary = {
-    // What the matrix asked for, alongside what came back.
-    //
-    // A unit skipped on budget, or dropped because its persona was missing,
-    // returns without pushing a result, so `total` is the executed count. A
-    // three-unit matrix truncated after the first records `total: 1`, which
-    // is indistinguishable from a one-unit matrix that ran to completion —
-    // and if that unit passed, from a clean audit of all three.
-    //
-    // The CLI has printed the shortfall since it could compute it from the
-    // matrix it holds. Nothing in the artefact carried it, so a CI job
-    // reading audit.json rather than the terminal could not see it at all.
-    planned: opts.matrix.length,
-    total: results.length,
-    pass: results.filter((r) => r.status === "pass").length,
-    pass_with_issues: results.filter((r) => r.status === "pass_with_issues").length,
-    fail: results.filter((r) => r.status === "fail").length,
-    total_cost_usd: totalCost.value,
-    total_issues: results.reduce((s, r) => s + r.issues.length, 0),
-    critical_issues: results.reduce(
-      (s, r) => s + r.issues.filter((i) => i.severity === "critical").length,
-      0,
-    ),
-  };
+  const summary = runSummary(results, opts.matrix.length, totalCost.value);
 
   const audit: AuditRun = {
     schema_version: RESULT_SCHEMA_VERSION,
@@ -850,9 +831,7 @@ async function runOne(
       justification: `Aggregated across ${arr.length} critic call(s)`,
     }),
   );
-  const overall = scores.length
-    ? scores.reduce((s, x) => s + x.score, 0) / scores.length
-    : 0;
+  const overall = overallScore(scores);
 
   // Add visual regression issues
   const regressions = diffResults.filter((d) => d.regression);
@@ -868,13 +847,7 @@ async function runOne(
   }
 
   // Determine final status
-  const hasCrit = issues.some((i) => i.severity === "critical");
-  const hasFailStep = stepResults.some((s) => s.status === "fail");
-  const status: ScenarioRunResult["status"] = hasCrit || hasFailStep
-    ? "fail"
-    : issues.length > 0 || stepResults.some((s) => s.status === "warn")
-      ? "pass_with_issues"
-      : "pass";
+  const status = unitStatus(issues, stepResults);
 
   opts.eventBus?.emitEvent("session:end", {
     scenario_id: opts.scenario.id,
@@ -938,126 +911,4 @@ function printUnitSummary(r: ScenarioRunResult): void {
     },
     `unit complete`,
   );
-}
-
-/**
- * Create the run's own folder under `outputRoot` and return its name, which
- * is the run's id: `<stamp>_<tag>`.
- *
- * The stamp is the start time to the second, so two runs that start in the
- * same second with the same tag want the same folder: an AI client sends
- * parallel `audit_url` calls milliseconds apart. Shared, they wrote one
- * `audit.json`, overwrote each other's screenshots and corrupted the
- * network log, and every caller was pointed at the same report. The folder
- * is now created exclusively; when the name is taken, the next free one of
- * `<stamp>-2_<tag>`, `<stamp>-3_<tag>` and so on is used. The number goes
- * with the time, not after the tag, because the history database reads the
- * tag as everything after the time.
- */
-export function claimRunDir(
-  outputRoot: string,
-  stamp: string,
-  tag: string,
-): { runId: string; runDir: string } {
-  makeReportsFolder(outputRoot);
-  for (let n = 1; n <= 1000; n++) {
-    const runId = n === 1 ? `${stamp}_${tag}` : `${stamp}-${n}_${tag}`;
-    const runDir = path.join(outputRoot, runId);
-    try {
-      fs.mkdirSync(runDir, { mode: 0o700 });
-      return { runId, runDir };
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-    }
-  }
-  throw new Error(
-    `No free run folder for ${stamp}_${tag} in ${outputRoot}: 1000 runs started in the same second.`,
-  );
-}
-
-/**
- * Create the reports folder and its parents, or say which folder could not
- * be written and how to choose another. Node's recursive mkdir reports a
- * parent it could not create as ENOENT on the folder itself ("no such file
- * or directory, mkdir '/reports/mcp'"), which reads as if the folder were
- * only missing.
- */
-function makeReportsFolder(dir: string): void {
-  // A folder that exists needs nothing made. On Windows, mkdir of a drive
-  // root fails with EPERM even where the drive is writable.
-  if (isFolder(dir)) return;
-  try {
-    // mode 0o700 — owner-only: per-run reports may contain
-    // screenshots / DOM / LLM responses about user-private content.
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code ?? "an error";
-    const parent = nearestExistingFolder(dir);
-    // A permission error names the folder it was creating in, also where
-    // the access check cannot see the rule that refused it (an ACL on
-    // Windows); Node's ENOENT for a parent it could not create is caught by
-    // the access check.
-    const denied = DENIED_CODES.has(code) || !writable(parent);
-    // Line 1 stays short, since an MCP reply keeps only its first 200
-    // characters; the next line is kept whole.
-    const head = denied
-      ? `Could not create the reports folder: ${parent} is not writable by this process (${code}).`
-      : `Could not create the reports folder: ${(err as Error).message}`;
-    const cwd = process.cwd();
-    const fix = isInside(dir, cwd)
-      ? `Reports go under the working directory, ${cwd}. Run from a folder you can write to, give the CLI another folder with --out, ` +
-        "or set the MCP server's working directory (cwd) in the client's configuration."
-      : "Choose a folder this process can write to.";
-    throw new Error(`${head}\nThe reports folder is ${dir}. ${fix}`, { cause: err });
-  }
-}
-
-const DENIED_CODES = new Set(["EACCES", "EPERM", "EROFS"]);
-
-function isFolder(dir: string): boolean {
-  try {
-    return fs.statSync(dir).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-/** The nearest folder above `dir` that exists. */
-function nearestExistingFolder(dir: string): string {
-  let d = path.dirname(dir);
-  while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
-  return d;
-}
-
-function writable(dir: string): boolean {
-  try {
-    fs.accessSync(dir, fs.constants.W_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function isInside(dir: string, parent: string): boolean {
-  const rel = path.relative(parent, dir);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-}
-
-function timestamp(): string {
-  const d = new Date();
-  return (
-    d.getFullYear() +
-    "-" +
-    pad(d.getMonth() + 1) +
-    "-" +
-    pad(d.getDate()) +
-    "_" +
-    pad(d.getHours()) +
-    pad(d.getMinutes()) +
-    pad(d.getSeconds())
-  );
-}
-
-function pad(n: number): string {
-  return String(n).padStart(2, "0");
 }

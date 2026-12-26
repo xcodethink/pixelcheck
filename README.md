@@ -447,8 +447,8 @@ npx pixelcheck install ffmpeg     # only this one: headless-shell, ffmpeg or chr
 ```
 
 Natural-language steps (`act`, `extract` and `observe` in a scenario) and
-the runs the model drives (`explore`, `benchmark`, `audit_url`,
-`explore_url`) use Stagehand, which is optional and not part of the default
+the runs a model drives (`explore`, `benchmark`, and `audit_url` and
+`explore_url` with a key) use Stagehand, which is optional and not part of the default
 install. If you want them, add it once:
 
 ```bash
@@ -490,12 +490,13 @@ npx pixelcheck doctor
 
 The report has two parts:
 
-- **MCP page tools and reviews** (`see`, `act` with fixed steps, `judge`,
-  `compare`, `diagnose`, `extract`; no API key needed):
+- **MCP page tools, reviews and audits by the AI that calls** (`see`, `act`
+  with fixed steps, `judge`, `compare`, `diagnose`, `extract`, `audit_url`,
+  `explore_url`; no API key needed):
   Node version, platform, proxy, the data directory and disk space, the
   browser binaries, a real headless launch that opens a page, and a
   handshake with the MCP server.
-- **Audits and model calls**: the API key, config / scenarios / personas,
+- **Audits and reviews by a model**: the API key, config / scenarios / personas,
   and whether the Anthropic API accepts the key (listing models, which
   costs nothing). A value that looks like a placeholder is flagged
   without being sent.
@@ -672,9 +673,9 @@ pixelcheck doctor --for mcp      # exit code 0: the page tools are ready
 
 Install it globally. Clients start `pixelcheck-mcp` by name, and a project-local install puts it in `node_modules/.bin`, which is not on the client's PATH. If a client still cannot find it, use the full path that `which pixelcheck-mcp` (Windows: `where pixelcheck-mcp`) prints as the command.
 
-Most tools need no API key. `judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`, are done by the AI that calls them: see [Reviews without an API key](#reviews-without-an-api-key). Only `audit_url`, `explore_url`, `calibrate_critic`, and the `act` and `note` steps of `act`, need `ANTHROPIC_API_KEY` in the server's environment; each client section below shows where it goes.
+Most tools need no API key. `judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`, are done by the AI that calls them: see [Reviews without an API key](#reviews-without-an-api-key). So are whole audits with `audit_url` and `explore_url`: see [Audits without an API key](#audits-without-an-api-key). Only `calibrate_critic`, and the `act` and `note` steps of `act`, need `ANTHROPIC_API_KEY` in the server's environment; each client section below shows where it goes.
 
-`audit_url`, `explore_url`, the `act` step of `act`, and `extract` when a model does it, also need the optional natural-language component. Install it once with `pixelcheck install agent`; no server restart is needed. Until then they answer with that command and open no browser.
+The `act` step of `act`, and `audit_url`, `explore_url` and `extract` when a model does them, also need the optional natural-language component. Install it once with `pixelcheck install agent`; no server restart is needed. Until then they answer with that command and open no browser.
 
 ### Register with your client
 
@@ -786,8 +787,8 @@ When it connects, the server sends the client a short set of instructions (what 
 
 | Tool | Kind | Use when |
 |---|---|---|
-| `audit_url` | preset | You want the full audit pipeline against one URL — agent loop, scoring, JSON + HTML report. |
-| `explore_url` | preset | You want a quick autonomous run with a free-form goal; no scenario YAML needed. |
+| `audit_url` | preset | You want a whole site gone through as one persona, scored, with a JSON and HTML report. No API key needed: your agent walks the site and judges. |
+| `explore_url` | preset | You have a goal in your own words ("find the cheapest plan") and want to know which of your criteria were met. No API key needed. |
 | `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), and the screenshot itself when you ask for it. No API key needed. |
 | `act` | primitive | You want to drive an action sequence (click / fill / scroll / screenshot / natural-language `act` / vision `note`) and get back per-step status + final DOM + screenshot. |
 | `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused, whether the sign-in is saved), close one or all of them, or delete a saved profile. |
@@ -829,6 +830,33 @@ A page tool's `status` says whether the call worked, not what the site answered:
 `see` with a `goal` replies with the picture and the question, for the agent to answer itself.
 
 **With `ANTHROPIC_API_KEY` in the server's environment**, a model does all of this in one call, at the price of its requests. `judge_by: "caller"` or `"model"` in a call, or `PIXELCHECK_JUDGE_BY` for the server, chooses.
+
+#### Audits without an API key
+
+`audit_url` and `explore_url` work the same way, with a walk in between.
+
+1. The first call replies with `status: "awaiting_walkthrough"` and opens nothing. It says who to be (the persona), what to look for in each dimension and what a 0 and a 10 are like, and which browser `session` to use.
+2. Your agent goes through the site with `see` and `act` in that session. PixelCheck opens it as the persona (language, time zone, screen, connection), keeps it to the audited site, and records every call as a step: the address, the errors, and the screenshot.
+3. The agent calls the tool again with `audit_id` and its `verdict`. PixelCheck checks it, works out the total and writes the report.
+
+```jsonc
+// First call
+{ "url": "https://shop.example/", "persona": "us-english-free-mobile" }
+// The walk: see and act with "session": "audit-3f9a2c1d5e6b7a80", as many calls as it takes
+// The verdict, to the same tool as the first call
+{ "audit_id": "3f9a2c1d5e6b7a80", "verdict": { "scores": [ { "dimension": "completion", "score": 7, "reason": "..." } /* , ... */ ], "issues": [ { "step": "s3", "severity": "high", "description": "...", "recommendation": "..." } ] } }
+```
+
+- **Every issue names the step that shows it.** An issue without a step, or with one that was never taken, is refused, and no report is written until it is corrected. In the report each issue has its picture next to it.
+- **What the walk did not show is not scored.** The agent answers `cannot_tell` with the reason; the report lists it, and it does not count in the total.
+- **Some things the agent does not decide.** Whether the page's scripts failed comes from what the browser recorded.
+- The walk needs at least 2 steps and has at most 40 (`max_actions` for `explore_url`). It waits 2 hours for the next call, survives a restart of the server, and calling with `audit_id` alone shows where it stands.
+- If the site signs in or pays on another one, name both in `sites` in the first `see` or `act` call.
+- The report says that the AI that called did the judging. Its scores are not comparable with those of a model, so the two are not drawn in one line in the trends.
+
+The steps are kept in `~/.pixelcheck/audits` and pruned like other artifacts. The screenshots show what was on the page: use test accounts, and look at a report before you pass it on.
+
+**With `ANTHROPIC_API_KEY`** a model does the whole audit in one call; `judge_by: "caller"` keeps it with your agent.
 
 #### `see` — one-shot navigation snapshot
 
@@ -1379,7 +1407,7 @@ See [ADR-015](docs/decisions/ADR-015-result-cache.md) for design.
 
 Each MCP primitive call (`see` / `act` / `extract` / `judge` / `compare` / `diagnose`) writes a per-call subdirectory under `~/.pixelcheck/<kind>/` containing screenshots, DOM dumps, payload JSON, and the LLM response. Long-running MCP servers can accumulate gigabytes over a month. PixelCheck enforces a 30-day retention window by default and prunes lazily.
 
-Prune deletes only the call directories PixelCheck made, whose names have the form `<UTC time>-<6 hex>` (for example `2026-12-21T07-37-26-123Z-a1b2c3`). Anything else in the folder is left alone, whatever its age. Still, give each `AUDIT_<KIND>_DIR` a folder of its own: a deleted call directory is gone for good, not moved to the trash.
+Prune deletes only the call directories PixelCheck made, whose names have the form `<UTC time>-<6 hex>` (for example `2026-12-21T07-37-26-123Z-a1b2c3`), or 16 hex characters in `audits` and `judgements`. Anything else in the folder is left alone, whatever its age. Still, give each `AUDIT_<KIND>_DIR` a folder of its own: a deleted call directory is gone for good, not moved to the trash.
 
 `diagnose` writes to `~/.pixelcheck/diagnoses/` (`$AUDIT_DIAGNOSE_DIR`). `audit_url` and `explore_url` write their reports to `./reports/mcp/` and `./reports/mcp-explore/` in the server's working directory, like a CLI run; prune does not touch them.
 
@@ -1400,6 +1428,7 @@ window skip prune entirely).
 | `AUDIT_COMPARES_RETENTION_DAYS` | 30 | Same, for `compare` |
 | `AUDIT_DIAGNOSE_RETENTION_DAYS` | 30 | Same, for `diagnose` (its directory is `~/.pixelcheck/diagnoses`) |
 | `AUDIT_JUDGEMENTS_RETENTION_DAYS` | 30 | Same, for the material of reviews your agent does (its directory is `~/.pixelcheck/judgements`) |
+| `AUDIT_AUDITS_RETENTION_DAYS` | 30 | Same, for the steps of audits your agent does (its directory is `~/.pixelcheck/audits`); the reports are not pruned |
 | `AUDIT_<KIND>_DIR` | `~/.pixelcheck/<kind>` | Custom storage dir per kind; for `diagnose` it is `AUDIT_DIAGNOSE_DIR` |
 
 Setting a retention to `0` means **infinite retention** (skip prune for that kind), matching how every Linux retention tool behaves. To bulk-delete a kind, use `rm -rf ~/.pixelcheck/<kind>` directly.

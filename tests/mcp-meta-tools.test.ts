@@ -76,7 +76,7 @@ describe("MCP meta tool: doctor", () => {
     const rejected = await doctorTool.handler({});
     expect(rejected.isError).toBeUndefined();
     expect(rejected.content[0]!.text).toContain(
-      "Page tools and reviews ready: yes. Audits and model calls ready: no.",
+      "Page tools, and reviews and audits you do, ready: yes. Model calls ready: no.",
     );
     // The exit-code line must not contradict "ready: yes".
     expect(rejected.content[0]!.text).toContain(
@@ -91,7 +91,7 @@ describe("MCP meta tool: doctor", () => {
     const keyless = await doctorTool.handler({});
     expect(keyless.isError).toBeUndefined();
     expect(keyless.content[0]!.text).toContain(
-      "Page tools and reviews ready: yes. Audits and model calls ready: no.",
+      "Page tools, and reviews and audits you do, ready: yes. Model calls ready: no.",
     );
 
     mockRunDoctor.mockResolvedValue({
@@ -100,7 +100,7 @@ describe("MCP meta tool: doctor", () => {
     });
     const broken = await doctorTool.handler({});
     expect(broken.isError).toBe(true);
-    expect(broken.content[0]!.text).toContain("Page tools and reviews ready: no.");
+    expect(broken.content[0]!.text).toContain("Page tools, and reviews and audits you do, ready: no.");
   });
 
   it("passes fix/skip_network flags through to runDoctor", async () => {

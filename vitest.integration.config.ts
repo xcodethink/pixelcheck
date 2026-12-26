@@ -95,6 +95,7 @@ export default defineConfig({
         "tests/integration/console-errors-once.test.ts",
         "tests/integration/capture-consistency.test.ts",
         "tests/integration/inline-image.test.ts",
+        "tests/integration/caller-audit.test.ts",
         "tests/integration/caller-judged.test.ts",
         "tests/integration/temp-dirs-after-kill.test.ts",
         "tests/integration/mcp-client-gone.test.ts",
@@ -109,14 +110,8 @@ export default defineConfig({
         "tests/integration/saved-login.test.ts",
         "tests/integration/mocks.test.ts",
     ],
-    // Forks pool — fresh Node process per file.
-    // vitest 4+ moved poolOptions to top-level `forks` / `threads` keys.
+    // Forks pool — fresh Node process per file, one file at a time.
     pool: "forks",
-    forks: {
-      isolate: true,
-      singleFork: true,
-    },
-    // Belt-and-suspenders: also disable parallel file execution.
     fileParallelism: false,
     // Generous timeout: cross-process tests spawn ~3 children each running
     // 20-25 iterations with ~1-2 ms hold per iteration; combined with

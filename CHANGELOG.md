@@ -39,6 +39,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PIXELCHECK_JUDGE_BY` for the server, chooses between `caller` and `model`.
   Judgements are kept in `~/.pixelcheck/judgements` and pruned like other
   artifacts (`AUDIT_JUDGEMENTS_RETENTION_DAYS`).
+- **`audit_url` and `explore_url` work without an API key.** The AI that calls
+  them goes through the site. The first call replies with
+  `status: "awaiting_walkthrough"`: the persona to be, what to look for, what
+  a 0 and a 10 are like in each dimension, and a browser session. Every `see`
+  and `act` in that session is recorded as a step with its screenshot. The
+  call with `audit_id` and `verdict` checks the verdict and writes the usual
+  report. An issue counts only with a step that shows it, a dimension the
+  walk did not show is listed instead of scored, and script errors are
+  decided by what the browser recorded. The steps are kept in
+  `~/.pixelcheck/audits` (`AUDIT_AUDITS_RETENTION_DAYS`).
 - **`see` can show one part of a page larger.** `zoom` takes a `selector` or a
   `region` and puts a close-up of it in the reply, drawn at twice its size
   (`scale`, up to 4) and at most 1568 px a side, so that small text can be

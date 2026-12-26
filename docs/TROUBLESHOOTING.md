@@ -188,11 +188,11 @@ file is damaged, often by an install that stopped part-way:
 
 ### A tool says `ANTHROPIC_API_KEY` is missing
 
-Only `audit_url`, `explore_url`, `calibrate_critic`, and the `act` and `note`
-steps of `act`, need `ANTHROPIC_API_KEY`. `judge`, `compare`, `diagnose` and
-`extract` ask for it only when the call says `judge_by: "model"` or the
-server has `PIXELCHECK_JUDGE_BY=model`; leave that out and the AI that calls
-them does the review. To use a key, set it in the server's environment, in the
+Only `calibrate_critic`, and the `act` and `note` steps of `act`, need
+`ANTHROPIC_API_KEY`. `judge`, `compare`, `diagnose`, `extract`, `audit_url`
+and `explore_url` ask for it only when the call says `judge_by: "model"` or
+the server has `PIXELCHECK_JUDGE_BY=model`; leave that out and the AI that
+calls them does the review or the audit. To use a key, set it in the server's environment, in the
 client's configuration (the README shows where for each client). A key exported in your shell reaches the server only when the
 client itself was started from that shell; a desktop app opened from the
 Dock or the Start menu does not see it.

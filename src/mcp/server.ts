@@ -78,16 +78,18 @@ import { markQuotes, newPageTextMarker } from "./page-text.js";
  * next, without colour codes or Playwright's call log, in at most 200
  * characters; detail lines follow. The parts that quote the page or a
  * model's reply are fenced as page text from `url`. What a browser session
- * refuses is said whole, with its code: it ends with what to do next.
+ * refuses is said whole, with its code: it ends with what to do next. So is
+ * what an audit by the calling AI refuses.
  */
 export function thrownToolError(name: string, err: unknown, url?: unknown): ToolResult {
   if (err instanceof SessionError) return errorResult(`${name} failed: ${err.code}: ${err.message}`);
-  if (err instanceof SessionArgumentError) return errorResult(`${name} failed: ${err.message}`);
+  if (err instanceof SessionArgumentError || err instanceof CallerAuditError) return errorResult(`${name} failed: ${err.message}`);
   const text = `${name} failed: ${describeError(err)}`;
   const marker = newPageTextMarker();
   const fenced = markQuotes(text, (quoted) => marker.wrap(quoted, typeof url === "string" ? url : ""), { fitFirstLine: true });
   return errorResult(fenced === text ? clipFirstLine(text) : fenced);
 }
+import { CallerAuditError } from "../core/caller-audit/store.js";
 import { getPackageVersion, PACKAGE_JSON_PATH } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
 import { SessionArgumentError, SessionError, stopBrowserSessions, sweepAbandonedSessions } from "../core/session/index.js";

@@ -152,8 +152,8 @@ describe("argProblems on the real tools", () => {
   it("offers no argument that the tool does not read", () => {
     // audit_url offered `scenario`, a path to a scenario file, and ignored it.
     const read = (file: string) => fs.readFileSync(new URL(`../src/mcp/${file}`, import.meta.url), "utf-8");
-    // Code that reads arguments for several tools: a judgement's, those that say where see and act work, and what they simulate.
-    const shared = ["judgement-reply", "session-call", "simulation"];
+    // Code that reads arguments for several tools: a judgement's, an audit's, those that say where see and act work, and what they simulate.
+    const shared = ["judgement-reply", "caller-audit", "session-call", "simulation"];
     // `args.url`, `const { url } = args` or `urlArg(args)`.
     const reads = (arg: string): RegExp => new RegExp(`\\bargs\\.${arg}\\b|\\{[^{}]*\\b${arg}\\b[^{}]*\\} = args\\b|\\b${arg}Arg\\(args\\)`);
     for (const tool of ALL_TOOLS) {

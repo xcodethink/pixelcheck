@@ -19,18 +19,18 @@ Tools:
 - see: open a URL; returns a screenshot path, the page summary (dom.summary, dom.text_excerpt), console errors and layout.
 - act: open a URL and run steps on the page. Deterministic steps need no API key; "act" (natural-language) and "note" steps need ANTHROPIC_API_KEY.
 - session: list or close the browsers see and act keep open; delete saved sign-ins.
-- judge, compare, diagnose, extract: review one page, two pages, find what is wrong with a page, or pull data from it. No API key: you do the looking. The reply (status awaiting_judgement) says what to judge and how; tell your user, or call the tool again with judgement_id and answer to have it checked, scored and saved. With ANTHROPIC_API_KEY a model does it in one call.
+- judge, compare, diagnose, extract: review one page, two pages, find what is wrong with a page, or pull data from it. No API key: you do the looking. The reply (status awaiting_judgement) says what to judge and how; tell your user, or call the tool again with judgement_id and answer to have it checked, scored and saved. With ANTHROPIC_API_KEY a model does it.
 - run_tests: run the project's own Playwright tests. If one fails, first find out whether the page or the test is wrong; never weaken a test to make it pass.
-- audit_url, explore_url: full audits that write HTML and JSON reports. Need ANTHROPIC_API_KEY. get_last_report reads the latest audit's summary.
+- audit_url, explore_url: audit a whole site, with a report. No API key: you walk it, as the reply (status awaiting_walkthrough) says. get_last_report reads the latest audit's summary.
 - list_personas, list_scenarios, calibrate_critic: audit configuration in this project.
-- doctor: checks Node, the browser and the API key; with fix: true downloads a missing browser. Use it when no browser starts.
+- doctor: checks Node and the browser; with fix: true downloads a missing one. Use it when no browser starts.
 - list_capabilities: the keys tools can use, and environment variables.
 
 Limits:
 - Every call starts a new browser and keeps nothing, unless see or act names a session: then the browser, its page and its logins stay for the next call that names it (leave out url to go on with that page), until unused for 30 minutes.
 - A page tool stops after its page waits (timeout_ms, default 30 s, per page and act step), the time each model request may take, and 120 s, and says so.
 - Pages on this machine open at localhost, 127.0.0.1 or [::1]. Other private addresses are blocked unless PIXELCHECK_ALLOW_PRIVATE=1, or PIXELCHECK_ALLOW_HOSTS naming the host (with its port, for a name on this machine), is set in this server's environment (restart it after a change). A page opened from elsewhere cannot reach this machine. file:// addresses are not opened; serve the folder over http.
-- Screenshots are PNG files on disk, at their real size. To look at one, open the file, or pass inline_image: true to see or act.
+- Screenshots are PNG files on disk, at real size. To look at one, open it, or pass inline_image: true to see or act.
 - Without wait_for, a page is captured after its load event (in act, also after its last step) and up to 3 seconds of settling, which waits for unfinished requests, an empty app root and a "Loading…" message to go; may_still_be_loading: true means it was still changing, or changed between screenshot and text. To wait for an element, give wait_for its CSS selector.
 - headless: false needs the full browser: ask the user to run \`pixelcheck install --headed\`.
 

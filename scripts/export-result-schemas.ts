@@ -44,6 +44,7 @@ import {
   SeeResultSchema,
   ActResultSchema,
   ExtractResultSchema,
+  AuditBriefSchema,
   JudgementRequestSchema,
   JudgeResultSchema,
   CompareResultSchema,
@@ -193,6 +194,13 @@ const ENTRIES: SchemaEntry[] = [
     description:
       "First reply of `judge`, `compare`, `diagnose` and `extract` when the AI that called judges instead of a model: what to judge, by which criteria, the page's images or text, and the format of the answer to send back with `judgement_id`.",
     schema: JudgementRequestSchema,
+  },
+  {
+    slug: "audit-brief",
+    title: "AuditBrief",
+    description:
+      "First reply of `audit_url` and `explore_url` when the AI that called does the audit instead of a model: who to be, what to try, the browser session to do it in, what to score, and the format of the verdict to send back with `audit_id`.",
+    schema: AuditBriefSchema,
   },
   {
     slug: "compare-result",

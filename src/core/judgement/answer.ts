@@ -13,30 +13,47 @@ import type { JudgementKind } from "./store.js";
 /** More problems than this are counted, not listed. */
 const PROBLEMS_LISTED = 20;
 
+/** The argument a tool takes an answer in, and the one that says what it answers. */
+export interface AnswerPlace {
+  tool: string;
+  /** The argument with the answer. */
+  field: string;
+  id: string;
+  /** What did not happen, for the error. */
+  refused: string;
+}
+
+function placeOf(from: JudgementKind | AnswerPlace): AnswerPlace {
+  if (typeof from !== "string") return from;
+  return { tool: from, field: "answer", id: "judgement_id", refused: "The answer was not used, and nothing was saved." };
+}
+
 /** An answer that cannot be used as it is. */
 export class AnswerError extends Error {
-  constructor(kind: JudgementKind, readonly problems: string[]) {
+  constructor(from: JudgementKind | AnswerPlace, readonly problems: string[]) {
+    const { tool, id, refused } = placeOf(from);
     const listed = problems.slice(0, PROBLEMS_LISTED).map((p) => `- ${p}`);
     const more = problems.length - listed.length;
     if (more > 0) listed.push(`- and ${more} more.`);
     super(
-      `The answer was not used, and nothing was saved. Correct ${problems.length === 1 ? "this" : "these"} and call ${kind} again with the same judgement_id:\n${listed.join("\n")}`,
+      `${refused} Correct ${problems.length === 1 ? "this" : "these"} and call ${tool} again with the same ${id}:\n${listed.join("\n")}`,
     );
     this.name = "AnswerError";
   }
 }
 
 /** `answer` as an object. Some clients send an object argument as JSON text. */
-function asObject(kind: JudgementKind, answer: unknown): Record<string, unknown> {
+function asObject(from: JudgementKind | AnswerPlace, answer: unknown): Record<string, unknown> {
+  const { field } = placeOf(from);
   let value = answer;
   if (typeof value === "string") {
     try {
       value = JSON.parse(value);
     } catch {
-      throw new AnswerError(kind, ["`answer` must be an object, not text that is not JSON."]);
+      throw new AnswerError(from, [`\`${field}\` must be an object, not text that is not JSON.`]);
     }
   }
-  if (!isPlainObject(value)) throw new AnswerError(kind, ["`answer` must be an object, shaped like answer_format."]);
+  if (!isPlainObject(value)) throw new AnswerError(from, [`\`${field}\` must be an object, shaped like ${field}_format.`]);
   return value;
 }
 
@@ -46,14 +63,14 @@ function asObject(kind: JudgementKind, answer: unknown): Record<string, unknown>
  * when it does not match the format, so that one reply names every problem.
  */
 export function checkedAnswer(
-  kind: JudgementKind,
+  from: JudgementKind | AnswerPlace,
   answer: unknown,
   format: Schema,
   check: (answer: Record<string, unknown>) => string[] = () => [],
 ): Record<string, unknown> {
-  const value = asObject(kind, answer);
+  const value = asObject(from, answer);
   const problems = [...problemsWith(compileSchema(format), value).map((p) => p.text), ...check(value)];
-  if (problems.length > 0) throw new AnswerError(kind, [...new Set(problems)]);
+  if (problems.length > 0) throw new AnswerError(from, [...new Set(problems)]);
   return value;
 }
 

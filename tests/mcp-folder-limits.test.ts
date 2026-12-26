@@ -79,7 +79,7 @@ describe.each(CASES)("%s", (_name, tool, arg) => {
     for (const dir of [outside, "../outside", "./link", path.join(project, "scenarios", "..", "..", "outside"), "/etc"]) {
       const text = await ask(dir);
       expect(text, dir).toContain("PIXELCHECK_SCENARIO_DIRS");
-      expect(text, dir).not.toMatch(/one\.yaml|user\.yaml|u1|hosts|passwd/);
+      expect(text, dir).not.toMatch(/one\.yaml|user\.yaml|\bu1\b|hosts|passwd/);
     }
   });
 

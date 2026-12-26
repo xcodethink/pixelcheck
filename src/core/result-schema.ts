@@ -105,7 +105,10 @@ import { getLogger } from "./logger.js";
  *           by default: `summary`, `failures` and `file` stand for them.
  *           `diagnostics: "full"` and the library's results keep them. The
  *           schemas themselves only gained optional fields, among them
- *           `network_guard` on AuditRun and BenchmarkReport.
+ *           `network_guard` on AuditRun and BenchmarkReport, and
+ *           `judged_by` and `not_scored` on audits. `audit_url` and
+ *           `explore_url` reply with the new AuditBrief when the calling AI
+ *           does the audit.
  */
 export const RESULT_SCHEMA_VERSION = "3.0.0";
 
@@ -432,6 +435,15 @@ export const DimensionScoreSchema = z.object({
   justification: z.string(),
 });
 
+/** A dimension the walk of an audit did not show enough of to score. */
+export const DimensionNotScoredSchema = z.object({
+  dimension: z.string(),
+  reason: z.string(),
+});
+
+/** Who scored an audit: a model PixelCheck paid for (also when absent), or the AI that called it. */
+const JudgedByField = z.enum(["caller", "model"]).optional();
+
 export const IssueSchema = z.object({
   severity: z.enum(["critical", "high", "medium", "low"]),
   step_id: z.string().optional(),
@@ -523,6 +535,8 @@ export const ScenarioRunResultSchema = z.object({
   }),
   cost_usd: z.number().nonnegative(),
   agent_summary: AgentSummarySchema.optional(),
+  /** Added in 3.0.0. Dimensions the AI that did the audit could not judge. They do not count in `overall_score`. */
+  not_scored: z.array(DimensionNotScoredSchema).optional(),
 });
 
 /** What the network guard did in a run that asked for it. */
@@ -568,6 +582,8 @@ export const AuditRunSchema = z.object({
   }),
   config: ProjectConfigSchema,
   network_guard: NetworkGuardSummarySchema.optional(),
+  /** Added in 3.0.0. */
+  judged_by: JudgedByField,
   redact_patterns: z.array(z.string()).optional(),
 });
 
@@ -792,6 +808,10 @@ export const AuditUrlResultSchema = z.object({
   /** Non-fatal degradations, e.g. video recording skipped because ffmpeg
    *  is missing. One human-readable line each. */
   warnings: z.array(z.string()).optional(),
+  /** Added in 3.0.0. `caller`: the AI that called did the audit; no model was paid. */
+  judged_by: JudgedByField,
+  /** Added in 3.0.0. Dimensions the caller could not judge; not in `overall_score`. */
+  not_scored: z.array(DimensionNotScoredSchema).optional(),
 });
 
 export const ExploreUrlResultSchema = z.object({
@@ -813,6 +833,54 @@ export const ExploreUrlResultSchema = z.object({
   /** Written report, same meaning as on AuditUrlResult. */
   report_json: z.string().optional(),
   report_html: z.string().optional(),
+  /** Added in 3.0.0, with the two after it. As on AuditUrlResult. */
+  judged_by: JudgedByField,
+  not_scored: z.array(DimensionNotScoredSchema).optional(),
+  warnings: z.array(z.string()).optional(),
+});
+
+/**
+ * What `audit_url` and `explore_url` return when the AI that called does the
+ * audit: it walks the site in the session named here, where each call is
+ * recorded as a step, and sends its verdict in a second call.
+ */
+export const AuditBriefSchema = z.object({
+  schema_version: SchemaVersionField,
+  schema: z.literal("AuditBrief"),
+  status: z.literal("awaiting_walkthrough"),
+  /** Names this audit in the call with the verdict. */
+  audit_id: z.string().regex(/^[0-9a-f]{16}$/),
+  /** The browser session to walk the site in. */
+  session: z.string(),
+  url: z.string(),
+  goal: z.string(),
+  how_to: z.string(),
+  /** Whose eyes to look through. Never holds its test accounts. */
+  persona: z.object({
+    id: z.string(),
+    display_name: z.string(),
+    locale: z.string(),
+    timezone: z.string(),
+    device: z.string(),
+    viewport: z.string().optional(),
+    mental_model: z.string(),
+    critical_concerns: z.array(z.string()),
+  }),
+  /** The only sites the session opens. */
+  sites: z.array(z.string()),
+  /** What to score, and what a 0 and a 10 are like. */
+  dimensions: z.array(z.object({ id: z.string(), what_to_look_for: z.string(), "0": z.string(), "10": z.string() })),
+  criteria: z.array(z.object({ id: z.string(), description: z.string(), decided_by: z.enum(["pixelcheck", "you"]) })),
+  /** JSON Schema of `verdict`. */
+  verdict_format: z.record(z.string(), z.unknown()),
+  limits: z.object({ min_steps: z.number().int(), max_steps: z.number().int(), expires_at: z.string() }),
+  /** The steps recorded so far, when there are any. */
+  steps: z
+    .array(
+      z.object({ id: z.string(), tool: z.enum(["see", "act"]), did: z.array(z.string()), status: z.enum(["ok", "error"]), screenshot: z.boolean() }),
+    )
+    .optional(),
+  cost_usd: z.number().nonnegative(),
 });
 
 export const CalibrateCriticResultSchema = z.object({
@@ -2020,6 +2088,8 @@ export type BenchmarkTaskResultSchemaShape = z.infer<typeof BenchmarkTaskResultS
 export type MutationResultSchemaShape = z.infer<typeof MutationResultSchema>;
 export type AuditUrlResultShape = z.infer<typeof AuditUrlResultSchema>;
 export type ExploreUrlResultShape = z.infer<typeof ExploreUrlResultSchema>;
+export type AuditBrief = z.infer<typeof AuditBriefSchema>;
+export type DimensionNotScored = z.infer<typeof DimensionNotScoredSchema>;
 export type CalibrateCriticResultShape = z.infer<typeof CalibrateCriticResultSchema>;
 export type SeeResultShape = z.infer<typeof SeeResultSchema>;
 export type ActStepShape = z.infer<typeof ActStepSchema>;

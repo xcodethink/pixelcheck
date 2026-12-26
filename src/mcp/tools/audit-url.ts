@@ -5,13 +5,19 @@
  * scenario, runs the agent loop, scores it, and writes both JSON and
  * SPA reports. When the N-1~N-4 primitives land, this stays as the
  * curated end-to-end path; primitive callers can choose to skip it.
+ *
+ * That needs an API key. Without one (`judge_by`) the reply is an
+ * `AuditBrief`, and the AI that called walks the site and sends its verdict
+ * in a second call (caller-audit.ts).
  */
 
 import * as path from "node:path";
 import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { AuditUrlResultSchema } from "../../core/result-schema.js";
+import { whoJudges } from "../../core/judgement/request.js";
 import { assertFolderAllowed } from "../allowed-folder.js";
+import { AUDIT_ARGS, auditFollowUp, isAuditFollowUp, startAudit, type CallerReport } from "../caller-audit.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { presetFailureFields } from "../preset-failure.js";
 import { requireString, resolvePersonaWithNotice } from "../helpers.js";
@@ -24,7 +30,7 @@ import { saveMcpAuditToHistory } from "../history-save.js";
 const inputSchema = {
   type: "object",
   properties: {
-    url: { type: "string", description: "The URL to audit" },
+    url: { type: "string", description: "The URL to audit. Not needed with audit_id." },
     persona: {
       type: "string",
       description:
@@ -46,11 +52,33 @@ const inputSchema = {
       description:
         "Optional folder of persona YAML files. Defaults to ./personas when that folder exists, otherwise the bundled personas.",
     },
+    ...AUDIT_ARGS,
   },
-  required: ["url"],
 };
 
+const NOT_SCORED = "Not scored: no score came back for this page, so overall_score is omitted.";
+
+/** The reply with the report of an audit the calling AI did. */
+function callerReply({ audit, report_json, report_html, warnings }: CallerReport): ToolResult {
+  const r = audit.results[0]!;
+  const scored = isUnitScored(r);
+  const all = scored ? warnings : [...warnings, "Not scored: every dimension was cannot_tell, so overall_score is omitted."];
+  return stampedTextResult("AuditUrlResult", AuditUrlResultSchema, {
+    status: r.status,
+    ...(scored ? { overall_score: r.overall_score } : {}),
+    judged_by: "caller",
+    ...(r.not_scored ? { not_scored: r.not_scored } : {}),
+    cost_usd: 0,
+    issues: r.issues.length,
+    critical_issues: audit.summary.critical_issues,
+    report_json,
+    report_html,
+    ...(all.length > 0 ? { warnings: all } : {}),
+  });
+}
+
 async function handler(args: Record<string, unknown>): Promise<ToolResult> {
+  if (isAuditFollowUp("audit_url", args)) return auditFollowUp("audit_url", args, callerReply);
   const url = requireString(args.url, "url");
   if (typeof args.personas_dir === "string") assertFolderAllowed(args.personas_dir);
   // SSRF guard: an MCP client is untrusted. Block private/internal/metadata
@@ -63,15 +91,18 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const personasDir =
     typeof args.personas_dir === "string" ? args.personas_dir : "./personas";
 
+  const personas = await loadPersonas(resolvePersonasDir(personasDir));
+  const { persona, notice: personaNotice } = resolvePersonaWithNotice(personas, personaId);
+  if (whoJudges(args.judge_by) === "caller") {
+    return withNotice(startAudit({ tool: "audit_url", url, persona }), personaNotice ?? null);
+  }
+
   // Dynamic imports keep these heavy modules (playwright wrapper, anthropic SDK)
   // out of the MCP server cold-start path. list_personas / list_scenarios never
   // pay this cost.
   const { runAudit } = await import("../../core/runner.js");
   const { writeSpaReport } = await import("../../core/reporter-spa.js");
   const { writeJsonReport } = await import("../../core/reporter.js");
-
-  const personas = await loadPersonas(resolvePersonasDir(personasDir));
-  const { persona, notice: personaNotice } = resolvePersonaWithNotice(personas, personaId);
 
   // Build an ad-hoc autonomous scenario (schema fills defaults)
   const scenario = ScenarioSchema.parse({
@@ -127,7 +158,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const scored = r !== undefined && isUnitScored(r);
   const replyWarnings =
     r !== undefined && !scored
-      ? [...warnings, "Not scored: no score came back for this page, so overall_score is omitted."]
+      ? [...warnings, NOT_SCORED]
       : warnings;
   return withNotice(
     stampedTextResult("AuditUrlResult", AuditUrlResultSchema, {
@@ -148,17 +179,17 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const auditUrlTool: ToolDefinition = {
   name: "audit_url",
   description:
-    "Run a UX audit against a URL using one persona. Returns the audit summary + report path.",
+    "Audit a site as one persona, with a report. No API key: you do it. The reply (status awaiting_walkthrough) says who to be, what to look for and which browser session to use see and act in; then call this again with audit_id and verdict. With ANTHROPIC_API_KEY a model does it in one call.",
   kind: "preset",
   resultSchema: "AuditUrlResult",
   cacheable: false,
   costEstimateUsd: {
     typical: 0.3,
-    min: 0.05,
+    min: 0,
     max: 2.0,
     unit: "per_persona_scenario",
     notes:
-      "Full audit pipeline: navigation + scenario steps + critic vision pass + reporter. Cost scales with scenario step count. `budget_usd` (default $2) stops new units and steps once it is spent, so the one under way can take the run past it. The hard limit for one call is AUDIT_COST_MAX_RUN_USD in the server's environment (default $5); a `budget_usd` above it does not raise it.",
+      "Free when the caller audits. With a key, the full audit pipeline: navigation + scenario steps + critic vision pass + reporter. Cost scales with scenario step count. `budget_usd` (default $2) stops new units and steps once it is spent, so the one under way can take the run past it. The hard limit for one call is AUDIT_COST_MAX_RUN_USD in the server's environment (default $5); a `budget_usd` above it does not raise it.",
   },
   // The audit runs an autonomous agent loop (up to 15 actions) that clicks
   // and types on the page, so it can change state there.
@@ -170,7 +201,8 @@ export const auditUrlTool: ToolDefinition = {
     "fs_writes_history",
   ],
   requires: {
-    apiKeys: ["ANTHROPIC_API_KEY"],
+    apiKeys: [],
+    optionalApiKeys: ["ANTHROPIC_API_KEY"],
     browser: true,
     personasDir: true,
   },

@@ -483,6 +483,32 @@ const minimalJudgementRequest = {
   cost_usd: 0,
 };
 
+const minimalAuditBrief = {
+  schema_version: RESULT_SCHEMA_VERSION,
+  schema: "AuditBrief",
+  status: "awaiting_walkthrough",
+  audit_id: "0123456789abcdef",
+  session: "audit-0123456789abcdef",
+  url: "https://example.com/",
+  goal: "Evaluate the page",
+  how_to: "Walk the site.",
+  persona: {
+    id: "us-desktop",
+    display_name: "US desktop",
+    locale: "en-US",
+    timezone: "America/New_York",
+    device: "desktop",
+    mental_model: "Wants to see the price first.",
+    critical_concerns: ["price"],
+  },
+  sites: ["*.example.com"],
+  dimensions: [{ id: "completion", what_to_look_for: "Can the task be done?", "0": "No.", "10": "Yes." }],
+  criteria: [{ id: "page_loads", description: "Page loads without errors", decided_by: "pixelcheck" }],
+  verdict_format: { type: "object" },
+  limits: { min_steps: 2, max_steps: 40, expires_at: "2026-01-02T00:00:00.000Z" },
+  cost_usd: 0,
+};
+
 const minimalCompare = {
   schema_version: SV,
   mode: "double_blind" as const,
@@ -829,6 +855,11 @@ const SAMPLES: SamplePair[] = [
     slug: "judgement-request",
     valid: minimalJudgementRequest,
     invalid: { ...minimalJudgementRequest, judgement_id: "../../etc/passwd" },
+  },
+  {
+    slug: "audit-brief",
+    valid: minimalAuditBrief,
+    invalid: { ...minimalAuditBrief, audit_id: "../../etc/passwd" },
   },
   {
     slug: "compare-result",
