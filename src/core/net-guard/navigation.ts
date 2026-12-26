@@ -34,6 +34,7 @@
  */
 import type { Page, Request, Response } from "playwright";
 
+import { gotoUnlessDropped } from "../goto-dropped.js";
 import {
   CLASS_TEXT,
   NO_ANSWER_HEADER,
@@ -464,13 +465,13 @@ export async function gotoChecked(
   options?: Parameters<Page["goto"]>[1],
 ): Promise<Response | null> {
   const scope = currentNetGuard();
-  if (!scope) return page.goto(url, options);
+  if (!scope) return gotoUnlessDropped(page, url, options);
   watch(page);
   const landing = newLanding(scope, url);
   landings.set(page, landing);
   let response: Response | null;
   try {
-    response = await page.goto(url, options);
+    response = await gotoUnlessDropped(page, url, options);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const tunnel = REFUSED_TUNNEL.test(message);

@@ -72,6 +72,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The MCP server deletes the ones whose process is gone when it starts, and
   so does any run that makes such a folder. Folders of a running process,
   and folders without a record, are left alone.
+- **A site that drops the connection in the middle of a page ends the call
+  at once.** When the connection closed after the page's headers, opening
+  the page waited for its whole timeout, 30 seconds by default, and blamed
+  a slow page. It now fails within about a second and says that the server
+  closed the connection.
 - **`--observe` no longer records secrets.** The event files in the run
   folder, the live dashboard and the log now show `[REDACTED]` in place of
   the run's known secrets (test credentials, environment values a scenario
