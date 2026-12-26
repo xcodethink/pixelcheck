@@ -28,6 +28,16 @@ const COVERED_TWICE = [
   "      - <div></div> intercepts pointer events",
 ];
 
+const DRAGGED = [
+  ...FOUND,
+  "  - attempting move and down action",
+  "    - element is visible and stable",
+  "    - performing move and down action",
+  "    - move and down action done",
+  "  - waiting for locator('#there')",
+  "    - locator resolved to <div id=\"there\"></div>",
+];
+
 const SENT: Array<[string, string, Error]> = [
   [
     "a click whose handler does not return",
@@ -54,6 +64,17 @@ const SENT: Array<[string, string, Error]> = [
     "press",
     pw("locator.press: Timeout 1500ms exceeded.", ...FOUND, '  - elementHandle.press("Enter")'),
   ],
+  [
+    "a choice whose change handler does not return",
+    "select",
+    pw("page.selectOption: Timeout 1500ms exceeded.", ...FOUND, "  - attempting select option action", "    - waiting for element to be visible and enabled"),
+  ],
+  [
+    "a drop whose handler does not return",
+    "drag",
+    pw("page.dragAndDrop: Timeout 1500ms exceeded.", ...DRAGGED, "  - attempting move and up action", "    - element is visible and stable", "    - performing move and up action"),
+  ],
+  ["an upload whose change handler does not return", "upload", pw("page.setInputFiles: Timeout 1500ms exceeded.", ...FOUND)],
 ];
 
 const NOT_SENT: Array<[string, string, Error, RegExp]> = [
@@ -93,13 +114,31 @@ const NOT_SENT: Array<[string, string, Error, RegExp]> = [
     pw("locator.press: Timeout 1500ms exceeded.", "  - waiting for locator('#order').first()"),
     /^No element matches #order after 1500 ms/,
   ],
+  ...["did not find some options", "option being selected is not enabled"].map((why): [string, string, Error, RegExp] => [
+    `a choice the list does not have: ${why}`,
+    "select",
+    pw("page.selectOption: Timeout 1500ms exceeded.", ...FOUND, "  - attempting select option action", "    2 × waiting for element to be visible and enabled", `      - ${why}`, "    - retrying select option action", "    - waiting for element to be visible and enabled", `    - ${why}`),
+    /^Select on #order timed out after 1500 ms/,
+  ]),
+  [
+    "the place to drop on stayed covered",
+    "drag",
+    pw("page.dragAndDrop: Timeout 1500ms exceeded.", ...DRAGGED, "  - attempting move and up action", "    2 × waiting for element to be visible and stable", "      - <div></div> intercepts pointer events", "    - retrying move and up action", "      - waiting 500ms"),
+    /^Drag on #order did not happen: <div><\/div> is covering it/,
+  ],
+  [
+    "the field to upload to did not appear",
+    "upload",
+    pw("page.setInputFiles: Timeout 1500ms exceeded.", "  - waiting for locator('#order')"),
+    /^No element matches #order after 1500 ms/,
+  ],
 ];
 
 describe("an action whose time ran out", () => {
   it.each(SENT)("may have taken effect: %s", (_case, action, err) => {
     expect(sentBeforeTimeout(err)).toBe(true);
     const [first = "", detail] = describeError(err, { action, selector: "#order" }).split("\n");
-    expect(first).toMatch(/^(Click|Fill|Press) on #order did not finish within \d+ ms, and it may have taken effect\. /);
+    expect(first).toMatch(/^(Click|Fill|Press|Select|Drag|Upload) on #order did not finish within \d+ ms, and it may have taken effect\. /);
     expect(first).toMatch(/Look at the page before you repeat it/);
     expect(first).not.toMatch(/[Rr]etry/);
     expect(first.length).toBeLessThanOrEqual(ERROR_LINE_MAX);

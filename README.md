@@ -881,15 +881,27 @@ Each step kind:
 |---|---|---|
 | `goto` | 0 | Re-navigate. Supports `wait_for` (load / domcontentloaded / networkidle / CSS selector). |
 | `click` / `fill` / `press` / `wait` / `wait_for` / `scroll` | 0 | Direct Playwright. No LLM. |
+| `hover` | 0 | Puts the pointer over `selector` and gives a menu 0.3 s to open. |
+| `select` | 0 | Chooses in a `<select>` by one of `label`, `value` and `index` (from 0); an array chooses several. `output.selected` says what is chosen then, `output.options` which options there are when the asked one is not. |
+| `upload` | 0 | Gives a file field, or the button that opens one, up to 10 `files`. See [which files](#uploads) below. |
+| `drag` | 0 | Drags what the selector `from` matches onto what `to` matches. |
+| `tab` | 0 | `do`: `list`, `switch` or `close`, with the tab's number in `index`. After a switch the steps, the final screenshot and the page fields are that tab's. |
+| `back` | 0 | Goes back one page. Fails when there is none. |
 | `screenshot` | 0 | Writes `<label>.png` (default `step-<index>.png`) into the per-call artefacts dir; a name already used in the call gets `-2`, `-3`, and so on. |
 | `act` | ~1 LLM call | Stagehand-resolved natural-language action. Forces the engine to Stagehand for the whole session. Needs the optional component (`pixelcheck install agent`). |
 | `note` | ~$0.005 | One vision call against the current page. Works on either engine. |
 
 Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas/act-result.schema.json)) with `engine` (`"playwright"` | `"stagehand"`), `steps[]` (each with `status`, `duration_ms`, `cost_usd`, optional `screenshot` / `note` / `output` / `error`, and `navigated_to` when the page's address changed), final `dom` / `console` / `screenshot`, and total `cost_usd`. Failure semantics: `stop_on_error: true` (default) skips remaining steps after the first failure (recorded as `status: "skipped"`); `false` runs them all and the top-level `status` is `"error"` if any failed. Artefacts land under `$AUDIT_ACTS_DIR` or `~/.pixelcheck/acts/<UTC-iso>-<rand6>/`. See [ADR-012](./docs/decisions/ADR-012-act-primitive.md) for design rationale.
 
-A `click`, `fill` or `press` that ran out of time after it was sent to the page has `error_code: "timeout_maybe_applied"`, on the step and on the result: the page was too busy to confirm it, and it may have taken effect. Look at the page before you repeat it, or an order can be placed twice.
+**Dialogs.** An `alert`, `confirm` or `prompt` the page opens is dismissed, as if the visitor pressed Cancel, and the step says so. To press OK, put `"on_dialog": "accept"` on the step that opens it, with `"prompt_text"` for what to enter in a prompt. It holds for that step only. `output.dialogs` lists what each dialog said and how it was answered.
 
-After a `click`, `fill`, `press` or `act` step, the page gets up to 3 seconds to settle before it is captured (the final capture, or a `screenshot` or `note` step that comes next), so the reply shows what the step led to and not a "Processing…" on the way. A page still busy then is captured as it is, with `may_still_be_loading: true`. Pass `wait_for` to turn these waits off.
+**New tabs and downloads.** A step that opens a tab names it in `output.opened_tabs`; the steps after it go on in the tab they were in, until a `tab` step switches. A step that starts a download names the file in `output.downloads`. PixelCheck does not save it.
+
+<a id="uploads"></a>**Uploads.** What to upload is often decided by an AI that has just read a web page, and a page can ask for any file. So only files inside the folder the MCP server was started in can be uploaded, wherever a link leads, and none that usually holds passwords or keys (`.env*`, `*.pem`, `*.key`, `id_*` SSH keys, `.npmrc`, `.netrc`, keychains, anything in `.git`, `.ssh`, `.aws` or `.gnupg`). A file is at most 50 MB. Your home folder, or one above it, does not count as a project; set `PIXELCHECK_UPLOAD_DIR` when the server starts there, or to allow another folder. When one file is refused, none is sent.
+
+A step that ran out of time after it was sent to the page (a `click`, `fill`, `press`, `select`, `upload` or `drag`) has `error_code: "timeout_maybe_applied"`, on the step and on the result: the page was too busy to confirm it, and it may have taken effect. Look at the page before you repeat it, or an order can be placed twice.
+
+After a step that acts on the page (`click`, `fill`, `press`, `select`, `upload`, `drag`, `back`, `act`, or a `tab` step that switches or closes), the page gets up to 3 seconds to settle before it is captured (the final capture, or a `screenshot` or `note` step that comes next), so the reply shows what the step led to and not a "Processing…" on the way. A page still busy then is captured as it is, with `may_still_be_loading: true`. Pass `wait_for` to turn these waits off.
 
 #### `session` — keep the browser open between calls
 
@@ -1105,6 +1117,7 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 | `PIXELCHECK_INLINE_IMAGE` | unset | `1` puts the screenshot in the replies of `see` and `act` as an image. A call's `inline_image` argument wins over it. |
 | `PIXELCHECK_MAX_SESSIONS` | `3` | How many browser sessions one MCP server keeps open at once. All servers on the machine together keep at most 6, or this number when it is higher. |
 | `PIXELCHECK_SESSION_IDLE_MINUTES` | `30` | Minutes without a call after which a session is closed. |
+| `PIXELCHECK_UPLOAD_DIR` | the folder the server was started in | Folder whose files an `upload` step of `act` may give to a page. A project's `.env` cannot set it. |
 | `PIXELCHECK_ALLOW_PRIVATE` | unset | `1` lets the tools open private network addresses, but not this machine or link-local addresses (169.254.0.0/16, fe80::/10). `localhost`, `127.0.0.1` and `[::1]` open without it; `0.0.0.0` and this machine's own network addresses stay refused, and a page from another site still cannot reach this machine's servers. Restart the MCP server after changing it. |
 | `PIXELCHECK_ALLOW_HOSTS` | unset | Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of `host` or `host:port`, such as `staging.internal, 10.0.0.5:8080`. A link-local address opens only when an entry names the address itself. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). Over plain http and `ws` it does not open that port to pages from elsewhere; an `https` or `wss` port it names takes a connection from any page, because the guard cannot read inside TLS. An entry that is none of these is ignored, and a refusal names it. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it. |
 | `PIXELCHECK_BLOCK_LOOPBACK` | unset | `1` refuses `localhost`, `127.0.0.1`, `[::1]` and every other address of this machine, whatever else is set. Restart the MCP server after changing it. |

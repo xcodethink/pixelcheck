@@ -61,6 +61,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`PIXELCHECK_MAX_SESSIONS`). When its browser has gone or its tab had to be
   replaced, the reply says so. No API key is needed. Natural-language steps
   do not work in a session. Calls without `session` work as before.
+- **`act` can hover, choose from a list, upload files, drag, go back and
+  work in other tabs**, with the step types `hover`, `select`, `upload`,
+  `drag`, `back` and `tab`. Only files inside the project folder can be
+  uploaded, and none that usually holds passwords or keys;
+  `PIXELCHECK_UPLOAD_DIR` names another folder.
+- **A step can say how to answer a dialog**: `on_dialog: "accept"` or
+  `"dismiss"`, and `prompt_text` for a prompt. Without it, dialogs are
+  dismissed as before. The step's `output.dialogs` now lists what each said
+  and how it was answered.
+- **A click that opens a tab or starts a download says so**, in
+  `output.opened_tabs` and `output.downloads`. Both used to look like a
+  click that did nothing. The steps go on in the tab they were in, and no
+  downloaded file is saved.
 - `see` and `act` take `locale` and `timezone`, which win over the persona's.
 - **`act` says when a step may have taken effect although it timed out.** A
   click on an order button whose page then stops answering was reported as
@@ -128,7 +141,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`act` waits for what a step started before it captures the page.** A
   click that sends a request shows "Processing" first; the page was captured
   right away, so the reply could show that with `status: "ok"` and no hint.
-  After a click, fill, press or natural-language step, the page now gets up
+  After a step that acts on the page, such as a click, the page now gets up
   to 3 seconds to settle when the final capture, a `screenshot` or a `note`
   comes next. A page still busy then is captured as it is, with
   `may_still_be_loading: true`. A quiet page takes about 0.3 s more. With an

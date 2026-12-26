@@ -20,7 +20,10 @@ import {
   type ActOptions,
   type ActStep,
 } from "../../core/primitives/act.js";
+import type { DialogAnswer } from "../../core/dialogs.js";
+import type { OptionChoice } from "../../core/page-operations.js";
 import type { WaitFor } from "../../core/primitives/see.js";
+import { checkUploads, MAX_UPLOAD_FILES } from "../../core/upload-guard.js";
 import { ActResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import { pageStatusNotice } from "../page-status-notice.js";
@@ -33,6 +36,12 @@ import { SessionArgumentError } from "../../core/session/index.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
+/** A field that takes one value, or an array of them. */
+const ONE_OR_SEVERAL = (type: "string" | "number"): { type: string[]; items: { type: string } } => ({
+  type: [type, "array"],
+  items: { type },
+});
+
 /**
  * One step. A field's description names in brackets the step types that use
  * it; the others drop it, the argument check says so, and the call's time
@@ -41,7 +50,7 @@ import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 export const stepShape = {
   type: "object",
   description:
-    "A single action. type=goto/click/fill/press/wait/wait_for/scroll/screenshot are deterministic (no LLM). type=act runs natural-language Stagehand action; type=note runs one vision call to answer a question about the current screen.",
+    "One action. `act` and `note` call a model; every other type is deterministic.",
   properties: {
     type: {
       type: "string",
@@ -50,6 +59,12 @@ export const stepShape = {
         "click",
         "fill",
         "press",
+        "hover",
+        "select",
+        "upload",
+        "drag",
+        "tab",
+        "back",
         "wait",
         "wait_for",
         "scroll",
@@ -62,9 +77,12 @@ export const stepShape = {
     selector: {
       type: "string",
       description:
-        "[click/fill/wait_for/scroll] CSS selector. [press] Optional — if absent, key is sent to the page-level keyboard.",
+        "[click/fill/hover/select/upload/wait_for/scroll] CSS selector. [press] Optional — if absent, key is sent to the page-level keyboard.",
     },
-    value: { type: "string", description: "[fill] Value to type into the input." },
+    value: {
+      ...ONE_OR_SEVERAL("string"),
+      description: "[fill] Value to type into the input. [select] The option's value attribute.",
+    },
     key: { type: "string", description: "[press] Key name, e.g. 'Enter' or 'Tab'." },
     ms: {
       type: "number",
@@ -81,12 +99,29 @@ export const stepShape = {
     },
     to_bottom: {
       type: "boolean",
-      description: "[scroll] Scroll all the way to document.body.scrollHeight.",
+      description: "[scroll] Scroll to the bottom.",
+    },
+    index: {
+      ...ONE_OR_SEVERAL("number"),
+      description: "[select] The option's place, from 0. [tab] The tab's number, from 0.",
+    },
+    files: {
+      type: "array",
+      items: { type: "string" },
+      maxItems: MAX_UPLOAD_FILES,
+      description: "[upload] Paths of files in the project folder.",
+    },
+    from: { type: "string", description: "[drag] Selector of what to drag." },
+    to: { type: "string", description: "[drag] Selector of where to drop it." },
+    do: {
+      type: "string",
+      enum: ["list", "switch", "close"],
+      description: "[tab] The steps after a switch work in that tab.",
     },
     label: {
-      type: "string",
+      ...ONE_OR_SEVERAL("string"),
       description:
-        "[screenshot] Filename label, slugified into <label>.png under the artefacts directory; a name already used in the call gets -2, -3 and so on. Default 'step-<index>'.",
+        "[select] The option's text; give one of label, value and index, an array for several. [screenshot] File name without .png; one already used in the call gets -2, -3 and so on. Default 'step-<index>'.",
     },
     full_page: {
       type: "boolean",
@@ -95,7 +130,7 @@ export const stepShape = {
     instruction: {
       type: "string",
       description:
-        "[act] Natural-language instruction passed to Stagehand's act() — e.g. 'Click the Sign Up button in the navigation'.",
+        "[act] What to do, in words, e.g. 'Click the Sign Up button in the navigation'.",
     },
     goal: {
       type: "string",
@@ -104,13 +139,20 @@ export const stepShape = {
     },
     timeout_ms: {
       type: "number",
-      description: "[goto/click/fill/press/wait_for/scroll] Per-action timeout. Default 30000.",
+      description:
+        "[goto/click/fill/press/hover/select/upload/drag/tab/back/wait_for/scroll] Per-action timeout. Default 30000.",
     },
     wait_for: {
       type: "string",
       description:
-        "[goto] Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector (treated as wait_for_selector). Default 'load'.",
+        "[goto] Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default 'load'.",
     },
+    on_dialog: {
+      type: "string",
+      enum: ["accept", "dismiss"],
+      description: "How to answer an alert, confirm or prompt that opens during this step. Default: dismiss.",
+    },
+    prompt_text: { type: "string", description: "What to enter in a prompt; needs on_dialog: 'accept'." },
   },
   required: ["type"],
 };
@@ -218,9 +260,46 @@ function coerceSteps(raw: unknown): ActStep[] {
     if (!s) throw new Error(`steps[${i}] must be an object`);
     const t = s.type;
     if (typeof t !== "string") throw new Error(`steps[${i}].type must be a string`);
-    out.push(coerceStep(s, i));
+    out.push({ ...coerceStep(s, i), ...dialogAnswer(s, i) });
   }
   return out;
+}
+
+function dialogAnswer(s: Record<string, unknown>, i: number): DialogAnswer {
+  const on_dialog = s.on_dialog === "accept" || s.on_dialog === "dismiss" ? s.on_dialog : undefined;
+  if (typeof s.prompt_text !== "string") return on_dialog ? { on_dialog } : {};
+  if (on_dialog !== "accept") {
+    throw new Error(`steps[${i}].prompt_text is entered only in a prompt that is accepted: add on_dialog: "accept".`);
+  }
+  return { on_dialog, prompt_text: s.prompt_text };
+}
+
+/** `val` when it is a `type`, or an array of them; undefined when it is not given. */
+function oneOrSeveral<T extends "string" | "number">(val: unknown, type: T, name: string): Given<T> | Given<T>[] | undefined {
+  if (val === undefined || val === null) return undefined;
+  if ([val].flat().every((v) => typeof v === type)) return val as Given<T> | Given<T>[];
+  throw new Error(`${name} must be a ${type}, or an array of them`);
+}
+
+type Given<T extends "string" | "number"> = T extends "string" ? string : number;
+
+/** Which option a select step chooses. */
+function optionChoice(s: Record<string, unknown>, i: number): OptionChoice {
+  const choice = {
+    label: oneOrSeveral(s.label, "string", `steps[${i}].label`),
+    value: oneOrSeveral(s.value, "string", `steps[${i}].value`),
+    index: oneOrSeveral(s.index, "number", `steps[${i}].index`),
+  };
+  if (Object.values(choice).filter((by) => by !== undefined).length !== 1) {
+    throw new Error(`steps[${i}] is a select step: give one of label, value and index, to say which option to choose.`);
+  }
+  return choice;
+}
+
+function tabNumber(s: Record<string, unknown>, i: number): number | undefined {
+  if (s.index === undefined && s.do !== "switch") return undefined;
+  if (typeof s.index === "number" && Number.isInteger(s.index) && s.index >= 0) return s.index;
+  throw new Error(`steps[${i}].index must be the number of a tab, from 0`);
 }
 
 function coerceStep(s: Record<string, unknown>, i: number): ActStep {
@@ -253,6 +332,50 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
         selector: typeof s.selector === "string" ? s.selector : undefined,
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
+    case "hover":
+      return {
+        type: "hover",
+        selector: requireString(s.selector, `steps[${i}].selector`),
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
+    case "select":
+      return {
+        type: "select",
+        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...optionChoice(s, i),
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
+    case "upload": {
+      const { files } = s;
+      if (!Array.isArray(files) || !files.every((f): f is string => typeof f === "string")) {
+        throw new Error(`steps[${i}].files must be an array of file paths`);
+      }
+      return {
+        type: "upload",
+        selector: requireString(s.selector, `steps[${i}].selector`),
+        files,
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
+    }
+    case "drag":
+      return {
+        type: "drag",
+        from: requireString(s.from, `steps[${i}].from`),
+        to: requireString(s.to, `steps[${i}].to`),
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
+    case "tab":
+      if (s.do !== "list" && s.do !== "switch" && s.do !== "close") {
+        throw new Error(`steps[${i}].do must be "list", "switch" or "close"`);
+      }
+      return {
+        type: "tab",
+        do: s.do,
+        index: tabNumber(s, i),
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
+    case "back":
+      return { type: "back", timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined };
     case "wait":
       if (typeof s.ms !== "number") throw new Error(`steps[${i}].ms must be a number`);
       return { type: "wait", ms: s.ms };
@@ -295,10 +418,11 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
 async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
   const url = await urlArg(args);
   const steps = coerceSteps(args.steps);
-  // Validate goto step URLs too
+  // What a step may not open or send is refused before anything has run.
   const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
   for (const step of steps) {
     if (step.type === "goto") await assertSafeUrlResolved(step.url);
+    if (step.type === "upload") checkUploads(step.files);
   }
   if (sessionArg(args) !== undefined) refuseStagehand(steps, args.engine);
 
@@ -344,7 +468,7 @@ function refuseStagehand(steps: ActStep[], engine: unknown): void {
 export const actTool: ToolDefinition<ToolContent> = {
   name: "act",
   description:
-    "Execute a sequence of actions on a URL: goto / click / fill / press / wait / wait_for / scroll / screenshot, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'. The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key. Each call opens a new browser, so cookies, logins and page state are not kept between calls, unless it names a `session`.",
+    "Execute a sequence of actions on a URL: click, fill, choose in a list, upload, drag, go back, switch tabs, wait, screenshot and more, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'. The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key. Each call opens a new browser, so cookies, logins and page state are not kept between calls, unless it names a `session`.",
   kind: "primitive",
   resultSchema: "ActResult",
   cacheable: false,

@@ -58,6 +58,8 @@ export interface OpenedPage {
   performance: PerformanceSignalCollector;
   /** Close the context, then the browser. Never throws. */
   close: () => Promise<void>;
+  /** Told when the call goes on in another tab. Only a browser session has a use for it. */
+  usePage?: (page: Page) => void;
 }
 
 /** Launch Chromium, installing it first when it is missing, and open the page. */
@@ -124,6 +126,8 @@ async function openGuardedPage(
     locale: cfg.locale,
     timezoneId: cfg.timezone,
     userAgent: cfg.userAgent,
+    // A download is told, not saved.
+    acceptDownloads: false,
     ...(guard ? { proxy: guard.proxy } : {}),
   });
   registerGuard(context, guard);
@@ -242,6 +246,8 @@ const DETACH_LIMIT_MS = 1_000;
 export interface SessionPage {
   page: Page;
   context: BrowserContext;
+  /** Go on in another tab, in this call and the ones after it. */
+  usePage?(page: Page): void;
 }
 
 /**
@@ -252,10 +258,11 @@ export interface SessionPage {
  * and leaves the page open.
  */
 export async function openPageInSession(
-  { page, context }: SessionPage,
+  session: SessionPage,
   cfg: OpenPageConfig,
   stay: boolean,
 ): Promise<OpenedPage> {
+  const { page, context } = session;
   if (stay) {
     // Where the page went by itself since the last call.
     await throwIfGuardRefused(page);
@@ -287,7 +294,16 @@ export async function openPageInSession(
       settled = await load(page, cfg);
     }
     const { consoleErrors, whitebox, performance } = watch;
-    return { context, page, ...(settled === undefined ? {} : { settled }), consoleErrors, whitebox, performance, close };
+    return {
+      context,
+      page,
+      ...(settled === undefined ? {} : { settled }),
+      consoleErrors,
+      whitebox,
+      performance,
+      close,
+      usePage: (next) => session.usePage?.(next),
+    };
   } catch (err) {
     await close();
     throw err;

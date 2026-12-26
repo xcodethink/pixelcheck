@@ -952,56 +952,99 @@ const WaitForSelectorObjSchema = z.object({
 
 const WaitForSchema = z.union([WaitForLiteralSchema, WaitForSelectorObjSchema]);
 
-export const ActStepSchema = z.discriminatedUnion("type", [
+/** One kind of step, with what any step can say about the dialogs that open during it. */
+const actStep = <T extends z.ZodRawShape>(shape: T) =>
   z.object({
+    ...shape,
+    on_dialog: z.enum(["accept", "dismiss"]).optional(),
+    prompt_text: z.string().optional(),
+  });
+
+export const ActStepSchema = z.discriminatedUnion("type", [
+  actStep({
     type: z.literal("goto"),
     url: z.string(),
     wait_for: WaitForSchema.optional(),
     timeout_ms: z.number().int().positive().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("click"),
     selector: z.string(),
     timeout_ms: z.number().int().positive().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("fill"),
     selector: z.string(),
     value: z.string(),
     timeout_ms: z.number().int().positive().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("press"),
     key: z.string(),
     selector: z.string().optional(),
     timeout_ms: z.number().int().positive().optional(),
   }),
-  z.object({
+  actStep({
+    type: z.literal("hover"),
+    selector: z.string(),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
+    type: z.literal("select"),
+    selector: z.string(),
+    label: z.union([z.string(), z.array(z.string())]).optional(),
+    value: z.union([z.string(), z.array(z.string())]).optional(),
+    index: z.union([z.number(), z.array(z.number())]).optional(),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
+    type: z.literal("upload"),
+    selector: z.string(),
+    files: z.array(z.string()),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
+    type: z.literal("drag"),
+    from: z.string(),
+    to: z.string(),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
+    type: z.literal("tab"),
+    do: z.enum(["list", "switch", "close"]),
+    index: z.number().int().nonnegative().optional(),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
+    type: z.literal("back"),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
     type: z.literal("wait"),
     ms: z.number().int().nonnegative(),
   }),
-  z.object({
+  actStep({
     type: z.literal("wait_for"),
     selector: z.string(),
     state: z.enum(["visible", "attached", "hidden"]).optional(),
     timeout_ms: z.number().int().positive().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("scroll"),
     selector: z.string().optional(),
     delta_y: z.number().optional(),
     to_bottom: z.boolean().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("screenshot"),
     label: z.string().optional(),
     full_page: z.boolean().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("act"),
     instruction: z.string(),
   }),
-  z.object({
+  actStep({
     type: z.literal("note"),
     goal: z.string(),
   }),
@@ -1014,6 +1057,12 @@ export const ActStepResultSchema = z.object({
     "click",
     "fill",
     "press",
+    "hover",
+    "select",
+    "upload",
+    "drag",
+    "tab",
+    "back",
     "wait",
     "wait_for",
     "scroll",

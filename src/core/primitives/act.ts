@@ -41,6 +41,8 @@ import { getLogger } from "../logger.js";
 import { sentBeforeTimeout, TIMEOUT_MAYBE_APPLIED, UnconfirmedKeyError } from "../action-timeout.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
+import { NO_DIALOG_WARNING, watchDialogs, type DialogAnswer, type DialogReport, type DialogWatch } from "../dialogs.js";
+import { actOnFirstMatch, severalMatched } from "../first-match.js";
 import { gotoChecked, isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
 import { endsWithCall, orCancelled, throwIfCallCancelled } from "../call-scope.js";
@@ -57,6 +59,16 @@ import {
 } from "../page-capture.js";
 import type { InlineImageInfo } from "../image.js";
 import { scrollForLazyContent } from "../lazy-scroll.js";
+import {
+  dragOnto,
+  goBack,
+  hoverOver,
+  OperationError,
+  SelectorError,
+  selectOptions,
+  uploadFiles,
+  type OptionChoice,
+} from "../page-operations.js";
 import { PAGE_READ_LIMIT_MS, PageNotAnsweringError, readTitle, withinReadLimit } from "../page-read-limit.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
@@ -72,10 +84,13 @@ import {
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { meterStagehandCall } from "../stagehand-spend.js";
 import { consoleErrorCount } from "../console-errors.js";
-import { removableListeners } from "../removable-listeners.js";
 import { maskingSettled, screenshotMasked } from "../masked-screenshot.js";
-import { settleAfterStep, trackRequests } from "../page-settle.js";
+import { settleAfterStep } from "../page-settle.js";
+import { Tabs, type TabNews } from "../tabs.js";
 import { redactUrl } from "../url-redaction.js";
+
+export { dialogWarning } from "../dialogs.js";
+export { strictViolationCount } from "../first-match.js";
 
 const log = getLogger("primitive.act");
 
@@ -83,11 +98,26 @@ const log = getLogger("primitive.act");
 // Public types
 // ─────────────────────────────────────────────────────────────
 
-export type ActStep =
+/** One action. Any of them can say how to answer the dialogs that open during it. */
+export type ActStep = DialogAnswer & ActStepAction;
+
+type ActStepAction =
   | { type: "goto"; url: string; wait_for?: WaitFor; timeout_ms?: number }
   | { type: "click"; selector: string; timeout_ms?: number }
   | { type: "fill"; selector: string; value: string; timeout_ms?: number }
   | { type: "press"; key: string; selector?: string; timeout_ms?: number }
+  /** Put the pointer over an element, and give what that opens a moment. */
+  | { type: "hover"; selector: string; timeout_ms?: number }
+  /** Choose in a `<select>`: by one of `label`, `value` and `index`, an array for several. */
+  | ({ type: "select"; selector: string; timeout_ms?: number } & OptionChoice)
+  /** Give a file field, or the button that opens one, files of the project folder. */
+  | { type: "upload"; selector: string; files: string[]; timeout_ms?: number }
+  /** Drag the element `from` matches onto the one `to` matches. */
+  | { type: "drag"; from: string; to: string; timeout_ms?: number }
+  /** List the open tabs, or go on in another, or close one (the current one by default). */
+  | { type: "tab"; do: "list" | "switch" | "close"; index?: number; timeout_ms?: number }
+  /** Go back one page in the tab. */
+  | { type: "back"; timeout_ms?: number }
   | { type: "wait"; ms: number }
   | {
       type: "wait_for";
@@ -176,6 +206,13 @@ export interface ActStepResult {
   /** The page's address after the step, credentials redacted. Only on a step
    *  during which that address changed. */
   navigated_to?: string;
+  /**
+   * What the step has to tell besides its status. Any step can have
+   * `warning`, `dialogs` (what the page's dialogs said and how they were
+   * answered), `opened_tabs` and `downloads`; a `tab` step has `tabs`, a
+   * `select` step `selected` or, when it failed, `options`, and an `upload`
+   * step `uploaded`.
+   */
   output?: unknown;
   cost_usd: number;
 }
@@ -252,6 +289,8 @@ export interface OpenedPlaywright {
    *  Test seams may omit it. (PR-C / ADR-034) */
   performance?: import("../../agent/signals/performance.js").PerformanceSignalCollector;
   close: () => Promise<void>;
+  /** Told when the call goes on in another tab: a browser session keeps it for its next call. */
+  usePage?: (page: Page) => void;
 }
 
 export interface OpenedStagehand extends OpenedPlaywright {
@@ -390,16 +429,21 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       _openStagehand: opts._openStagehand,
     });
     mayStillBeLoading = opened.settled === false;
-    // Counted from before the first step, so that a request a click sends
-    // at once is waited for. An explicit wait_for waits for no step.
-    const requests = settle ? trackRequests(opened.page, { navigations: true }) : undefined;
+    // Requests are counted from before the first step, so that one a click
+    // sends at once is waited for. An explicit wait_for waits for no step.
+    const tabs = new Tabs(opened.page, opened.context, {
+      consoleErrors: opened.consoleErrors,
+      settle,
+      onSwitch: opened.usePage,
+    });
 
     try {
-      const page = opened.page;
-      let address = safePageUrl(page, opts.url);
+      let address = safePageUrl(tabs.page, opts.url);
       let aborted = false;
-      const dialogsSince = (dialogs ??= watchDialogs(page)).taken;
-      const whileLoading = dialogWarning(dialogsSince(), { whileLoading: true });
+      const watch = (dialogs ??= watchDialogs(tabs.page));
+      const whileLoading = watch.taken({ whileLoading: true });
+      // Addresses the caller chose; going back to one is no page's idea.
+      const given = [opts.url];
 
       for (let i = 0; i < opts.steps.length; i++) {
         const step = opts.steps[i]!;
@@ -414,10 +458,15 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           continue;
         }
         throwIfCallCancelled();
+        const page = tabs.page;
+        if (step.type === "goto") given.push(step.url);
+        watch.answerFor(step);
         let result = await runStep({
           step,
           index: i,
           page,
+          tabs,
+          given,
           opened,
           runDir,
           defaultTimeoutMs: timeoutMs,
@@ -428,16 +477,22 @@ export async function act(opts: ActOptions): Promise<ActResult> {
             refused = true;
           },
         });
-        if (requests && result.status === "ok" && changesPage(step) && isCapturedNext(opts.steps, i)) {
-          if (!(await settleAfterStep(page, requests))) mayStillBeLoading = true;
+        if (result.status === "ok") {
+          const settled = tabs.requests && changesPage(step) && isCapturedNext(opts.steps, i)
+            ? await settleAfterStep(tabs.page, tabs.requests)
+            : true;
+          if (!settled && !isClosed(tabs.page)) mayStillBeLoading = true;
+          // The dialog the step was told to answer may come a moment later.
+          else if (step.on_dialog) await until(() => watch.any, DIALOG_WAIT_MS);
         }
+        const news = await tabs.news();
         // The page may have gone somewhere the guard refuses during the step
         // (a link it clicked, a redirect it waited through), whether or not
         // the step itself succeeded. The step then fails with what was
         // refused, and what it read of the page (a note, a screenshot,
         // Stagehand's output) is dropped: it may be the guard's answer.
         try {
-          await throwIfGuardRefused(page);
+          await throwIfGuardRefused(tabs.page);
         } catch (err) {
           if (!isGuardStop(err)) throw err;
           refused = true;
@@ -451,15 +506,18 @@ export async function act(opts: ActOptions): Promise<ActResult> {
             cost_usd: result.cost_usd,
           };
         }
-        const now = safePageUrl(page, address);
-        // The browser's own error page is not somewhere the step led to.
-        if (now !== address && !refused && !now.startsWith("chrome-error:")) {
+        const now = safePageUrl(tabs.page, address);
+        // The browser's own error page is not somewhere the step led to,
+        // and another tab's address is not where this one went.
+        if (now !== address && tabs.page === page && !refused && !now.startsWith("chrome-error:")) {
           result = { ...result, navigated_to: redactUrl(now) };
         }
         address = now;
-        if (i === 0 && whileLoading) result = withWarning(result, whileLoading);
-        const during = dialogWarning(dialogsSince());
-        if (during) result = withWarning(result, during);
+        if (i === 0) result = withDialogs(result, whileLoading);
+        const during = watch.taken();
+        result = withDialogs(result, during);
+        if (step.on_dialog && !during && result.status === "ok") result = withNews(result, { warning: NO_DIALOG_WARNING });
+        if (!refused) result = withTabNews(result, news);
         stepResults.push(result);
         costUsd += result.cost_usd;
         if ((result.status === "error" && stopOnError) || refused) {
@@ -468,6 +526,8 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       }
 
       throwIfCallCancelled();
+      watch.answerFor({});
+      const page = tabs.page;
       if (!refused) {
         // The page may have gone somewhere the guard refuses since the last step.
         await throwIfGuardRefused(page);
@@ -521,8 +581,8 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         if (captureStart && (await changedSinceCaptureStart(page, captureStart))) mayStillBeLoading = true;
 
         if (includeConsole) {
-          const errs = opened.consoleErrors.slice();
-          consoleSection = { errors_count: consoleErrorCount(opened.consoleErrors), errors: errs };
+          const errs = tabs.consoleErrors;
+          consoleSection = { errors_count: consoleErrorCount(errs), errors: errs.slice() };
         }
 
         // Or while it was read: then what was read may be the guard's answer.
@@ -565,7 +625,8 @@ export async function act(opts: ActOptions): Promise<ActResult> {
             );
           }
         }
-        if (opened.performance) {
+        // Measured in the tab the call opened, and said of no other.
+        if (opened.performance && page === opened.page) {
           try {
             diagnostics.performance = await opened.performance.snapshot();
           } catch (perfErr) {
@@ -602,14 +663,12 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         }
       }
 
-      // A dialog opened after the last step that ran, while the page was
-      // being read, captured and its diagnostics collected, is told on that
-      // step.
-      const late = dialogWarning(dialogsSince());
-      if (late) {
-        let last = stepResults.length - 1;
-        while (last >= 0 && stepResults[last]!.status === "skipped") last--;
-        if (last >= 0) stepResults[last] = withWarning(stepResults[last]!, late);
+      // What happened after the last step that ran, while the page was being
+      // read, captured and its diagnostics collected, is told on that step.
+      const last = stepResults.filter((s) => s.status !== "skipped").length - 1;
+      if (last >= 0) {
+        stepResults[last] = withDialogs(stepResults[last]!, watch.taken());
+        if (!refused) stepResults[last] = withTabNews(stepResults[last]!, await tabs.news());
       }
 
       // The last check comes after the last read of the page: diagnostics
@@ -617,7 +676,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       // were collected may have put the guard's answer in them.
       if (!refused) await throwIfGuardRefused(page);
     } finally {
-      requests?.stop();
+      tabs.stop();
       dialogs?.stop();
       await opened.close().catch(() => {});
     }
@@ -679,7 +738,11 @@ export async function act(opts: ActOptions): Promise<ActResult> {
 interface RunStepCtx {
   step: ActStep;
   index: number;
+  /** The tab the step works in. */
   page: Page;
+  tabs: Tabs;
+  /** The addresses the caller gave so far. */
+  given: readonly string[];
   opened: OpenedPlaywright | OpenedStagehand;
   runDir: string;
   defaultTimeoutMs: number;
@@ -698,7 +761,22 @@ function stepFailure(step: ActStepResult): string {
 
 /** Whether a step acts on the page, which may answer after the step has ended. */
 function changesPage(step: ActStep): boolean {
-  return step.type === "click" || step.type === "fill" || step.type === "press" || step.type === "act";
+  return step.type === "tab" ? step.do !== "list" : CHANGES_PAGE.has(step.type);
+}
+
+const CHANGES_PAGE: ReadonlySet<ActStepKind> = new Set(["click", "fill", "press", "select", "upload", "drag", "back", "act"]);
+
+/** How long a step with `on_dialog` waits for a dialog that has not opened when it is done. */
+const DIALOG_WAIT_MS = 1_000;
+
+async function until(met: () => boolean, limitMs: number): Promise<void> {
+  const deadline = Date.now() + limitMs;
+  while (!met() && Date.now() < deadline) await orCancelled(new Promise((resolve) => setTimeout(resolve, 50)));
+}
+
+/** A stand-in page, in a test, has no tab to close. */
+function isClosed(page: Page): boolean {
+  return typeof page.isClosed === "function" && page.isClosed();
 }
 
 /**
@@ -725,54 +803,6 @@ interface StepNotice {
   /** The full length of what the field holds, in characters. */
   value_length?: number;
   warning: string;
-}
-
-/**
- * How many elements Playwright found when it refused a strict call, read
- * from its error ("page.click: Error: strict mode violation: ... resolved
- * to 3 elements"); null for any other error. Only the first line is read:
- * the call log below it quotes the selector, which may contain anything.
- * Exported for tests.
- */
-export function strictViolationCount(err: unknown): number | null {
-  if (!(err instanceof Error)) return null;
-  const first = err.message.split("\n", 1)[0] ?? "";
-  const m = /^\S+: Error: strict mode violation: .* resolved to (\d+) elements/.exec(first);
-  if (!m) return null;
-  return Math.max(2, Number(m[1]));
-}
-
-/**
- * The least time the call on the first match gets after a strict refusal,
- * in ms. The elements are there by then, so it is usually immediate; this
- * keeps a refusal that came at the end of the timeout from leaving it none.
- */
-const FIRST_MATCH_MIN_MS = 1000;
-
-/**
- * Run a click or fill in Playwright's strict mode, which refuses when the
- * selector matches more than one element at the moment it acts; then run it
- * on the first match, as a call that is not strict does, and report how
- * many there were. A count taken outside the call cannot tell the elements
- * there when it acted from those that appeared while it waited or that the
- * action itself added. Returns 1 when the strict call went through.
- */
-async function actOnFirstMatch(
-  timeout: number,
-  run: (opts: { timeout: number; strict?: boolean; signal?: AbortSignal }) => Promise<void>,
-): Promise<number> {
-  const given = endsWithCall();
-  const deadline = Date.now() + timeout;
-  let matched: number | null;
-  try {
-    await run({ ...given, timeout, strict: true });
-    return 1;
-  } catch (err) {
-    matched = strictViolationCount(err);
-    if (matched === null) throw err;
-  }
-  await run({ ...given, timeout: timeout === 0 ? 0 : Math.max(FIRST_MATCH_MIN_MS, deadline - Date.now()) });
-  return matched;
 }
 
 /**
@@ -822,100 +852,39 @@ async function documentRoot(page: Page, selector: string): Promise<DocumentRoot 
   }
 }
 
-function severalMatched(matched: number, done: "clicked" | "filled"): string {
-  return `The selector matched ${matched} elements; only the first one was ${done}.`;
+/** What a step's output can be given besides its own fields. */
+interface StepNews extends Omit<TabNews, "warnings"> {
+  dialogs?: DialogReport["dialogs"];
+  warning?: string;
 }
 
 /**
- * Answer each dialog the page opens as Playwright does when nothing listens
- * for it, and count them by kind: a `beforeunload` dialog is accepted, so a
- * navigation the page asks about goes ahead, and every other dialog is
- * dismissed. Nothing in the result used to say so: a `confirm()` answered
- * with Cancel read as a click that went through. The answers stay what they
- * were; the step a dialog came in now says so. The dialog's own message is
- * page text and is not repeated.
+ * Add news to a step's `output`: a warning after any it already has, and
+ * the entries of a list after those there. An output that is not an object
+ * (none of the step types gives one) is left as it is.
  */
-function watchDialogs(page: Page): DialogWatch {
-  const seen = new Map<string, number>();
-  const watched = typeof page.on === "function" ? removableListeners(page) : undefined;
-  watched?.on("dialog", (dialog) => {
-    const kind = dialog.type();
-    seen.set(kind, (seen.get(kind) ?? 0) + 1);
-    const answered = kind === "beforeunload" ? dialog.accept() : dialog.dismiss();
-    answered.catch(() => undefined);
-  });
-  return {
-    taken: () => {
-      const taken = new Map(seen);
-      seen.clear();
-      return taken;
-    },
-    stop: () => watched?.removeAll(),
-  };
-}
-
-interface DialogWatch {
-  /** The dialogs by kind since this was last called. */
-  taken: () => Map<string, number>;
-  /** Stop listening. The browser then answers dialogs itself, in the same way. */
-  stop: () => void;
-}
-
-/**
- * What a step says about the dialogs the page opened, by kind (Playwright's
- * `Dialog.type()`: alert, confirm, prompt or beforeunload); undefined when
- * there were none. `whileLoading` words it for dialogs that opened before
- * the first step. Exported for tests.
- */
-export function dialogWarning(
-  counts: Map<string, number>,
-  opts: { whileLoading?: boolean } = {},
-): string | undefined {
-  const sentences: string[] = [];
-  for (const [kind, n] of counts) {
-    if (n <= 0) continue;
-    const it = n === 1 ? "it" : "them";
-    if (kind === "beforeunload") {
-      const what = n === 1 ? "a beforeunload dialog" : `${n} beforeunload dialogs`;
-      sentences.push(`The page asked before leaving (${what}); PixelCheck accepted ${it}, so the browser left the page.`);
-      continue;
-    }
-    const name = `${kind}()`;
-    const what = n === 1 ? `${/^[aeiou]/.test(kind) ? "an" : "a"} ${name} dialog` : `${n} ${name} dialogs`;
-    if (kind === "alert") {
-      sentences.push(`The page opened ${what}; PixelCheck closed ${it}.`);
-    } else if (kind === "confirm") {
-      sentences.push(`The page opened ${what}; PixelCheck dismissed ${it}, which the page takes as Cancel.`);
-    } else if (kind === "prompt") {
-      sentences.push(
-        `The page opened ${what}; PixelCheck dismissed ${it}, which the page takes as Cancel with nothing entered.`,
-      );
-    } else {
-      sentences.push(`The page opened ${what}; PixelCheck dismissed ${it}.`);
-    }
-  }
-  if (sentences.length === 0) return undefined;
-  const said = opts.whileLoading ? sentences.map((t) => t.replace(/^The page /, "While the page loaded, it ")) : sentences;
-  return said.join(" ");
-}
-
-/**
- * Add a warning to a step's `output`, after any warning it already has.
- * An output that is not an object (none of the step types gives one) is
- * left as it is.
- */
-function withWarning(result: ActStepResult, warning: string): ActStepResult {
-  const out = result.output;
-  if (out === undefined || out === null) return { ...result, output: { warning } };
-  if (typeof out !== "object" || Array.isArray(out)) {
-    log.warn({ step: result.index }, "act: a step's dialog warning was not added to its output");
+function withNews(result: ActStepResult, news: StepNews): ActStepResult {
+  const given = result.output ?? {};
+  if (typeof given !== "object" || Array.isArray(given)) {
+    log.warn({ step: result.index }, "act: what happened during a step was not added to its output");
     return result;
   }
-  const prev = (out as { warning?: unknown }).warning;
-  return {
-    ...result,
-    output: { ...out, warning: typeof prev === "string" && prev !== "" ? `${prev} ${warning}` : warning },
-  };
+  const output = { ...given } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(news)) {
+    if (value === undefined || value === "") continue;
+    const there = output[key];
+    if (Array.isArray(value)) output[key] = Array.isArray(there) ? [...there, ...value] : value;
+    else output[key] = typeof there === "string" && there !== "" ? `${there} ${value}` : value;
+  }
+  return Object.keys(output).length === 0 ? result : { ...result, output };
+}
+
+function withDialogs(result: ActStepResult, report: DialogReport | undefined): ActStepResult {
+  return report ? withNews(result, report) : result;
+}
+
+function withTabNews(result: ActStepResult, { warnings, ...lists }: TabNews): ActStepResult {
+  return withNews(result, { ...lists, warning: warnings.join(" ") });
 }
 
 /**
@@ -1030,6 +999,12 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
     duration_ms: 0,
     cost_usd: 0,
   };
+  const limitMs = (step: { timeout_ms?: number }): number => step.timeout_ms ?? ctx.defaultTimeoutMs;
+  const done = (output?: Record<string, unknown>): ActStepResult => ({
+    ...base,
+    duration_ms: Date.now() - t0,
+    ...(output ? { output } : {}),
+  });
   // What a Stagehand call spent, reported even when the step then fails.
   let spentUsd = 0;
   try {
@@ -1113,6 +1088,29 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         }
         return { ...base, duration_ms: Date.now() - t0 };
       }
+      case "hover":
+        return done(await hoverOver(ctx.page, ctx.step.selector, limitMs(ctx.step)));
+      case "select":
+        return done(await selectOptions(ctx.page, ctx.step.selector, ctx.step, limitMs(ctx.step)));
+      case "upload":
+        return done(await uploadFiles(ctx.page, ctx.step.selector, ctx.step.files, limitMs(ctx.step)));
+      case "drag":
+        return done(await dragOnto(ctx.page, ctx.step.from, ctx.step.to, limitMs(ctx.step)));
+      case "back": {
+        const { page, given } = ctx;
+        await goBack(page, limitMs(ctx.step), (url) => {
+          if (given.some((g) => sameOrigin(g, url))) beginChainFor(page, url);
+        });
+        return done();
+      }
+      case "tab": {
+        const { tabs, step } = ctx;
+        if (step.do === "switch") {
+          if (step.index === undefined) throw new Error('A tab step with do: "switch" needs index, the number of the tab.');
+          await tabs.switchTo(step.index, limitMs(step));
+        } else if (step.do === "close") await tabs.close(step.index);
+        return done({ tabs: await tabs.list() });
+      }
       case "wait": {
         await orCancelled(ctx.page.waitForTimeout(ctx.step.ms));
         return { ...base, duration_ms: Date.now() - t0 };
@@ -1180,6 +1178,12 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
             "act step requires the stagehand engine; engine resolution returned playwright",
           );
         }
+        if (ctx.page !== ctx.opened.page) {
+          throw new Error(
+            "A natural-language act step works only in the tab the call opened, and the steps are in another one.\n" +
+              "Use click, fill and the other fixed steps here, or switch back first.",
+          );
+        }
         let out: unknown;
         try {
           out = await stagehandAct(ctx.step.instruction);
@@ -1234,8 +1238,10 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         };
       }
     }
-  } catch (err) {
-    if (isGuardStop(err)) ctx.onGuardStop();
+  } catch (caught) {
+    if (isGuardStop(caught)) ctx.onGuardStop();
+    const about = caught instanceof SelectorError ? caught : undefined;
+    const err = about ? about.reason : caught;
     return {
       ...base,
       status: "error",
@@ -1243,9 +1249,10 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       cost_usd: spentUsd,
       error: describeError(err, {
         action: ctx.step.type,
-        selector: (ctx.step as { selector?: string }).selector,
+        selector: about?.selector ?? (ctx.step as { selector?: string }).selector,
       }),
       ...(sentBeforeTimeout(err) ? { error_code: TIMEOUT_MAYBE_APPLIED } : {}),
+      ...(err instanceof OperationError && err.output ? { output: err.output } : {}),
     };
   }
 }
@@ -1337,6 +1344,10 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
 // ─────────────────────────────────────────────────────────────
 // Internals
 // ─────────────────────────────────────────────────────────────
+
+function sameOrigin(a: string, b: string): boolean {
+  return URL.canParse(a) && URL.canParse(b) && new URL(a).origin === new URL(b).origin;
+}
 
 function safePageUrl(page: Page, fallback: string): string {
   try {

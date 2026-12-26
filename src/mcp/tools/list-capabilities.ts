@@ -167,6 +167,13 @@ function envTable(): Array<{
       required: false,
     },
     {
+      name: "PIXELCHECK_UPLOAD_DIR",
+      description: "Folder whose files act may upload.",
+      scope: "browser",
+      default: "",
+      required: false,
+    },
+    {
       name: "PIXELCHECK_HOME",
       description:
         "PixelCheck's own files: caches, the cost ledger, screenshots and notices.",
