@@ -61,7 +61,7 @@
     "test:integration:playwright": "playwright test && npm run lint:report-a11y",
     "test:e2e:replay": "AUDIT_E2E_REPLAY=1 vitest run tests/integration/llm-cassettes.test.ts --no-file-parallelism",
     "test:e2e:record": "AUDIT_E2E_RECORD=1 vitest run tests/integration/llm-cassettes.test.ts --no-file-parallelism",
-    "bench": "vitest bench --run --outputJson=docs/perf-current.json",
+    "bench": "vitest bench --run --reporter=default --reporter=json --outputFile.json=docs/perf-current.json",
     "bench:check": "tsx scripts/check-perf.ts",
     "bench:update": "tsx scripts/check-perf.ts --update-baseline",
     "measure:memory": "node --expose-gc --import tsx scripts/measure-memory.ts",
@@ -141,7 +141,7 @@
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.19.17",
     "@types/ws": "^8.18.1",
-    "@vitest/coverage-v8": "^4.1.5",
+    "@vitest/coverage-v8": "^5.1.2",
     "ajv-formats": "^3.0.1",
     "eslint": "^10.3.0",
     "license-checker": "^25.0.1",
@@ -150,6 +150,6 @@
     "typedoc": "^0.28.19",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.59.2",
-    "vitest": "^4.1.4"
+    "vitest": "^5.1.2"
   }
 }

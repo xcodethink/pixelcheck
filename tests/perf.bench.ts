@@ -18,7 +18,7 @@
  * change: `npm run bench:update`.
  */
 
-import { bench, describe } from "vitest";
+import { describe, test } from "vitest";
 import * as crypto from "node:crypto";
 import { renderPdfHtml, renderPdfHtml as renderPdf } from "../src/core/reporter-pdf.js";
 import {
@@ -44,6 +44,13 @@ import type {
 } from "../src/core/types.js";
 
 void renderPdf; // keep an alternate name handy for future bench variants
+
+/** One timed benchmark. vitest hands `bench` to a test rather than exporting it. */
+function bench(name: string, fn: () => void): void {
+  test(name, async ({ bench: measure }) => {
+    await measure(name, fn).run();
+  });
+}
 
 // ─────────────────────────────────────────────────────────────
 // Fixture builders — sized to reflect a realistic v1 audit
