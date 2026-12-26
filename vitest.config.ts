@@ -109,6 +109,8 @@ export default defineConfig({
       "tests/integration/browser-sessions.test.ts",
       "tests/integration/session-process-end.test.ts",
       "tests/integration/mcp-sessions.test.ts",
+      "tests/integration/session-sites.test.ts",
+      "tests/integration/saved-login.test.ts",
       "tests/integration/tool-screenshot-masking.test.ts",
       "tests/integration/dom-summary-shown.test.ts",
     ],

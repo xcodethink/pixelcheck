@@ -7,6 +7,7 @@ import { EventEmitter } from "node:events";
 import * as http from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { SiteScope } from "../src/core/session/site-scope.js";
 import { followPage, gotoChecked, GuardRefusedPageError, throwIfGuardRefused } from "../src/core/net-guard/navigation.js";
 import { policyFromEnv } from "../src/core/net-guard/policy.js";
 import type { GuardProxy } from "../src/core/net-guard/proxy.js";
@@ -100,19 +101,29 @@ describe("a guard scope used by several calls", () => {
 
 /** The parts of a Playwright page the navigation watch uses. */
 class FakePage extends EventEmitter {
-  frame = {};
+  frame = { url: () => this.at };
   went: string[] = [];
-  constructor(private readonly at = "http://shop.example/cart") {
+  closed = false;
+  constructor(private at = "http://shop.example/cart") {
     super();
   }
   mainFrame() {
     return this.frame;
+  }
+  async close() {
+    this.closed = true;
+  }
+  /** Another page is there now, which nobody was asked about. */
+  opens(url: string) {
+    this.at = url;
+    this.emit("framenavigated", this.frame);
   }
   url() {
     return this.at;
   }
   async goto(url: string) {
     this.went.push(url);
+    this.at = url;
     return null;
   }
   /** The browser opens `url` at the top level, and gets the guard's own answer. */
@@ -161,6 +172,59 @@ describe("a page that was not opened by the call", () => {
     await runInNetGuardScope(scope, async () => {
       followPage(page as never);
       await expect(throwIfGuardRefused(page as never)).rejects.toThrow("refused http://10.0.0.1 (a private network address)");
+    });
+  });
+
+  describe("in a session with a list of sites", () => {
+    const listed = async (page: FakePage, newTab: boolean, then: () => Promise<void>) => {
+      const { scope } = await lasting();
+      const sites = (scope.sites = new SiteScope(["shop.example"]));
+      await runInNetGuardScope(scope, async () => {
+        followPage(page as never, newTab);
+        await then();
+      });
+      return sites;
+    };
+    const other = "http://other.example/x";
+
+    it("is left as soon as it shows another site, and is not read", async () => {
+      const page = new FakePage();
+      const sites = await listed(page, false, async () => {
+        page.opens(other);
+        expect(page.went).toEqual(["about:blank"]);
+        await expect(throwIfGuardRefused(page as never)).rejects.toThrow("The page went to http://other.example, which is not one of this session's sites, and was closed.");
+        // The tab goes on from there.
+        page.opens("http://shop.example/");
+        await throwIfGuardRefused(page as never);
+      });
+      expect(page.went).toEqual(["about:blank"]);
+      // The error has said it.
+      expect(sites.takeUntold()).toEqual([]);
+    });
+
+    it("is closed when it is a new tab, also when it showed the other site before it was known", async () => {
+      const before = new FakePage(other);
+      const sites = await listed(before, true, async () => undefined);
+      expect(before.closed).toBe(true);
+      expect(sites.takeUntold()).toEqual([{ url: other, newTab: true, opened: true }]);
+
+      const after = new FakePage("about:blank");
+      await listed(after, true, async () => after.opens(other));
+      expect(after.closed).toBe(true);
+
+      // One that had a page of its own is a tab like the others by then.
+      const used = new FakePage("http://shop.example/new");
+      await listed(used, true, async () => used.opens(other));
+      expect(used).toMatchObject({ closed: false, went: ["about:blank"] });
+    });
+
+    it("is left alone when nothing has opened in it, or a page of one of the sites", async () => {
+      for (const url of ["", "about:blank", "http://shop.example/", "chrome-error://chromewebdata/"]) {
+        const page = new FakePage(url);
+        const sites = await listed(page, true, async () => throwIfGuardRefused(page as never));
+        expect(page).toMatchObject({ closed: false, went: [] });
+        expect(sites.takeUntold()).toEqual([]);
+      }
     });
   });
 

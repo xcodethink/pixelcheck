@@ -18,7 +18,7 @@ When to use it instead of writing a Playwright script: to look at a page and get
 Tools:
 - see: open a URL; returns a screenshot file path, the page summary (dom.summary, dom.text_excerpt), console errors and layout. No API key unless you pass goal (one vision-model answer about the page).
 - act: open a URL and run steps on the page. Deterministic steps need no API key; "act" (natural-language) and "note" steps need ANTHROPIC_API_KEY.
-- session: list or close the browsers that see and act keep open.
+- session: list or close the browsers see and act keep open; delete saved sign-ins.
 - extract: pull structured data from a page with a model. Needs ANTHROPIC_API_KEY.
 - judge, compare, diagnose: vision-model review of one page, two pages, or a full diagnosis. Need ANTHROPIC_API_KEY.
 - audit_url, explore_url: full audits that write HTML and JSON reports. Need ANTHROPIC_API_KEY. get_last_report reads the latest audit's summary.

@@ -18,6 +18,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`PIXELCHECK_MAX_SESSIONS`). When its browser has gone or its tab had to be
   replaced, the reply says so. No API key is needed. Natural-language steps
   do not work in a session. Calls without `session` work as before.
+- **A sign-in can outlast the browser.** With `profile`, the cookies and
+  localStorage of a session are saved under that name, and a later session
+  with the same `profile` is still signed in, also after a restart. The
+  replies say when a new sign-in is not on disk yet and when it is. Cookies
+  without an expiry date cannot be kept, and the reply says so. Two browsers
+  cannot use one profile at a time (`profile_busy`). The new action `forget`
+  of the tool `session` deletes a profile. It is stored unencrypted in
+  `~/.pixelcheck/profiles/`: use test accounts. Not tried with a real browser
+  on Windows yet.
+- **A session can be kept to certain sites.** With `sites`, its tabs open no
+  other site, whether a link, a script, a redirect or a new tab leads there;
+  the step fails, or the reply says so (`site_refused`). `profile` needs it.
+  What a page loads from other sites is not limited.
 - `see` and `act` take `locale` and `timezone`, which win over the persona's.
 - **`act` says when a step may have taken effect although it timed out.** A
   click on an order button whose page then stops answering was reported as

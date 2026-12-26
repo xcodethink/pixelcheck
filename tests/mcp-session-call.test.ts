@@ -42,6 +42,7 @@ let lease: {
   settings: Record<string, unknown>;
   notices: Array<{ code: string; text: string }>;
   checkAfterFailure: ReturnType<typeof vi.fn>;
+  addClosingNotices: ReturnType<typeof vi.fn>;
 };
 /** How the registry was asked for it. */
 const asked = (): SessionUse => registry.run.mock.calls[0]![0] as SessionUse;
@@ -57,6 +58,7 @@ beforeEach(() => {
     settings: { locale: "en-US", timezone: "UTC", headless: true, viewport: { width: 1280, height: 800 } },
     notices: [],
     checkAfterFailure: vi.fn(async () => undefined),
+    addClosingNotices: vi.fn(async () => undefined),
   };
   registry.run.mockReset().mockImplementation(async (_use: SessionUse, work: (l: typeof lease) => unknown) => work(lease));
 });
@@ -184,6 +186,49 @@ describe("a call in a session", () => {
     const lost = await seeTool.handler({ session: "shop" });
     expect(lost.isError).toBe(true);
     expect(textOf(lost.content[0]!)).toMatch(/^\{"error":"The browser ended\.","error_code":"session_lost",/);
+  });
+});
+
+describe("a session that keeps its sign-ins", () => {
+  const args = { session: "shop", profile: "shop-test", sites: ["Shop.Example", "*.login.example:8443"], url: URL_A };
+
+  it("is opened with its profile and its sites, each in one spelling", async () => {
+    await actTool.handler({ ...args, steps: [] });
+    expect(asked().options).toEqual({ profile: "shop-test", sites: ["shop.example", "*.login.example:8443"] });
+    registry.run.mockClear();
+    await seeTool.handler({ session: "shop", sites: null, profile: null });
+    expect(asked().options).toEqual({});
+  });
+
+  it("is refused before anything opens when its arguments cannot be used", async () => {
+    for (const [changes, message] of [
+      [{ session: undefined }, "`profile` and `sites` are settings of a browser that stays open: give it a name with `session` as well."],
+      [{ session: undefined, profile: undefined }, "`profile` and `sites` are settings of a browser that stays open"],
+      [{ profile: 7 }, "`profile` must be a string"],
+      [{ sites: "shop.example" }, "`sites` must be a list of 1 to 20 sites"],
+      [{ sites: ["https://shop.example"] }, '"https://shop.example" in `sites` is not a site.'],
+      [{ url: "https://other.example/" }, "`url` is not on one of the `sites` this call gives (shop.example, *.login.example:8443). Add its site to them."],
+    ] as const) {
+      const call = seeTool.handler({ ...args, ...changes });
+      await expect(call).rejects.toThrow(message);
+      await expect(call).rejects.toBeInstanceOf(SessionArgumentError);
+    }
+    expect(registry.run).not.toHaveBeenCalled();
+    expect(see).not.toHaveBeenCalled();
+  });
+
+  it("says at the end of each call what became of its sign-in, but not when its browser has gone", async () => {
+    lease.addClosingNotices.mockImplementation(async () => void lease.notices.push({ code: "login_saved", text: "Saved." }));
+    expect((await seeTool.handler(args)).content.map(textOf).slice(1)).toEqual(["login_saved: Saved."]);
+
+    lease.notices = [];
+    vi.mocked(see).mockResolvedValueOnce(result({ loaded_at: "", status: "error", error: "No element matches a." }) as never);
+    expect((await seeTool.handler(args)).content.map(textOf).slice(1)).toEqual(["login_saved: Saved."]);
+
+    lease.notices = [];
+    lease.checkAfterFailure.mockResolvedValueOnce(new SessionError("session_lost", "The browser ended."));
+    vi.mocked(see).mockResolvedValueOnce(result({ loaded_at: "", status: "error", error: "Target closed" }) as never);
+    expect((await seeTool.handler(args)).content).toHaveLength(1);
   });
 });
 

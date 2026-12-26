@@ -16,6 +16,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import type { SiteScope } from "../session/site-scope.js";
 import { loopbackBlocked, NAME_FOLLOWS_DNS, reachesThisMachine } from "../url-guard.js";
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
 import {
@@ -55,6 +56,8 @@ export interface NetGuardScope {
    * partway through the call is refused in each of its browser contexts.
    */
   publicNames: Set<string>;
+  /** The only sites its pages may go to: a browser session's `sites`. */
+  sites?: SiteScope;
   /** The call that is using a lasting scope's browser now: it gets every record too. */
   alsoIn?: NetGuardScope;
 }

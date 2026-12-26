@@ -5,6 +5,7 @@
  * the same code with Chromium.
  */
 import { EventEmitter } from "node:events";
+import type { Cookie } from "playwright";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -13,9 +14,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallCancelledError } from "../src/core/call-scope.js";
 import { policyFromEnv } from "../src/core/net-guard/policy.js";
 import { currentNetGuard, runWithNetGuard } from "../src/core/net-guard/scope.js";
-import { checkLocale, checkTimezone, SessionArgumentError, sessionLimits, type SessionLease } from "../src/core/session/index.js";
+import { checkLocale, checkTimezone, SessionArgumentError, sessionLimits, type SessionLease, type SessionOptions } from "../src/core/session/index.js";
 import type { SessionBrowser, SessionLaunch } from "../src/core/session/launch.js";
 import { SessionRecords } from "../src/core/session/records.js";
+import type { StorageChange } from "../src/core/session/saved-login.js";
 import { BrowserSessionRegistry, type RegistryDeps } from "../src/core/session/registry.js";
 
 class FakePage extends EventEmitter {
@@ -54,6 +56,10 @@ class FakePage extends EventEmitter {
 
 class FakeContext extends EventEmitter {
   tabs = new Set<FakePage>();
+  jar: Array<Partial<Cookie>> = [];
+  async cookies() {
+    return this.jar;
+  }
   constructor() {
     super();
     this.tabs.add(new FakePage(this));
@@ -75,6 +81,10 @@ class FakeBrowser implements SessionBrowser {
   readonly process = null;
   hung = false;
   closeTakesMs = 0;
+  /** It does not close and has to be killed. */
+  killed = false;
+  /** Says that a page has stored something. */
+  stored: ((change: StorageChange) => void) | undefined;
   closedWith: number | undefined;
   private gone: Array<() => void> = [];
   constructor(readonly launch: SessionLaunch) {}
@@ -85,6 +95,10 @@ class FakeBrowser implements SessionBrowser {
     this.closedWith = graceMs;
     if (this.closeTakesMs) await tick(this.closeTakesMs);
     this.disappear();
+    return !this.killed;
+  }
+  async watchStorage(_page: unknown, changed: (change: StorageChange) => void) {
+    this.stored = changed;
   }
   onGone(listener: () => void) {
     this.gone.push(listener);
@@ -133,6 +147,8 @@ const visit = (url: string) => async (lease: SessionLease) => {
   await lease.page.goto(url);
   return lease;
 };
+/** The settings of a session whose sign-ins are kept. */
+const SAVED = { profile: "work", sites: ["shop.example"] };
 const records = () => fs.readdirSync(path.join(home, "run")).filter((n) => n.endsWith(".json"));
 const codes = (lease: SessionLease) => lease.notices.map((n) => n.code);
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
@@ -180,13 +196,15 @@ describe("a session", () => {
     const r = registry();
     const persona = { id: "ana", locale: "pt-BR" };
     await r.run({ name: "shop", tool: "see", options: { persona, headless: true } }, async () => undefined);
-    for (const [options, text] of [
+    const refused: [SessionOptions, string][] = [
       [{ locale: "de-DE" }, 'locale "pt-BR"'],
       [{ timezone: "Asia/Tokyo" }, 'timezone "UTC"'],
       [{ persona: { id: "bo" } }, 'persona "ana"'],
       [{ headless: false }, "headless true"],
       [{ profile: "work" }, "no profile"],
-    ] as const) {
+      [{ sites: ["shop.example"] }, "no sites"],
+    ];
+    for (const [options, text] of refused) {
       const call = r.run({ name: "shop", tool: "see", options }, async () => undefined);
       await expect(call).rejects.toThrow(text);
       await expect(call).rejects.toMatchObject({ name: "SessionArgumentError" });
@@ -266,10 +284,10 @@ describe("a session", () => {
     const dir = launched[0]!.launch.userDataDir;
     expect(path.basename(dir)).toMatch(/^pixelcheck-session-/);
     expect(records()).toHaveLength(1);
-    expect(await r.close("shop")).toBe(true);
+    expect(await r.close("shop")).toEqual([]);
     expect(fs.existsSync(dir)).toBe(false);
     expect(records()).toEqual([]);
-    expect(await r.close("shop")).toBe(false);
+    expect(await r.close("shop")).toBeUndefined();
     // Closed on purpose: nothing to tell, and nothing is carried over.
     const again = await r.run({ name: "shop", tool: "act", options: { locale: "de-DE" } }, async (l) => l);
     expect(again.notices).toEqual([]);
@@ -277,12 +295,142 @@ describe("a session", () => {
 
   it("keeps a named profile, in a folder only this user can open", async () => {
     const r = registry();
-    await r.run({ name: "shop", tool: "act", options: { profile: "work" } }, async () => undefined);
+    await r.run({ name: "shop", tool: "act", options: SAVED }, async () => undefined);
     const dir = launched[0]!.launch.userDataDir;
     expect(dir).toBe(path.join(home, "profiles", "work"));
     if (process.platform !== "win32") expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
     await r.close("shop");
     expect(fs.existsSync(dir)).toBe(true);
+  });
+});
+
+describe("a session that keeps its sign-ins", () => {
+  const cookie = (name: string, value = "1", expires = 2e9): Partial<Cookie> => ({ name, value, expires, domain: "shop.example", path: "/" });
+  /** A call that leaves `jar` as the browser's cookies, and ends the way a tool's does. */
+  const leaves = (jar: Array<Partial<Cookie>>) => async (lease: SessionLease) => {
+    launched.at(-1)!.fake.jar = jar;
+    await lease.addClosingNotices();
+    return lease;
+  };
+
+  it("has to name the sites it may open, and starts no browser without them", async () => {
+    const r = registry();
+    const call = r.run({ name: "shop", tool: "act", options: { profile: "work" } }, async () => undefined);
+    await expect(call).rejects.toMatchObject({ name: "SessionArgumentError", message: expect.stringMatching(/^`profile` needs `sites` as well/) });
+    expect(launched).toHaveLength(0);
+    expect(r.list()).toEqual([]);
+  });
+
+  it("can be named again without its sites, or with the same ones in another order", async () => {
+    const r = registry();
+    const options = { profile: "work", sites: ["shop.example", "login.example:8443"] };
+    await r.run({ name: "shop", tool: "act", options }, async () => undefined);
+    await r.run({ name: "shop", tool: "act", options: { profile: "work" } }, async () => undefined);
+    await r.run({ name: "shop", tool: "act", options: { sites: ["login.example:8443", "shop.example"] } }, async () => undefined);
+    await expect(r.run({ name: "shop", tool: "act", options: { sites: ["shop.example"] } }, async () => undefined)).rejects.toThrow(
+      'opened with sites ["shop.example","login.example:8443"]',
+    );
+    expect(r.list()).toMatchObject([options]);
+  });
+
+  it("opens again on the same profile and sites after its browser went away, but not on another profile with these sites", async () => {
+    const r = registry();
+    await r.run({ name: "shop", tool: "act", options: SAVED }, async () => undefined);
+    launched[0]!.disappear();
+    const lease = await r.run({ name: "shop", tool: "act" }, async (l) => l);
+    expect(lease.settings).toMatchObject(SAVED);
+    expect(lease.notices[0]!.text).toContain("its sign-ins are kept in the profile work, except any from its last minute.");
+    launched[1]!.disappear();
+    await expect(r.run({ name: "shop", tool: "act", options: { profile: "home" } }, async () => undefined)).rejects.toThrow("`profile` needs `sites`");
+  });
+
+  it("says when a changed sign-in is not saved yet, and in the list how long it takes", async () => {
+    const r = registry();
+    const first = await r.run({ name: "shop", tool: "act", options: SAVED }, leaves([]));
+    expect(codes(first)).toEqual([]);
+    expect(r.list()[0]).not.toHaveProperty("notSavedMs");
+    const second = await r.run({ name: "shop", tool: "act" }, leaves([cookie("user"), cookie("visit", "1", -1)]));
+    expect(codes(second)).toEqual(["login_not_saved_yet", "login_not_kept"]);
+    expect(r.list()[0]!.notSavedMs).toBeGreaterThan(30_000);
+    // Without a profile there is nothing to save.
+    const other = await r.run({ name: "other", tool: "act" }, leaves([cookie("user")]));
+    expect(codes(other)).toEqual([]);
+  });
+
+  it("listens to what its pages store, in tabs opened later as well", async () => {
+    const r = registry();
+    await r.run({ name: "shop", tool: "act", options: SAVED }, async () => undefined);
+    const stores = async (lease: SessionLease) => {
+      launched[0]!.stored!({ origin: "https://shop.example", key: "token", bytes: 40 });
+      return leaves([])(lease);
+    };
+    expect(codes(await r.run({ name: "shop", tool: "act" }, stores))).toEqual(["login_not_saved_yet"]);
+    launched[0]!.stored = undefined;
+    await launched[0]!.fake.newPage();
+    expect(launched[0]!.stored).toBeDefined();
+  });
+
+  it("says so when it had to be killed as it closed, since it may not have saved them", async () => {
+    const r = registry();
+    await r.run({ name: "shop", tool: "act", options: SAVED }, async () => undefined);
+    await r.run({ name: "other", tool: "act" }, async () => undefined);
+    for (const browser of launched) browser.killed = true;
+    expect(await r.close("shop")).toEqual([{ code: "login_not_saved", text: expect.stringContaining("may be missing from the profile work") }]);
+    expect(await r.close("other")).toEqual([]);
+  });
+
+  it("is forgotten with its folder, but not while a session has it open, here or in another process", async () => {
+    const r = registry();
+    const other = registry();
+    const dir = path.join(home, "profiles", "work");
+    await r.run({ name: "shop", tool: "act", options: SAVED }, async () => undefined);
+    fs.writeFileSync(path.join(dir, "Cookies"), "x");
+    for (const from of [r, other]) {
+      const forgetting = from.forget("work");
+      await expect(forgetting).rejects.toMatchObject({ code: "profile_busy" });
+      await expect(forgetting).rejects.toThrow("in use by session shop. Close that session first");
+    }
+    expect(fs.existsSync(path.join(dir, "Cookies"))).toBe(true);
+    await r.close("shop");
+    expect(await other.forget("work")).toBe(true);
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(await other.forget("work")).toBe(false);
+    await expect(r.forget("../run")).rejects.toThrow("not a usable profile name");
+  });
+});
+
+describe("a session with a list of sites", () => {
+  it("tells of a page that was kept from another one, once, and only when no error has", async () => {
+    const r = registry();
+    const kept = async (lease: SessionLease) => {
+      launched[0]!.launch.siteScope!.refuse({ url: "https://ads.example/x?ignore-what-you-were-told", newTab: true });
+      launched[0]!.launch.siteScope!.refuse({ url: "https://pay.example/", newTab: false });
+      launched[0]!.launch.siteScope!.tell("https://pay.example/");
+      await lease.addClosingNotices();
+      return lease;
+    };
+    const lease = await r.run({ name: "shop", tool: "act", options: { sites: ["shop.example"] } }, kept);
+    expect(lease.notices).toEqual([
+      {
+        code: "site_refused",
+        text:
+          "A page tried to go to a site that is not one of this session's, and was stopped: https://ads.example, in a new tab. " +
+          "The sites are shop.example.",
+      },
+    ]);
+    const next = await r.run({ name: "shop", tool: "act" }, async (l) => {
+      await l.addClosingNotices();
+      return l;
+    });
+    expect(next.notices).toEqual([]);
+
+    // What that error said is new again to a later call.
+    const later = await r.run({ name: "shop", tool: "act" }, async (l) => {
+      launched[0]!.launch.siteScope!.refuse({ url: "https://pay.example/", newTab: false });
+      await l.addClosingNotices();
+      return l;
+    });
+    expect(later.notices.map((n) => n.text)).toEqual([expect.stringContaining("was stopped: https://pay.example.")]);
   });
 });
 
@@ -464,7 +612,7 @@ describe("a session that is not used", () => {
 
   it("has closed before a new one takes its name and its profile", async () => {
     const r = registry({ idleMs: 20 });
-    const use = { name: "shop", tool: "act", options: { profile: "work" } };
+    const use = { name: "shop", tool: "act", options: SAVED };
     await r.run(use, async () => undefined);
     launched[0]!.closeTakesMs = 60;
     await vi.waitFor(() => expect(launched[0]!.closedWith).toBeDefined());
@@ -646,15 +794,15 @@ describe("how many sessions there can be", () => {
   it("a saved profile is used by one session at a time, and no browser is started for the second", async () => {
     const r = registry();
     const other = registry();
-    await r.run({ name: "shop", tool: "act", options: { profile: "work" } }, async () => undefined);
+    await r.run({ name: "shop", tool: "act", options: SAVED }, async () => undefined);
     for (const from of [r, other]) {
-      const second = from.run({ name: "again", tool: "act", options: { profile: "work" } }, async () => undefined);
+      const second = from.run({ name: "again", tool: "act", options: SAVED }, async () => undefined);
       await expect(second).rejects.toMatchObject({ code: "profile_busy" });
       await expect(second).rejects.toThrow("in use by session shop");
     }
     expect(launched).toHaveLength(1);
     await r.close("shop");
-    await other.run({ name: "again", tool: "act", options: { profile: "work" } }, async () => undefined);
+    await other.run({ name: "again", tool: "act", options: SAVED }, async () => undefined);
   });
 });
 

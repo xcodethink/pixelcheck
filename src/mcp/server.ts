@@ -19,7 +19,7 @@
  *   - explore_url       (preset)    — autonomous agent run with a goal
  *   - see               (primitive) — one-shot navigation snapshot (N-1)
  *   - act               (primitive) — execute a sequence of actions (N-2)
- *   - session           (meta)      — list and close the browsers see and act keep open
+ *   - session           (meta)      — the browsers see and act keep open, and their saved sign-ins
  *   - extract           (primitive) — schema-bound structured extraction (N-4)
  *   - judge             (primitive) — rubric-driven page critic (N-8)
  *   - compare           (primitive) — A/B page comparison (N-3)

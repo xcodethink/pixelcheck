@@ -744,7 +744,7 @@ When it connects, the server sends the client a short set of instructions (what 
 | `explore_url` | preset | You want a quick autonomous run with a free-form goal; no scenario YAML needed. |
 | `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional natural-language note. 0 LLM cost when `goal` is omitted. |
 | `act` | primitive | You want to drive an action sequence (click / fill / scroll / screenshot / natural-language `act` / vision `note`) and get back per-step status + final DOM + screenshot. |
-| `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused), or close one or all of them. |
+| `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused, whether the sign-in is saved), close one or all of them, or delete a saved profile. |
 | `extract` | primitive | You want a typed payload back from a URL — pricing tiers, feature lists, FAQ entries — shaped exactly the way you asked for. Hand the tool a JSON Schema; get back `data` matching it plus DOM / console / screenshot. |
 | `judge` | primitive | You want a rubric-driven critique of one URL — aesthetic polish, dark-pattern risk, or any custom rubric. Returns per-criterion scores (0..10) + severity-graded findings with on-screen locations. 1 vision call. |
 | `compare` | primitive | You want an A/B comparison of two URLs against the same rubric. Default `double_blind` mode judges each side independently then synthesises a comparison (3 vision calls, free of anchoring bias). `fast` mode is 1 call (cheaper, anchored). |
@@ -849,7 +849,7 @@ Without `session`, each `see` and `act` call opens a browser and closes it again
 { "session": "shop", "url": "http://localhost:3000/orders" }
 ```
 
-The tool `session` lists the open ones and closes them:
+The tool `session` lists the open ones, closes them, and deletes a saved profile (see below):
 
 ```jsonc
 // MCP tools/call arguments
@@ -857,16 +857,38 @@ The tool `session` lists the open ones and closes them:
   "action": "close",                    // or "list"
   "session": "shop"                     // leave it out for all of them
 }
+{ "action": "forget", "profile": "shop-test" }
 ```
 
 - **Name**: up to 32 characters: `a` to `z`, digits, `-` and `_`.
-- **Fixed when it opens**: `persona`, `locale`, `timezone` and `headless` (`true` unless you pass `false`). A later call may leave them out or repeat them; with another value it is refused, since a page read in the wrong language looks like a finding. Use another session name for that. The viewport can change with every call.
+- **Fixed when it opens**: `persona`, `locale`, `timezone`, `profile`, `sites` and `headless` (`true` unless you pass `false`). A later call may leave them out or repeat them; with another value it is refused, since a page read in the wrong language looks like a finding. Use another session name for that. The viewport can change with every call.
 - **One call at a time**: a second call waits for the first, up to 30 seconds, then fails with `session_busy`.
-- **How long it lasts**: until you close it, until it was unused for 30 minutes (`PIXELCHECK_SESSION_IDLE_MINUTES`), or until the MCP server stops. Then its cookies and sign-ins are deleted.
+- **How long it lasts**: until you close it, until it was unused for 30 minutes (`PIXELCHECK_SESSION_IDLE_MINUTES`), or until the MCP server stops. Then its cookies and sign-ins are deleted, unless it has a `profile`.
 - **How many**: 3 for one server (`PIXELCHECK_MAX_SESSIONS`), 6 on the machine, 10 tabs in each. When the machine is full, the session that was unused the longest is closed, if that is more than 5 minutes; otherwise the call fails with `session_limit` and lists those in use.
 - **Not in a session**: natural-language `act` steps, which need a browser of their own (`note` steps work), and the result cache.
-- A reply that has something to say about the session ends with a line that starts with a code: `session_lost` (the browser crashed or was closed, so its tabs and sign-ins are gone; a call with a `url` opens a new one), `session_idle_closed`, `session_evicted`, `call_cancelled` (the last call was stopped in the middle of a step, which may have taken effect), `tab_replaced` (the page did not answer in two calls in a row, or crashed), `tab_closed` or `tab_limit`.
+- A reply that has something to say about the session ends with a line that starts with a code: `session_lost` (the browser crashed or was closed, so its tabs and sign-ins are gone; a call with a `url` opens a new one), `session_idle_closed`, `session_evicted`, `call_cancelled` (the last call was stopped in the middle of a step, which may have taken effect), `tab_replaced` (the page did not answer in two calls in a row, or crashed), `tab_closed` or `tab_limit`; those of `profile` and `sites` are below.
 - Console errors and page diagnostics are those of the call, not of the whole session.
+
+**Stay signed in after the browser has closed.** With `profile`, the session's cookies and localStorage are saved under that name, and a later session with the same `profile` is still signed in, also after a restart:
+
+```jsonc
+{ "session": "shop", "profile": "shop-test", "sites": ["shop.example.com"], "url": "https://shop.example.com/login", "steps": [ /* fill, fill, click */ ] }
+```
+
+- **Use test accounts only.** The profile is a folder, `~/.pixelcheck/profiles/<name>/`, that only you can read (mode `0700`). It is not encrypted: whoever can read it can use its sign-ins. The password you type is not stored.
+- **When it is saved**: the browser writes a new cookie up to 30 seconds after it was set, and localStorage up to a minute after, longer when a page stores much. A reply says `login_not_saved_yet` with the seconds that are left, and a later one `login_saved`. A browser that crashes before that loses the change. Closing the session saves everything at once; `login_not_saved` says that the browser had to be killed instead.
+- **What is not saved**: cookies without an expiry date (a reply that finds such cookies says `login_not_kept`) and sessionStorage. A site that signs in with these asks again.
+- **One browser at a time**: while a session of this or another PixelCheck server uses a profile, a call that wants it fails with `profile_busy`, which names that session.
+- **To delete it**: the action `forget` of the tool `session`, after closing the session that uses it.
+- It needs `sites`, so that a browser with your sign-ins does not end up somewhere else.
+- `see` and `act` record no video and no copy of the network traffic, in any session.
+- On Windows it has not been tried with a real browser yet.
+
+**Keep a session to certain sites.** With `sites`, its tabs open only these, whether the call, a link, a script, a form, a redirect or a new tab leads elsewhere. It works without a `profile` too.
+
+- Up to 20 host names, without `https://` or a path: `shop.example.com`, `*.example.com` for `example.com` and every name under it, `localhost:3000` for one port only. Without a port, every port is meant. Include the site a sign-in goes through.
+- A step that leads to another site fails, and the error names it; the tab keeps the page it had. For a new tab, or a page that tried between two calls, the reply says `site_refused`. A page of another site that the browser had already fetched ahead can open for a moment: it is closed at once, and nothing of it is in the reply.
+- It decides which pages open, not what they load or send: images, scripts, frames and requests to other sites work as usual, so it does not keep a page from sending data elsewhere.
 
 #### `extract` — schema-bound structured extraction
 

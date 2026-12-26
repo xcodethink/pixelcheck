@@ -146,7 +146,7 @@ describe("a session in a real browser", () => {
 
   it("keeps the sign-in of a saved profile when it is closed, and of no other", async () => {
     const r = registry();
-    const saved = { name: "shop", tool: "act", options: { profile: "work" } };
+    const saved = { name: "shop", tool: "act", options: { profile: "work", sites: ["127.0.0.1"] } };
     await r.run(saved, open("/in"));
     await r.close("shop");
     await r.run(saved, async (l) => expect(await state(await open("/")(l))).toBe("signed in"));
@@ -192,6 +192,24 @@ describe("the network guard of a session", () => {
         await expect(throwIfGuardRefused(tab)).rejects.toThrow("refused http://10.255.255.1");
       }),
     );
+  });
+});
+
+describe("the sites of a session", () => {
+  it("leave no tab behind in the browser when the page opened one for another site", async () => {
+    const r = registry();
+    await r.run({ name: "shop", tool: "act", options: { sites: ["127.0.0.1"] } }, async (l) => {
+      await open("/")(l);
+      // Asked of the browser: a tab that never opened a page is not among the context's pages.
+      const cdp = await l.context.browser()!.newBrowserCDPSession();
+      const tabs = async () => (await cdp.send("Target.getTargets")).targetInfos.filter((t) => t.type === "page").length;
+      expect(await tabs()).toBe(1);
+      await l.page.evaluate(() => void window.open("http://localhost:9/other"));
+      await new Promise((res) => setTimeout(res, 500));
+      expect(await tabs()).toBe(1);
+      await l.addClosingNotices();
+      expect(l.notices.map((n) => n.text)).toEqual([expect.stringContaining("was stopped: http://localhost:9, in a new tab.")]);
+    });
   });
 });
 
