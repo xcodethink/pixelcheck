@@ -100,7 +100,7 @@ export const stepShape = {
     },
     timeout_ms: {
       type: "number",
-      description: "[goto/click/fill/wait_for] Per-action timeout. Default 30000.",
+      description: "[goto/click/fill/press/wait_for/scroll] Per-action timeout. Default 30000.",
     },
     wait_for: {
       type: "string",
@@ -242,6 +242,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
         type: "press",
         key: requireString(s.key, `steps[${i}].key`),
         selector: typeof s.selector === "string" ? s.selector : undefined,
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "wait":
       if (typeof s.ms !== "number") throw new Error(`steps[${i}].ms must be a number`);
@@ -259,6 +260,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
         selector: typeof s.selector === "string" ? s.selector : undefined,
         delta_y: typeof s.delta_y === "number" ? s.delta_y : undefined,
         to_bottom: typeof s.to_bottom === "boolean" ? s.to_bottom : undefined,
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "screenshot":
       return {

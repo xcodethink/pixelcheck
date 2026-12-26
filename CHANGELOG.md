@@ -69,6 +69,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unknown persona id, `see`, `act`, `extract`, `judge` and `diagnose` ran
   without a persona and said so, but `persona_id` still held the id. It is
   now the same as in a call without a persona.
+- **`timeout_ms` works on `scroll` and `press` steps of `act`.** A `scroll`
+  to an element that is not on the page waited 30 seconds, whatever
+  `timeout_ms` the call or the step gave, and the tool dropped a `press`
+  step's own `timeout_ms`. Both now follow the step's `timeout_ms`, or the
+  call's when the step has none.
 
 ### Known limits
 

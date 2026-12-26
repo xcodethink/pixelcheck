@@ -1,11 +1,11 @@
 /**
  * An `act` step field that its step type does not read is reported.
  *
- * Every step shares one schema, so `timeout_ms` on a `press` step or
+ * Every step shares one schema, so `timeout_ms` on a `wait` step or
  * `wait_for` on a `click` step passed the check and was then dropped when
  * the step was built: the call succeeded and said nothing. The argument
  * check now names such a field, using the step types each field's
- * description lists (`[goto/click/fill/wait_for] Per-action timeout`).
+ * description lists (`[goto/click/...] Per-action timeout`).
  *
  * The first group pins those description tags to what the tool really
  * keeps for each step type, so the two cannot drift apart.
@@ -88,9 +88,9 @@ describe("argProblems names a step field its step type does not read", () => {
   const problems = (steps: Record<string, unknown>[]): string[] =>
     argProblems(actTool, { url: "http://8.8.8.8/", steps });
 
-  it("timeout_ms on a press step", () => {
-    expect(problems([{ type: "press", key: "Enter", timeout_ms: 5000 }])).toEqual([
-      "`steps[0].timeout_ms` is not used by a `press` step and was ignored.",
+  it("timeout_ms on a wait step", () => {
+    expect(problems([{ type: "wait", ms: 100, timeout_ms: 5000 }])).toEqual([
+      "`steps[0].timeout_ms` is not used by a `wait` step and was ignored.",
     ]);
   });
 
@@ -111,8 +111,8 @@ describe("argProblems names a step field its step type does not read", () => {
     expect(
       problems([
         { type: "goto", url: "http://8.8.8.8/", wait_for: "load", timeout_ms: 1000 },
-        { type: "press", key: "Tab", selector: "#a" },
-        { type: "scroll", selector: "#a", delta_y: 100, to_bottom: false },
+        { type: "press", key: "Tab", selector: "#a", timeout_ms: 1000 },
+        { type: "scroll", selector: "#a", delta_y: 100, to_bottom: false, timeout_ms: 1000 },
         { type: "screenshot", label: "x", full_page: false },
         { type: "wait_for", selector: "#a", state: "hidden", timeout_ms: 1000 },
       ]),

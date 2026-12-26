@@ -53,7 +53,7 @@ import {
   type PageLayout,
 } from "../page-capture.js";
 import { scrollForLazyContent } from "../lazy-scroll.js";
-import { readTitle, withinReadLimit } from "../page-read-limit.js";
+import { PAGE_READ_LIMIT_MS, readTitle, withinReadLimit } from "../page-read-limit.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
 import { RESULT_SCHEMA_VERSION } from "../result-schema.js";
@@ -90,7 +90,7 @@ export type ActStep =
       state?: "visible" | "attached" | "hidden";
       timeout_ms?: number;
     }
-  | { type: "scroll"; selector?: string; delta_y?: number; to_bottom?: boolean }
+  | { type: "scroll"; selector?: string; delta_y?: number; to_bottom?: boolean; timeout_ms?: number }
   | { type: "screenshot"; label?: string; full_page?: boolean }
   | { type: "act"; instruction: string }
   | { type: "note"; goal: string };
@@ -975,6 +975,14 @@ async function describeFill(
   return notice;
 }
 
+/**
+ * How long the page may take to answer a step that waits for no element:
+ * the step's own limit, up to the limit of any read of a page.
+ */
+function answerLimitMs(step: { timeout_ms?: number }): number {
+  return Math.min(step.timeout_ms ?? PAGE_READ_LIMIT_MS, PAGE_READ_LIMIT_MS);
+}
+
 async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
   const t0 = Date.now();
   const base = {
@@ -1055,7 +1063,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         } else {
           // Without a selector there is no element to wait for, and so no
           // time limit: a key sent to a page that does not answer waits.
-          await withinReadLimit(ctx.page.keyboard.press(ctx.step.key), "pressing a key");
+          await withinReadLimit(ctx.page.keyboard.press(ctx.step.key), "pressing a key", answerLimitMs(ctx.step));
         }
         return { ...base, duration_ms: Date.now() - t0 };
       }
@@ -1072,12 +1080,23 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       }
       case "scroll": {
         if (ctx.step.to_bottom) {
-          await withinReadLimit(ctx.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)), "scrolling it");
+          await withinReadLimit(
+            ctx.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)),
+            "scrolling it",
+            answerLimitMs(ctx.step),
+          );
         } else if (ctx.step.selector) {
-          await ctx.page.locator(ctx.step.selector).first().scrollIntoViewIfNeeded();
+          await ctx.page
+            .locator(ctx.step.selector)
+            .first()
+            .scrollIntoViewIfNeeded({ timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs });
         } else if (typeof ctx.step.delta_y === "number") {
           const dy = ctx.step.delta_y;
-          await withinReadLimit(ctx.page.evaluate((delta) => window.scrollBy(0, delta), dy), "scrolling it");
+          await withinReadLimit(
+            ctx.page.evaluate((delta) => window.scrollBy(0, delta), dy),
+            "scrolling it",
+            answerLimitMs(ctx.step),
+          );
         } else {
           // No to_bottom / selector / delta_y → there is nothing to scroll.
           // Reporting success would mask a misconfigured step; fail loudly

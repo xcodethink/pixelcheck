@@ -65,9 +65,6 @@ export const STAGEHAND_ACT_REQUESTS = 4;
 /** Model requests Stagehand's extract makes: the data, then whether it is complete. */
 export const STAGEHAND_EXTRACT_REQUESTS = 2;
 
-/** Playwright's own time limit, used where a step does not pass `timeout_ms`. */
-const PLAYWRIGHT_DEFAULT_TIMEOUT_MS = 30_000;
-
 /** The page wait a tool uses when `timeout_ms` is not given. */
 const DEFAULT_PAGE_WAIT_MS = 30_000;
 
@@ -140,10 +137,9 @@ function hasText(value: unknown): boolean {
 /** What one `act` step may wait for, and the model requests it can make. */
 function actStepParts(step: unknown, callWait: number): CallParts {
   if (step === null || typeof step !== "object") return { pageWaitMs: callWait, modelRequests: 0 };
-  const s = step as { type?: unknown; ms?: unknown; timeout_ms?: unknown; wait_for?: unknown; selector?: unknown };
+  const s = step as { type?: unknown; ms?: unknown; timeout_ms?: unknown; wait_for?: unknown };
   // A step's own timeout_ms counts only where it is used. On any other step
-  // it is dropped, and what the step waits for has the call's timeout_ms (a
-  // press waits up to it for its element).
+  // it is dropped, and what the step waits for has the call's timeout_ms.
   const ownTimeout = OWN_TIMEOUT_STEPS === null || (typeof s.type === "string" && OWN_TIMEOUT_STEPS.has(s.type));
   const wait = ownTimeout ? pageWaitMs(s.timeout_ms, callWait) : callWait;
   switch (s.type) {
@@ -154,12 +150,6 @@ function actStepParts(step: unknown, callWait: number): CallParts {
       };
     case "goto":
       return { pageWaitMs: openWaitMs(s.wait_for, wait), modelRequests: 0 };
-    case "scroll":
-      // Scrolling to an element waits for it with Playwright's own limit.
-      return {
-        pageWaitMs: hasText(s.selector) ? Math.max(wait, PLAYWRIGHT_DEFAULT_TIMEOUT_MS) : wait,
-        modelRequests: 0,
-      };
     case "act":
       return { pageWaitMs: wait, modelRequests: STAGEHAND_ACT_REQUESTS };
     case "note":

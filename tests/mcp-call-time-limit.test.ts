@@ -140,10 +140,11 @@ describe("callTimeLimit", () => {
         { type: "note", goal: "what is shown?" },
         { type: "act", instruction: "open the menu" },
         { type: "scroll", selector: "#footer" },
+        { type: "scroll", selector: "#footer", timeout_ms: 500 },
         { type: "scroll", to_bottom: true },
       ],
     })!;
-    expect(limit.pageWaitMs).toBe(4000 + 2 * 1000 + 4000 + 2500 + 4000 + 4000 + 30_000 + 4000);
+    expect(limit.pageWaitMs).toBe(4000 + 2 * 1000 + 4000 + 2500 + 4000 + 4000 + 4000 + 500 + 4000);
     expect(limit.modelRequests).toBe(1 + 4);
     expect(limit.totalMs).toBe(limit.pageWaitMs + 5 * REQUEST_MS + CALL_TIME_MARGIN_MS);
   });
@@ -159,10 +160,6 @@ describe("callTimeLimit", () => {
 
   it("keeps the limit when a step that drops its own timeout_ms is given 0", () => {
     for (const step of [
-      { type: "press", key: "Enter" },
-      { type: "press", key: "Enter", selector: "#q" },
-      { type: "scroll", selector: "#footer" },
-      { type: "scroll", to_bottom: true },
       { type: "screenshot" },
       { type: "act", instruction: "open the menu" },
       { type: "note", goal: "what is shown?" },
@@ -173,12 +170,12 @@ describe("callTimeLimit", () => {
     }
   });
 
-  it("gives a press the call's timeout_ms, which it waits for its element, not its dropped own", () => {
-    const limit = limitOf("act", {
-      timeout_ms: 20_000,
-      steps: [{ type: "press", key: "Enter", selector: "#q", timeout_ms: 1000 }],
-    })!;
-    expect(limit.pageWaitMs).toBe(20_000 + 20_000);
+  it("gives a press its own timeout_ms, or the call's when it has none", () => {
+    const press = { type: "press", key: "Enter", selector: "#q" };
+    expect(limitOf("act", { timeout_ms: 20_000, steps: [press] })!.pageWaitMs).toBe(20_000 + 20_000);
+    expect(limitOf("act", { timeout_ms: 20_000, steps: [{ ...press, timeout_ms: 1000 }] })!.pageWaitMs).toBe(
+      20_000 + 1000,
+    );
   });
 
   it("counts a step's own timeout_ms exactly where the argument check does not call it ignored", () => {
