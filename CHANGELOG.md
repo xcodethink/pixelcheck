@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer gets the reply to a call that is still running: keep the input open
   until the reply has arrived.
 
+- **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
+  letters, digits, `-`, `_` and `.`, and does not start with `.`. A persona
+  or scenario file with another id does not load; the error names the file.
+  An id names the folder results are written to, and `../../x` used to place
+  them outside the report folder. If a file of yours is refused, change its
+  id (and the scenarios' `applies_to` lists that name it).
+
 ### Fixed
 
 - The help link for WCAG 4.1.1 opened a missing page.

@@ -10,7 +10,7 @@ A persona is a YAML file in `personas/` describing a synthetic user identity. Th
 ## Schema
 
 ```yaml
-id: jp-japanese-pro-desktop                  # required, kebab-case, unique
+id: jp-japanese-pro-desktop                  # required, kebab-case, unique (see below)
 display_name: 田中花子 (35, 東京, 主婦)        # required, human-readable
 country: JP                                  # required, ISO 3166-1 alpha-2
 language: 日本語                             # required, the language NAME for prompts
@@ -36,6 +36,10 @@ test_credentials:                            # optional, all values support ${EN
   google_account: ${TEST_GOOGLE_JP}
   google_password: ${TEST_GOOGLE_JP_PASSWORD}
 ```
+
+An `id` holds 1 to 80 letters, digits, `-`, `_` and `.`, and does not start
+with `.`: it names the folder the persona's results go to. A file with
+another id does not load.
 
 ## Best practices
 

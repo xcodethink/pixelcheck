@@ -5,7 +5,7 @@ A scenario is a YAML file in `scenarios/` that describes a goal-oriented user jo
 ## Schema
 
 ```yaml
-id: 01-google-oauth-signup                   # required, unique
+id: 01-google-oauth-signup                   # required, unique: 1 to 80 letters, digits, "-", "_" and ".", not starting with "."
 name: Google OAuth Signup End-to-End         # required, human readable
 priority: P0                                 # P0 | P1 | P2 | P3
 goal: |                                      # required, fed to the critic for context

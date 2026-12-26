@@ -1,11 +1,12 @@
 import { z } from "zod";
+import { UnitIdSchema } from "./unit-id.js";
 
 // ─────────────────────────────────────────────────────────────
 // Persona
 // ─────────────────────────────────────────────────────────────
 
 export const PersonaSchema = z.object({
-  id: z.string().min(1),
+  id: UnitIdSchema,
   display_name: z.string(),
   country: z.string().length(2),
   language: z.string().min(2),
@@ -320,7 +321,7 @@ export const ScoringDimensionEnum = z.enum([
 
 export const ScenarioSchema = z
   .object({
-    id: z.string().min(1),
+    id: UnitIdSchema,
     name: z.string(),
     priority: z.enum(["P0", "P1", "P2", "P3"]),
     goal: z.string(),
