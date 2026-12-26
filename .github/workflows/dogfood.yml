@@ -191,6 +191,22 @@ jobs:
             exit 1
           fi
 
+      # The build leaves out the type declarations the public entry does not
+      # lead to (scripts/prune-types.mjs). A declaration missing from what is
+      # left would turn exports into `any` without a word, so type-check a
+      # program that uses the installed package, its declarations included,
+      # and refuse any export that became `any`.
+      - name: Verify the installed types
+        working-directory: ${{ steps.install.outputs.dogfood_dir }}
+        run: |
+          printf '%s\n' '{"compilerOptions":{"strict":true,"noEmit":true,"target":"es2022","module":"nodenext","moduleResolution":"nodenext","types":[]},"files":["consumer.mts"]}' > tsconfig.json
+          printf '%s\n' \
+            'import * as pixelcheck from "pixelcheck";' \
+            'type IsAny<T> = 0 extends 1 & T ? true : false;' \
+            'type Lost = { [K in keyof typeof pixelcheck]: IsAny<(typeof pixelcheck)[K]> extends true ? K : never }[keyof typeof pixelcheck];' \
+            'export const lost: [Lost] extends [never] ? "none" : Lost = "none";' > consumer.mts
+          "${{ github.workspace }}/node_modules/.bin/tsc" -p tsconfig.json
+
       # Every release up to 2.1.1 shipped a `pixelcheck-mcp` that exited 0
       # without serving when started through npm's bin link, which is how
       # the README config (`"command": "pixelcheck-mcp"`) and the MCP

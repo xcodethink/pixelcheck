@@ -50,7 +50,7 @@
   },
   "homepage": "https://github.com/xcodethink/pixelcheck#readme",
   "scripts": {
-    "build": "tsc --removeComments --declaration false && tsc --emitDeclarationOnly && node scripts/chmod-bins.mjs",
+    "build": "tsc --removeComments --declaration false && tsc --emitDeclarationOnly && node scripts/prune-types.mjs && node scripts/chmod-bins.mjs",
     "postinstall": "node scripts/postinstall.mjs",
     "prepublishOnly": "npm run build && npm test",
     "dev:refresh": "npm ci && npm run build",
