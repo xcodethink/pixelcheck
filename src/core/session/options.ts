@@ -19,6 +19,8 @@ export interface SessionPersona {
   timezone?: string;
   viewport?: Viewport;
   userAgent?: string;
+  /** The speed its pages load at (`slow-3g`, `3g`, ...). */
+  networkProfile?: string;
 }
 
 /** The settings a call gives. Leave out what the call did not say. */
@@ -40,6 +42,7 @@ export interface SessionSettings {
   persona?: string;
   profile?: string;
   userAgent?: string;
+  networkProfile?: string;
   viewport: Viewport;
 }
 
@@ -58,6 +61,36 @@ export function checkName(what: "session" | "profile", name: string): void {
   );
 }
 
+/**
+ * `locale` in its usual spelling. A browser started with one it does not
+ * know would run in another language without a word.
+ */
+export function checkLocale(locale: string): string {
+  try {
+    return Intl.getCanonicalLocales(locale)[0]!;
+  } catch {
+    throw new SessionArgumentError(`${JSON.stringify(locale.slice(0, 60))} is not a language tag. Use one such as en-US, vi-VN or zh-CN.`);
+  }
+}
+
+/** Refuse a time zone the browser would not know. */
+export function checkTimezone(timezone: string): string {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+    return timezone;
+  } catch {
+    throw new SessionArgumentError(`${JSON.stringify(timezone.slice(0, 60))} is not a time zone name. Use one such as Asia/Ho_Chi_Minh, Europe/Berlin or UTC.`);
+  }
+}
+
+/** Two names for one zone (Asia/Saigon, Asia/Ho_Chi_Minh) are the same setting. */
+function sameSetting(key: string, a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (key !== "timezone" || typeof a !== "string" || typeof b !== "string") return false;
+  const zone = (name: string): string => new Intl.DateTimeFormat("en-US", { timeZone: name }).resolvedOptions().timeZone;
+  return zone(a) === zone(b);
+}
+
 /** `given` completed with the persona's values, then the defaults. */
 export function settingsFor(given: SessionOptions): SessionSettings {
   const { persona } = given;
@@ -68,6 +101,7 @@ export function settingsFor(given: SessionOptions): SessionSettings {
     ...(persona ? { persona: persona.id } : {}),
     ...(given.profile !== undefined ? { profile: given.profile } : {}),
     ...(persona?.userAgent ? { userAgent: persona.userAgent } : {}),
+    ...(persona?.networkProfile ? { networkProfile: persona.networkProfile } : {}),
     viewport: persona?.viewport ?? DEFAULT_VIEWPORT,
   };
 }
@@ -83,7 +117,7 @@ export function checkUnchanged(name: string, now: SessionSettings, given: Sessio
   };
   const current: Record<string, string | boolean | undefined> = { ...now, viewport: undefined };
   for (const [key, value] of Object.entries(asked)) {
-    if (value === undefined || value === current[key]) continue;
+    if (value === undefined || sameSetting(key, value, current[key])) continue;
     const has = current[key] === undefined ? `no ${key}` : `${key} ${JSON.stringify(current[key])}`;
     throw new SessionArgumentError(
       `Session ${name} was opened with ${has}, and that cannot change while it is open. ` +

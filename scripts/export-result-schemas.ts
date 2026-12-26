@@ -36,6 +36,7 @@ import {
   CalibrateCriticResultSchema,
   ListPersonasResultSchema,
   ListScenariosResultSchema,
+  SessionResultSchema,
   HistoryEntrySchema,
   PersonaSummarySchema,
   ConsoleErrorSchema,
@@ -217,6 +218,13 @@ const ENTRIES: SchemaEntry[] = [
     title: "ListScenariosResult",
     description: "MCP tool envelope returned by list_scenarios (array of YAML file names).",
     schema: ListScenariosResultSchema,
+  },
+  {
+    slug: "session-result",
+    title: "SessionResult",
+    description:
+      "MCP tool envelope returned by `session`: the browsers that `see` and `act` keep open under a name, and which of them the call closed.",
+    schema: SessionResultSchema,
   },
   {
     slug: "history-entry",

@@ -3,9 +3,10 @@
  * client closes the connection or is killed, a signal stops it, or it is
  * killed outright; and two servers do not share a saved profile.
  *
- * Real MCP server (dist/, so `npm run build` first) and real Chromium. No
- * tool opens a session yet, so tests/fixtures/session/server.mjs does it on
- * request. macOS and Linux only: the browsers are watched by their pids.
+ * Real MCP server (dist/, so `npm run build` first) and real Chromium. The
+ * sessions are opened without a tool, by tests/fixtures/session/server.mjs:
+ * what is tested here is the process. macOS and Linux only: the browsers are
+ * watched by their pids.
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";

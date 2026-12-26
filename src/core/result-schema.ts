@@ -862,6 +862,15 @@ export const PageLayoutSchema = z.object({
  *  or the payload predates 2.0.0. */
 const MayStillBeLoadingField = z.boolean().optional();
 
+/** Added in 3.0.0. The kind of a failure the caller has to act on in its
+ *  own way, next to the `error` that says what happened:
+ *  `timeout_maybe_applied` (the action's time ran out after it was sent to
+ *  the page: look at the page, do not repeat it) and `session_lost` (the
+ *  browser of the session is gone, with its tabs). Absent for any other
+ *  failure. More codes may be added, so read an unknown one as a failure
+ *  that `error` explains. */
+const ErrorCodeField = z.string().optional();
+
 /** What the page looks like it is doing, as the vision model reads the
  *  screenshot. `see` sets it only when it was given a goal. */
 export const VisualStateSchema = z.enum(["loading", "ready", "error", "empty", "partial"]);
@@ -900,6 +909,7 @@ export const SeeResultSchema = z.object({
   loaded_at: z.string(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
+  error_code: ErrorCodeField,
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
@@ -1014,6 +1024,7 @@ export const ActStepResultSchema = z.object({
   status: z.enum(["ok", "error", "skipped"]),
   duration_ms: z.number().nonnegative(),
   error: z.string().optional(),
+  error_code: ErrorCodeField,
   screenshot: SeeScreenshotSchema.optional(),
   note: z.string().optional(),
   /** The page's address after the step, credentials redacted. Present only
@@ -1032,6 +1043,7 @@ export const ActResultSchema = z.object({
   finished_at: z.string(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
+  error_code: ErrorCodeField,
   engine: z.enum(["playwright", "stagehand"]),
   steps: z.array(ActStepResultSchema),
   dom: SeeDomSchema.nullable(),
@@ -1515,6 +1527,33 @@ export const PersonaSummarySchema = z.object({
 
 export const ListPersonasResultSchema = z.array(PersonaSummarySchema);
 export const ListScenariosResultSchema = z.array(z.string());
+
+// ─────────────────────────────────────────────────────────────
+// `session`: the browsers `see` and `act` keep open
+// ─────────────────────────────────────────────────────────────
+
+export const SessionResultSchema = z.object({
+  schema_version: SchemaVersionField,
+  /** Names of the sessions this call closed. Only after a `close`. */
+  closed: z.array(z.string()).optional(),
+  /** Sessions this call did not close, and why. `error_code` is set when one is still open. */
+  not_closed: z.array(z.object({ name: z.string(), error: z.string(), error_code: z.string().optional() })).optional(),
+  /** The open sessions of this server, oldest first; after a `close`, those that are left. */
+  sessions: z.array(
+    z.object({
+      name: z.string(),
+      /** Where its current tab is, credentials redacted. Null when no page has been opened in it. */
+      url: z.string().nullable(),
+      tabs: z.number().int().nonnegative(),
+      headless: z.boolean(),
+      /** The tool whose call is using it now. */
+      busy_with: z.string().optional(),
+      /** Seconds since its last call ended. Absent while it is in use. */
+      unused_seconds: z.number().int().nonnegative().optional(),
+    }),
+  ),
+});
+export type SessionResult = z.infer<typeof SessionResultSchema>;
 
 // ─────────────────────────────────────────────────────────────
 // `list_capabilities` self-describe tool (ADR-016)

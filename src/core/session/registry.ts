@@ -151,7 +151,7 @@ export class BrowserSessionRegistry {
 
   private full(): SessionError {
     const lines = this.list().map(
-      (s) => `- ${s.name}: ${s.busyWith ? `in use by ${s.busyWith}` : `unused for ${howLong(s.unusedMs)}`}, at ${s.url}`,
+      (s) => `- ${s.name}: ${s.busyWith ? `in use by ${s.busyWith}` : `unused for ${howLong(s.unusedMs)}`}, at ${siteOf(s.url)}`,
     );
     return new SessionError(
       "session_limit",
@@ -201,14 +201,32 @@ export class BrowserSessionRegistry {
   }
 }
 
+/** Which site a tab is at. Only that: the page chooses the rest of its address, which is not repeated in PixelCheck's own words. */
+function siteOf(url: string): string {
+  if (url === "about:blank") return "an empty page";
+  try {
+    const { origin, protocol } = new URL(url);
+    return origin === "null" ? protocol : origin;
+  } catch {
+    return "an unknown address";
+  }
+}
+
 /** What an ended session was opened with, where the call that reopens it does not say otherwise. */
 function keptFrom(earlier: SessionSettings, now: SessionOptions): Partial<SessionSettings> {
-  const { locale, timezone, headless, persona, profile, userAgent, viewport } = earlier;
+  const { locale, timezone, headless, persona, profile, userAgent, networkProfile, viewport } = earlier;
   return {
     ...(now.locale === undefined && !now.persona ? { locale } : {}),
     ...(now.timezone === undefined && !now.persona ? { timezone } : {}),
     ...(now.headless === undefined ? { headless } : {}),
     ...(now.profile === undefined && profile !== undefined ? { profile } : {}),
-    ...(now.persona ? {} : { viewport, ...(persona ? { persona } : {}), ...(userAgent ? { userAgent } : {}) }),
+    ...(now.persona
+      ? {}
+      : {
+          viewport,
+          ...(persona ? { persona } : {}),
+          ...(userAgent ? { userAgent } : {}),
+          ...(networkProfile ? { networkProfile } : {}),
+        }),
   };
 }

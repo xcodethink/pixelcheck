@@ -226,6 +226,7 @@ describe("which tools wait for a place", () => {
     ]);
     const free = ALL_TOOLS.filter((t) => !opensPages(t)).map((t) => t.name);
     expect(free).toEqual([
+      "session",
       "list_personas",
       "list_scenarios",
       "list_capabilities",

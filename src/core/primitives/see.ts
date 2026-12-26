@@ -33,6 +33,7 @@ import { type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage } from "../browser/open-page.js";
+import { throwIfCallCancelled } from "../call-scope.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { readDomSummary } from "../../agent/dom-summary.js";
@@ -151,9 +152,12 @@ export interface SeeOptions {
   cacheTtlMs?: number;
 
   /**
-   * Test seam: replace the Playwright launch + navigate path. Returns the
-   * loaded `Page`, the running list of console errors, and a `close()`
-   * teardown. When set, defaults browser/context/proxy logic is skipped.
+   * Replace the launch and the navigation. A browser session gives the page
+   * it has open; tests give a stand-in. Returns the loaded `Page`, the
+   * running list of console errors, and what ends this call's use of the
+   * page: `close()` closes the browser of a one-shot call, and leaves a
+   * session's open. Pass `cache: false` with it: a cached result would be
+   * another browser's page.
    */
   _open?: OpenFn;
   /** Test seam: stub the vision call for note synthesis. */
@@ -170,6 +174,8 @@ export interface SeeResult {
   loaded_at: string;
   status: "ok" | "error";
   error?: string;
+  /** Set when a browser session failed the call, such as `session_lost`. */
+  error_code?: string;
   dom: {
     /** Visible, usable controls on the page. */
     interactive_count: number;
@@ -402,6 +408,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
     mayStillBeLoading = opened.settled === false;
     try {
       const page = opened.page;
+      throwIfCallCancelled();
       // The page may have sent the browser somewhere the guard refuses
       // since it settled.
       await throwIfGuardRefused(page);

@@ -1,8 +1,8 @@
 /**
  * The real MCP server (dist/) with browser sessions, for
- * tests/integration/session-process-end.test.ts. No tool opens a session
- * yet, so the test asks for them over the IPC channel; the server's stdin
- * and stdout are the MCP client's as always.
+ * tests/integration/session-process-end.test.ts, which opens them over the
+ * IPC channel instead of with a tool; the server's stdin and stdout are the
+ * MCP client's as always.
  *
  * A message is { id, do, name, url?, options? }, the answer { id, value } or
  * { id, error: { name, code, message } }.
