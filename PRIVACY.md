@@ -71,6 +71,7 @@ All on your local filesystem:
 | `~/.pixelcheck/memory.db` | Per-site facts learned across runs | `0600` | TTL 30d, auto-pruned |
 | `~/.pixelcheck/profiles/<name>/` | Only when a call passes `profile`: the cookies and page storage of that browser session, so its sign-ins. Not encrypted; use test accounts | `0700` | Until you delete it with the action `forget` of the MCP tool `session` |
 | `~/.pixelcheck/run/` | Which browser sessions are open: their names, process ids and profile names | `0700` | Until the session closes |
+| `~/.pixelcheck/jobs/<id>/` | Only when an MCP call takes longer than 45 seconds: how far it was and its reply, which can hold text of the page | `0700` | 30d, auto-pruned |
 | `~/.pixelcheck/consent.json` | Records that you acknowledged the first-run consent prompt | `0600` | Forever (delete to re-prompt) |
 | `~/.pixelcheck/notices/page-content-sent-to-model` | Records when the MCP server showed its one-time note on where page content goes; not a record of consent | `0600` | Forever (delete to see the note again) |
 

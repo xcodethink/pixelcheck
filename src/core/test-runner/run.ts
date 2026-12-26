@@ -25,6 +25,8 @@ import { loadProjectEnvFile } from "../project-env.js";
 import { ensureReportsGitignore } from "../report-dir.js";
 import { runnerPreload } from "./module-hook.js";
 import { endRun } from "./process-tree.js";
+import { followProgress, progressReporter, type TestProgress } from "./progress.js";
+import { PROGRESS_FILE_VARIABLE } from "./progress-reporter.js";
 import { parseReport, summarize, withoutColours, type TestRunStatus, type TestSummary } from "./report-summary.js";
 import { resolvePlaywright, type PlaywrightCopy } from "./resolve-playwright.js";
 import { compareTestCode } from "./test-code-counts.js";
@@ -64,6 +66,8 @@ export interface RunTestsOptions {
   signal?: AbortSignal;
   /** `terminal`: Playwright prints there as it runs. `file`: into `output.log` in the run's folder. */
   output: "terminal" | "file";
+  /** Called while the tests run, each time more of them have finished. */
+  onProgress?: (progress: TestProgress) => void;
 }
 
 export interface TestRun extends Omit<TestSummary, "status" | "files" | "missing_browser"> {
@@ -166,14 +170,14 @@ function writeOwnConfig(runDir: string, testDir: string): string {
   return file;
 }
 
-function runnerArgs(opts: RunTestsOptions, files: readonly TestFile[], config: string, runDir: string): string[] {
+function runnerArgs(opts: RunTestsOptions, files: readonly TestFile[], config: string, runDir: string, reporter: string | null): string[] {
   return [
     "test",
     ...files.map((f) => f.filter),
     `--config=${config}`,
     // Its value is optional, so another option has to follow it.
     ...(opts.updateBaselines ? ["--update-snapshots"] : []),
-    "--reporter=list,json,html",
+    `--reporter=list,json,html${reporter === null ? "" : `,${reporter}`}`,
     `--output=${path.join(runDir, ARTIFACTS_FOLDER)}`,
     "--pass-with-no-tests",
     ...(opts.grep === undefined ? [] : [`--grep=${opts.grep}`]),
@@ -296,6 +300,9 @@ async function runLocked(opts: RunTestsOptions, projectDir: string, record: stri
   const output = opts.output === "file" ? fs.openSync(outputFile, "w", 0o600) : null;
   const stdio: StdioOptions = output === null ? ["ignore", "inherit", "inherit"] : ["ignore", output, output];
   const timeLimitMs = Math.min(MAX_TIME_LIMIT_MS, opts.timeLimitMs ?? DEFAULT_TIME_LIMIT_MS);
+  const reporter = opts.onProgress ? progressReporter() : null;
+  const progressFile = path.join(runDir, "progress.jsonl");
+  const stopFollowing = reporter === null ? undefined : followProgress(progressFile, projectDir, opts.onProgress!);
   let end: RunnerEnd;
   try {
     const runner = spawn(
@@ -304,11 +311,15 @@ async function runLocked(opts: RunTestsOptions, projectDir: string, record: stri
         "--import",
         runnerPreload(playwright.aliases),
         playwright.cli,
-        ...runnerArgs(opts, files, own ?? writeOwnConfig(runDir, testDir!), runDir),
+        ...runnerArgs(opts, files, own ?? writeOwnConfig(runDir, testDir!), runDir, reporter),
       ],
       {
         cwd: projectDir,
-        env: { ...testEnvironment(projectDir), ...reporterEnv(runDir) },
+        env: {
+          ...testEnvironment(projectDir),
+          ...reporterEnv(runDir),
+          ...(reporter === null ? {} : { [PROGRESS_FILE_VARIABLE]: progressFile }),
+        },
         stdio,
         // A process group of its own, so that all of it can be ended. On
         // Windows that would open a window, and a tree is ended by its root.
@@ -318,6 +329,7 @@ async function runLocked(opts: RunTestsOptions, projectDir: string, record: stri
     );
     end = await waitForRunner(runner, timeLimitMs, opts.signal);
   } finally {
+    stopFollowing?.();
     if (output !== null) fs.closeSync(output);
   }
   if (end.stoppedBy === "cancel") throw new CallCancelledError(opts.signal?.reason);

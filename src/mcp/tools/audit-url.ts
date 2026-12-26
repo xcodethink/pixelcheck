@@ -18,6 +18,7 @@ import { AuditUrlResultSchema } from "../../core/result-schema.js";
 import { whoJudges } from "../../core/judgement/request.js";
 import { assertFolderAllowed } from "../allowed-folder.js";
 import { AUDIT_ARGS, auditFollowUp, isAuditFollowUp, startAudit, type CallerReport } from "../caller-audit.js";
+import { WAIT_ARG } from "../job-calls.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { presetFailureFields } from "../preset-failure.js";
 import { requireString, resolvePersonaWithNotice } from "../helpers.js";
@@ -53,6 +54,7 @@ const inputSchema = {
         "Optional folder of persona YAML files. Defaults to ./personas when that folder exists, otherwise the bundled personas.",
     },
     ...AUDIT_ARGS,
+    ...WAIT_ARG,
   },
 };
 

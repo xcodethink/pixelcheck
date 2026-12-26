@@ -51,6 +51,8 @@ export default defineConfig({
       "**/dist/**",
       "**/.claude/worktrees/**",
       "tests/integration/file-lock-race.test.ts",
+      "tests/integration/jobs-killed-writer.test.ts",
+      "tests/integration/jobs.test.ts",
       "tests/integration/playwright/**",
       "tests/integration/agent-loop-e2e.test.ts",
       "tests/integration/caller-audit.test.ts",

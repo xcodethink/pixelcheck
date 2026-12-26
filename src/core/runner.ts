@@ -59,6 +59,7 @@ import { SessionStore } from "../observer/session-store.js";
 import { SessionRegistry } from "../observer/session-registry.js";
 import { startScreencast, type ScreencastHandle } from "../observer/screencast.js";
 import { runAutonomousLoop } from "../agent/agent-loop.js";
+import { reportProgress } from "./jobs/progress.js";
 
 export { claimRunDir } from "./run-dir.js";
 
@@ -168,6 +169,7 @@ async function runAuditInner(
   );
   // Reports land in the user's project by default; keep them out of git.
   ensureReportsGitignore(opts.outputRoot);
+  reportProgress({ doing: "opening the site", partial: { files: runDir } });
 
   const stripeSecrets = getStripeSecrets();
   const redactPatterns = buildRedactPatterns(opts.config.redact_patterns);

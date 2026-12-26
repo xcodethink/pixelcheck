@@ -813,6 +813,8 @@ When it connects, the server sends the client a short set of instructions (what 
 | `compare` | primitive | You want an A/B comparison of two URLs against the same rubric: a score and a winner per criterion, and the overall winner. No API key needed. |
 | `diagnose` | preset | You want a page-health report on one URL: performance, network, pop-ups, cookies, storage and visual findings, each with a severity and the evidence it cites. No API key needed. |
 | `run_tests` | preset | You want to run the project's own Playwright tests and get what failed: file, line, message, trace and screenshot. No API key needed. |
+| `job_status` | meta | A call replied with a `job_id` because it was not done after 45 seconds, and you want to know how far it is, or its result. |
+| `job_cancel` | meta | You want to stop such a call. |
 | `list_personas` | meta | Discover the personas (a project's `personas/` folder, or the bundled ones): id, country, language, device, locale and viewport. |
 | `list_scenarios` | meta | Discover which scenarios are installed in a project. |
 | `list_capabilities` | meta | Every tool's kind, what it needs (API keys, a browser, project folders), result schema and cost band, plus the environment variables PixelCheck reads and the result-cache state, in under 10,000 characters. Call it to find out which tools need an API key, what a call may cost, or which environment variables apply. |
@@ -1265,11 +1267,31 @@ Runs the Playwright tests of the folder the server was started in, as [`pixelche
 }
 ```
 
+A run that takes longer than 45 seconds [goes on as a job](#long-calls-job_status-and-job_cancel).
+
 The reply also has the number of assertions in the test files that ran, and a note when they have fewer, or more tests left out, than at the last run. The tool can change neither a test nor a baseline image. It cannot keep an agent from doing so with its own editor: read the diff of your tests as you would any other.
 
 Test files are your own code, and calling this tool runs them with your user's rights. The network guard of the other tools does not apply to them, so do not add `run_tests` to the tools an agent may call without asking in a project whose tests you have not read.
 
 Passwords, tokens and card numbers from the environment and the project's `.env` files are taken out of the reply. The report and the traces on disk keep them.
+
+#### Long calls: `job_status` and `job_cancel`
+
+Running the tests or auditing a site with a model can take minutes, and some clients give up on a call after one. So `run_tests`, and `audit_url`, `explore_url` and `diagnose` when a model does the work, reply after 45 seconds if they are not done, and go on:
+
+```jsonc
+{ "status": "running", "job_id": "j-9f2c4a1be07d", "tool": "run_tests", "done": 12, "total": 40, /* … */ }
+```
+
+`job_status` with that `job_id` says how far it is, and what there is so far in `partial`: the tests that passed and failed, the actions of an audit, the loads of a page. Once the call is done, `status` is `completed` or `failed` and the call's own reply follows in the same message. With `wait_ms`, up to 45,000, it waits that long for the end.
+
+`job_cancel` stops it. It answers when the browsers are closed, or after 20 seconds, and no more model calls are made. What was done on the site by then is done.
+
+- A call that is done within 45 seconds replies as if there were no jobs. So do `see`, `act` and the other tools, however long they take, and `audit_url`, `explore_url` and `diagnose` without an API key.
+- `wait: true` in the call turns this off: there is one reply, at the end. Your client must then be willing to wait.
+- **A job ends with the server that runs it.** Closing the client ends its server. The job is then `interrupted`, with what it had found, and is not run again: that could spend the money or send a form twice.
+- `job_status` and `job_cancel` also work from another conversation, for as long as the record is kept: 30 days, in `~/.pixelcheck/jobs`, readable by you only. It holds what the replies hold.
+- `cost_usd` has the model calls of the job that ended. The limits on spend hold for a job as for any call.
 
 #### `list_capabilities` — self-describe
 
@@ -1298,7 +1320,7 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
     /* …one row per tool */
   ],
   "env": [
-    { "name": "ANTHROPIC_API_KEY", "description": "...", "scope": "auth", "default": "", "required": false }
+    { "name": "ANTHROPIC_API_KEY", "description": "...", "scope": "auth", "default": "" }
     /* …29 more across auth / network / browser / artifacts / cache / cost_guard / reports / memory / logging */
   ],
   "cache": { "enabled": true, "ttl_ms_default": 86400000, "path": "~/.pixelcheck/result-cache.db" }
@@ -1485,7 +1507,7 @@ See [ADR-015](docs/decisions/ADR-015-result-cache.md) for design.
 
 Each MCP primitive call (`see` / `act` / `extract` / `judge` / `compare` / `diagnose`) writes a per-call subdirectory under `~/.pixelcheck/<kind>/` containing screenshots, DOM dumps, payload JSON, and the LLM response. Long-running MCP servers can accumulate gigabytes over a month. PixelCheck enforces a 30-day retention window by default and prunes lazily.
 
-Prune deletes only the call directories PixelCheck made, whose names have the form `<UTC time>-<6 hex>` (for example `2026-12-21T07-37-26-123Z-a1b2c3`), or 16 hex characters in `audits` and `judgements`. Anything else in the folder is left alone, whatever its age. Still, give each `AUDIT_<KIND>_DIR` a folder of its own: a deleted call directory is gone for good, not moved to the trash.
+Prune deletes only the call directories PixelCheck made, whose names have the form `<UTC time>-<6 hex>` (for example `2026-12-21T07-37-26-123Z-a1b2c3`), or 16 hex characters in `audits` and `judgements`, or `j-` and 12 in `jobs`. Anything else in the folder is left alone, whatever its age. Still, give each `AUDIT_<KIND>_DIR` a folder of its own: a deleted call directory is gone for good, not moved to the trash.
 
 `diagnose` writes to `~/.pixelcheck/diagnoses/` (`$AUDIT_DIAGNOSE_DIR`). `audit_url` and `explore_url` write their reports to `./reports/mcp/` and `./reports/mcp-explore/` in the server's working directory, like a CLI run; prune does not touch them.
 
@@ -1507,6 +1529,7 @@ window skip prune entirely).
 | `AUDIT_DIAGNOSE_RETENTION_DAYS` | 30 | Same, for `diagnose` (its directory is `~/.pixelcheck/diagnoses`) |
 | `AUDIT_JUDGEMENTS_RETENTION_DAYS` | 30 | Same, for the material of reviews your agent does (its directory is `~/.pixelcheck/judgements`) |
 | `AUDIT_AUDITS_RETENTION_DAYS` | 30 | Same, for the steps of audits your agent does (its directory is `~/.pixelcheck/audits`); the reports are not pruned |
+| `AUDIT_JOBS_RETENTION_DAYS` | 30 | Same, for the records of [long calls](#long-calls-job_status-and-job_cancel) (its directory is `~/.pixelcheck/jobs`) |
 | `AUDIT_<KIND>_DIR` | `~/.pixelcheck/<kind>` | Custom storage dir per kind; for `diagnose` it is `AUDIT_DIAGNOSE_DIR` |
 
 Setting a retention to `0` means **infinite retention** (skip prune for that kind), matching how every Linux retention tool behaves. To bulk-delete a kind, use `rm -rf ~/.pixelcheck/<kind>` directly.

@@ -167,6 +167,12 @@
       "file": "handoff-result.schema.json"
     },
     {
+      "slug": "job-result",
+      "title": "JobResult",
+      "description": "MCP tool envelope returned by a long call that is not done in time (`run_tests`; `audit_url`, `explore_url` and `diagnose` with a model), and by `job_status` and `job_cancel`: how far the call is, and how it ended.",
+      "file": "job-result.schema.json"
+    },
+    {
       "slug": "history-entry",
       "title": "HistoryEntry",
       "description": "Compact summary of a historical audit run as returned by get_last_report.",

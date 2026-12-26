@@ -17,6 +17,7 @@ import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { ExploreUrlResultSchema } from "../../core/result-schema.js";
 import { whoJudges } from "../../core/judgement/request.js";
 import { AUDIT_ARGS, auditFollowUp, isAuditFollowUp, startAudit, type CallerReport } from "../caller-audit.js";
+import { WAIT_ARG } from "../job-calls.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { presetFailureFields } from "../preset-failure.js";
 import { requireString, resolvePersonaWithNotice } from "../helpers.js";
@@ -55,6 +56,7 @@ const inputSchema = {
       description: `Hard cap on agent actions, 1 to ${MAX_EXPLORE_ACTIONS}. Default: 30.`,
     },
     ...AUDIT_ARGS,
+    ...WAIT_ARG,
   },
 };
 

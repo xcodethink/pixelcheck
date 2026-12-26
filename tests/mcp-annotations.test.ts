@@ -41,6 +41,10 @@ const EXPECTED: Record<
   explore_url: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   // Runs the project's own code, which may do anything its user may.
   run_tests: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  // Reads the record of a job.
+  job_status: { readOnlyHint: true, openWorldHint: false },
+  // Ends work that is under way: what it had not finished is not done.
+  job_cancel: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
 };
 
 describe("tools/list annotations", () => {

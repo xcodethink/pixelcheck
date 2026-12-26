@@ -32,6 +32,8 @@ export default defineConfig({
     // workflow installs chromium once on Ubuntu before invoking this config.
     include: [
       "tests/integration/file-lock-race.test.ts",
+      "tests/integration/jobs-killed-writer.test.ts",
+      "tests/integration/jobs.test.ts",
       "tests/integration/agent-loop-e2e.test.ts",
       "tests/integration/signals-e2e.test.ts",
       "tests/integration/whitebox-collector.test.ts",

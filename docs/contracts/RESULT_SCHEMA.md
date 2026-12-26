@@ -4,7 +4,7 @@
 > **Source of truth**: [`src/core/result-schema.ts`](../../src/core/result-schema.ts)
 > **Generated artefacts**: [`docs/schemas/`](../schemas/) (Draft-7 JSON Schema files, regenerable via `npm run schemas`)
 > **Related ADRs**: [ADR-007](../decisions/ADR-007-result-schema-versioning.md), [ADR-015](../decisions/ADR-015-result-cache.md), [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md)
-> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult` · 3.0.0 made `diagnostics` in the MCP replies of `see` and `act` a summary and a file, and added the `JudgementRequest` and the `AuditBrief`
+> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult` · 3.0.0 made `diagnostics` in the MCP replies of `see` and `act` a summary and a file, and added the `JudgementRequest`, the `AuditBrief` and the `JobResult`
 
 This document is the long-form spec for the `RESULT_SCHEMA_VERSION` SemVer string and the rules for evolving it. The TL;DR lives in `result-schema.ts`; everything below is binding.
 
@@ -234,6 +234,28 @@ After any but the first the browser can be used again. If no `wait_for_human`
 call has said how it ended, the reply of the next call that uses the session
 does, in a line that starts with `handoff_over`. A tab the person opened has
 `opened_by: "person"` in the `tabs` of an `act` `tab` step.
+
+### Calls that reply before they are done
+
+`run_tests`, and `audit_url`, `explore_url` and `diagnose` when a model does
+the work, reply with a `JobResult` when they are not done after 45 seconds
+and `wait` is not `true`. `job_status` and `job_cancel` always do. Its
+`status` is one of:
+
+- `queued`, `running`: ask `job_status` again. `done` and `total` count tests,
+  the actions of an audit (`total` is then the most it can take), or the loads
+  and the review of a page. `total` is `null` until it is known.
+- `completed`, `failed`: the call has ended. Its own reply follows the
+  `JobResult`, block for block as the call would have sent it, and `isError`
+  is that of the call.
+- `cancelled`, `interrupted`: it was stopped by `job_cancel`, or its server
+  ended. There is no reply of the call.
+
+The last four never change. `partial` has what there is so far: `passed`,
+`failed`, `flaky`, `skipped` and `failures` for `run_tests`, `files` and
+`actions` for an audit, `screenshot` and `loads` for `diagnose`. More fields
+can be added to it. It is absent once the call's own reply is there.
+`cost_usd` counts the model calls that have ended.
 
 ### Visual state and key elements on `see`
 
@@ -505,7 +527,8 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   "Diagnostics in the replies of `see` and `act`" above). The published
   schemas otherwise gained a `JudgementRequest` (see "Reviews the caller
   judges" above), an `AuditBrief` (see "Audits the caller does" above), a
-  `SessionResult` (for the `session` tool), values and
+  `SessionResult` (for the `session` tool), a `JobResult` (see "Calls that
+  reply before they are done" above), values and
   optional fields: `error_code` on `see` and `act` results and on an `act`
   step, `summary`, `failures` and
   `file` in `diagnostics`, `inline_image` and `goal_for_caller` on
@@ -516,7 +539,8 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   `diagnostics.performance`, whose times are then those of the middle one of
   several loads, the engine `caller` on
   `ExtractResult`, `mocks`, `offline` and `mocked` (see "Simulated answers"
-  above), `saved_test` on `ActResult` (see "Saved tests" above), and `optional_api_keys` in a tool's requirements.
+  above), `saved_test` on `ActResult` (see "Saved tests" above), and `optional_api_keys` in a tool's requirements. `EnvVarDoc.required` is
+  optional: a row without it is an optional variable.
   `CompareResult.overall_winner` is now always the side that won more
   criteria. The library's results have `diagnostics` as in 2.x.
   **Migration**: a consumer that reads those four fields from
@@ -645,6 +669,7 @@ Generated JSON Schemas live at [`docs/schemas/`](../schemas/). Index: [`docs/sch
 | ListScenariosResult       | `list-scenarios-result.schema.json`        | MCP `list_scenarios`                              |
 | HistoryEntry              | `history-entry.schema.json`                | `loadHistory` / MCP `get_last_report`             |
 | RunTestsResult            | `run-tests-result.schema.json`             | MCP `run_tests`                                   |
+| JobResult                 | `job-result.schema.json`                   | MCP `job_status`, `job_cancel`; `run_tests`, `audit_url`, `explore_url`, `diagnose`, when not done in time |
 | PersonaSummary            | `persona-summary.schema.json`              | nested under ListPersonasResult                   |
 | JudgementRequest          | `judgement-request.schema.json`            | MCP `judge`, `compare`, `diagnose`, `extract`, when the caller judges |
 | AuditBrief                | `audit-brief.schema.json`                  | MCP `audit_url`, `explore_url`, when the caller does the audit |

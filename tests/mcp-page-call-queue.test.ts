@@ -235,6 +235,8 @@ describe("which tools wait for a place", () => {
       "list_capabilities",
       "calibrate_critic",
       "get_last_report",
+      "job_status",
+      "job_cancel",
     ]);
   });
 });
