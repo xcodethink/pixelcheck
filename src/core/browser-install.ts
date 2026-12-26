@@ -476,7 +476,7 @@ export function unrunnableExecutableReason(executablePath: string): Promise<stri
  * just written for a moment, so a refused rename is tried again there,
  * for up to about 7 seconds.
  */
-async function renameFolder(from: string, to: string): Promise<void> {
+export async function renameFolder(from: string, to: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       fs.renameSync(from, to);

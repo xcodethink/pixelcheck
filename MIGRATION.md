@@ -19,6 +19,34 @@ breaking changes only land in major version bumps.
 
 ## v4.x → v5.0.0
 
+- **Natural-language steps need one more command.** Stagehand, which carries
+  them out, is no longer installed with PixelCheck. If you use any of these,
+  run `pixelcheck install agent` once per machine, and once per CI job before
+  the run:
+  - scenario steps `act`, `extract` and `observe`, and autonomous scenarios;
+  - the commands `pixelcheck explore` and `pixelcheck benchmark`;
+  - the MCP tools `audit_url`, `explore_url` and `extract`, and `act` calls
+    that contain an `act` step.
+
+  Without it they stop with a message that names the command, before any
+  browser opens. Everything else works as before: `see`, `judge`, `compare`,
+  `diagnose`, `act` with fixed steps, and scenarios made of the other steps.
+- **The command does not touch your project.** It installs into
+  `~/.pixelcheck/agent` (`$PIXELCHECK_HOME/agent` when that is set in your
+  environment). If your project already lists `@browserbasehq/stagehand` in
+  the range `~3.7.4`, that copy is used and there is nothing to do.
+- **A project with another Stagehand version** can no longer install
+  PixelCheck next to it: npm stops with `ERESOLVE`. Install PixelCheck
+  globally, or in a folder of its own, and use `pixelcheck install agent`.
+- **Code that imports `@browserbasehq/stagehand` and relied on PixelCheck to
+  bring it** has to list it itself.
+- **Some `act` steps that used to pass in a scenario no longer do.** When the
+  main attempt failed, a click on `selector_hint` counted as the whole step,
+  also for "Type hello into the name box". It is now used only for
+  instructions that are a click. And after a timeout or a lost connection
+  the step ends with `timeout_maybe_applied` and does not try the action
+  again. See [When an `act` step
+  fails](docs/writing-scenarios.md#when-an-act-step-fails).
 - **MCP replies of `see` and `act` carry a summary of the page diagnostics.**
   `diagnostics.network`, `cookies`, `storage` and `performance` moved to the
   JSON file named by `diagnostics.file`; the reply keeps a line of counts,

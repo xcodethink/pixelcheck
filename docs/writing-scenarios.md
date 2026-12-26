@@ -49,6 +49,11 @@ steps:
 | `computer_use` | Full Computer Use task | Computer Use API | yes |
 | `custom` | TypeScript file with default-exported handler | user code | depends |
 
+The three Stagehand steps need the optional natural-language component. Run
+`npx pixelcheck install agent` once; without it, a run that contains one of
+them stops before any browser opens. A `custom` step gets the component as
+`ctx.stagehand` when it is installed.
+
 ## Common step fields
 
 ```yaml
@@ -61,6 +66,34 @@ steps:
   timeout: 15000                    # per-step timeout in ms (overrides default)
   fallback: computer_use            # what to do on terminal failure: computer_use | skip | fail
 ```
+
+### When an `act` step fails
+
+`act` steps also take a `selector_hint`, a CSS selector for the element:
+
+```yaml
+- id: save
+  type: act
+  instruction: Click Save
+  selector_hint: "#save"
+```
+
+- **Another way is tried only after an error that proves nothing was done**,
+  such as an element that was not found or not visible. The step then goes on
+  to the hint, to a rewritten instruction, to a selector found on the page,
+  and to `fallback`.
+- **After any other error the action may already have happened**: a timeout, a
+  navigation, a lost connection, a failed model call. The step ends, is not a
+  pass, and its error starts with `timeout_maybe_applied`, also with
+  `fallback: skip`. Look at the page before you run it again.
+- **When Stagehand answers that it could not perform the action**, the step
+  ends with that answer, or is skipped with `fallback: skip`. No other way is
+  tried.
+- **The hint is for clicks.** It is used when the instruction starts with
+  click, tap, press, open, choose or check and asks for nothing more. For
+  "Type hello into the name box" a click would do only half of it, so the hint
+  is not used. "Check" ticks a checkbox and leaves one alone that is already
+  ticked.
 
 ## Template substitution
 

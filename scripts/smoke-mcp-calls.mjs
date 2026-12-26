@@ -10,14 +10,18 @@
  * 2. `see` on a page served from 127.0.0.1 is not an error, and returns the
  *    page title, fenced as page text from that origin, and a screenshot that
  *    exists on disk.
- * 3. `audit_url` with a fake key, against a stand-in for the model API that
+ * 3. `audit_url` needs the optional natural-language component, which a plain
+ *    install does not have: the call is an error that names the command to
+ *    install it, and the model is never called.
+ * 4. That command, `pixelcheck install agent`, installs it.
+ * 5. `audit_url` with a fake key, against a stand-in for the model API that
  *    answers every request with 401, is an error that names the rejected key,
  *    not a missing browser or ffmpeg. The stand-in must have been called.
  *
  * Needs no API key and spends nothing. Exits non-zero on the first failure.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as readline from "node:readline";
@@ -180,13 +184,38 @@ try {
     await server.close();
   }
 
-  // 3: a fake key, `audit_url` against the stand-in.
-  {
-    const server = startServer({
+  // A fake key, and the stand-in as the model API.
+  const withKey = () =>
+    startServer({
       ...baseEnv,
       ANTHROPIC_API_KEY: "sk-ant-smoke-not-a-real-key",
       ANTHROPIC_BASE_URL: modelUrl,
     });
+
+  // 3: `audit_url` before the component is installed.
+  {
+    const server = withKey();
+    await initialize(server, "audit_url without the component");
+    const reply = await callTool(server, "audit_url", { url: pageUrl }, 60_000);
+    const text = textOf(reply);
+    if (reply.result?.isError !== true || !text.includes("pixelcheck install agent")) {
+      fail(`audit_url without the component did not name the install command:\n${text.slice(0, 2000)}`);
+    }
+    if (modelRequests.length > 0) fail("audit_url without the component called the model");
+    console.log("audit_url: refused without the component, and named the install command");
+    await server.close();
+  }
+
+  // 4: install it.
+  {
+    const r = spawnSync("pixelcheck", ["install", "agent"], { env: baseEnv, encoding: "utf8", timeout: 600_000 });
+    if (r.status !== 0) fail(`pixelcheck install agent exited ${r.status}:\n${r.stdout}${r.stderr}`);
+    console.log(r.stdout.trim());
+  }
+
+  // 5: the fake key is rejected.
+  {
+    const server = withKey();
     await initialize(server, "audit_url");
     const reply = await callTool(server, "audit_url", { url: pageUrl }, 300_000);
     const text = textOf(reply);

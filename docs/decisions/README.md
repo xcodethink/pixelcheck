@@ -96,6 +96,12 @@ v1.x work.
 | 038 | Network guard: judge resolved addresses, and send each tool call's browser through an in-process proxy | network-guard |
 | 039 | Fence the text a page puts into a tool reply | page-text-markers |
 
+### 5.x
+
+| # | Title | Task |
+|---|---|---|
+| 040 | Make the natural-language component optional | optional-natural-language-component |
+
 ---
 
 ## Audit (refreshed 2026-05-05 — batch 1 doc reconciliation)

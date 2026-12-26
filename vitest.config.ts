@@ -110,6 +110,8 @@ export default defineConfig({
       "tests/integration/session-process-end.test.ts",
       "tests/integration/tool-screenshot-masking.test.ts",
       "tests/integration/dom-summary-shown.test.ts",
+      "tests/integration/scripted-without-agent.test.ts",
+      "tests/integration/act-step-once.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
     // skip when neither AUDIT_E2E_REPLAY=1 nor AUDIT_E2E_RECORD=1 is

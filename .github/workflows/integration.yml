@@ -44,7 +44,7 @@ jobs:
     # ubuntu-26.04 no longer ships, and ubuntu-latest is moving to 26.04.
     # Move back to ubuntu-latest once the installed Playwright lists 26.04.
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -85,6 +85,16 @@ jobs:
         # unless AUDIT_E2E_REPLAY=1, which this script sets, so without this
         # step it never ran in CI.
         run: npm run test:e2e:replay
+
+      - name: Real-browser tests without the optional component
+        # `see`, `act` with fixed steps, the MCP server and scripted scenarios
+        # must work in a plain install, which has no Stagehand. After every
+        # step that uses it, because it changes node_modules.
+        env:
+          PIXELCHECK_TEST_WITHOUT_AGENT: "1"
+        run: |
+          npm uninstall --no-save --ignore-scripts --no-audit --no-fund @browserbasehq/stagehand
+          npm run test:integration -- scripted-without-agent act-fill-readback act-dialogs primitives-real-browser mcp-stdio-see mcp-page-text
 
       - name: Upload Playwright report on failure
         if: failure()

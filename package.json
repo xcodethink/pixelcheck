@@ -28,6 +28,7 @@
     "!dist/**/*.map",
     "scripts/postinstall.mjs",
     "scripts/chmod-bins.mjs",
+    "agent-component/",
     "docs/schemas/",
     "!docs/schemas/archive/**",
     "personas/",
@@ -80,6 +81,7 @@
     "check:vendor-drift": "tsx scripts/check-vendor-drift.ts",
     "check:vendor-integrity": "tsx scripts/check-vendor-integrity.ts",
     "check:audit": "tsx scripts/check-audit.ts",
+    "agent:lock": "tsx scripts/update-agent-lock.ts",
     "clean": "rm -rf dist sbom.json docs/api",
     "lint:report-a11y": "tsx scripts/check-report-a11y.ts",
     "measure:injection": "tsx scripts/measure-injection-asr.ts",
@@ -105,7 +107,6 @@
   "license": "MIT",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.94.0",
-    "@browserbasehq/stagehand": "~3.7.4",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "ajv": "^8.20.0",
     "axe-core": "^4.11.4",
@@ -136,7 +137,16 @@
       "zod": "$zod"
     }
   },
+  "peerDependencies": {
+    "@browserbasehq/stagehand": "~3.7.4"
+  },
+  "peerDependenciesMeta": {
+    "@browserbasehq/stagehand": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@browserbasehq/stagehand": "~3.7.4",
     "@cyclonedx/cyclonedx-npm": "^6.0.0",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.59.1",

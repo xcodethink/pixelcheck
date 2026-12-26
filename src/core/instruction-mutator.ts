@@ -297,7 +297,7 @@ async function llmRewrite(
  * suggestion is to type, choose an option or scroll, the instruction may
  * not be a click at all, so there are no candidates and the step is not
  * reported done after a click on some element. A suggestion that names
- * no action does not count either way.
+ * no action is left out: nothing says that a click is what it needs.
  */
 export async function autoDiscoverSelectors(
   original: string,
@@ -313,6 +313,7 @@ export async function autoDiscoverSelectors(
       return [];
     }
     return observations
+      .filter((o) => typeof o.method === "string")
       .map((o) => o.selector)
       .filter((s): s is string => !!s && s.length > 0)
       .slice(0, 5);

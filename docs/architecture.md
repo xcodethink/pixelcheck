@@ -19,7 +19,7 @@
 │  └─ L4: Auto Computer Use    (Sonnet lightweight / Opus critical)│
 ├──────────────────────────────────────────────────────────────────┤
 │  Core services                                                    │
-│  ├─ Stagehand wrapper  (Stagehand 3.x + opt-in stealth)          │
+│  ├─ Audit browser      (Playwright; Stagehand attached if needed)│
 │  ├─ Computer Use loop  (Playwright-backed action handlers)       │
 │  ├─ Vision critic      (Claude vision + 5-dim scoring)           │
 │  ├─ axe-core engine    (WCAG accessibility analysis)             │
@@ -34,7 +34,7 @@
 │  stealth-core          (vendored, see ADR-032)                   │
 │  ├─ 9 device fingerprints (4 desktop / 2 tablet / 3 mobile)      │
 │  ├─ 15 anti-detection JS patches                                 │
-│  ├─ buildStealthLaunchOptions() — Stagehand-compatible           │
+│  ├─ buildStealthLaunchOptions() — launch switches                │
 │  └─ withRetry() — classification-based exponential backoff       │
 ├──────────────────────────────────────────────────────────────────┤
 │  Playwright (chromium)                                           │
@@ -45,10 +45,10 @@
 
 1. **Resolve** — load persona YAML, scenario YAML, project config
 2. **Resolve fingerprint** — pick a device profile matching `persona.ua_class` or `device_class`
-3. **Build launch opts** — `stealth-core.buildStealthLaunchOptions()` produces a Stagehand-compatible config (proxy, viewport, locale, timezone, recordHar, recordVideo, args including `--user-agent=...`)
-4. **Construct Stagehand** — `new Stagehand({ env: "LOCAL", localBrowserLaunchOptions, modelName: "claude-sonnet-4-6", ... })`
-5. **Init Stagehand** — Stagehand launches its own Chromium with our launch args (the stealth ones only when `PIXELCHECK_STEALTH=1`)
-6. **Inject 15 stealth patches, only when `PIXELCHECK_STEALTH=1`** — `stagehand.context.addInitScript(buildStealthScript(fp))`
+3. **Decide whether the run needs Stagehand** — `src/core/needs-agent.ts`: a scenario with an `act`, `extract` or `observe` step, or an autonomous one, needs it; a `custom` step gets it when it is installed; nothing else does. When it is needed and not installed, the run stops here, before any browser opens
+4. **Open the browser** — `src/core/browser/launch-context.ts` launches Chromium with Playwright for this unit: proxy, viewport, locale, timezone, user agent, video and HAR (the stealth switches and script only when `PIXELCHECK_STEALTH=1`). A debugging port is opened only when Stagehand is going to attach
+5. **Attach Stagehand, only when the run needs it** — `src/core/stagehand-wrapper.ts` connects it to that browser over the debugging port. Both drive the same pages, so the cookies and page state are shared
+6. **Hand both to the handlers** — `ctx.page` is the Playwright page; `ctx.stagehand` works only in a run that attached it
 7. **Inject cookies** — admin cookies if scenario targets `/admin`
 8. **Inject temp inbox** — if scenario has any `check_email` step, create a mail.tm inbox upfront
 9. **Attach Recorder** — listen to `console`/`pageerror`/`requestfailed` on the page
@@ -56,19 +56,13 @@
 11. **Visual diff** — every screenshot is compared against the baseline (if `--baseline` is set)
 12. **Critical fail** — if a critical step fails, abort the scenario early
 13. **Aggregate** — collect critic scores, console errors, diff regressions
-14. **Close** — stop tracing, close Stagehand (which closes the browser), save video/HAR
+14. **Close** — stop tracing, close Stagehand if it was attached, close the browser, save video/HAR
 
-## Why we let Stagehand own the browser
+## Why Stagehand is optional and attaches to our browser
 
-Stagehand 3.x's `init()` does not accept a BYO `BrowserContext`. We have three options:
+Playwright records the video, the HAR and the console of every audit, so PixelCheck launches the browser itself and Stagehand joins it. Stagehand 3.x can join a running browser in one way, over Chromium's debugging port, and any program on the machine can connect to that port while it is open. So the port is opened only for a run that uses Stagehand; every other run is driven over a pipe.
 
-| Option | Pros | Cons |
-|---|---|---|
-| Launch our own browser, use Stagehand `cdpUrl` to attach | Full control over stealth | Requires opening a CDP port; concurrency complications |
-| Let Stagehand launch via `localBrowserLaunchOptions` + post-init `addInitScript` | One process, parallel-safe, all features work | Lose access to setting raw `userAgent` (workaround: `--user-agent=...` Chromium arg) |
-| Use a fork of Stagehand | Full control | Maintenance burden |
-
-We chose option 2. The `--user-agent=...` Chromium CLI flag fully equates to Playwright's `userAgent` context option, so we lose nothing.
+Stagehand would also nearly double the size of the install, so it is an optional peer dependency. `src/core/agent-component.ts` is the one place that loads it: the copy next to PixelCheck first, then the one `pixelcheck install agent` put in `~/.pixelcheck/agent`. See [ADR-035](decisions/ADR-035-stagehand-v3-migration.md) for the bridge and [ADR-040](decisions/ADR-040-optional-natural-language-component.md) for making it optional.
 
 ## How Computer Use is wired
 
@@ -96,7 +90,7 @@ The handler covers all 16 action types from `computer_20251124`: screenshot, lef
 
 ## 4-Layer Reliability Stack
 
-The reliability stack targets 98-99% step success rate (up from ~75% with Stagehand alone). Each layer only fires when the previous one fails:
+The reliability stack targets 98-99% step success rate (up from ~75% with Stagehand alone). Each layer only fires when the previous one failed without doing anything to the page:
 
 ```
 Request arrives at handleAct()
@@ -107,16 +101,22 @@ Request arrives at handleAct()
   │
   ├── L2: stagehand.act(instruction)    ��� primary Stagehand semantic action
   │     If success → return
-  │     If fail → cascade
+  │     If the error proves nothing was done → next layer
+  │     Any other error → stop (see "When a layer may follow another")
   │
   ├── L3a: Selector Hint                ← direct Playwright click via step.selector_hint
-  │     If selector_hint exists and element is visible → click → return
+  │     If selector_hint exists, a click is all the instruction asks
+  │     for, and the element can be clicked → click → return
   │     Cost: 0. No LLM call.
   │
   ├── L3b: Instruction Mutation         ← rephrase/decompose/specify the instruction
   │     Uses DOM context to generate targeted variants.
-  │     Tries each variant with Stagehand in order.
-  │     Cost: 0 (local string manipulation, no LLM call).
+  │     Tries each variant with Stagehand in order. A split instruction
+  │     counts only when all its parts were done.
+  │     Cost: ~$0.001 for the LLM rewrite; the local variants are free.
+  │
+  ├── L3c: Auto Selector                ← stagehand.observe(), then a click
+  │     Only elements observe() names a click for.
   │
   └── L4: Computer Use                  ← autonomous pixel-level fallback
         Non-critical: Sonnet, 3 iterations (cheap, fast)
@@ -135,11 +135,19 @@ Request arrives at handleAct()
 | L4    | Computer Use | +3-4% (catches remaining edge cases) |
 | **Total** | | **~98-99%** |
 
+### When a layer may follow another
+
+Every layer after the first does the action again. If the first attempt did it and only then failed, that sends a form twice. So `src/core/act-fallback.ts` lets the next layer run only for an error that proves nothing was done: the element was not found or not visible, or Stagehand was not running. A timeout, a navigation, a lost connection and any error it does not know end the step with `ActMaybeAppliedError`, whose message starts with `timeout_maybe_applied`. The same holds for a rewritten instruction and for a click on a selector: once a click has been sent, a failure ends the step.
+
+When Stagehand answers `success: false`, the step ends as well, because some of the reported actions may have run.
+
+The two selector layers can only click, so they run only for an instruction that a click carries out in full. Everything else goes to the layers that read the instruction.
+
 ### Execution method tracking
 
 Every `StepResult` now includes an `execution_method` field:
 - `"stagehand"` — primary path succeeded
-- `"selector_hint"` — Layer 3a direct Playwright fallback
+- `"selector_hint"` — Layer 3a or 3c, a direct Playwright click
 - `"instruction_mutation"` — Layer 3b rephrased instruction succeeded
 - `"computer_use"` — Layer 4 autonomous fallback
 

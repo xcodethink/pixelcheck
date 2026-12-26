@@ -62,6 +62,14 @@ vi.mock("../src/core/visual-diff.js", () => ({
 
 import { executeStep, type StepContext } from "../src/handlers/index.js";
 import { BudgetExceededError } from "../src/core/cost-guard.js";
+import { runInCallScope } from "../src/core/call-scope.js";
+
+/**
+ * A main path that failed without touching the page. Only such an error lets
+ * the fallback layers run; see "an error after which the action may have
+ * happened" below for the others.
+ */
+const notFound = (): Error => new Error("Could not find an element for the given xPath(s): xpath=/html/body/button");
 
 // ─────────────────────────────────────────────────────────────
 // Test fixtures + stubs
@@ -367,7 +375,7 @@ describe("handleAct — 4-layer fallback", () => {
 
   it("Layer 3a selector_hint: stagehand fails, hint click succeeds", async () => {
     const ctx = makeCtx();
-    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("stagehand failed"));
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValueOnce(notFound());
     const goodLocator = makeLocator({ visible: true });
     (ctx.page.locator as ReturnType<typeof vi.fn>).mockReturnValueOnce(goodLocator);
     const result = await executeStep(
@@ -387,7 +395,7 @@ describe("handleAct — 4-layer fallback", () => {
   it("Layer 3b instruction_mutation: stagehand+hint fail, mutation succeeds", async () => {
     const ctx = makeCtx();
     const stagehandAct = ctx.stagehand.act as ReturnType<typeof vi.fn>;
-    stagehandAct.mockRejectedValueOnce(new Error("stagehand 1 fail"));
+    stagehandAct.mockRejectedValueOnce(notFound());
     stagehandAct.mockResolvedValueOnce({ ok: true });
     mockGenerateMutations.mockResolvedValueOnce([
       { type: "rephrase", instructions: ["click the checkout button"] },
@@ -408,7 +416,7 @@ describe("handleAct — 4-layer fallback", () => {
   it("Layer 3c auto_selector: stagehand+mutations fail, observe-derived selector succeeds", async () => {
     const ctx = makeCtx();
     const stagehandAct = ctx.stagehand.act as ReturnType<typeof vi.fn>;
-    stagehandAct.mockRejectedValue(new Error("stagehand fail"));
+    stagehandAct.mockRejectedValue(notFound());
     mockGenerateMutations.mockResolvedValueOnce([]);
     mockAutoDiscoverSelectors.mockResolvedValueOnce(["a.cta"]);
     const goodLocator = makeLocator({ visible: true });
@@ -428,7 +436,7 @@ describe("handleAct — 4-layer fallback", () => {
 
   it("Layer 4 computer_use: all earlier layers fail, computer-use succeeds", async () => {
     const ctx = makeCtx();
-    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("stagehand fail"));
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(notFound());
     mockGenerateMutations.mockResolvedValueOnce([]);
     mockAutoDiscoverSelectors.mockResolvedValueOnce([]);
     mockRunComputerUseTask.mockResolvedValueOnce({
@@ -453,7 +461,7 @@ describe("handleAct — 4-layer fallback", () => {
 
   it("Layer 4 fallback=skip returns status=skip when all layers fail", async () => {
     const ctx = makeCtx();
-    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("fail"));
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(notFound());
     mockGenerateMutations.mockResolvedValueOnce([]);
     mockAutoDiscoverSelectors.mockResolvedValueOnce([]);
     const result = await executeStep(
@@ -471,7 +479,7 @@ describe("handleAct — 4-layer fallback", () => {
 
   it("Layer 4 fallback=fail propagates the error", async () => {
     const ctx = makeCtx();
-    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("act fail"));
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(notFound());
     mockGenerateMutations.mockResolvedValueOnce([]);
     mockAutoDiscoverSelectors.mockResolvedValueOnce([]);
     const result = await executeStep(
@@ -550,7 +558,7 @@ describe("handleAct — 4-layer fallback", () => {
     process.env.PIXELCHECK_MAX_RETRIES = "2";
     try {
       const ctx = makeCtx();
-      (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("Timeout 30000ms exceeded"));
+      (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(notFound());
       mockAutoDiscoverSelectors.mockResolvedValue([]);
       mockGenerateMutations.mockResolvedValue([]);
       mockRunComputerUseTask.mockRejectedValue(new Error("computer use gave up"));
@@ -602,7 +610,7 @@ describe("handleAct — 4-layer fallback", () => {
   it("success:false from a rewritten instruction stops the cascade as a failure", async () => {
     const ctx = makeCtx();
     const stagehandAct = ctx.stagehand.act as ReturnType<typeof vi.fn>;
-    stagehandAct.mockRejectedValueOnce(new Error("stagehand 1 fail"));
+    stagehandAct.mockRejectedValueOnce(notFound());
     stagehandAct.mockResolvedValueOnce({
       success: false,
       message: "still no match",
@@ -626,7 +634,7 @@ describe("handleAct — 4-layer fallback", () => {
 
   it("uses Opus + 8 iterations for critical_review steps", async () => {
     const ctx = makeCtx();
-    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("fail"));
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(notFound());
     mockGenerateMutations.mockResolvedValueOnce([]);
     mockAutoDiscoverSelectors.mockResolvedValueOnce([]);
     mockRunComputerUseTask.mockResolvedValueOnce({
@@ -651,6 +659,122 @@ describe("handleAct — 4-layer fallback", () => {
     };
     expect(args.model).toBe("claude-opus-4-6");
     expect(args.maxIterations).toBe(8);
+  });
+});
+
+describe("handleAct — an error after which the action may have happened", () => {
+  const timedOut = (): Error => new Error("act() timed out after 30000ms");
+  const actStep = (extra: Record<string, unknown> = {}): Step =>
+    ({ id: "s1", type: "act", instruction: "click checkout", retry: 0, ...extra }) as unknown as Step;
+
+  it.each([
+    ["a time limit", timedOut()],
+    ["a lost connection", new Error("CDP connection closed: transport closed")],
+    ["a page that moved on", new Error("Execution context was destroyed, most likely because of a navigation")],
+    ["an error it does not know", new Error("529 overloaded_error")],
+  ])("runs no other layer after %s", async (_what, err) => {
+    const ctx = makeCtx();
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(err);
+    const result = await executeStep(actStep({ selector_hint: "#checkout", critical: true }), ctx);
+    expect(result.status).toBe("fail");
+    expect(result.error).toMatch(/^timeout_maybe_applied: .*Look at the page before doing it again/);
+    expect(result.error).toContain(err.message);
+    expect(ctx.stagehand.act).toHaveBeenCalledTimes(1);
+    expect(ctx.page.locator).not.toHaveBeenCalled();
+    expect(mockGenerateMutations).not.toHaveBeenCalled();
+    expect(mockAutoDiscoverSelectors).not.toHaveBeenCalled();
+    expect(mockRunComputerUseTask).not.toHaveBeenCalled();
+  });
+
+  it("is not a skipped step under fallback=skip, which would say nothing was done", async () => {
+    const ctx = makeCtx();
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(timedOut());
+    const result = await executeStep(actStep({ fallback: "skip" }), ctx);
+    expect(result.status).toBe("warn");
+    expect(result.error).toMatch(/^timeout_maybe_applied: /);
+  });
+
+  it("is not run again when PIXELCHECK_MAX_RETRIES is set", async () => {
+    process.env.PIXELCHECK_MAX_RETRIES = "2";
+    try {
+      const ctx = makeCtx();
+      (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(timedOut());
+      const result = await executeStep(actStep(), ctx);
+      expect(ctx.stagehand.act).toHaveBeenCalledTimes(1);
+      expect(result.retries_used).toBe(0);
+    } finally {
+      delete process.env.PIXELCHECK_MAX_RETRIES;
+    }
+  });
+
+  it("reports a cancelled call as the cancel", async () => {
+    const ctx = makeCtx();
+    const controller = new AbortController();
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      controller.abort("the client cancelled");
+      throw new Error("Target page, context or browser has been closed");
+    });
+    const result = await runInCallScope(controller.signal, () => executeStep(actStep({ selector_hint: "#checkout" }), ctx));
+    expect(result.status).not.toBe("pass");
+    expect(result.error).not.toContain("timeout_maybe_applied");
+    expect(result.error).toMatch(/cancel/i);
+    expect(ctx.page.locator).not.toHaveBeenCalled();
+  });
+
+  it("stops when a click on the author's selector fails after it was sent", async () => {
+    const ctx = makeCtx();
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(notFound());
+    const locator = makeLocator();
+    // The trial goes through; the click itself does not come back.
+    locator.click = vi.fn(async (opts?: { trial?: boolean }) => {
+      if (!opts?.trial) throw new Error("locator.click: Timeout 30000ms exceeded.");
+    });
+    (ctx.page.locator as ReturnType<typeof vi.fn>).mockReturnValue(locator);
+    const result = await executeStep(actStep({ selector_hint: "#checkout" }), ctx);
+    expect(result.error).toMatch(/^timeout_maybe_applied: /);
+    expect(locator.click).toHaveBeenCalledTimes(2);
+    expect(mockGenerateMutations).not.toHaveBeenCalled();
+    expect(mockRunComputerUseTask).not.toHaveBeenCalled();
+  });
+
+  it("passes when the click closed the page", async () => {
+    const ctx = makeCtx();
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(notFound());
+    (ctx.page.waitForTimeout as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("Target page has been closed"));
+    const result = await executeStep(actStep({ selector_hint: "#checkout" }), ctx);
+    expect(result.status).toBe("pass");
+    expect(mockGenerateMutations).not.toHaveBeenCalled();
+  });
+
+  it("stops when the second half of a split instruction is refused, also under fallback=skip", async () => {
+    const ctx = makeCtx();
+    const act = ctx.stagehand.act as ReturnType<typeof vi.fn>;
+    act
+      .mockRejectedValueOnce(notFound())
+      .mockResolvedValueOnce({ success: true })
+      .mockResolvedValueOnce({ success: false, message: "No action found", actions: [] });
+    mockGenerateMutations.mockResolvedValueOnce([
+      { type: "decompose", instructions: ["Click on the name field", 'Type "hello"'] },
+      { type: "rephrase", instructions: ["Enter hello in the name field"] },
+    ]);
+    const result = await executeStep(actStep({ instruction: "Fill in the name with hello", fallback: "skip" }), ctx);
+    expect(result.status).toBe("warn");
+    expect(result.error).toMatch(/^timeout_maybe_applied: /);
+    expect(result.error).toContain("No action found");
+    expect(act).toHaveBeenCalledTimes(3);
+  });
+
+  it("passes when both halves of a split instruction were done", async () => {
+    const ctx = makeCtx();
+    const act = ctx.stagehand.act as ReturnType<typeof vi.fn>;
+    act.mockRejectedValueOnce(notFound()).mockResolvedValue({ success: true });
+    mockGenerateMutations.mockResolvedValueOnce([
+      { type: "decompose", instructions: ["Click on the name field", 'Type "hello"'] },
+    ]);
+    const result = await executeStep(actStep({ instruction: "Fill in the name with hello" }), ctx);
+    expect(result.status).toBe("pass");
+    expect(act).toHaveBeenCalledTimes(3);
+    expect(result.output).toMatchObject({ mutated: 'Click on the name field, then Type "hello"' });
   });
 });
 
@@ -1316,7 +1440,7 @@ describe("computer use that uses all its turns without finishing", () => {
 
   it("an act step whose last fallback runs out of turns is not a pass", async () => {
     const ctx = makeCtx();
-    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("stagehand fail"));
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(notFound());
     mockGenerateMutations.mockResolvedValueOnce([]);
     mockAutoDiscoverSelectors.mockResolvedValueOnce([]);
     mockRunComputerUseTask.mockResolvedValueOnce(outOfTurns(3));
@@ -1332,7 +1456,7 @@ describe("computer use that uses all its turns without finishing", () => {
 
   it("fails a critical act step whose last fallback runs out of turns", async () => {
     const ctx = makeCtx();
-    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("stagehand fail"));
+    (ctx.stagehand.act as ReturnType<typeof vi.fn>).mockRejectedValue(notFound());
     mockGenerateMutations.mockResolvedValueOnce([]);
     mockAutoDiscoverSelectors.mockResolvedValueOnce([]);
     mockRunComputerUseTask.mockResolvedValueOnce(outOfTurns(8));

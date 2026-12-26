@@ -33,10 +33,12 @@ import * as path from "node:path";
 import { createRequire } from "node:module";
 import { request } from "node:https";
 import { URL, fileURLToPath } from "node:url";
+import { AGENT_INSTALL_COMMAND, findAgentComponent, type AgentLookup } from "../core/agent-component.js";
 import { pixelcheckHome } from "../core/home-dir.js";
 import { redactText } from "../core/url-redaction.js";
 import { proxyVariable } from "../core/net-guard/policy.js";
 import { SECTION_TITLES, sectionFailures, type DoctorSection } from "./doctor-sections.js";
+import { isShippedAgent } from "./install-agent.js";
 import {
   browsersRoot,
   cftPlatformToken,
@@ -944,6 +946,45 @@ function checkHeadlessShellBinary(): DoctorCheck {
   };
 }
 
+/**
+ * The optional natural-language component. Not having it is neither a failure
+ * nor a warning: everything else works without it. A copy that cannot be
+ * used, or that is not the one this release installs, is a warning.
+ */
+export async function checkAgentComponent(lookup?: AgentLookup): Promise<DoctorCheck> {
+  const name = "Natural-language component (optional)";
+  const result = await findAgentComponent(lookup);
+  if (!result.found) {
+    if (result.installed) {
+      return {
+        name,
+        status: "warn",
+        message: `there, but it cannot be used. ${result.problem}`,
+        remedy: `Run \`${AGENT_INSTALL_COMMAND}\`.`,
+      };
+    }
+    return {
+      name,
+      status: "skip",
+      message:
+        "not installed. Only natural-language steps (act, extract, observe) and audits the model drives " +
+        `(audit_url, explore_url) need it; \`${AGENT_INSTALL_COMMAND}\` installs it`,
+    };
+  }
+  const what = `Stagehand${result.version ? ` ${result.version}` : ""}`;
+  const detail = result.dir ? `Path: ${result.dir}` : undefined;
+  if (result.from === "pixelcheck" && !isShippedAgent(result.dir!)) {
+    return {
+      name,
+      status: "warn",
+      message: `${what}, installed by another release of PixelCheck with other package versions`,
+      remedy: `Run \`${AGENT_INSTALL_COMMAND}\` to get the ones this release was tested with.`,
+      detail,
+    };
+  }
+  return { name, status: "ok", message: what, detail };
+}
+
 // ─────────────────────────────────────────────────────────────
 // Public API
 // ─────────────────────────────────────────────────────────────
@@ -974,6 +1015,7 @@ export async function runDoctor(
   audit(checkConfigYaml(projectDir));
   audit(checkScenariosDir(projectDir));
   audit(checkPersonasDir(projectDir));
+  audit(await checkAgentComponent());
   const profiles = checkBrowserProfilesInReports(projectDir);
   if (profiles) audit(profiles);
 
