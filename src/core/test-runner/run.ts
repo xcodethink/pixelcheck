@@ -228,6 +228,11 @@ async function waitForRunner(runner: ChildProcess, timeLimitMs: number, signal: 
   }
 }
 
+/** `file` with forward slashes, as the tests' own names have it. */
+function slashes(file: string): string {
+  return file.split(path.sep).join("/");
+}
+
 function readText(file: string): string | null {
   try {
     return fs.readFileSync(file, "utf8");
@@ -359,10 +364,10 @@ async function runLocked(opts: RunTestsOptions, projectDir: string, record: stri
   if (missing_browser) summary.error += ` ${installAdvice(playwright, missing_browser)}`;
   if (summary.status === "no_tests" && summary.skipped === 0) {
     const asked = [
-      ...(files.length > 0 ? [`the files ${files.map((f) => f.file).join(", ")}`] : []),
+      ...(files.length > 0 ? [`the files ${files.map((f) => slashes(f.file)).join(", ")}`] : []),
       ...(opts.grep === undefined ? [] : [`the pattern ${JSON.stringify(opts.grep)}`]),
     ];
-    const where = testDir ? path.relative(projectDir, testDir).split(path.sep).join("/") || "the project" : "the folders its configuration names";
+    const where = testDir ? slashes(path.relative(projectDir, testDir)) || "the project" : "the folders its configuration names";
     summary.error = `No test was found in ${where}${asked.length > 0 ? ` for ${asked.join(" and ")}` : ""}. Test files are named like login.spec.ts or login.test.ts.`;
   }
   return {
