@@ -15,14 +15,16 @@
  * pages reach is judged as it is for a tool. A PIXELCHECK_ALLOW_HOSTS entry
  * with a port counts as such an address too.
  *
- * The guard cannot always be used. It forwards only through an http:// proxy,
- * and a browser started behind it no longer uses the proxy the system is set
- * to. By default such a unit runs without the guard, as every unit did before
- * there was one, and the run says so; `--guard` refuses to run instead.
+ * The guard cannot always be used. It forwards only through an http:// or a
+ * socks5:// proxy, and a browser started behind it uses the proxy the system
+ * is set to only with PIXELCHECK_USE_SYSTEM_PROXY=1. By default such a unit
+ * runs without the guard, as every unit did before there was one, and the run
+ * says so; `--guard` refuses to run instead.
  */
 import { readEnvForFile } from "../private-env.js";
 import type { NetworkGuardSummary } from "../types.js";
 import {
+  chainable,
   policyFromEnv,
   proxyUrl,
   UNREADABLE_PROXY_SCHEME,
@@ -36,7 +38,7 @@ import { guardRecordsLeftOut } from "./records.js";
 import { closeScope, currentNetGuard, failedNotice, newNetGuardScope, placeOf, runInNetGuardScope, type NetGuardScope } from "./scope.js";
 import { howToAllowInRun, wordedForRun } from "./settings-text.js";
 import { loopbackBlocked, reachesThisMachine } from "../url-guard.js";
-import { systemProxy } from "./system-proxy.js";
+import { systemProxy, systemRoute } from "./system-proxy.js";
 
 /**
  * `auto`: guard every unit it can be used for, and say when it cannot.
@@ -49,7 +51,7 @@ export class NetGuardUnavailableError extends Error {
   constructor(reason: string) {
     super(
       `The network guard cannot be used: ${reason}\n` +
-        "Set the proxy to an http:// one, or run without --guard to go on without the network guard where it cannot be used.",
+        "Set the proxy to an http:// or socks5:// one, or run without --guard to go on without the network guard where it cannot be used.",
     );
     this.name = "NetGuardUnavailableError";
   }
@@ -107,13 +109,18 @@ export class RunGuard {
     if (mode === "off") return new RunGuard(mode, undefined, undefined, false);
     let unusable = environmentProxyProblem(policyFromEnv());
     let passedBy: string | undefined;
-    const proxies = policyFromEnv().upstream;
-    if (!unusable && !proxies.http && !proxies.https) {
+    const { upstream: proxies, useSystemProxy } = policyFromEnv();
+    if (!unusable && !proxies.http && !proxies.https && useSystemProxy) {
+      const route = await systemRoute();
+      if (route?.problem) {
+        unusable = `the proxy in ${route.where} ${route.problem}. To have both, set HTTPS_PROXY and HTTP_PROXY to the proxy in the environment.`;
+      }
+    } else if (!unusable && !proxies.http && !proxies.https) {
       const system = await systemProxy();
       if (system) {
         const both = system.address
-          ? `To have both, set HTTPS_PROXY=${system.address} and HTTP_PROXY=${system.address} in the environment.`
-          : "To have both, set HTTPS_PROXY and HTTP_PROXY to an http:// proxy in the environment.";
+          ? `To have both, set PIXELCHECK_USE_SYSTEM_PROXY=1, or HTTPS_PROXY=${system.address} and HTTP_PROXY=${system.address}, in the environment.`
+          : "To have both, set HTTPS_PROXY and HTTP_PROXY to an http:// or socks5:// proxy in the environment.";
         if (mode === "auto") {
           unusable = `this machine reaches the network through the proxy in ${system.where}, which the guard would pass by. ${both}`;
         } else {
@@ -216,21 +223,21 @@ function personaProxy(persona: GuardedPersona): URL | undefined {
 /** Why the guard cannot be used with the persona's proxy. An unreadable one fails when the browser is opened, as before. */
 function personaProxyProblem(persona: GuardedPersona): string | undefined {
   const proxy = personaProxy(persona);
-  if (!proxy || proxy.protocol === "http:") return undefined;
-  return `the proxy of persona ${persona.id} (${persona.proxy_env}) is a ${proxy.protocol}// proxy, and the guard can forward only through an http:// one.`;
+  if (!proxy || chainable(proxy)) return undefined;
+  return `the proxy of persona ${persona.id} (${persona.proxy_env}) is a ${proxy.protocol}// proxy, and the guard can forward only through an http:// or a socks5:// one.`;
 }
 
 /** Why the guard cannot be used with the proxy variables as they are set. */
 function environmentProxyProblem(policy: NetGuardPolicy): string | undefined {
   const { https, http } = policy.upstream;
   for (const up of [https, http]) {
-    if (!up || up.protocol === "http:") continue;
+    if (!up || chainable(up)) continue;
     if (up.protocol === UNREADABLE_PROXY_SCHEME) {
-      return `${up.pathname} is set to something that is not a proxy address. Set it to an http:// proxy or leave it empty.`;
+      return `${up.pathname} is set to something that is not a proxy address. Set it to an http:// or socks5:// proxy or leave it empty.`;
     }
     const names = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"].flatMap((n) => [n, n.toLowerCase()]);
     const name = names.find((n) => proxyUrl(process.env[n])?.href === up.href) ?? "HTTPS_PROXY";
-    return `${name} names a ${up.protocol}// proxy, and the guard can forward only through an http:// one.`;
+    return `${name} names a ${up.protocol}// proxy, and the guard can forward only through an http:// or a socks5:// one.`;
   }
   return undefined;
 }

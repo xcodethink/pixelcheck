@@ -1,7 +1,7 @@
 /**
  * The network guard with an upstream proxy it cannot use, in a real browser.
  *
- * A socks5:// proxy in the environment used to stop the guard from
+ * An https:// proxy in the environment used to stop the guard from
  * starting, so every tool call failed, even for a page on this machine.
  * Now a page on this machine opens, and a page elsewhere fails with an
  * error that names the proxy, as does a page behind an http:// proxy that
@@ -76,18 +76,18 @@ async function openGuarded(policy: NetGuardPolicy, url: string, settle = false):
   }
 }
 
-test("a page on this machine opens with a socks5 proxy set", async () => {
-  const { title, error } = await openGuarded(policyWith(new URL("socks5://127.0.0.1:1080")), `http://127.0.0.1:${PORT}/`);
+test("a page on this machine opens with an https:// proxy set", async () => {
+  const { title, error } = await openGuarded(policyWith(new URL("https://127.0.0.1:1080")), `http://127.0.0.1:${PORT}/`);
   expect(error).toBeUndefined();
   expect(title).toBe("Local page");
 });
 
-test("a page elsewhere fails, naming the socks5 proxy the guard cannot use", async () => {
-  const { error } = await openGuarded(policyWith(new URL("socks5://127.0.0.1:1080")), "https://remote.test/");
+test("a page elsewhere fails, naming the https:// proxy the guard cannot use", async () => {
+  const { error } = await openGuarded(policyWith(new URL("https://127.0.0.1:1080")), "https://remote.test/");
   expect(error).toBeInstanceOf(UpstreamProxyError);
   expect(String((error as Error).message).split("\n")[0]).toBe(
-    "Could not open https://remote.test/: the proxy socks5://127.0.0.1:1080 is not an http:// proxy, " +
-      "and the network guard can forward only through one.",
+    "Could not open https://remote.test/: the proxy https://127.0.0.1:1080 is neither an http:// nor a socks5:// proxy, " +
+      "the kinds the network guard can forward through.",
   );
 });
 
@@ -99,13 +99,13 @@ test("a plain http page behind a proxy that is down fails, naming the proxy", as
   );
 });
 
-test("a local page that sends the browser elsewhere over https fails, naming the socks5 proxy", async () => {
-  const { error } = await openGuarded(policyWith(new URL("socks5://127.0.0.1:1080")), `http://127.0.0.1:${PORT}/to-remote-tls`, true);
+test("a local page that sends the browser elsewhere over https fails, naming the https:// proxy", async () => {
+  const { error } = await openGuarded(policyWith(new URL("https://127.0.0.1:1080")), `http://127.0.0.1:${PORT}/to-remote-tls`, true);
   expect(error).toBeInstanceOf(UpstreamProxyError);
   const [head, detail] = String((error as Error).message).split("\n");
   expect(head).toBe(
-    `Could not open http://127.0.0.1:${PORT}/to-remote-tls: the proxy socks5://127.0.0.1:1080 is not an http:// proxy, ` +
-      "and the network guard can forward only through one.",
+    `Could not open http://127.0.0.1:${PORT}/to-remote-tls: the proxy https://127.0.0.1:1080 is neither an http:// nor a socks5:// proxy, ` +
+      "the kinds the network guard can forward through.",
   );
   expect(detail).toContain("The page sent the browser to remote.test:443.");
 });

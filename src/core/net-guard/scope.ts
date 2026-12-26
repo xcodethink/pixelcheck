@@ -22,23 +22,14 @@ import { loopbackBlocked, NAME_FOLLOWS_DNS, reachesThisMachine } from "../url-gu
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
 import {
   CLASS_TEXT,
-  FETCHED_BY_NAME_FIX,
-  fetchedByName,
-  REFUSED_BY_NAME_FIX,
-  refusedByName,
-  refusedTunnel,
   startGuardProxy,
-  UNREADABLE_UPSTREAM,
-  UNREADABLE_UPSTREAM_FIX,
-  UNRESOLVED_HERE,
-  UNRESOLVED_HERE_FIX,
   UNSUPPORTED_UPSTREAM,
-  UPSTREAM_RESOLVES_HINT,
   type BlockedRequest,
   type FailedRequest,
   type GuardProxy,
 } from "./proxy.js";
 import { HostLookups } from "./lookups.js";
+import { upstreamFix, whereSet } from "./upstream-fix.js";
 import { watchRequests } from "./seen-requests.js";
 import { addGuardRecord, guardRecordKinds, guardRecordSince, guardRecordsLeftOut, newGuardRecords } from "./records.js";
 
@@ -352,30 +343,21 @@ export function failedNotice(failed: readonly FailedRequest[]): string | undefin
   }
   const paragraphs: string[] = [];
   for (const { entry, places } of groups.values()) {
+    // A proxy without an address is named by the place it is set in.
     const setBy =
-      entry.from === "persona"
-        ? "the persona's proxy"
-        : "set by HTTPS_PROXY, HTTP_PROXY or ALL_PROXY in the PixelCheck MCP server's environment";
+      entry.via === `in ${entry.setIn}`
+        ? ""
+        : ` (${whereSet(entry, "set by HTTPS_PROXY, HTTP_PROXY or ALL_PROXY in the PixelCheck MCP server's environment")})`;
     const shown = places.slice(0, MAX_LINES).map((p) => `- ${p}`);
     if (places.length > MAX_LINES) shown.push(`- and ${places.length - MAX_LINES} more.`);
     const fix =
       entry.reason === UNSUPPORTED_UPSTREAM
         ? entry.from === "persona"
-          ? "Give the persona an http:// proxy, or none."
-          : "Set those to an http:// proxy, or name hosts to reach directly in NO_PROXY, and restart the server."
-        : entry.reason === UNREADABLE_UPSTREAM
-          ? UNREADABLE_UPSTREAM_FIX
-          : entry.reason === UNRESOLVED_HERE
-          ? UNRESOLVED_HERE_FIX
-          : fetchedByName(entry.reason)
-          ? FETCHED_BY_NAME_FIX
-          : refusedByName(entry.reason)
-          ? REFUSED_BY_NAME_FIX
-          : refusedTunnel(entry.reason)
-            ? `The network guard opens a tunnel to the address it checked, and this proxy may allow tunnels only to names or to port 443. ${UPSTREAM_RESOLVES_HINT}`
-            : "Check that the proxy is running and reachable from this machine, then retry.";
+          ? "Give the persona an http:// or socks5:// proxy, or none."
+          : "Set those to an http:// or socks5:// proxy, or name hosts to reach directly in NO_PROXY, and restart the server."
+        : (upstreamFix(entry) ?? "Check that the proxy is running and reachable from this machine, then retry.");
     paragraphs.push(
-      `Network guard: requests to other machines go through the proxy ${entry.via} (${setBy}), ` +
+      `Network guard: requests to other machines go through the proxy ${entry.via}${setBy}, ` +
         `and it ${entry.reason}, so ${places.length === 1 ? "this address was" : "these addresses were"} not reached:\n` +
         `${shown.join("\n")}\n${fix} Pages on this machine do not go through it.`,
     );

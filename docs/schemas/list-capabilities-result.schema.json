@@ -193,8 +193,7 @@
               "name",
               "description",
               "scope",
-              "default",
-              "required"
+              "default"
             ],
             "additionalProperties": false
           }

@@ -196,7 +196,7 @@ describe("a proxy variable that holds no address", () => {
     const entry: FailedRequest = { target: "public.test:443", via: "in HTTPS_PROXY", from: "environment", reason: UNREADABLE_UPSTREAM };
     const notice = failedNotice([entry]) ?? "";
     // Written out, so the test does not lean on the constants it checks.
-    const fix = "Set it to an http:// proxy, such as http://proxy.example:8080, or leave it empty";
+    const fix = "Set it to an http:// or socks5:// proxy, such as http://proxy.example:8080, or leave it empty";
     expect(UNREADABLE_UPSTREAM_FIX.startsWith(fix)).toBe(true);
     expect(notice).toContain("through the proxy in HTTPS_PROXY");
     expect(notice).toContain("is set to something that is not a proxy address");

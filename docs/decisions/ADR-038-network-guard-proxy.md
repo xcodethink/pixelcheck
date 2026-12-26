@@ -72,9 +72,17 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
    notice) names it. Metadata endpoints stay blocked under every setting.
 6. **Upstream proxies.** The proxy forwards through `HTTPS_PROXY` /
    `HTTP_PROXY` (either case, `ALL_PROXY` as fallback), honouring
-   `NO_PROXY`, or through a persona's proxy in audits. Only an `http://`
-   upstream can be chained; any other scheme fails the launch with a message
-   that says so, rather than quietly going around the user's proxy.
+   `NO_PROXY`, or through a persona's proxy in audits. An `http://` or a
+   `socks5://` upstream can be chained; a request that needs one of any other
+   kind is refused, and the reply says so, rather than quietly going around
+   the user's proxy. The SOCKS5 client is the guard's own (RFC 1928, and RFC
+   1929 for a user name and password): it has to tell the proxy which address
+   was judged, and to say in words what the proxy answered. A proxy has 4
+   seconds to accept the connection and to answer the handshake; the site
+   behind it has the time any site has. `PIXELCHECK_USE_SYSTEM_PROXY=1` takes
+   the upstream from the network settings of macOS or Windows when no proxy
+   variable is set. It is off by default, since a tool call never used those
+   settings; a PAC file would need its script run, and is refused by name.
    Through the upstream, the guard asks for a tunnel to the address it
    judged (`CONNECT 203.0.113.5:443`, and `:80` for plain http, with the
    page's `Host` header inside), never to the name. A proxy given the name
@@ -181,8 +189,9 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
      do not carry over. A request may sit idle for 15 minutes, as a browser
      without a proxy would wait.
    - Where the guard would change which proxy the browser uses (a proxy in
-     the system's network settings) or cannot forward (socks5, https), the
-     run goes on without it and says so; `--guard` stops it instead.
+     the system's network settings, without `PIXELCHECK_USE_SYSTEM_PROXY=1`)
+     or cannot forward (an `https://` or SOCKS4 proxy), the run goes on
+     without it and says so; `--guard` stops it instead.
    - `runAudit` keeps it off unless asked (`netGuard`): there the program
      around it is in control.
    - Rejected: on only for scenarios the model drives, since the same page
@@ -216,8 +225,8 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
   too, since such a request carries no `Origin`; `fetch` and XHR calls carry
   one and pass. A proxy set
   only in the operating system's network settings is not used for tool
-  calls; `HTTPS_PROXY` is. Socks and `https://` upstream proxies cannot be
-  chained: a request that would need one is refused, never sent around it,
+  calls unless `PIXELCHECK_USE_SYSTEM_PROXY=1` is set; `HTTPS_PROXY` is.
+  SOCKS4 and `https://` upstream proxies cannot be chained: a request that would need one is refused, never sent around it,
   and the reply names the proxy; pages on this machine and `NO_PROXY` hosts
   still open. When the guard refuses the document itself (a redirect to a
   refused address), the call fails and names the refused origin, instead

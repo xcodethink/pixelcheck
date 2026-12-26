@@ -1969,7 +1969,7 @@ export const ToolCapabilitySchema = z.object({
  *
  * Secret names appear here (`ANTHROPIC_API_KEY`) but their values
  * never do; `required: true` simply marks the variable as a
- * dependency, not a presence probe.
+ * dependency, not a presence probe. A row without it is optional.
  */
 export const EnvVarDocSchema = z.object({
   name: z.string().min(1),
@@ -1988,7 +1988,7 @@ export const EnvVarDocSchema = z.object({
     "browser",
   ]),
   default: z.string(),
-  required: z.boolean(),
+  required: z.boolean().optional(),
 });
 
 /** Live state of the result cache. Path is exposed (paths are not secrets); secrets never are. */

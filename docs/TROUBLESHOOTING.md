@@ -148,10 +148,26 @@ A proxy variable (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, or their lower-case
 forms) holds a value that is not an address: a port above 65535, two
 addresses joined by a comma, a space inside the host. The network guard does
 not skip it and go around the proxy, so pages that would need it fail and the
-reply names the variable. Set it to one `http://` proxy, such as
-`http://proxy.example:8080`, or leave it empty, in the server's environment,
+reply names the variable. Set it to one `http://` or `socks5://` proxy, such
+as `http://proxy.example:8080`, or leave it empty, in the server's environment,
 and restart the server. Pages on this machine and hosts in `NO_PROXY` still
 open.
+
+### A `socks5://` proxy "did not answer as a SOCKS5 proxy does" or "did not accept the user name and password"
+
+The first means that something else listens at that address: many proxy
+programs have one port for HTTP and one for SOCKS5. Write an HTTP proxy as
+`http://host:port`. For the second, check the login in the proxy's address,
+`socks5://user:password@host:port`; characters such as `@`, `:` and `/` in it
+must be percent-encoded (`@` is `%40`). When the reply says that the proxy
+"could not connect there", the proxy works and the site did not answer it.
+
+### The proxy in the network settings "is chosen by a configuration script"
+
+`PIXELCHECK_USE_SYSTEM_PROXY=1` is set, and macOS or Windows chooses its proxy
+with a PAC file or by automatic discovery, which PixelCheck does not run. Ask
+which proxy that is, and set `HTTPS_PROXY` and `HTTP_PROXY` to it in the
+server's environment.
 
 ### A page "did not resolve to an address"
 
