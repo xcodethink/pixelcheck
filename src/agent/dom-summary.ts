@@ -141,6 +141,10 @@ interface RawControl {
   selected: string[] | null;
   /** How many options of a `<select multiple>` are selected. */
   selectedTotal: number;
+  /** How many options a `<select>` has; null for every other control. */
+  options: number | null;
+  /** An element made editable with `contenteditable`. */
+  editable?: boolean;
 }
 
 /**
@@ -164,6 +168,10 @@ const CONTROL_TEXT_MAX = 60;
 const CONTROL_VALUE_MAX = 100;
 /** How many selected options of a `<select multiple>` its line lists. */
 const SELECTED_MAX = 10;
+/** How many images that did not load the visible text lists. */
+const BROKEN_IMAGES_MAX = 20;
+/** How much of such an image's alt text its line shows. */
+const ALT_TEXT_MAX = 100;
 
 interface RawSummary {
   title: string;
@@ -175,6 +183,8 @@ interface RawSummary {
   textShown: number;
   textTotal: number;
   textCapped: boolean;
+  /** Images shown on the page whose file did not load, listed or not. */
+  brokenImages: number;
   /** Places whose content the summary does not read, counted when shown on the page. */
   unread: {
     frames: number;
@@ -254,6 +264,8 @@ export async function readDomSummary(
         textMax,
         valueMax,
         selectedMax,
+        brokenMax,
+        altMax,
         sensitiveHint,
       }) => {
         const root = document.body;
@@ -261,8 +273,9 @@ export async function readDomSummary(
 
         // ── 1. Text nodes, in document order ──────────────────────
         // A null text is a separator (a <br> or whitespace between inline
-        // elements): it adds a space to whatever line it falls in.
-        const pieces: Array<{ owner: Element; text: string | null }> = [];
+        // elements): it adds a space to whatever line it falls in. An image
+        // whose file did not load is noted at its place, to get a line there.
+        const pieces: Array<{ owner: Element; text: string | null; image?: HTMLImageElement }> = [];
         const owners = new Set<Element>();
         let textNodes = 0;
         let capped = false;
@@ -272,6 +285,15 @@ export async function readDomSummary(
             if (n.nodeType === Node.ELEMENT_NODE) {
               const el = n as Element;
               if (el.tagName === "BR" && el.parentElement) pieces.push({ owner: el.parentElement, text: null });
+              // Finished loading with nothing to draw. One that never had an
+              // address (a lazy-loading script fills it in later) is also
+              // "complete", but nothing failed.
+              if (el.tagName === "IMG" && el.parentElement) {
+                const image = el as HTMLImageElement;
+                if (image.complete && image.naturalWidth === 0 && (image.currentSrc || image.hasAttribute("src"))) {
+                  pieces.push({ owner: el.parentElement, text: null, image });
+                }
+              }
               continue;
             }
             const owner = n.parentElement;
@@ -291,10 +313,21 @@ export async function readDomSummary(
           }
         }
 
-        const CONTROL =
-          'a, button, input, select, textarea, [role="button"], [role="link"], ' +
+        // An <a> with no address, role, tabindex or onclick is plain text:
+        // it cannot be focused or followed. `*|href` also covers the
+        // xlink:href of a link inside an SVG. A click handler added by
+        // script leaves no trace in the page, so an element that has only
+        // that is not listed; an onclick on <html> or <body> is the page's
+        // own, not a control's.
+        const EDITABLE = '[contenteditable]:not([contenteditable="false" i])';
+        const OWN_CONTROL =
+          'a[*|href], a[role], a[tabindex], a[onclick], button, input, select, textarea, [role="button"], [role="link"], ' +
           '[role="tab"], [role="menuitem"], [role="checkbox"], [role="radio"], ' +
           '[role="switch"], [role="combobox"], [tabindex]:not([tabindex="-1"])';
+        // These are usable too, but their words are also the page's text: a
+        // question above its answer, a paragraph being edited, a table row.
+        const TEXT_CONTROL = `details > summary:first-of-type, ${EDITABLE}, [onclick]:not(html, body)`;
+        const CONTROL = `${OWN_CONTROL}, ${TEXT_CONTROL}`;
         const controls = Array.from(document.querySelectorAll(CONTROL));
 
         // ── 2. Visibility ─────────────────────────────────────────
@@ -789,6 +822,8 @@ export async function readDomSummary(
           expanded: "" | "true" | "false";
           selected: string[] | null;
           selectedTotal: number;
+          options: number | null;
+          editable: boolean;
         }> = [];
         let totalInteractive = 0;
         const listedInFull = new Set<Element>();
@@ -879,7 +914,19 @@ export async function readDomSummary(
           // A closed <details> shows only its <summary>.
           const shownPart =
             tag === "details" && !(el as HTMLDetailsElement).open ? el.querySelector(":scope > summary") : el;
-          const fullText = (shownPart?.textContent ?? "").trim().replace(/\s+/g, " ");
+          // A row or an editable block can hold several cells or paragraphs:
+          // innerText keeps them apart. A <select> is named by the option it shows, not by all of
+          // them run together; which one a sensitive field shows is its value.
+          const ownControl = el.matches(OWN_CONTROL);
+          let fullText = (ownControl ? null : (el as HTMLElement).innerText) ?? shownPart?.textContent ?? "";
+          let options: number | null = null;
+          if (tag === "select") {
+            const select = el as HTMLSelectElement;
+            const chosen = select.selectedOptions[0];
+            options = select.options.length;
+            fullText = isMultiSelect || isSensitiveField || !chosen ? "" : chosen.label || chosen.text;
+          }
+          fullText = fullText.trim().replace(/\s+/g, " ");
           // A field shows its value or placeholder, and an input button its
           // value (or the browser's own "Submit" or "Reset"): a title there
           // is only a tooltip. Only a textarea and text-like inputs show a
@@ -931,13 +978,21 @@ export async function readDomSummary(
             required: el.matches(":required") || ariaState("aria-required", ["true"]) === "true",
             checked: checked as "" | "true" | "false" | "mixed",
             pressed: ariaState("aria-pressed", ["true", "false", "mixed"]) as "" | "true" | "false" | "mixed",
-            expanded: ariaState("aria-expanded", ["true", "false"]) as "" | "true" | "false",
+            // A <summary> says whether its <details> is open.
+            expanded: (ariaState("aria-expanded", ["true", "false"]) ||
+              (tag === "summary" ? String((el.parentElement as HTMLDetailsElement).open === true) : "")) as
+              | ""
+              | "true"
+              | "false",
             selected,
             selectedTotal,
+            options,
+            editable: el.matches(EDITABLE),
           });
           // The list shows the start of a control's text; when that is all
-          // of its text, the text need not be repeated below.
-          if (fullText.length <= textMax) listedInFull.add(el);
+          // of its text, the text need not be repeated below. See
+          // TEXT_CONTROL for the ones whose text stays there.
+          if (fullText.length <= textMax && ownControl) listedInFull.add(el);
         }
 
         // ── 4. Group visible text into lines ──────────────────────
@@ -949,11 +1004,38 @@ export async function readDomSummary(
         // button, a menu of links) is not repeated; a sentence with a link
         // in it keeps all of its words.
         const blockOf = new Map<Element, Element>();
-        const lineOrder: Array<{ key: Element; kind: "text" | "row" | "heading" }> = [];
+        const lineOrder: Array<{ key: Element; kind: "text" | "row" | "heading" | "image" }> = [];
         const lineSeen = new Set<Element>();
         const lineHasOwnText = new Set<Element>();
         const acc = new Map<Element, { text: string; last: Element | null }>();
+        let brokenImages = 0;
         for (const piece of pieces) {
+          if (piece.image) {
+            // Judged like text, with one difference: a broken image with an
+            // empty alt has no size, however large it was meant to be, so
+            // its parent's box is judged instead. One made 1 pixel or less
+            // is a counter, not a picture.
+            const image = piece.image;
+            const box = image.getBoundingClientRect();
+            const [w, h] = [image.getAttribute("width"), image.getAttribute("height")];
+            if (w !== null && h !== null && parseFloat(w) <= 1 && parseFloat(h) <= 1) continue;
+            const sized = box.width > 0 && box.height > 0;
+            if (sized && box.width <= 1 && box.height <= 1) continue;
+            const check = (image as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+            if (check && !check.call(image, { checkVisibilityCSS: true, visibilityProperty: true })) continue;
+            const seen = sized ? image : piece.owner;
+            if (outOfSight(seen, seen.getBoundingClientRect()) || faded(image)) continue;
+            brokenImages++;
+            if (brokenImages > brokenMax) continue;
+            const alt = (image.getAttribute("alt") ?? "").replace(/\s+/g, " ").trim();
+            const shownAlt = alt.length > altMax ? `${Array.from(alt).slice(0, altMax).join("")}…` : alt;
+            acc.set(image, {
+              text: shownAlt ? `[image not loaded: ${JSON.stringify(shownAlt)}]` : "[image not loaded]",
+              last: null,
+            });
+            lineOrder.push({ key: image, kind: "image" });
+            continue;
+          }
           let block = blockOf.get(piece.owner);
           if (!block) {
             const path: Element[] = [];
@@ -1023,8 +1105,14 @@ export async function readDomSummary(
         // ── 5. Lines, within the budget ───────────────────────────
         const headingItems: Array<[Element, string]> = [];
         // Each line, in page order, with how many times it appears.
-        const times = new Map<string, number>();
+        const entries: Array<{ text: string; n: number }> = [];
+        const times = new Map<string, { text: string; n: number }>();
         for (const { key, kind } of lineOrder) {
+          // One line for each image, also when two say the same.
+          if (kind === "image") {
+            entries.push({ text: acc.get(key)?.text ?? "", n: 1 });
+            continue;
+          }
           if (kind !== "heading" && !lineHasOwnText.has(key)) continue;
           let text: string;
           if (kind === "row") {
@@ -1044,7 +1132,13 @@ export async function readDomSummary(
             headingItems.push([key, text]);
             continue;
           }
-          times.set(text, (times.get(text) ?? 0) + 1);
+          const known = times.get(text);
+          if (known) known.n++;
+          else {
+            const entry = { text, n: 1 };
+            times.set(text, entry);
+            entries.push(entry);
+          }
         }
 
         // A heading with no text shown in it (a logo with alt text) is named
@@ -1086,7 +1180,7 @@ export async function readDomSummary(
         let shown = 0;
         let total = 0;
         let full = false;
-        for (const [text, n] of times) {
+        for (const { text, n } of entries) {
           const mark = n > 1 ? ` (×${n})` : "";
           total += (total > 0 ? 1 : 0) + text.length + mark.length;
           if (full) continue;
@@ -1230,6 +1324,7 @@ export async function readDomSummary(
           textShown: shown,
           textTotal: total,
           textCapped: capped,
+          brokenImages,
           unread,
         };
       },
@@ -1243,6 +1338,8 @@ export async function readDomSummary(
         textMax: CONTROL_TEXT_MAX,
         valueMax: CONTROL_VALUE_MAX,
         selectedMax: SELECTED_MAX,
+        brokenMax: BROKEN_IMAGES_MAX,
+        altMax: ALT_TEXT_MAX,
         sensitiveHint: SENSITIVE_FIELD_HINT,
         minFontPx: MIN_FONT_PX,
         minContrast: MIN_CONTRAST,
@@ -1302,6 +1399,11 @@ export async function readDomSummary(
   ].join("\n");
 
   const textLines = [...lines];
+  if (raw.brokenImages > BROKEN_IMAGES_MAX) {
+    textLines.push(
+      `(${raw.brokenImages.toLocaleString("en-US")} images did not load; the first ${BROKEN_IMAGES_MAX} are listed)`,
+    );
+  }
   if (raw.textCapped || raw.textTotal > raw.textShown) {
     const of = raw.textCapped
       ? `more than ${raw.textTotal.toLocaleString("en-US")}`
@@ -1390,12 +1492,14 @@ function formatControl(c: RawControl, pageUrl: string): string {
           ? " [pressed: mixed]"
           : "",
     c.expanded === "true" ? " [expanded]" : c.expanded === "false" ? " [collapsed]" : "",
+    c.editable ? " [editable]" : "",
     ">",
     c.text ? ` ${quote(c.textCut ? `${c.text}…` : c.text)}` : "",
     c.value ? ` value=${quote(c.valueTotal > 0 ? `${c.value}…` : c.value)}` : "",
     c.value && c.valueTotal > 0 ? ` (${c.valueTotal} characters)` : "",
     Array.isArray(c.selected) ? ` selected=[${c.selected.map((v) => quote(String(v))).join(", ")}]` : "",
     Array.isArray(c.selected) && c.selectedTotal > c.selected.length ? ` (${c.selectedTotal} selected)` : "",
+    typeof c.options === "number" ? ` options: ${c.options}` : "",
   ]
     .filter(Boolean)
     .join("");

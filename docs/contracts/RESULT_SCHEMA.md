@@ -82,6 +82,28 @@ full-page capture wider than the viewport (times the device pixel ratio)
 also gets the separate viewport capture. `layout` is absent when the page
 could not be measured.
 
+### The page summary: controls and images
+
+`dom.summary` lists the page's headings and controls. A control's line has
+its element and id, its type, role, label and address, its state (`[checked]`,
+`[expanded]`, `[editable]`, ...), its text, and its value. A `<select>` is
+named by the option it shows and ends with `options: N`, the number of
+options it has; a `<select multiple>` lists the selected values instead
+(`selected=["a", "b"]`).
+
+Listed are links, buttons, form fields, elements with an interactive role or
+a `tabindex`, the `<summary>` of a `<details>`, editable areas
+(`contenteditable`) and elements with an `onclick` attribute. An `<a>` with
+no `href`, `role`, `tabindex` or `onclick` is plain text. A click handler
+that a script adds (`addEventListener`, and most frameworks) cannot be seen
+from the page, so an element that has nothing else is not listed: its text is
+in `dom.text_excerpt`, and a selector for it works in `act`.
+
+`dom.text_excerpt` has a line `[image not loaded: "alt text"]` where an image
+whose file did not load stands, or `[image not loaded]` when it has no alt
+text: at most 20, then a line with their total. Images that loaded, and ones
+still loading, add nothing.
+
 ### The default page wait and `may_still_be_loading`
 
 When a call gives no `wait_for`, `see`, `act` (its first navigation),

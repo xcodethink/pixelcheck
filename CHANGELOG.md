@@ -50,6 +50,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and three or more placeholder blocks, so such a page was captured
   unfinished and not flagged. It is now waited for within the same 3
   seconds, and flagged `may_still_be_loading` when that is not enough.
+- **A `<select>` in the page summary is named by the option it shows.** Its
+  options' texts were run together ("Label OneLabel Two"), with nothing to
+  say which was selected. The line now reads
+  `"Label Two" value="2" options: 2`.
+- **The page summary lists more of what can be used**: the `<summary>` of a
+  `<details>` (with whether it is open), editable areas, and elements with an
+  `onclick` attribute. An `<a>` with no `href`, `role`, `tabindex` or
+  `onclick` is no longer counted as a control; its text stays in the text.
+- **An image that did not load is mentioned in the page text**, as
+  `[image not loaded: "alt text"]` at its place. Nothing in the summary said
+  so before. At most 20 are listed, then their total.
+
+### Known limits
+
+- An element that is clickable only through a handler a script added is not
+  listed among the controls: the page holds no trace of it. Its text is in
+  the page text, and a selector for it works in `act`.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 
