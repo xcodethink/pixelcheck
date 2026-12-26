@@ -409,6 +409,22 @@ pixelcheck run --project projects/my-app --min-score 7.5
 # Exit code 3 if overall score < 7.5 (1 if a scenario failed)
 ```
 
+## Running Tests
+
+`pixelcheck test` runs your project's [Playwright](https://playwright.dev) tests, with nothing else to install and no API key:
+
+```bash
+pixelcheck test --init                        # write a configuration and an example test
+pixelcheck test                               # run all tests
+pixelcheck test tests/e2e/login.spec.ts       # one file; add :12 for the test on line 12
+pixelcheck test --grep "checkout" --workers 4 --retries 1
+pixelcheck test --update-baselines            # accept the new look of the pages
+```
+
+Tests are ordinary Playwright files that import from `@playwright/test`, so they run without PixelCheck too. A project that has its own `@playwright/test` is tested with that copy, any other with the one PixelCheck brings, and the last line of a run says which. The exit code is 0 when all pass, 1 when a test fails, 2 when no test could be run and 130 when the run was interrupted. The report, and the trace and screenshot of each failure, are in `reports/tests/`.
+
+Your tests are your own code: they run with your user's rights, and the network guard of the MCP tools does not apply to them. See [docs/running-tests.md](docs/running-tests.md) for how files are found, baseline images, time limits and what stays on disk.
+
 ## Quick Start
 
 This walks through CLI audits. To give your AI agent a browser instead, see [MCP Server](#mcp-server): it uses a global install (`npm install -g pixelcheck`) so your client can find `pixelcheck-mcp`.

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`pixelcheck test`** runs the project's Playwright tests, without a key and
+  without installing Playwright first. It uses the project's own
+  `@playwright/test` if there is one, and otherwise the Playwright that
+  PixelCheck brings. `--init` writes a configuration and an example test.
+  A run without any test, or without complete results, never counts as
+  passed. Interrupting a run ends its browsers and its web server. See
+  [docs/running-tests.md](docs/running-tests.md).
 - **The screenshot can be in the reply.** `see` and `act` take
   `inline_image: true` and put it in the reply as a JPEG, so its file need
   not be opened in a second call. A page taller than about 1,700 px is cut
