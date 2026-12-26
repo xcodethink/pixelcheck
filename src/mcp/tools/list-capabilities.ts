@@ -107,7 +107,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_PRIVATE",
       description:
-        "Set to 1 to let the tools open private network addresses, which are blocked otherwise; link-local addresses (169.254.0.0/16) stay blocked unless PIXELCHECK_ALLOW_HOSTS names them. It does not open this machine: localhost, 127.0.0.1 and [::1] open without it, and other spellings such as 0.0.0.0 stay closed.",
+        "1: the tools may open private network addresses, which are blocked otherwise. Link-local ones (169.254.0.0/16) stay blocked unless PIXELCHECK_ALLOW_HOSTS names them. localhost, 127.0.0.1 and [::1] open without it; other spellings such as 0.0.0.0 stay closed.",
       scope: "network",
       default: "",
       required: false,
@@ -115,7 +115,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_HOSTS",
       description:
-        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked.",
+        "Hosts the tools may open, and pages may reach, even when private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked.",
       scope: "network",
       default: "",
       required: false,
@@ -123,7 +123,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_UPSTREAM_RESOLVES",
       description:
-        "Set to 1 when the tools reach the web through an http:// proxy (HTTPS_PROXY or HTTP_PROXY) that must look names up itself, such as a corporate proxy for names this machine cannot resolve. Without it, the network guard sends that proxy only the addresses it checked. With it, the proxy gets the name, and must refuse private and local addresses itself.",
+        "1: the http:// proxy in HTTPS_PROXY or HTTP_PROXY looks names up itself, as a corporate proxy may have to. It then gets the name, not only the addresses the network guard checked, and must refuse private and local addresses itself.",
       scope: "network",
       default: "",
       required: false,
@@ -131,7 +131,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_BLOCK_LOOPBACK",
       description:
-        "Set to 1 to refuse localhost, 127.0.0.1, [::1] and every other address of this machine, whatever else is set.",
+        "1: refuse localhost, 127.0.0.1, [::1] and every other address of this machine, whatever else is set.",
       scope: "network",
       default: "",
       required: false,
@@ -139,7 +139,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_SKIP_BROWSER_DOWNLOAD",
       description:
-        "Set to 1 to skip the browser download when the package is installed (PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 works too). Install it later with `pixelcheck install`.",
+        "1: do not download the browser when the package is installed (PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 works too). Install it later with `pixelcheck install`.",
       scope: "browser",
       default: "",
       required: false,
@@ -147,9 +147,23 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_STEALTH",
       description:
-        "1: audits hide that the browser is automated (webdriver, plugins, WebGL, canvas and audio noise). Default off.",
+        "1: audits hide that the browser is automated (webdriver, plugins, WebGL, canvas and audio noise).",
       scope: "browser",
       default: "",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_MAX_SESSIONS",
+      description: "Most sessions open at once.",
+      scope: "browser",
+      default: "3",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_SESSION_IDLE_MINUTES",
+      description: "Minutes an unused session stays open.",
+      scope: "browser",
+      default: "30",
       required: false,
     },
     {
@@ -163,7 +177,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_DIAGNOSTICS",
       description:
-        "full: all page diagnostics in `see` and `act` replies, not a one-line summary and a file. A call's `diagnostics` argument wins.",
+        "full: all page diagnostics in `see` and `act` replies, not a one-line summary and a file. A call's `diagnostics` wins.",
       scope: "artifacts",
       default: "summary",
       required: false,
@@ -195,7 +209,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_RESULT_CACHE_DISABLED",
       description:
-        "Set to 1/true/yes to turn the result cache off.",
+        "1/true/yes turns the result cache off.",
       scope: "cache",
       default: "",
       required: false,
@@ -225,7 +239,7 @@ function envTable(): Array<{
     },
     {
       name: "AUDIT_COST_GUARD_DISABLED",
-      description: "Set to 1/true/yes to turn the cost guard off.",
+      description: "1/true/yes turns the cost guard off.",
       scope: "cost_guard",
       default: "",
       required: false,
@@ -291,7 +305,7 @@ function envTable(): Array<{
     },
     {
       name: "AUDIT_MEMORY_DISABLED",
-      description: "Set to 1/true/yes to turn agent memory off.",
+      description: "1/true/yes turns agent memory off.",
       scope: "memory",
       default: "",
       required: false,
@@ -305,7 +319,7 @@ function envTable(): Array<{
     },
     {
       name: "AUDIT_PLAN_CACHE_DISABLED",
-      description: "Set to 1/true/yes to turn the planner's cache off.",
+      description: "1/true/yes turns the planner's cache off.",
       scope: "memory",
       default: "",
       required: false,
@@ -313,7 +327,7 @@ function envTable(): Array<{
     // ── logging ───────────────────────────────────────────
     {
       name: "LOG_LEVEL",
-      description: "pino log level: trace | debug | info | warn | error | fatal.",
+      description: "trace | debug | info | warn | error | fatal.",
       scope: "logging",
       default: "info",
       required: false,

@@ -86,6 +86,7 @@ const EXECUTION_RESULTS = new Set([
 /** Keys a failure reply leads with, in this order, when present. */
 const FAILURE_LEAD_KEYS = [
   "error",
+  "error_code",
   "url_input",
   "screenshot",
   "screenshot_path",

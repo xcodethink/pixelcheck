@@ -183,12 +183,13 @@ describe.skipIf(!runnable)("unpacking a browser", () => {
     archiver("unzip", 'mkdir -p "$5/part"; echo half > "$5/part/file"; exec sleep 60');
     archiver("tar", "exec sleep 60");
     serve(shellZip());
-    _setUnpackLimitForTests(500);
+    // Long enough for a busy machine to start the archiver, which then says so.
+    _setUnpackLimitForTests(2000);
     const at = Date.now();
     const heal = await ensureHeadlessShell();
-    expect(Date.now() - at).toBeLessThan(5000);
+    expect(Date.now() - at).toBeLessThan(6500);
     expect(heal.status).toBe("error");
-    expect(heal.message).toMatch(/unpacking it took longer than 0\.5 s/);
+    expect(heal.message).toMatch(/unpacking it took longer than 2 s/);
     expect(heal.message).toMatch(/deleted/);
     expect(heal.message).toMatch(/npx playwright install chromium-headless-shell/);
     // The limit is for the whole step, so the second archiver is not started.

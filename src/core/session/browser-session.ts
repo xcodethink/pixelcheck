@@ -18,6 +18,7 @@ import { CallCancelledError, runInCallScope, settlesWithin } from "../call-scope
 import { deleteAtExit, keepAtExit } from "../delete-at-exit.js";
 import { getLogger } from "../logger.js";
 import { followPage } from "../net-guard/navigation.js";
+import { PageNotAnsweringError, withinReadLimit } from "../page-read-limit.js";
 import type { NetGuardPolicy } from "../net-guard/policy.js";
 import {
   closeScope,
@@ -47,9 +48,11 @@ const HUNG_CLOSE_GRACE_MS = 500;
 /** How long the work of a cancelled call may go on before its tab is closed, and then its browser. */
 const CANCELLED_WORK_LIMIT_MS = 10_000;
 const CLOSED_TAB_WORK_LIMIT_MS = 5_000;
+/** How long a page gets to answer after a call that failed. */
+const PAGE_PING_LIMIT_MS = 2_000;
 /** How long the closing of one tab is waited for. */
 const TAB_CLOSE_LIMIT_MS = 2_000;
-/** How many calls in a row may time out on a tab before it is replaced. */
+/** How many calls in a row may leave a page that does not answer before its tab is replaced. */
 const TIMEOUTS_BEFORE_NEW_TAB = 2;
 export const MAX_TABS = 10;
 
@@ -83,10 +86,13 @@ export interface SessionLease {
   usePage(page: Page): void;
   /** Close the current tab, which may be stuck, and go on in a new, empty one. */
   replacePage(): Promise<Page>;
-  /** Say that the page did not answer in time. After two such calls in a row the tab is replaced. */
-  timedOut(): void;
-  /** True once the browser has gone: whatever failed since then failed for that reason. */
-  readonly lost: boolean;
+  /**
+   * Look at what is left after a call that failed: the `session_lost` error
+   * when the browser has gone, which is then why the call failed. When only
+   * the page does not answer, that is counted: after two such calls in a row
+   * the tab is replaced.
+   */
+  checkAfterFailure(): Promise<SessionError | undefined>;
 }
 
 export interface LeaseRequest {
@@ -106,6 +112,8 @@ export class BrowserSession {
   private starting: Promise<void> | undefined;
   private browser: SessionBrowser | undefined;
   private current: Page | undefined;
+  /** The size a call last asked for, for the tabs after it too. */
+  private viewport: Viewport | undefined;
   private readonly crashed = new WeakSet<object>();
   /** A tab the session itself is opening does not count towards the limit. */
   private ownTab = false;
@@ -251,23 +259,31 @@ export class BrowserSession {
     const call = currentNetGuard();
     const detach = call ? recordAlsoIn(this.scope, call) : undefined;
     let began = false;
-    let timedOut = false;
+    let stuck = false;
     const cancel = this.watchCancel(signal);
     try {
       return await runInNetGuardScope(this.scope, async () => {
         await this.preparePage(request);
         if (signal?.aborted) throw new CallCancelledError(signal.reason);
         began = true;
-        return await work(this.lease(opened, notices, () => (timedOut = true)));
+        return await work(
+          this.lease(opened, notices, async () => {
+            if (signal?.aborted) return undefined;
+            // The failure can arrive before the news that the browser has gone.
+            if (!(await this.healthy())) return this.lostDuring(tool, true, undefined);
+            stuck = !(await settlesWithin(this.current!.evaluate(() => 0), PAGE_PING_LIMIT_MS));
+            return undefined;
+          }),
+        );
       });
     } catch (err) {
-      // The failure can arrive before the news that the browser has gone.
+      if (err instanceof PageNotAnsweringError) stuck = true;
       if (!signal?.aborted && !(await this.healthy())) throw this.lostDuring(tool, began, err);
       throw err;
     } finally {
       cancel.stop();
       detach?.();
-      this.timeouts = timedOut ? this.timeouts + 1 : 0;
+      this.timeouts = stuck ? this.timeouts + 1 : 0;
       // Said in this call's reply, unless the call was cancelled before it had one.
       if (began || !signal?.aborted) this.notices = [];
       if (began && signal?.aborted) {
@@ -285,16 +301,16 @@ export class BrowserSession {
     }
   }
 
-  private lease(opened: boolean, notices: SessionNotice[], onTimeout: () => void): SessionLease {
+  private lease(
+    opened: boolean,
+    notices: SessionNotice[],
+    checkAfterFailure: SessionLease["checkAfterFailure"],
+  ): SessionLease {
     const page = (): Page => this.current!;
-    const lost = (): boolean => this.over;
     return {
       session: this.name,
       get page() {
         return page();
-      },
-      get lost() {
-        return lost();
       },
       context: this.browser!.context,
       settings: this.settings,
@@ -305,7 +321,7 @@ export class BrowserSession {
         this.timeouts = 0;
       },
       replacePage: () => this.replacePage(),
-      timedOut: onTimeout,
+      checkAfterFailure,
     };
   }
 
@@ -328,13 +344,16 @@ export class BrowserSession {
       await this.replacePage();
       say(
         "tab_replaced",
-        `The page in session ${this.name} did not answer in ${TIMEOUTS_BEFORE_NEW_TAB} calls in a row, so its tab was replaced by an empty one. The session's sign-ins are kept.`,
+        `The page in session ${this.name} did not answer in ${TIMEOUTS_BEFORE_NEW_TAB} calls in a row, so its tab was replaced by an empty one. The session's cookies are kept.`,
       );
     }
     if (request.needsPage && this.url === "about:blank") {
       throw noPage(this.name, this.notices);
     }
-    if (request.viewport) await this.current!.setViewportSize(request.viewport);
+    if (request.viewport) this.viewport = request.viewport;
+    const size = this.viewport;
+    // Again for a tab that was opened, or taken, since the call that asked for it.
+    if (size) await withinReadLimit(this.current!.setViewportSize(size), "changing its size");
   }
 
   private async replacePage(): Promise<Page> {

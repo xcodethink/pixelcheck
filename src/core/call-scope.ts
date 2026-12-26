@@ -46,6 +46,34 @@ export function throwIfCallCancelled(): void {
 }
 
 /**
+ * The current call's cancel signal as an option for a Playwright action or
+ * navigation, which then ends as soon as the call is cancelled, also when
+ * the browser stays open; nothing outside a call.
+ */
+export function endsWithCall(): { signal?: AbortSignal } {
+  const signal = scope.getStore();
+  return signal ? { signal } : {};
+}
+
+/** `work`, or a `CallCancelledError` as soon as the current call is cancelled. The work itself is not stopped. */
+export async function orCancelled<T>(work: Promise<T>): Promise<T> {
+  const signal = scope.getStore();
+  if (!signal) return work;
+  work.catch(() => undefined);
+  if (signal.aborted) throw new CallCancelledError(signal.reason);
+  let onAbort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new CallCancelledError(signal.reason));
+  });
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await Promise.race([work, cancelled]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/**
  * What a failure caught inside the call is reported as: `CallCancelledError`
  * when the call had already been cancelled when the failure was caught (the
  * cancel closed what it was waiting on), otherwise the failure itself. Call
