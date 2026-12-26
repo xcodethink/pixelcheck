@@ -17,6 +17,7 @@ import {
   type Page,
   type Cookie,
 } from "playwright";
+import { readEnvForFile } from "./private-env.js";
 import type { Persona } from "./types.js";
 import { meterStagehandCall } from "./stagehand-spend.js";
 import { getLogger } from "./logger.js";
@@ -509,7 +510,7 @@ export async function createStagehandWrapper(
   if (tracesDir) fs.mkdirSync(tracesDir, { recursive: true });
 
   const proxyEnv = opts.persona.proxy_env;
-  const proxyUrl = proxyEnv ? process.env[proxyEnv] : undefined;
+  const proxyUrl = proxyEnv ? readEnvForFile(proxyEnv) : undefined;
   // Inside an MCP tool call the browser goes through the network guard
   // (src/core/net-guard), which forwards through the persona's proxy, if
   // any. The server closes the guard when the call ends.

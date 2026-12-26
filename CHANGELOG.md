@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   An id names the folder results are written to, and `../../x` used to place
   them outside the report folder. If a file of yours is refused, change its
   id (and the scenarios' `applies_to` lists that name it).
+- **Scenarios and personas cannot read PixelCheck's own secrets.** A file
+  that names `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ADMIN_COOKIE`,
+  `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID`, in
+  `${env.…}`, a persona's `test_credentials` or its `proxy_env`, no longer
+  loads, so a copied scenario cannot send them to an address it chooses.
+  If the site under test needs the same value, set it under another name.
 
 ### Fixed
 
