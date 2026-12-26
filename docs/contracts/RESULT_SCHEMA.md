@@ -124,8 +124,9 @@ was given; an explicit value (`load`, `domcontentloaded`, `networkidle`, a
 selector) is used exactly as before, with no settle step. To wait for a
 specific element, pass it as `wait_for`.
 
-In `act`, a `click`, `fill`, `press` or natural-language step is waited for
-in the same way, up to 3 seconds, when the page is captured next: before a
+In `act`, a step that acts on the page (`click`, `fill`, `press`, `select`,
+`upload`, `drag`, `back`, a natural-language step, a `tab` step that switches
+or closes) is waited for in the same way, up to 3 seconds, when the page is captured next: before a
 `screenshot` or `note` step, and before the final capture. A click that
 opens another page is waited for until that page has settled. When the 3
 seconds run out, the capture is taken as the page stands and the result has
@@ -136,7 +137,23 @@ step's `duration_ms`.
 
 `navigated_to` on an `act` step is the page's address after the step, with
 credentials redacted. It is there only when the address changed during the
-step (or the wait after it), a `goto` step included.
+step (or the wait after it), a `goto` step included, and not when the steps
+went on in another tab.
+
+`output` on an `act` step is absent when the step has nothing to tell. Any
+step can have:
+
+- `warning`: PixelCheck's own words on what a caller should know.
+- `dialogs`: at most five, each `{ type, message?, answer }`, with `type`
+  one of `alert`, `confirm`, `prompt` and `beforeunload`, and `answer`
+  `accepted` or `dismissed`.
+- `opened_tabs`: `{ index, title, url }` for each tab that opened.
+- `downloads`: file names. No file is saved.
+
+A `tab` step has `tabs`, every open tab, with `current: true` on the one in
+use. A `select` step has `selected`, the labels chosen after it, or
+`options`, at most 20 labels of the list, when it failed for want of one. An
+`upload` step has `uploaded`, `{ name, bytes }` for each file.
 
 The address and title are read just before the screenshot (for `act`, the
 final one), and the text and layout just after it. With the default wait,
@@ -262,8 +279,8 @@ A page that cannot be opened is an ordinary result with `status: "error"`.
 
 ### Page text in MCP replies is fenced
 
-In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
-`diagnose`, each string the page wrote is wrapped in a fence:
+In the MCP replies of `see`, `act`, `extract`, `judge`, `compare`,
+`diagnose` and `run_tests`, each string the page wrote is wrapped in a fence:
 
 ```
 <<<UNTRUSTED:3f9a2c1d from https://example.com>>>Pricing<<<END:3f9a2c1d>>>
@@ -272,7 +289,9 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
 - **Fenced fields:** in every page capture (an object with a string
   `url_final`), `title`, each entry of `dom.headings`, `dom.summary`,
   `dom.text_excerpt`, the console messages and their locations, the title
-  and text of each popup, `navigated_to` on a step, the `url` of each entry
+  and text of each popup, `navigated_to` on a step, and in a step's `output`
+  the `message` of each dialog, the title and address of each tab (with that
+  tab's origin), `downloads`, `selected` and `options`, the `url` of each entry
   of `diagnostics.failures`,
   storage keys, cookie names, and cookie paths other than short plain ones
   such as `/` or `/app` (letters, digits, `/`, `_` and `-`). The origin is
@@ -285,6 +304,9 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
   steps in `act`, and the verdicts, findings and summaries of `judge`,
   `compare`, `diagnose` and visual scoring. `compare`'s verdicts on the pair
   name both sites.
+- **What Playwright said** in a `run_tests` reply (`detail`, and `error` of
+  each failure) is fenced as a whole, since it quotes the page. The header
+  says `from tests:`.
 - **In an error message** only the part the page or a model wrote is fenced
   (a covering element, a script error, a model reply PixelCheck could not
   read); PixelCheck's own words stay outside the fence. An `act` result's
@@ -508,6 +530,7 @@ Generated JSON Schemas live at [`docs/schemas/`](../schemas/). Index: [`docs/sch
 | ListPersonasResult        | `list-personas-result.schema.json`         | MCP `list_personas`                               |
 | ListScenariosResult       | `list-scenarios-result.schema.json`        | MCP `list_scenarios`                              |
 | HistoryEntry              | `history-entry.schema.json`                | `loadHistory` / MCP `get_last_report`             |
+| RunTestsResult            | `run-tests-result.schema.json`             | MCP `run_tests`                                   |
 | PersonaSummary            | `persona-summary.schema.json`              | nested under ListPersonasResult                   |
 | JudgementRequest          | `judgement-request.schema.json`            | MCP `judge`, `compare`, `diagnose`, `extract`, when the caller judges |
 

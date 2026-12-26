@@ -72,6 +72,12 @@ These images belong to your tests. The folder `baselines/`, which audits use, is
 
 PixelCheck counts the assertions (`expect(...)`) and the `skip` and `fixme` marks written in the test files of a run. When the same files have fewer assertions, or more tests left out, than in the run before, a note says so. It is a reminder, not a check: it reads the code and does not know why it changed.
 
+## Letting an AI agent run them
+
+The MCP tool `run_tests` runs the same tests with the same rules, in the folder the MCP server was started in. It takes `files`, `grep`, `workers`, `retries` and `timeout_ms`, and it has no way to update baseline images. Its reply has at most ten failures and 6,000 characters; what Playwright said is marked as text that may come from a page, and passwords, tokens and card numbers from the environment and the project's `.env` files are taken out.
+
+An agent that is asked to make tests pass can also make them check less. The tool's description tells it not to, and its reply has the number of assertions and a note when there are fewer. Neither can stop an agent that edits the test files itself, so read the changes to your tests.
+
 ## What a test may do
 
 The test files are your own code. They run with your user's rights, like any script in the project: they can read files, start processes and reach any address, and the network guard of the MCP tools does not apply to them. Read tests you did not write before you run them.

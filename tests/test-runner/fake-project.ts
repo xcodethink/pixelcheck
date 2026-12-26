@@ -17,7 +17,9 @@ fs.writeFileSync(path.join(__dirname, "started.json"), JSON.stringify({
   args: process.argv.slice(2), cwd: process.cwd(), env: process.env, execArgv: process.execArgv, pid: process.pid,
 }));
 if (plan.print) console.log(plan.print);
-if (plan.results !== undefined) fs.writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, plan.results);
+const output = process.argv.find((a) => a.startsWith("--output="))?.slice("--output=".length) ?? "";
+const results = plan.results?.replaceAll("{output}", JSON.stringify(output).slice(1, -1));
+if (results !== undefined) fs.writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, results);
 if (plan.report) {
   fs.mkdirSync(process.env.PLAYWRIGHT_HTML_OUTPUT_DIR, { recursive: true });
   fs.writeFileSync(path.join(process.env.PLAYWRIGHT_HTML_OUTPUT_DIR, "index.html"), "<html></html>");
@@ -27,6 +29,7 @@ else process.exit(plan.exitCode ?? 0);
 `;
 
 export interface Plan {
+  /** What it writes; `{output}` in it becomes the folder it was given for traces and pictures. */
   results?: string;
   report?: boolean;
   exitCode?: number;

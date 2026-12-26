@@ -66,6 +66,8 @@ export const launchSessionBrowser: SessionLauncher = async (opts) => {
         timezoneId: opts.timezone,
         userAgent: opts.userAgent,
         proxy: opts.proxy,
+        // A download is told, not saved.
+        acceptDownloads: false,
         // The server closes its sessions itself when a signal ends it.
         handleSIGINT: false,
         handleSIGTERM: false,

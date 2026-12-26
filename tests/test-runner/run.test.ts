@@ -232,9 +232,11 @@ describe("stopping a run", () => {
     const second = await run();
     expect(second).toMatchObject({ status: "error", playwright: null });
     expect(second.error).toContain("already running");
+    // The next one waits for a cancelled run to be over, and is not refused.
     cancel.abort();
-    await expect(first).rejects.toBeInstanceOf(CallCancelledError);
     project.plan({ results: oneFailed(), exitCode: 1 });
-    expect((await run()).status).toBe("failed");
+    const third = run();
+    await expect(first).rejects.toBeInstanceOf(CallCancelledError);
+    expect((await third).status).toBe("failed");
   });
 });

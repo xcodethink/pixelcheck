@@ -5,7 +5,7 @@
  * folder above them holds a Playwright. One test starts dist/cli.js, so
  * `npm run build` has to come first.
  */
-import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as net from "node:net";
 import * as os from "node:os";
@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CallCancelledError } from "../../src/core/call-scope.js";
 import { runTests, type RunTestsOptions } from "../../src/core/test-runner/run.js";
+import { processesUnder, running } from "../helpers/processes.js";
 import { writeFile } from "../test-runner/fake-project.js";
 
 const BUNDLED = path.resolve("node_modules/playwright");
@@ -48,30 +49,6 @@ function linkPlaywright(): void {
 }
 
 const run = (opts: Partial<RunTestsOptions> = {}) => runTests({ projectDir: dir, output: "file", ...opts });
-
-/** The pids of every process under `root`, itself included. */
-function processesUnder(root: number): number[] {
-  const rows = execFileSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" })
-    .trim()
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/).map(Number) as [number, number]);
-  const under = new Set([root]);
-  for (let before = 0; before !== under.size; ) {
-    before = under.size;
-    for (const [pid, parent] of rows) if (under.has(parent)) under.add(pid);
-  }
-  return [...under];
-}
-
-/** Those of `pids` that still run; one that has ended and waits to be collected does not count. */
-function running(pids: number[]): number[] {
-  const { stdout } = spawnSync("ps", ["-o", "pid=,stat=", "-p", pids.join(",")], { encoding: "utf8" });
-  return stdout
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/))
-    .filter(([pid, state]) => pid && !state!.startsWith("Z"))
-    .map(([pid]) => Number(pid));
-}
 
 async function freePort(): Promise<number> {
   const server = net.createServer();

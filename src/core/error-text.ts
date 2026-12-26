@@ -196,6 +196,10 @@ function summarize(message: string, log: string, ctx: ErrorContext, sent: boolea
       : "The browser could not start. Call the doctor tool to find out why, then retry.";
   }
 
+  if (/^\S+: Download is starting/.test(firstLine(message))) {
+    return `${url ?? "The address"} is a file to download, not a page, and PixelCheck saves no files. Open the page that links to it instead.`;
+  }
+
   const net = /net::ERR_([A-Z0-9_]+)(?: at (\S+))?/.exec(message);
   if (net) {
     const where = url ?? (net[2] ? clipText(net[2], 80) : "the page");

@@ -39,6 +39,12 @@ export const TEST_DIRS = ["tests/e2e", "e2e", "tests"] as const;
 /** The configuration files Playwright knows, in the order it looks for them. */
 export const CONFIG_FILES = ["ts", "js", "mts", "mjs", "cts", "cjs"].map((ext) => `playwright.config.${ext}`);
 
+/** Where Playwright puts the traces and pictures of failed tests, in the folder of the run. */
+export const ARTIFACTS_FOLDER = "test-results";
+
+/** How long a run waits for the one before it: a run that was just cancelled is still ending its processes. */
+const PREVIOUS_RUN_WAIT_MS = 3_000;
+
 /** How much of what Playwright printed is quoted when it wrote no results. */
 const OUTPUT_TAIL_CHARS = 1_000;
 
@@ -168,7 +174,7 @@ function runnerArgs(opts: RunTestsOptions, files: readonly TestFile[], config: s
     // Its value is optional, so another option has to follow it.
     ...(opts.updateBaselines ? ["--update-snapshots"] : []),
     "--reporter=list,json,html",
-    `--output=${path.join(runDir, "test-results")}`,
+    `--output=${path.join(runDir, ARTIFACTS_FOLDER)}`,
     "--pass-with-no-tests",
     ...(opts.grep === undefined ? [] : [`--grep=${opts.grep}`]),
     ...(opts.workers === undefined ? [] : [`--workers=${opts.workers}`]),
@@ -266,6 +272,8 @@ function projectRecord(projectDir: string): string {
 
 /** Run with the project's lock held. */
 async function runLocked(opts: RunTestsOptions, projectDir: string, record: string): Promise<TestRun> {
+  // It may have been cancelled while it waited for the lock.
+  if (opts.signal?.aborted) throw new CallCancelledError(opts.signal.reason);
   const files = (opts.files ?? []).map((f) => locateFile(projectDir, f));
   const own = CONFIG_FILES.map((name) => path.join(projectDir, name)).find((file) => fs.existsSync(file));
   const testDir = own ? null : testFolder(projectDir, files);
@@ -380,7 +388,7 @@ export async function runTests(opts: RunTestsOptions): Promise<TestRun> {
   try {
     // Two runs at once would share the web server, the test data and the baseline images.
     return await withFileLock(`${record}.lock`, () => runLocked(opts, projectDir, record), {
-      timeoutMs: 0,
+      timeoutMs: PREVIOUS_RUN_WAIT_MS,
       staleAfterMs: 60_000,
       refreshMs: 10_000,
     });

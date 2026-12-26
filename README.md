@@ -795,6 +795,7 @@ When it connects, the server sends the client a short set of instructions (what 
 | `judge` | primitive | You want a rubric-driven critique of one URL — aesthetic polish, dark-pattern risk, or any custom rubric. Returns per-criterion scores (0..10) + severity-graded findings with on-screen locations. No API key needed. |
 | `compare` | primitive | You want an A/B comparison of two URLs against the same rubric: a score and a winner per criterion, and the overall winner. No API key needed. |
 | `diagnose` | preset | You want a page-health report on one URL: performance, network, pop-ups, cookies, storage and visual findings, each with a severity and the evidence it cites. No API key needed. |
+| `run_tests` | preset | You want to run the project's own Playwright tests and get what failed: file, line, message, trace and screenshot. No API key needed. |
 | `list_personas` | meta | Discover the personas (a project's `personas/` folder, or the bundled ones): id, country, language, device, locale and viewport. |
 | `list_scenarios` | meta | Discover which scenarios are installed in a project. |
 | `list_capabilities` | meta | Every tool's kind, what it needs (API keys, a browser, project folders), result schema and cost band, plus the environment variables PixelCheck reads and the result-cache state, in under 10,000 characters. Call it to find out which tools need an API key, what a call may cost, or which environment variables apply. |
@@ -897,15 +898,27 @@ Each step kind:
 |---|---|---|
 | `goto` | 0 | Re-navigate. Supports `wait_for` (load / domcontentloaded / networkidle / CSS selector). |
 | `click` / `fill` / `press` / `wait` / `wait_for` / `scroll` | 0 | Direct Playwright. No LLM. |
+| `hover` | 0 | Puts the pointer over `selector` and gives a menu 0.3 s to open. |
+| `select` | 0 | Chooses in a `<select>` by one of `label`, `value` and `index` (from 0); an array chooses several. `output.selected` says what is chosen then, `output.options` which options there are when the asked one is not. |
+| `upload` | 0 | Gives a file field, or the button that opens one, up to 10 `files`. See [which files](#uploads) below. |
+| `drag` | 0 | Drags what the selector `from` matches onto what `to` matches. |
+| `tab` | 0 | `do`: `list`, `switch` or `close`, with the tab's number in `index`. After a switch the steps, the final screenshot and the page fields are that tab's. |
+| `back` | 0 | Goes back one page. Fails when there is none. |
 | `screenshot` | 0 | Writes `<label>.png` (default `step-<index>.png`) into the per-call artefacts dir; a name already used in the call gets `-2`, `-3`, and so on. |
 | `act` | ~1 LLM call | Stagehand-resolved natural-language action. Forces the engine to Stagehand for the whole session. Needs the optional component (`pixelcheck install agent`). |
 | `note` | ~$0.005 | One vision call against the current page. Works on either engine. |
 
 Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas/act-result.schema.json)) with `engine` (`"playwright"` | `"stagehand"`), `steps[]` (each with `status`, `duration_ms`, `cost_usd`, optional `screenshot` / `note` / `output` / `error`, and `navigated_to` when the page's address changed), final `dom` / `console` / `screenshot`, and total `cost_usd`. Failure semantics: `stop_on_error: true` (default) skips remaining steps after the first failure (recorded as `status: "skipped"`); `false` runs them all and the top-level `status` is `"error"` if any failed. Artefacts land under `$AUDIT_ACTS_DIR` or `~/.pixelcheck/acts/<UTC-iso>-<rand6>/`. See [ADR-012](./docs/decisions/ADR-012-act-primitive.md) for design rationale.
 
-A `click`, `fill` or `press` that ran out of time after it was sent to the page has `error_code: "timeout_maybe_applied"`, on the step and on the result: the page was too busy to confirm it, and it may have taken effect. Look at the page before you repeat it, or an order can be placed twice.
+**Dialogs.** An `alert`, `confirm` or `prompt` the page opens is dismissed, as if the visitor pressed Cancel, and the step says so. To press OK, put `"on_dialog": "accept"` on the step that opens it, with `"prompt_text"` for what to enter in a prompt. It holds for that step only. `output.dialogs` lists what each dialog said and how it was answered.
 
-After a `click`, `fill`, `press` or `act` step, the page gets up to 3 seconds to settle before it is captured (the final capture, or a `screenshot` or `note` step that comes next), so the reply shows what the step led to and not a "Processing…" on the way. A page still busy then is captured as it is, with `may_still_be_loading: true`. Pass `wait_for` to turn these waits off.
+**New tabs and downloads.** A step that opens a tab names it in `output.opened_tabs`; the steps after it go on in the tab they were in, until a `tab` step switches. A step that starts a download names the file in `output.downloads`. PixelCheck does not save it.
+
+<a id="uploads"></a>**Uploads.** What to upload is often decided by an AI that has just read a web page, and a page can ask for any file. So only files inside the folder the MCP server was started in can be uploaded, wherever a link leads, and none that usually holds passwords or keys (`.env*`, `*.pem`, `*.key`, `id_*` SSH keys, `.npmrc`, `.netrc`, keychains, anything in `.git`, `.ssh`, `.aws` or `.gnupg`). A file is at most 50 MB. Your home folder, or one above it, does not count as a project; set `PIXELCHECK_UPLOAD_DIR` when the server starts there, or to allow another folder. When one file is refused, none is sent.
+
+A step that ran out of time after it was sent to the page (a `click`, `fill`, `press`, `select`, `upload` or `drag`) has `error_code: "timeout_maybe_applied"`, on the step and on the result: the page was too busy to confirm it, and it may have taken effect. Look at the page before you repeat it, or an order can be placed twice.
+
+After a step that acts on the page (`click`, `fill`, `press`, `select`, `upload`, `drag`, `back`, `act`, or a `tab` step that switches or closes), the page gets up to 3 seconds to settle before it is captured (the final capture, or a `screenshot` or `note` step that comes next), so the reply shows what the step led to and not a "Processing…" on the way. A page still busy then is captured as it is, with `may_still_be_loading: true`. Pass `wait_for` to turn these waits off.
 
 #### `session` — keep the browser open between calls
 
@@ -1037,6 +1050,27 @@ Per-side `viewport` lets you compare e.g. desktop A vs mobile B. Either side may
 
 Returns a `CompareResult` (see [docs/schemas/compare-result.schema.json](./docs/schemas/compare-result.schema.json)) with `mode`, `rubrics`, `criteria`, `side_a` / `side_b` (each carrying the embedded JudgeResult in double_blind mode + per-side screenshot + artefacts dir), `per_criterion[]` (`{ criterion_id, score_a, score_b, winner: "a"|"b"|"tie", rationale }`), `overall_winner` (the side that won more criteria; when the judge named the other one, `summary` says so), `summary`, and total `cost_usd`. Artefacts land under `$AUDIT_COMPARES_DIR` or `~/.pixelcheck/compares/<UTC-iso>-<rand6>/` with `a/` and `b/` subdirs and a `compare.json` sidecar.
 
+#### `run_tests` — the project's own tests
+
+Runs the Playwright tests of the folder the server was started in, as [`pixelcheck test`](#running-tests) does, and replies with the counts and at most ten failures. Tests that passed only when run again are counted as `flaky`, not as passed. A run without tests, without complete results, or past its time limit is an error reply, never a pass.
+
+```jsonc
+// MCP tools/call arguments; all are optional
+{
+  "files": ["tests/e2e/login.spec.ts"],  // files or folders of this project; add :12 for the test on line 12
+  "grep": "checkout",
+  "workers": 2,                          // default: the project's setting, or half the cores, at most 4
+  "retries": 1,
+  "timeout_ms": 600000                   // for the whole run: 10 minutes by default, 30 at most
+}
+```
+
+The reply also has the number of assertions in the test files that ran, and a note when they have fewer, or more tests left out, than at the last run. The tool can change neither a test nor a baseline image. It cannot keep an agent from doing so with its own editor: read the diff of your tests as you would any other.
+
+Test files are your own code, and calling this tool runs them with your user's rights. The network guard of the other tools does not apply to them, so do not add `run_tests` to the tools an agent may call without asking in a project whose tests you have not read.
+
+Passwords, tokens and card numbers from the environment and the project's `.env` files are taken out of the reply. The report and the traces on disk keep them.
+
 #### `list_capabilities` — self-describe
 
 Returns what `tools/list` does not: every tool with its kind, **what it needs** (API keys, a browser, project folders), its result schema title and its **cost band per call**; plus the environment variables PixelCheck reads and the live state of the result cache. The reply is compact JSON under 10,000 characters; each tool's description and arguments are in `tools/list` and not repeated here.
@@ -1099,14 +1133,14 @@ pixelcheck/
 
 ## Safety
 
-- **The network guard covers MCP tool calls only** — the command line and the library run without it. They are for checking sites you own or trust, including ones on this machine or your network. A page they open can reach services on this machine and your network: in an AI-driven command-line run (`audit`, `explore`, an autonomous scenario), a visit the model writes is checked only by its address and by the page the navigation ends on, and the library's `see`, `act`, `extract`, `judge`, `compare` and `diagnose` open the address they are given without a check. To let an AI browse sites you do not trust, use the MCP server. See [SECURITY.md](SECURITY.md#the-network-guard-covers-mcp-tool-calls-only).
+- **The network guard covers MCP tool calls only** — the command line and the library run without it, and so do the project's own tests, also when an agent runs them with `run_tests`. They are for checking sites you own or trust, including ones on this machine or your network. A page they open can reach services on this machine and your network: in an AI-driven command-line run (`audit`, `explore`, an autonomous scenario), a visit the model writes is checked only by its address and by the page the navigation ends on, and the library's `see`, `act`, `extract`, `judge`, `compare` and `diagnose` open the address they are given without a check. To let an AI browse sites you do not trust, use the MCP server. See [SECURITY.md](SECURITY.md#the-network-guard-covers-mcp-tool-calls-only).
 - **Stripe live key protection** — refuses to start if `pk_live_` detected in environment
 - **Credential redaction** — OAuth tokens, passwords, API keys, and webhook URLs are never written to reports OR to logs (two layers: well-known field names like `apiKey` / `password` / `token` / `cookie` are always censored, and concrete env-derived secret values are substring-replaced anywhere they appear, including inside log messages)
 - **Computer Use guardrails** — Anthropic's prompt-injection classifier enabled by default
 - **Budget cap** — stops spawning new audit units when cumulative API cost exceeds your threshold
 - **Private addresses refused** — private networks and cloud metadata endpoints are blocked by default. A page on this machine opens at `localhost`, `127.0.0.1` or `[::1]`, or at a `*.localhost` name given with its port in `PIXELCHECK_ALLOW_HOSTS`; other spellings of this machine (`0.0.0.0`, `[::ffff:127.0.0.1]`, and the addresses of its own network interfaces, such as its LAN address or a global IPv6 address) are refused under every setting. Set `PIXELCHECK_ALLOW_PRIVATE=1` in the MCP server's environment and restart it to open private network pages (it does not open this machine), or `PIXELCHECK_ALLOW_HOSTS` to allow only named hosts; metadata endpoints stay blocked, and a link-local address (169.254.0.0/16), where clouds run internal services, opens only when `PIXELCHECK_ALLOW_HOSTS` names it. `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's addresses as well.
 - **Network guard** — the check covers what the page does, not only the URL the tool is given. A host name is judged by the addresses it resolves to, so a public-looking name that points at a private address is refused. Inside an MCP tool call, the browser sends every request through a proxy in the PixelCheck process (127.0.0.1 only, a random port and a password made up for that browser), which connects only to addresses that pass the same check: a redirect, iframe, image, `fetch`, WebSocket or Service Worker request to a private or metadata address is refused, and the reply lists what was refused. A page on this machine can reach the machine's local servers; a page from anywhere else cannot. A navigation that comes back to this machine from elsewhere, such as a sign-in callback, gets through only to the scheme and port of the local page the tool was asked to open. When the guard refuses the page itself (the URL redirects to a refused address), the call fails and names the refused origin. The proxy forwards through `HTTPS_PROXY` / `HTTP_PROXY` (honouring `NO_PROXY`) when set, asking it for a tunnel to the address it checked rather than the name, so that proxy cannot look the name up again and reach a private address (`PIXELCHECK_UPSTREAM_RESOLVES=1` hands it names instead); only an `http://` upstream proxy can be chained, and with a `socks5://` or `https://` one, pages elsewhere fail with an error that names it while pages on this machine still open. A proxy set only in the operating system's network settings is not used for tool calls; set `HTTPS_PROXY` instead. The command line and the library run without the guard.
-- **Page text is fenced** — in the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and `diagnose`, each string the page wrote (title, headings, summary, text excerpt, console messages and their locations, popups, cookie names and storage keys, the page's words quoted in an error) and what a model wrote about the page (notes, verdicts, findings) is wrapped as `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>`, with a new random token per reply, so the model can tell what the page said from what PixelCheck says. A caller that compares such a string exactly must strip the fence first; see [the result contract](docs/contracts/RESULT_SCHEMA.md#page-text-in-mcp-replies-is-fenced). `url_final`, request URLs, popup addresses and `extract`'s `data` stay unfenced so they can be used as they are. It helps a model treat page text as data; it does not stop one that follows it anyway.
+- **Page text is fenced** — in the MCP replies of `see`, `act`, `extract`, `judge`, `compare`, `diagnose` and `run_tests`, each string the page wrote (title, headings, summary, text excerpt, console messages and their locations, popups, cookie names and storage keys, the page's words quoted in an error) and what a model wrote about the page (notes, verdicts, findings) is wrapped as `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>`, with a new random token per reply, so the model can tell what the page said from what PixelCheck says. A caller that compares such a string exactly must strip the fence first; see [the result contract](docs/contracts/RESULT_SCHEMA.md#page-text-in-mcp-replies-is-fenced). `url_final`, request URLs, popup addresses and `extract`'s `data` stay unfenced so they can be used as they are. It helps a model treat page text as data; it does not stop one that follows it anyway.
 
 ## Environment variables
 
@@ -1121,6 +1155,7 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 | `PIXELCHECK_INLINE_IMAGE` | unset | `1` puts the screenshot in the replies of `see` and `act` as an image. A call's `inline_image` argument wins over it. |
 | `PIXELCHECK_MAX_SESSIONS` | `3` | How many browser sessions one MCP server keeps open at once. All servers on the machine together keep at most 6, or this number when it is higher. |
 | `PIXELCHECK_SESSION_IDLE_MINUTES` | `30` | Minutes without a call after which a session is closed. |
+| `PIXELCHECK_UPLOAD_DIR` | the folder the server was started in | Folder whose files an `upload` step of `act` may give to a page. A project's `.env` cannot set it. |
 | `PIXELCHECK_ALLOW_PRIVATE` | unset | `1` lets the tools open private network addresses, but not this machine or link-local addresses (169.254.0.0/16, fe80::/10). `localhost`, `127.0.0.1` and `[::1]` open without it; `0.0.0.0` and this machine's own network addresses stay refused, and a page from another site still cannot reach this machine's servers. Restart the MCP server after changing it. |
 | `PIXELCHECK_ALLOW_HOSTS` | unset | Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of `host` or `host:port`, such as `staging.internal, 10.0.0.5:8080`. A link-local address opens only when an entry names the address itself. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). Over plain http and `ws` it does not open that port to pages from elsewhere; an `https` or `wss` port it names takes a connection from any page, because the guard cannot read inside TLS. An entry that is none of these is ignored, and a refusal names it. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it. |
 | `PIXELCHECK_BLOCK_LOOPBACK` | unset | `1` refuses `localhost`, `127.0.0.1`, `[::1]` and every other address of this machine, whatever else is set. Restart the MCP server after changing it. |
@@ -1296,7 +1331,7 @@ You have four real options if you want an AI agent to operate the visual web tod
 | **Intelligence** | LLM-driven actions | Static rules | Hosted LLM (you pay per session) | LLM vision + rules + Computer Use, your LLM key |
 | **User simulation** | Single anonymous session | None | Single signed-in session | 19 personas × 17 countries and regions × 6 script systems |
 | **Anti-detection** | None | N/A | Built-in (browser identity) | Off by default; `PIXELCHECK_STEALTH=1` turns on 15 stealth patches. Persona device emulation (UA, viewport, touch) always applies |
-| **Output contract** | Action results | Pass/fail checklist | Conversational replies | **31 published JSON Schemas + 89 named API** |
+| **Output contract** | Action results | Pass/fail checklist | Conversational replies | **34 published JSON Schemas + 89 named API** |
 | **History** | None | None | Per-session, vendor-locked | SQLite trends + run-to-run diff, yours |
 | **Cost model** | Free OSS, your LLM bill | Free OSS | Subscription + per-session | Free OSS, your LLM bill, no PixelCheck markup |
 | **Where your data lives** | Your machine | Your machine | Vendor cloud | **Your machine. Period.** |
@@ -1340,7 +1375,7 @@ Starting **v1.0.0**, the following surfaces are stable per
 
 - **CLI** — flags, subcommands, exit codes, env var names
 - **Config schema** — `config.yaml` / `personas/*.yaml` / `scenarios/*.yaml`
-- **Result Schema** — the contract version in `RESULT_SCHEMA_VERSION` (3.0.0 as of 5.0.0) and the 32 published JSON Schemas in `docs/schemas/`
+- **Result Schema** — the contract version in `RESULT_SCHEMA_VERSION` (3.0.0 as of 5.0.0) and the 34 published JSON Schemas in `docs/schemas/`
 - **MCP tool surface** — 14 tool names + input/output schemas (as of 4.0.0)
 - **Library exports** — 89 named exports from `src/index.ts` (as of 4.0.0)
 

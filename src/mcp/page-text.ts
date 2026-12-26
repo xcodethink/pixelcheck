@@ -116,7 +116,8 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
  *   - what the page wrote: `title`, `dom.headings`, `dom.summary`,
  *     `dom.text_excerpt`, each console message's text and location, the
  *     value a `fill` step read back from its field, the address a step of
- *     `act` led to (`navigated_to`), the title and text of every popup, each cookie's name (and its path, unless that is short
+ *     `act` led to (`navigated_to`), what its steps tell of dialogs, tabs,
+ *     options and downloads (a tab's with its own origin), the title and text of every popup, each cookie's name (and its path, unless that is short
  *     and plain, see {@link PLAIN_PATH}), the addresses of the failed
  *     requests a short `diagnostics` names, and the keys of `local_storage`
  *     and `session_storage`;
@@ -225,6 +226,7 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
       if (step.type === "fill" && isObject(step.output) && typeof step.output.value === "string") {
         step.output.value = wrap(step.output.value);
       }
+      if (isObject(step.output)) markStepOutput(step.output, wrap);
       // The page picks the address it goes to, path and query included.
       if (typeof step.navigated_to === "string") step.navigated_to = wrap(step.navigated_to);
       // A `note` step's answer.
@@ -316,6 +318,29 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   if (isObject(visual)) {
     markVerdicts(visual, wrap);
     if (typeof visual.summary === "string") visual.summary = wrap(visual.summary);
+  }
+}
+
+/** What a step of `act` tells of the page's dialogs, tabs, downloads and lists. */
+function markStepOutput(output: Record<string, unknown>, wrap: Wrap): void {
+  if (Array.isArray(output.dialogs)) {
+    for (const dialog of output.dialogs) {
+      if (isObject(dialog) && typeof dialog.message === "string") dialog.message = wrap(dialog.message);
+    }
+  }
+  for (const tabs of [output.tabs, output.opened_tabs]) {
+    if (!Array.isArray(tabs)) continue;
+    for (const tab of tabs) {
+      if (!isObject(tab)) continue;
+      const from = firstString(tab.url);
+      tab.title = wrap(tab.title, from);
+      tab.url = wrap(tab.url, from);
+    }
+  }
+  // Labels of options, and the names a page gives its files.
+  for (const key of ["selected", "options", "downloads"]) {
+    const texts = output[key];
+    if (Array.isArray(texts)) output[key] = texts.map((text) => wrap(text));
   }
 }
 
