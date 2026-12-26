@@ -22,9 +22,19 @@ const log = getLogger("screenshot");
 
 export { maskingSettled } from "./masking-turn.js";
 
+/** `page.screenshot(options)` with sensitive fields masked for the moment it takes: see {@link captureMasked}. */
+export async function screenshotMasked(
+  page: Page,
+  options: Parameters<Page["screenshot"]>[0],
+  limitMs: number = PAGE_READ_LIMIT_MS,
+  turnLimitMs: number = limitMs,
+): Promise<Buffer> {
+  return captureMasked(page, () => page.screenshot(options), limitMs, turnLimitMs);
+}
+
 /**
- * `page.screenshot(options)` with sensitive fields masked for the moment it
- * takes. The pass has the page to itself from masking until its values are
+ * What `capture` returns, taken with the page's sensitive fields masked.
+ * The pass has the page to itself from masking until its values are
  * back (`takeMaskingTurn`), so it waits for any other pass on the page
  * first. Masking and putting the values back each run under the page read
  * limit (`limitMs`): a page that does not answer the masking throws
@@ -34,13 +44,13 @@ export { maskingSettled } from "./masking-turn.js";
  * Waiting for another pass to let go of the page is limited by
  * `turnLimitMs`, `limitMs` unless given.
  */
-export async function screenshotMasked(
+export async function captureMasked(
   page: Page,
-  options: Parameters<Page["screenshot"]>[0],
+  capture: () => Promise<Buffer>,
   limitMs: number = PAGE_READ_LIMIT_MS,
   turnLimitMs: number = limitMs,
 ): Promise<Buffer> {
-  if (!shouldRedactInputs(undefined)) return page.screenshot(options);
+  if (!shouldRedactInputs(undefined)) return capture();
   const release = await takeMaskingTurn(page, turnLimitMs);
   const masking = redactSensitiveInputs(page);
   let pass: Awaited<typeof masking>;
@@ -56,7 +66,7 @@ export async function screenshotMasked(
     log.warn({ unreachable: pass.unreachableFrames, redacted: pass.redacted }, "input masking could not reach every frame");
   }
   try {
-    return await page.screenshot(options);
+    return await capture();
   } finally {
     const restoring = pass.restore();
     void restoring.then(release, release);

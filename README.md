@@ -859,6 +859,15 @@ Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/
 
 With `inline_image: true`, a `see` or `act` reply also holds the screenshot as a JPEG of at most 1 MB, for a client whose model can look at images. A page taller than about 1,700 px is cut into parts of 1,400 px at full size, because text on a long page scaled down to one image cannot be read. The reply holds part 1, or the one `image_part` names, and gives the files of all the parts. A window wider than 1,568 px is scaled down, and the reply says so. For `act` it is the screenshot taken after the last step. Set `PIXELCHECK_INLINE_IMAGE=1` to make it the default. An error reply holds no image; it names the file.
 
+**A closer look.** `zoom` makes `see` show one part of the page instead of all of it, drawn larger, so that small text can be read:
+
+```jsonc
+{ "url": "https://example.com/pricing", "zoom": { "selector": ".price" } }
+{ "url": "https://example.com/pricing", "zoom": { "region": { "x": 0, "y": 1200, "width": 600, "height": 300 }, "scale": 3 } }
+```
+
+The part is an element, of which the first visible match is taken, or an area in page pixels from the top left. `scale` is 2 unless you pass another, from 1 to 4. The image is at most 1,568 px a side: a larger part is shown at a smaller scale, or cut, and `zoom.note` in the result says so. The page is not told, so its layout stays as it is; a photo on it has no more detail than the page loaded. The image is in the reply, and the page summary is left out unless `include_dom` is `true`. When no element matches the selector, or none of the matches is visible, the call fails and says which.
+
 In a `see` or `act` reply, `diagnostics` is short:
 
 ```jsonc

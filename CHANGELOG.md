@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PIXELCHECK_JUDGE_BY` for the server, chooses between `caller` and `model`.
   Judgements are kept in `~/.pixelcheck/judgements` and pruned like other
   artifacts (`AUDIT_JUDGEMENTS_RETENTION_DAYS`).
+- **`see` can show one part of a page larger.** `zoom` takes a `selector` or a
+  `region` and puts a close-up of it in the reply, drawn at twice its size
+  (`scale`, up to 4) and at most 1568 px a side, so that small text can be
+  read. It works in a `session` too, and the page does not notice. The result
+  says in `zoom` what is shown. An element that is not there and one that is
+  not visible are told apart.
 - `extract` needs no optional component when the caller finds the data. The
   reply holds all of the page's visible text, links and controls up to 20,000
   characters, and names a file with the rest.

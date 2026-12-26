@@ -833,6 +833,19 @@ export const InlineImageSchema = z.object({
   height: z.number().int().positive(),
 });
 
+/** The part of the page a close-up shows, in page pixels from the top left,
+ *  and how much larger than on the page it is. `note` says why it shows less
+ *  than was asked for, or is smaller. */
+export const ZoomSchema = z.object({
+  selector: z.string().optional(),
+  x: z.number().int().nonnegative(),
+  y: z.number().int().nonnegative(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  scale: z.number().positive(),
+  note: z.string().optional(),
+});
+
 /** Page geometry measured after load. `scroll_width` is the larger of the
  *  scroll widths of `html` and `body`, so content cut off by
  *  `overflow-x: hidden` counts the same whether that is set on `html`, on
@@ -915,6 +928,8 @@ export const SeeResultSchema = z.object({
   screenshot: SeeScreenshotSchema.nullable(),
   /** Added in 3.0.0. In an MCP reply that holds the screenshot as an image. */
   inline_image: InlineImageSchema.optional(),
+  /** Added in 5.0.0. What the screenshot shows, when `see` was asked for a close-up. */
+  zoom: ZoomSchema.optional(),
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
   note: z.string().nullable(),

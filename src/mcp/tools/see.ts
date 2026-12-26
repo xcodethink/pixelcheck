@@ -32,6 +32,7 @@ import { NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import { runInPlace, SESSION_ARGS, urlArg, withNotices } from "../session-call.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
+import { ZOOM_MAX_SCALE, type ZoomOptions, type ZoomRegion } from "../../core/zoom.js";
 
 const inputSchema = {
   type: "object",
@@ -70,9 +71,22 @@ const inputSchema = {
       description:
         "Full-page screenshot vs viewport-only. Default true. On a page wider than the viewport, `layout.horizontal_overflow` is true, `horizontal_scrollable` says whether a visitor can scroll to the rest, and `viewport_screenshot` shows just the viewport.",
     },
+    zoom: {
+      type: "object",
+      description:
+        "A close-up, in the reply as an image, instead of the page: the element `selector`, or the area `region` in page pixels. Reads small text. At most 1568x1568 px.",
+      properties: {
+        selector: { type: "string" },
+        region: {
+          type: "object",
+          properties: { x: { type: "number" }, y: { type: "number" }, width: { type: "number" }, height: { type: "number" } },
+        },
+        scale: { type: "number", minimum: 1, maximum: ZOOM_MAX_SCALE, description: "Default 2." },
+      },
+    },
     include_dom: {
       type: "boolean",
-      description: "Include DOM summary in the result. Default true.",
+      description: "Include DOM summary in the result. Default true; false with zoom.",
     },
     include_console: {
       type: "boolean",
@@ -116,14 +130,36 @@ function parseWaitFor(value: unknown): WaitFor | undefined {
   return { type: "selector", selector: value };
 }
 
+const ZOOM_HELP = 'zoom needs either `selector`, such as {"selector": ".price"}, or `region`, such as {"region": {"x": 0, "y": 400, "width": 600, "height": 300}}';
+
+/** The `zoom` argument. A close-up of nothing in particular is an error: the caller would take the image for it. */
+function parseZoom(value: unknown): ZoomOptions | undefined {
+  if (value === undefined || value === null) return undefined;
+  const bad = (why: string): Error => new Error(`Invalid arguments: ${why}. Fix the call; sending it again unchanged fails the same way.`);
+  if (typeof value !== "object" || Array.isArray(value)) throw bad(ZOOM_HELP);
+  const { selector, region, scale } = value as Record<string, unknown>;
+  const size = typeof scale === "number" && Number.isFinite(scale) ? { scale } : {};
+  const hasSelector = typeof selector === "string" && selector.trim().length > 0;
+  if (hasSelector === (region !== undefined && region !== null)) throw bad(ZOOM_HELP);
+  if (hasSelector) return { selector, ...size };
+  const { x, y, width, height } = region as Record<string, unknown>;
+  const sides = [x, y, width, height];
+  if (!sides.every((n): n is number => typeof n === "number" && Number.isFinite(n)) || (width as number) <= 0 || (height as number) <= 0) {
+    throw bad("zoom.region needs the numbers x, y, width and height, and an area larger than 0");
+  }
+  return { region: { x, y, width, height } as ZoomRegion, ...size };
+}
+
 async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
   const url = await urlArg(args);
   const goal = typeof args.goal === "string" && args.goal.length > 0 ? args.goal : undefined;
+  const zoom = parseZoom(args.zoom);
 
   const opts: Omit<SeeOptions, "url"> = {
     goal,
     waitFor: parseWaitFor(args.wait_for),
     fullPage: typeof args.full_page === "boolean" ? args.full_page : undefined,
+    ...(zoom ? { zoom } : {}),
     includeDom: typeof args.include_dom === "boolean" ? args.include_dom : undefined,
     includeConsole:
       typeof args.include_console === "boolean" ? args.include_console : undefined,
@@ -144,7 +180,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
     }),
   );
   const noImage = process.env.PIXELCHECK_INLINE_IMAGE === "0";
-  const part = wantedPart(args.inline_image ?? (forCaller !== undefined && !noImage ? true : undefined), args.image_part);
+  const part = wantedPart(args.inline_image ?? ((forCaller !== undefined || zoom) && !noImage ? true : undefined), args.image_part);
   const image = await inlineImage(result, part);
   const asked =
     forCaller === undefined || result.status !== "ok"

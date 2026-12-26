@@ -252,6 +252,19 @@ The parts are `image-part-1.jpg` and so on in the call's `artifacts_dir`. A
 reply that has no image although one was asked for says why and has no
 `inline_image`. The library never sets the field.
 
+When `see` was asked for a close-up (`zoom`), its `screenshot` is that
+close-up, `layout` is absent, and the result has `zoom`:
+
+```jsonc
+"zoom": {
+  "selector": ".price",   // absent when an area was asked for
+  "x": 40, "y": 1230,     // the part shown, in page pixels from the top left
+  "width": 100, "height": 20,
+  "scale": 2,             // how much larger than on the page
+  "note": "…"             // only when less, or a smaller scale, is shown than asked for
+}
+```
+
 ### Reviews the caller judges
 
 When no model is to judge (no `ANTHROPIC_API_KEY`, `judge_by: "caller"`, or

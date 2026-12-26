@@ -69,6 +69,7 @@ export default defineConfig({
       "tests/integration/dom-summary-under-tsx.test.ts",
       "tests/integration/act-fill-readback.test.ts",
       "tests/integration/act-operations.test.ts",
+      "tests/integration/see-zoom.test.ts",
       "tests/integration/act-dialogs.test.ts",
       "tests/integration/act-waits-after-step.test.ts",
       "tests/integration/act-step-timeouts.test.ts",
