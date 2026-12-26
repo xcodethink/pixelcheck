@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step in `act`, cut the network. Every reply lists the rules in use, those
   that answered, and those that were not needed. Other tools and scenario
   files refuse both, since their reports are about the real site.
+- **`act` can save what it did as a Playwright test.** `save_test` with a
+  `file` and a `name` writes the steps to the project when all of them
+  worked, as code a person would write, with two checks at the end: the
+  address and the main heading of the last page. Passwords, codes, card
+  numbers and tokens become environment variables, which the reply lists,
+  and no file is written when one of them would still be in it. A step in
+  plain words becomes a comment, and the test is then marked `test.fixme`.
 - **`judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`, work
   without an API key.** The AI that calls them does the judging. The first
   call opens the page and replies with `status: "awaiting_judgement"`: the

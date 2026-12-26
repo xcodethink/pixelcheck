@@ -78,6 +78,15 @@ The MCP tool `run_tests` runs the same tests with the same rules, in the folder 
 
 An agent that is asked to make tests pass can also make them check less. The tool's description tells it not to, and its reply has the number of assertions and a note when there are fewer. Neither can stop an agent that edits the test files itself, so read the changes to your tests.
 
+## Saving what an agent did as a test
+
+The MCP tool `act` writes its steps to a test file when it gets `save_test`: see [the README](../README.md#save-test). The test repeats the steps with Playwright's own calls and ends with two checks, the last page's address and its main heading.
+
+- Numbers that a server makes up, such as an order's, are left open in both checks, because the next run gets another. A number you gave is not.
+- Files to upload are named from the project's folder, which is where `pixelcheck test` starts. Start your own Playwright there too.
+- Set the variables the reply lists, in the shell or in the project's `.env`, which `pixelcheck test` reads. With your own Playwright, load them yourself.
+- The test is yours from then on. PixelCheck writes the file once and does not change it later.
+
 ## What a test may do
 
 The test files are your own code. They run with your user's rights, like any script in the project: they can read files, start processes and reach any address, and the network guard of the MCP tools does not apply to them. Read tests you did not write before you run them.

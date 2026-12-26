@@ -461,6 +461,56 @@
           ],
           "additionalProperties": false
         },
+        "saved_test": {
+          "type": "object",
+          "properties": {
+            "saved": {
+              "type": "boolean"
+            },
+            "file": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "env": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "fixme": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "saved",
+            "file"
+          ],
+          "additionalProperties": false
+        },
         "persona_id": {
           "type": "string"
         },

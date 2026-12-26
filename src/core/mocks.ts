@@ -69,6 +69,8 @@ export class MockRuleError extends Error {
 }
 
 interface Rule {
+  /** The rule as the caller gave it. */
+  given: MockRule;
   matches(url: string): boolean;
   method: string | undefined;
   delayMs: number;
@@ -172,6 +174,7 @@ function checkRule(given: unknown, problem: (field: string, why: string) => void
   const delayMs = rule.delay_ms ?? 0;
   const answer = response ? `${response.status}${delayMs > 0 ? ` after ${delayMs} ms` : ""}` : "connection failed";
   return {
+    given: rule,
     matches,
     method,
     delayMs,
@@ -189,10 +192,7 @@ function responseOf(rule: MockRule, wrong: (field: string, why: string) => void)
     return { status: rule.status ?? 200, headers: { "content-type": type, ...headers }, body };
   };
   if (rule.json !== undefined) return answer(JSON.stringify(rule.json), "application/json");
-  if (rule.body !== undefined) {
-    // Named, since a browser takes text without a character set for an old Western one.
-    return answer(rule.body, `text/${/^\s*</.test(rule.body) ? "html" : "plain"}; charset=utf-8`);
-  }
+  if (rule.body !== undefined) return answer(rule.body, contentTypeOf(rule)!);
   if (rule.body_file === undefined) return { status: rule.status ?? 200, headers };
   try {
     const [file] = checkUploads([rule.body_file]);
@@ -204,6 +204,13 @@ function responseOf(rule: MockRule, wrong: (field: string, why: string) => void)
     wrong(".body_file", `cannot be used: ${err.why ?? err.message.replace(/\.$/, "")}`);
     return undefined;
   }
+}
+
+/** The type of a rule's `body` or `body_file` when its headers name none; undefined for other content. */
+export function contentTypeOf({ body, body_file }: Pick<MockRule, "body" | "body_file">): string | undefined {
+  // Named, since a browser takes text without a character set for an old Western one.
+  if (body !== undefined) return `text/${/^\s*</.test(body) ? "html" : "plain"}; charset=utf-8`;
+  return body_file === undefined ? undefined : typeOf(body_file);
 }
 
 const TYPES: Record<string, string> = {
@@ -253,6 +260,11 @@ function simulationOf(context: BrowserContext): Simulation {
 /** Whether PixelCheck answered `request` by a rule, so that it never reached a server. */
 export function isMocked(request: Request): boolean {
   return answered.has(request);
+}
+
+/** The rules in use in `context`, as they were given. */
+export function rulesOf(context: BrowserContext): MockRule[] {
+  return simulations.get(context)?.rules.map((rule) => rule.given) ?? [];
 }
 
 /** Use these rules in `context`, in every tab, in place of those it had. */

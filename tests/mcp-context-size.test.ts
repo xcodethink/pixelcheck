@@ -30,7 +30,7 @@ import { seeTool } from "../src/mcp/tools/see.js";
 import { textOf } from "./helpers/reply-text.js";
 
 /** All tools as `tools/list` sends them, in characters of JSON. */
-const TOOL_LIST_MAX = 37_294;
+const TOOL_LIST_MAX = 37_680;
 /** A `see` reply for an ordinary page: a few requests, cookies and storage keys. */
 const SEE_REPLY_MAX = 2_350;
 /** The same page after two steps. */

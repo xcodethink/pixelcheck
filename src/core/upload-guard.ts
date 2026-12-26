@@ -8,10 +8,10 @@
  * before the page is touched: when one file is refused, none is sent.
  */
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 
 import { setByProjectEnv } from "./project-env.js";
+import { isInside, projectFolder, realOrGiven } from "./project-folder.js";
 
 export const MAX_UPLOAD_FILES = 10;
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
@@ -51,29 +51,15 @@ function secretPart(file: string): string | undefined {
   return SECRET_FILES.some((pattern) => pattern.test(name.toLowerCase())) ? `${name} is a kind of file that usually holds passwords or keys` : undefined;
 }
 
-function isInside(folder: string, file: string): boolean {
-  const from = path.relative(folder, file);
-  return from !== "" && from !== ".." && !from.startsWith(`..${path.sep}`) && !path.isAbsolute(from);
-}
-
-function realOrGiven(p: string): string {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return path.resolve(p);
-  }
-}
-
 /** The folder files can be uploaded from. A project's own `.env` cannot name another one. */
 function uploadFolder(): string {
   const set = setByProjectEnv("PIXELCHECK_UPLOAD_DIR") ? undefined : process.env.PIXELCHECK_UPLOAD_DIR?.trim();
-  const folder = realOrGiven(set || process.cwd());
-  const home = realOrGiven(os.homedir());
-  if (folder !== home && !isInside(folder, home) && folder !== path.parse(folder).root) return folder;
+  const folder = projectFolder(set || undefined);
+  if (folder) return folder;
   throw new UploadRefusedError(
     set
       ? "PIXELCHECK_UPLOAD_DIR is the home folder or one above it. Set it to the folder the files to upload are in."
-      : `PixelCheck was started in ${folder}, not in a project, so no file can be uploaded.\n` +
+      : `PixelCheck was started in ${realOrGiven(process.cwd())}, not in a project, so no file can be uploaded.\n` +
           "Set PIXELCHECK_UPLOAD_DIR in the environment PixelCheck runs in to the folder the files are in, and restart it.",
   );
 }

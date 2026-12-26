@@ -105,6 +105,7 @@ export default defineConfig({
         "tests/integration/session-sites.test.ts",
         "tests/integration/saved-login.test.ts",
         "tests/integration/mocks.test.ts",
+        "tests/integration/save-test.test.ts",
     ],
     // Forks pool — fresh Node process per file.
     // vitest 4+ moved poolOptions to top-level `forks` / `threads` keys.

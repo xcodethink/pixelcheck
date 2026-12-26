@@ -11,6 +11,7 @@
  * replaced) follows the result, each as `<code>: <text>`.
  */
 import { openPageInSession, type OpenedPage, type OpenPageConfig } from "../core/browser/open-page.js";
+import type { ActOptions } from "../core/primitives/act.js";
 import type { SeePersonaHints } from "../core/primitives/see.js";
 import {
   browserSessions,
@@ -87,6 +88,7 @@ export interface CallPlace {
   viewport?: { width: number; height: number };
   /** Set in a session. */
   _open?: (cfg: OpenPageConfig) => Promise<OpenedPage>;
+  _settings?: ActOptions["_settings"];
 }
 
 /** The parts of a `see` or `act` result that a session can change. */
@@ -188,7 +190,7 @@ function sessionPersona(hints: SeePersonaHints): NonNullable<SessionOptions["per
 }
 
 function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolean): CallPlace {
-  const { persona, networkProfile } = lease.settings;
+  const { persona, networkProfile, locale, timezone, userAgent } = lease.settings;
   const stay = url === undefined;
   return {
     // The page chose the address it is at; credentials in it are the user's.
@@ -198,6 +200,7 @@ function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolea
       ...(networkProfile !== undefined && !fullSpeed ? { network_profile: networkProfile } : {}),
     },
     _open: (cfg) => openPageInSession(lease, cfg, stay),
+    _settings: { locale, timezone, userAgent },
   };
 }
 

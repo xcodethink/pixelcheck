@@ -46,11 +46,14 @@ import { NO_DIALOG_WARNING, watchDialogs, type DialogAnswer, type DialogReport, 
 import { actOnFirstMatch, severalMatched } from "../first-match.js";
 import { gotoChecked, isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
-import { endsWithCall, orCancelled, throwIfCallCancelled } from "../call-scope.js";
+import { endsWithCall, isCallCancelled, orCancelled, throwIfCallCancelled } from "../call-scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
-import { checkMocks, setOffline, takeSimulation, type CheckedMocks, type MockRule, type SimulationReport } from "../mocks.js";
+import { checkSaveTest, saveTest, type SavedTest, type SaveTest } from "../codegen/save-test.js";
+import { givenTexts, type RecordedRun, type StepFacts } from "../codegen/playwright-test.js";
+import { FIELD_TERMS, headingsToCheck, readFieldInPage, RunTrace, type ReadField } from "../codegen/run-trace.js";
+import { checkMocks, rulesOf, setOffline, takeSimulation, type CheckedMocks, type MockRule, type SimulationReport } from "../mocks.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
-import { readDomSummary, SAFE_FIELD_WORDS, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
+import { readDomSummary } from "../../agent/dom-summary.js";
 import {
   captureLayout,
   changedSinceCaptureStart,
@@ -176,6 +179,8 @@ export interface ActOptions {
   mocks?: readonly MockRule[] | CheckedMocks;
   /** Take the browser offline once the page has loaded, before the first step. See `SeeOptions.offline`. */
   offline?: boolean;
+  /** Write the steps to the project as a Playwright test when all of them worked. */
+  saveTest?: SaveTest;
 
   /**
    * Rubric-based visual scoring (PR-D / ADR-034). See `SeeOptions.visualScoring`
@@ -192,6 +197,8 @@ export interface ActOptions {
 
   /** Replace how the page is opened: by a browser session, which has it open, or by a test. See `SeeOptions._open`. */
   _open?: PlaywrightOpenFn;
+  /** What a session's browser was started with, for the test the call is saved as. */
+  _settings?: { locale: string; timezone: string; userAgent?: string };
   // ── Test seams (same pattern as see / cost-guard) ────────────
   /** Replace the Stagehand open path. */
   _openStagehand?: StagehandOpenFn;
@@ -262,6 +269,8 @@ export interface ActResult extends SimulationReport {
   may_still_be_loading?: boolean;
   /** A CAPTCHA, a check of the browser or a refusal in place of the page asked for, or a blank page and why. Absent for an ordinary page. */
   page_problem?: PageProblem;
+  /** What became of `saveTest`: the file, or why there is none. */
+  saved_test?: SavedTest;
   persona_id: string;
   artifacts_dir: string;
   cost_usd: number;
@@ -392,6 +401,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   const stopOnError = opts.stopOnError ?? true;
   const engine: ActEngine = opts.engine ?? pickEngine(opts.steps);
   const mocks = opts.mocks && checkMocks(opts.mocks);
+  if (opts.saveTest) checkSaveTest(opts.saveTest, opts.steps);
 
   const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot();
   fs.mkdirSync(artifactsRoot, { recursive: true, mode: 0o700 });
@@ -425,6 +435,10 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   // listener once the page is open.
   let dialogs: DialogWatch | undefined;
   let context: BrowserContext | undefined;
+  let trace: RunTrace | undefined;
+  /** The page the call ended on, for the test it is saved as, and how large the pages were. */
+  let end: RecordedRun["end"] | undefined;
+  let size = viewport;
   try {
     const opened = await openSession(engine, {
       onPage: (p) => {
@@ -459,6 +473,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       let address = safePageUrl(tabs.page, opts.url);
       let aborted = false;
       const watch = (dialogs ??= watchDialogs(tabs.page));
+      if (opts.saveTest) trace = new RunTrace(tabs.page, opened.context);
       const whileLoading = watch.taken({ whileLoading: true });
       // Addresses the caller chose; going back to one is no page's idea.
       const given = [opts.url];
@@ -479,8 +494,10 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         const page = tabs.page;
         if (step.type === "goto") given.push(step.url);
         watch.answerFor(step);
+        const facts = await trace?.before(step, page);
         let result = await runStep({
           step,
+          facts,
           index: i,
           page,
           tabs,
@@ -536,6 +553,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         result = withDialogs(result, during);
         if (step.on_dialog && !during && result.status === "ok") result = withNews(result, { warning: NO_DIALOG_WARNING });
         if (!refused) result = withTabNews(result, news);
+        if (facts) await trace!.after(step, facts, tabs.page, during);
         stepResults.push(result);
         costUsd += result.cost_usd;
         if ((result.status === "error" && stopOnError) || refused) {
@@ -689,6 +707,12 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         });
       }
 
+      if (trace && status === "ok" && !refused) {
+        const headings = dom?.headings ?? (await withinReadLimit(readDomSummary(page), "summarizing its content").then((s) => s.headings ?? [], () => []));
+        size = page.viewportSize() ?? viewport;
+        end = { url: urlFinal, headings: await headingsToCheck(page, headings, givenTexts(opts)) };
+      }
+
       // What happened after the last step that ran, while the page was being
       // read, captured and its diagnostics collected, is told on that step.
       const last = stepResults.filter((s) => s.status !== "skipped").length - 1;
@@ -732,6 +756,31 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     diagnostics = undefined;
   }
 
+  const started = opts._settings ?? { locale, timezone, userAgent };
+  // Nobody waits for the test of a call that was cancelled.
+  const savedTest =
+    opts.saveTest && !isCallCancelled()
+      ? saveTest(opts.saveTest, {
+          url: opts.url,
+          waitFor: opts.waitFor,
+          offline: opts.offline,
+          steps: opts.steps,
+          facts: trace?.facts ?? [],
+          rules: context ? rulesOf(context) : [],
+          settings: {
+            ...(size.width !== DEFAULT_VIEWPORT.width || size.height !== DEFAULT_VIEWPORT.height ? { viewport: size } : {}),
+            ...(started.locale !== DEFAULT_LOCALE ? { locale: started.locale } : {}),
+            ...(started.timezone !== DEFAULT_TIMEZONE ? { timezoneId: started.timezone } : {}),
+            ...(started.userAgent !== undefined ? { userAgent: started.userAgent } : {}),
+          },
+          networkProfile: persona.network_profile,
+          durationMs: Date.now() - t0,
+          results: stepResults,
+          problem: pageProblem,
+          end,
+        })
+      : undefined;
+
   const finishedAt = new Date().toISOString();
   return {
     schema_version: RESULT_SCHEMA_VERSION,
@@ -753,6 +802,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     ...(context ? takeSimulation(context) : {}),
     ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
     ...(pageProblem ? { page_problem: pageProblem } : {}),
+    ...(savedTest ? { saved_test: savedTest } : {}),
     persona_id: personaId,
     artifacts_dir: runDir,
     cost_usd: costUsd,
@@ -767,6 +817,8 @@ export async function act(opts: ActOptions): Promise<ActResult> {
 
 interface RunStepCtx {
   step: ActStep;
+  /** Set when the call is saved as a test: what the step found, for its code. */
+  facts?: StepFacts;
   index: number;
   /** The tab the step works in. */
   page: Page;
@@ -922,7 +974,8 @@ function withTabNews(result: ActStepResult, { warnings, ...lists }: TabNews): Ac
  * typed the value; a field may still cut it (`maxlength`), rewrite it (an
  * input mask) or put its old value back (a controlled component). The step
  * stays `ok` — that is the page working as written — and says what the
- * field holds. Returns undefined when the value landed on a single match.
+ * field holds. There is no notice when the value landed on a single match,
+ * and `read` is null when the field could not be read.
  */
 async function describeFill(
   page: Page,
@@ -930,8 +983,8 @@ async function describeFill(
   wanted: string,
   root: DocumentRoot | null,
   matched: number,
-): Promise<StepNotice | undefined> {
-  let read: { value: string | null; sensitive: boolean; editable: boolean } | null = null;
+): Promise<{ notice?: StepNotice; read: ReadField | null }> {
+  let read: ReadField | null = null;
   try {
     const field = page.locator(selector).first();
     // One turn of the page's event loop first: a framework that re-renders
@@ -952,29 +1005,10 @@ async function describeFill(
     // and a second lookup would only wait out a second time limit.
     if (root && inPageDocument !== null) {
       const compareWith = root.ownDocument || inPageDocument ? root.handle : null;
-      read = await withinReadLimit(field
-        .evaluate(
-          (el, arg) => {
-            // A field of another document says nothing about this fill.
-            if (arg.root !== null && el.ownerDocument.documentElement !== arg.root) return null;
-            const field = el as HTMLInputElement;
-            const hasValue = typeof field.value === "string";
-            const editable = !hasValue && (el as HTMLElement).isContentEditable;
-            const value = hasValue ? field.value : editable ? ((el as HTMLElement).innerText ?? "") : null;
-            // Names are read as in the page summary: see SAFE_FIELD_WORDS.
-            const terms = new RegExp(arg.hint, "i");
-            const safe = new RegExp(arg.safeWords, "gi");
-            const sensitive =
-              field.type === "password" ||
-              ["name", "id", "autocomplete", "placeholder", "aria-label"].some((a) => {
-                const split = (el.getAttribute(a) ?? "").replace(/([a-z])([A-Z])/g, "$1\n$2").replace(safe, "");
-                return terms.test(split.replace(/\n/g, "_")) || terms.test(split.replace(/\n/g, ""));
-              });
-            return { value, sensitive, editable };
-          },
-          { hint: SENSITIVE_FIELD_HINT, safeWords: SAFE_FIELD_WORDS, root: compareWith },
-          { timeout: FILL_READBACK_TIMEOUT_MS },
-        ), "reading the filled field back");
+      read = await withinReadLimit(
+        field.evaluate(readFieldInPage, { ...FIELD_TERMS, root: compareWith }, { timeout: FILL_READBACK_TIMEOUT_MS }),
+        "reading the filled field back",
+      );
     }
   } catch {
     // The field is gone, or the document the root belonged to is (the
@@ -1007,9 +1041,9 @@ async function describeFill(
       "The field holds a different value than the one filled: the page cut, rewrote or refused it.",
     );
   }
-  if (warnings.length === 0) return undefined;
+  if (warnings.length === 0) return { read };
   notice.warning = warnings.join(" ");
-  return notice;
+  return { notice, read };
 }
 
 /**
@@ -1074,6 +1108,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         const matched = await actOnFirstMatch(ctx.step.timeout_ms ?? ctx.defaultTimeoutMs, (opts) =>
           page.click(selector, opts),
         );
+        if (ctx.facts) ctx.facts.matched = [matched];
         return {
           ...base,
           duration_ms: Date.now() - t0,
@@ -1088,8 +1123,9 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
           const matched = await actOnFirstMatch(ctx.step.timeout_ms ?? ctx.defaultTimeoutMs, (opts) =>
             page.fill(selector, value, opts),
           );
-          const output = await describeFill(page, selector, value, root, matched);
-          return { ...base, duration_ms: Date.now() - t0, ...(output ? { output } : {}) };
+          const { notice, read } = await describeFill(page, selector, value, root, matched);
+          if (ctx.facts) Object.assign(ctx.facts, { matched: [matched], ...(read ? { field: read } : {}) });
+          return { ...base, duration_ms: Date.now() - t0, ...(notice ? { output: notice } : {}) };
         } finally {
           await root?.handle.dispose().catch(() => undefined);
         }
@@ -1119,13 +1155,13 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         return { ...base, duration_ms: Date.now() - t0 };
       }
       case "hover":
-        return done(await hoverOver(ctx.page, ctx.step.selector, limitMs(ctx.step)));
+        return done(await hoverOver(ctx.page, ctx.step.selector, limitMs(ctx.step), ctx.facts));
       case "select":
-        return done(await selectOptions(ctx.page, ctx.step.selector, ctx.step, limitMs(ctx.step)));
+        return done(await selectOptions(ctx.page, ctx.step.selector, ctx.step, limitMs(ctx.step), ctx.facts));
       case "upload":
-        return done(await uploadFiles(ctx.page, ctx.step.selector, ctx.step.files, limitMs(ctx.step)));
+        return done(await uploadFiles(ctx.page, ctx.step.selector, ctx.step.files, limitMs(ctx.step), ctx.facts));
       case "drag":
-        return done(await dragOnto(ctx.page, ctx.step.from, ctx.step.to, limitMs(ctx.step)));
+        return done(await dragOnto(ctx.page, ctx.step.from, ctx.step.to, limitMs(ctx.step), ctx.facts));
       case "back": {
         const { page, given } = ctx;
         await goBack(page, limitMs(ctx.step), (url) => {

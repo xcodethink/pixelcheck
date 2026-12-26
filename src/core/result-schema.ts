@@ -1142,6 +1142,20 @@ export const ActStepResultSchema = z.object({
   cost_usd: z.number().nonnegative(),
 });
 
+/** What became of `save_test`: a Playwright test of the steps, or why there is none. Added in 3.0.0. */
+export const SavedTestSchema = z.object({
+  saved: z.boolean(),
+  /** From the project folder. */
+  file: z.string(),
+  /** Why there is no file. */
+  reason: z.string().optional(),
+  /** Environment variables to set before the test runs, each in place of a secret, and what each holds. */
+  env: z.array(z.object({ name: z.string(), value: z.string() })).optional(),
+  /** Why the test is marked `test.fixme`, and so is not run. */
+  fixme: z.array(z.string()).optional(),
+  notes: z.array(z.string()).optional(),
+});
+
 export const ActResultSchema = z.object({
   schema_version: SchemaVersionField,
   url_input: z.string(),
@@ -1164,6 +1178,7 @@ export const ActResultSchema = z.object({
   offline: OfflineField,
   may_still_be_loading: MayStillBeLoadingField,
   page_problem: PageProblemField,
+  saved_test: SavedTestSchema.optional(),
   persona_id: z.string(),
   artifacts_dir: z.string(),
   cost_usd: z.number().nonnegative(),
