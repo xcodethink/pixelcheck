@@ -269,6 +269,15 @@ export interface HistoryEntry {
 }
 
 /**
+ * What a numeric column holds, or NaN when it is not a number. SQLite keeps
+ * text written to such a column as text; a caller that shows or adds these
+ * values must not get text where the type says number.
+ */
+function storedNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : Number.NaN;
+}
+
+/**
  * Load the N most recent audit runs for a project (or all projects).
  */
 export function loadHistory(
@@ -316,16 +325,16 @@ export function loadHistory(
         id: row.id,
         tag: row.tag,
         projectName: row.project_name,
-        startedAt: row.started_at,
-        durationMs: row.duration_ms,
-        totalCostUsd: row.total_cost_usd,
-        totalUnits: row.total_units,
-        passCount: row.pass_count,
-        warnCount: row.warn_count,
-        failCount: row.fail_count,
-        totalIssues: row.total_issues,
-        criticalIssues: row.critical_issues,
-        overallScore: row.overall_score,
+        startedAt: String(row.started_at),
+        durationMs: storedNumber(row.duration_ms),
+        totalCostUsd: storedNumber(row.total_cost_usd),
+        totalUnits: storedNumber(row.total_units),
+        passCount: storedNumber(row.pass_count),
+        warnCount: storedNumber(row.warn_count),
+        failCount: storedNumber(row.fail_count),
+        totalIssues: storedNumber(row.total_issues),
+        criticalIssues: storedNumber(row.critical_issues),
+        overallScore: storedNumber(row.overall_score),
         dimensionAverages,
         schemaVersion: row.schema_version ?? undefined,
       };

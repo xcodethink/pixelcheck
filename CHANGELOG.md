@@ -98,6 +98,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Page text in a tool's own error is marked as page text.** When a tool
   failed with an error that quotes the page, the MCP reply passed the quote
   on without the markers all other page text has. It has them now.
+- **Text from the history file cannot become markup in a report.** The
+  trends dashboard and the report's trend table wrote some values of
+  `history.db` into the page as they were. All of them are now escaped, and
+  a value that should be a number and is not is shown as a dash and left
+  out of the totals.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 
