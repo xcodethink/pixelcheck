@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { checkSaveTest, savedTestText, saveTest, type FinishedRun } from "../src/core/codegen/save-test.js";
-import type { ActStep } from "../src/core/primitives/act.js";
+import type { SelectorStep } from "../src/core/primitives/act.js";
 
 let project: string;
 
@@ -21,9 +21,9 @@ afterEach(() => {
   fs.rmSync(project, { recursive: true, force: true });
 });
 
-const fill = (value: string): ActStep => ({ type: "fill", selector: "#a", value });
+const fill = (value: string): SelectorStep => ({ type: "fill", selector: "#a", value });
 
-function finished(steps: ActStep[], over: Partial<FinishedRun> = {}): FinishedRun {
+function finished(steps: SelectorStep[], over: Partial<FinishedRun> = {}): FinishedRun {
   return {
     url: "http://localhost:3000/a",
     steps,
@@ -96,7 +96,7 @@ describe("no test is written", () => {
 describe("before anything runs", () => {
   it("a call that goes on with an open page is refused unless it begins with a goto", () => {
     const open = { ...target, beginsWithStep: true };
-    for (const steps of [[], [fill("x")], [fill("x"), { type: "goto", url: "http://x.test/" }]] as ActStep[][]) {
+    for (const steps of [[], [fill("x")], [fill("x"), { type: "goto", url: "http://x.test/" }]] as SelectorStep[][]) {
       expect(() => checkSaveTest(open, steps)).toThrow(/whole flow again/);
     }
     expect(() => checkSaveTest(open, [{ type: "goto", url: "http://x.test/" }])).not.toThrow();

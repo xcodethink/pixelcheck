@@ -7,7 +7,8 @@ import type { BrowserContext, ElementHandle, Page } from "playwright";
 import { SAFE_FIELD_WORDS, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
 import type { DialogReport } from "../dialogs.js";
 import { withinReadLimit } from "../page-read-limit.js";
-import type { ActStep } from "../primitives/act.js";
+import type { SelectorStep } from "../primitives/act.js";
+import type { FoundElement } from "../refs/target.js";
 import type { HeadingFact, StepFacts } from "./playwright-test.js";
 import type { FieldFacts } from "./redact-values.js";
 import { numbersOpen, patternOf } from "./source-text.js";
@@ -79,9 +80,12 @@ export class RunTrace {
     return this.tabs.size - 1;
   }
 
-  /** A step is about to run in `page`. What it returns is the step's to fill in. */
-  async before(step: ActStep, page: Page): Promise<StepFacts> {
-    const facts: StepFacts = { tab: this.numberOf(page), opened: [], next: 0 };
+  /**
+   * A step is about to run in `page`. What it returns is the step's to fill
+   * in. `found` has its elements that were not named by a selector.
+   */
+  async before(step: SelectorStep, page: Page, found: ReadonlyArray<FoundElement | undefined> = []): Promise<StepFacts> {
+    const facts: StepFacts = { tab: this.numberOf(page), opened: [], next: 0, ...(found.some(Boolean) ? { found } : {}) };
     this.facts.push(facts);
     if (step.type !== "press") return facts;
     if (step.selector !== undefined) await this.count(facts, page, step.selector);
@@ -91,7 +95,7 @@ export class RunTrace {
   }
 
   /** The step is done, and the next one works in `next`. */
-  async after(step: ActStep, facts: StepFacts, next: Page, dialogs: DialogReport | undefined): Promise<void> {
+  async after(step: SelectorStep, facts: StepFacts, next: Page, dialogs: DialogReport | undefined): Promise<void> {
     const page = [...this.tabs].find(([, n]) => n === facts.tab)![0];
     if ((step.type === "wait_for" || step.type === "scroll") && step.selector !== undefined) await this.count(facts, page, step.selector);
     if (dialogs) facts.dialogs = dialogs.dialogs;

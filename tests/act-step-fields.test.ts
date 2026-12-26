@@ -54,7 +54,11 @@ const REQUIRED: Record<string, Record<string, unknown>> = {
   note: { goal: "what is shown" },
 };
 
+/** The three ways to say which element a step works on: one at a time. */
+const ELEMENT = ["selector", "find", "ref"];
+
 function sample(field: string): unknown {
+  if (field === "find") return { role: "button" };
   if (field === "url") return "http://8.8.8.8/";
   if (field === "wait_for") return "load";
   if (field === "state") return "visible";
@@ -87,9 +91,12 @@ describe("act step fields: the description tags match what each step keeps", () 
         const step: Record<string, unknown> = { type: kind, ...REQUIRED[kind], [field]: REQUIRED[kind]![field] ?? sample(field) };
         if (kind === "select" && !CHOICES.includes(field)) step.label = "x";
         if (field === "prompt_text") step.on_dialog = "accept";
-        await actTool.handler({ url: "http://8.8.8.8/", steps: [step] });
-        const kept = captured.steps[0]?.[field] !== undefined;
         const tags = tagged(field);
+        if (ELEMENT.includes(field) && tags.has(kind)) for (const other of ELEMENT) if (other !== field) delete step[other];
+        captured.steps = [];
+        const refused = await actTool.handler({ url: "http://8.8.8.8/", steps: [step] }).then(() => "", String);
+        // Outside a session a number is read, and refused.
+        const kept = captured.steps[0]?.[field] !== undefined || (field === "ref" && refused.includes("has a ref"));
         // A field without a tag is read by every step type.
         expect(kept, `${kind}.${field}: description says ${[...tags].join("/") || "nothing"}`).toBe(
           tags.size === 0 || tags.has(kind),

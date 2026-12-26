@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import { NotWritableError, playwrightTest, type RecordedRun, type StepFacts } from "../src/core/codegen/playwright-test.js";
-import type { ActStep } from "../src/core/primitives/act.js";
+import type { SelectorStep } from "../src/core/primitives/act.js";
 import { runGenerated, syntaxErrors } from "./helpers/run-generated-test.js";
 
 const plainField = { sensitive: false, names: [] };
@@ -15,7 +15,7 @@ function facts(over: Partial<StepFacts> = {}): StepFacts {
   return { matched: [1, 1], field: plainField, tab: 0, opened: [], next: 0, ...over };
 }
 
-function recorded(steps: ActStep[], over: Partial<RecordedRun> = {}, seen: Array<Partial<StepFacts>> = []): RecordedRun {
+function recorded(steps: SelectorStep[], over: Partial<RecordedRun> = {}, seen: Array<Partial<StepFacts>> = []): RecordedRun {
   return {
     name: "it works",
     url: "http://localhost:3000/login",
@@ -82,7 +82,7 @@ test("sign in", async ({ page }) => {
 });
 
 /** Every kind of step, and the call it becomes. */
-const STEPS: Array<[string, ActStep, string[], Partial<StepFacts>?]> = [
+const STEPS: Array<[string, SelectorStep, string[], Partial<StepFacts>?]> = [
   ["goto", { type: "goto", url: "http://localhost:3000/a?b=c" }, ['page.goto("http://localhost:3000/a?b=c")']],
   ["goto with a wait", { type: "goto", url: "http://x.test/", wait_for: "networkidle", timeout_ms: 5 }, ['page.goto("http://x.test/", {waitUntil: "networkidle", timeout: 5})']],
   ["goto with a selector", { type: "goto", url: "http://x.test/", wait_for: { type: "selector", selector: "#a" } }, ['page.goto("http://x.test/")', 'page.locator("#a").first().waitFor()']],
@@ -124,7 +124,7 @@ describe("each step", () => {
   it.each([
     ["act", { type: "act", instruction: "Click the big button" }],
     ["note", { type: "note", goal: "Is it green?" }],
-  ] as Array<[string, ActStep]>)("a %s step makes the test one that is not run", async (kind, step) => {
+  ] as Array<[string, SelectorStep]>)("a %s step makes the test one that is not run", async (kind, step) => {
     const { code, fixme } = write([step, { type: "click", selector: "#a" }]);
     const run = await runGenerated(code);
     expect(run.declared).toBe("fixme");
@@ -141,7 +141,7 @@ describe("each step", () => {
 });
 
 describe("dialogs", () => {
-  const accept: ActStep = { type: "click", selector: "#delete", on_dialog: "accept" };
+  const accept: SelectorStep = { type: "click", selector: "#delete", on_dialog: "accept" };
   const asked = (type: string, message = "Sure?") => ({ type, message, answer: "accepted" as const });
 
   it("answers the one that opened during its step only", async () => {
@@ -181,8 +181,8 @@ describe("dialogs", () => {
 });
 
 describe("tabs", () => {
-  const open: ActStep = { type: "click", selector: "#open" };
-  const go: ActStep = { type: "tab", do: "switch", index: 1 };
+  const open: SelectorStep = { type: "click", selector: "#open" };
+  const go: SelectorStep = { type: "tab", do: "switch", index: 1 };
 
   it("goes on in the tab a step opened", async () => {
     const code = write([open, go, { type: "click", selector: "#there" }], {}, [{ opened: [1] }, { next: 1 }, { tab: 1, next: 1 }]).code;
@@ -198,7 +198,7 @@ describe("tabs", () => {
   });
 
   it("closes a tab, and goes on in the one before", async () => {
-    const steps: ActStep[] = [open, go, { type: "tab", do: "close" }, { type: "click", selector: "#a" }];
+    const steps: SelectorStep[] = [open, go, { type: "tab", do: "close" }, { type: "click", selector: "#a" }];
     const got = await calls(steps, {}, [{ opened: [1] }, { next: 1 }, { tab: 1, next: 0, closed: 1 }, {}]);
     expect(got.slice(-2)).toEqual(["<page>.close()", 'page.locator("#a").click()']);
   });
@@ -365,7 +365,7 @@ describe("the two checks at the end", () => {
   });
 
   it("keeps a number the caller gave", () => {
-    const steps: ActStep[] = [{ type: "goto", url: "http://localhost:3000/orders/7" }];
+    const steps: SelectorStep[] = [{ type: "goto", url: "http://localhost:3000/orders/7" }];
     const { code } = playwrightTest(recorded(steps, { end: { url: "http://localhost:3000/orders/7/edit", headings: [] } }));
     expect(code).toContain("/\\/orders\\/7\\/edit$/");
   });
@@ -438,7 +438,7 @@ describe("secrets", () => {
   });
 
   it("does not write the same value elsewhere, or inside another", () => {
-    const steps: ActStep[] = [
+    const steps: SelectorStep[] = [
       { type: "fill", selector: "#user", value: "s3cret-pw" },
       { type: "fill", selector: "#pw", value: "s3cret-pw" },
       { type: "fill", selector: "#note", value: "it is s3cret-pw!" },
@@ -455,7 +455,7 @@ describe("secrets", () => {
   });
 
   it("gives two values two names, and reads names from any selector", () => {
-    const fill = (selector: string, value: string): ActStep => ({ type: "fill", selector, value });
+    const fill = (selector: string, value: string): SelectorStep => ({ type: "fill", selector, value });
     const { env } = write(
       [fill("#pw", "first-value-1"), fill("form #pw", "second-value-2"), fill("input[name='user[pin]']", "0000-1"), fill("div > input", "third-value-3"), fill("//input[2]", "fourth-value-4")],
       {},
@@ -466,7 +466,7 @@ describe("secrets", () => {
 
   it("takes a token out of an address, and puts it back when the test runs", async () => {
     const token = "abcdef0123456789abcd";
-    const steps: ActStep[] = [
+    const steps: SelectorStep[] = [
       { type: "goto", url: `http://localhost:3000/reset/${token}?next=/a&access_token=x%2Fy%20z%2Bw#tab` },
       { type: "goto", url: "http://ann:p%40ss-word@localhost:3000/" },
     ];
@@ -480,7 +480,7 @@ describe("secrets", () => {
     ]);
   });
 
-  it.each<[string, Partial<RecordedRun>, ActStep[]]>([
+  it.each<[string, Partial<RecordedRun>, SelectorStep[]]>([
     ["the name", { name: "sign in with hunter2-secret" }, []],
     ["the name, encoded", { name: `x ${Buffer.from("hunter2-secret").toString("base64")}` }, []],
     ["the address", { url: "http://localhost:3000/a?q=hunter2-secret" }, []],
@@ -503,7 +503,7 @@ describe("secrets", () => {
   });
 
   it("checks another heading when the first one shows a secret", () => {
-    const steps: ActStep[] = [{ type: "fill", selector: "#p", value: "hunter2-secret" }];
+    const steps: SelectorStep[] = [{ type: "fill", selector: "#p", value: "hunter2-secret" }];
     const headings = [{ name: "Your password is hunter2-secret" }, { name: "Account" }];
     const { code } = write(steps, { end: { url: "http://localhost:3000/", headings } }, [{ field: secretField }]);
     expect(code).toContain('name: "Account"');
@@ -516,7 +516,7 @@ describe("secrets", () => {
   });
 
   it("hides the filled secrets in a screenshot", async () => {
-    const steps: ActStep[] = [{ type: "fill", selector: "#card", value: "4242424242424242" }, { type: "screenshot" }];
+    const steps: SelectorStep[] = [{ type: "fill", selector: "#card", value: "4242424242424242" }, { type: "screenshot" }];
     expect(await calls(steps)).toContain('page.screenshot({fullPage: true, mask: [page.locator("#card")]})');
   });
 });

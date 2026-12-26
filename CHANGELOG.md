@@ -111,6 +111,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and open shadow roots included. A field is `empty` or `filled`, never with
   what is in it. `*` marks what is new since the last list, and controls of
   the same name are told apart by what is next to them.
+- **A step of `act` can name its element by that number, or by what it is.**
+  `ref: "e8"` takes a number from the list, in a session, and
+  `find: {"role": "button", "name": "Save"}` works without one. Both reach
+  into frames and open shadow roots, and `drag` takes them for either end.
+  `find` works on one element or on none: when several fit, or none does,
+  nothing is done, and the step lists those it may have meant. A number whose
+  element is gone fails within a second with `error_code: "ref_stale"`. A
+  checkbox the page draws itself is clicked on its label. In a session with
+  `sites`, frames of other sites can be seen and not used.
+- `error_code: "covered"` on an `act` step whose element something else on the
+  page lies over. The error named what it is before, and still does.
 - **A CAPTCHA is no longer reviewed as if it were the page.** When a site
   answers with a CAPTCHA, a check of the browser or a refusal, `see`, `act`,
   `extract`, `judge`, `compare` and `diagnose` say so at the end of the

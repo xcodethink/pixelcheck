@@ -11,10 +11,11 @@
  * written.
  *
  * A number is good until the next list is made or the page is left:
- * Playwright looks it up in its last snapshot of the document.
+ * Playwright looks it up in its last snapshot of the document, and
+ * {@link toldRef} says whether the last list had it.
  */
 
-import type { Frame, Page } from "playwright";
+import type { BrowserContext, Frame, Page } from "playwright";
 
 import { fenceUntrusted } from "../../agent/untrusted-content.js";
 import { redactText } from "../url-redaction.js";
@@ -155,6 +156,15 @@ function originOf(href: string): string {
   }
 }
 
+/** The controls the caller was told the numbers of, in the one tab they are of: each tab counts from 1. */
+const lastTold = new WeakMap<BrowserContext, { page: Page; refs: Map<string, PageRef> }>();
+
+/** The control `ref` stands for in the last list; undefined when that did not have it, or was of another tab. */
+export function toldRef(page: Page, ref: string): PageRef | undefined {
+  const last = lastTold.get(page.context());
+  return last?.page === page ? last.refs.get(ref) : undefined;
+}
+
 /** What the last list of a page showed, to tell what has appeared since. */
 interface Seen {
   /** When the page's document was opened. */
@@ -173,32 +183,23 @@ async function plainControlsIn(frames: readonly Frame[]): Promise<boolean> {
   return counts.some((n) => n > 0);
 }
 
-/**
- * Number the page's controls and list those a person could see and use.
- * Controls that were not there when the page was last listed are marked `*`,
- * as long as it is still the same document.
- */
-export async function takeRefs(page: Page): Promise<PageRefs> {
+/** Number the page's elements. */
+export async function readNodes(page: Page): Promise<SnapshotNode[]> {
   const text = await page.ariaSnapshot({ mode: "ai" });
   const nodes = parseSnapshot(text);
   if (nodes.length === 0 && /^ *- /m.test(text)) {
     throw new Error("the installed Playwright does not number the elements of a page; PixelCheck needs a newer one for refs");
   }
+  return nodes;
+}
 
-  // Beside the controls by role: what only a pointer cursor gives away, and
-  // elements made usable by an attribute, looked for only when there are any.
-  const plain = await plainControlsIn(page.frames());
-  const isControl = (n: SnapshotNode): boolean => CONTROL_ROLES.has(n.role);
-  const wanted = nodes.filter((n) => {
-    if (isControl(n) || n.role === "iframe") return true;
-    if (n.within.some(isControl)) return false;
-    return plain || (n.states.has("cursor") && !n.within.some((w) => w.states.has("cursor")));
-  });
-  const looked = wanted.length > LOOKED_AT_MAX ? [...wanted.slice(0, LOOKED_AT_MAX - 200), ...wanted.slice(-200)] : wanted;
+/** Those of `nodes` a person could see and use, in every frame around them too, with what the page says of each. */
+export async function usableOf(page: Page, nodes: readonly SnapshotNode[]): Promise<Array<{ node: SnapshotNode; facts: ElementFacts }>> {
+  const framesOf = (n: SnapshotNode): SnapshotNode[] => n.within.filter((w) => w.role === "iframe");
   const facts = new Map<string, ElementFacts>();
   await Promise.all(
-    looked.map(async (n) => {
-      // One that has gone since the snapshot is not listed.
+    [...new Set([...nodes, ...nodes.flatMap(framesOf)])].map(async (n) => {
+      // One that has gone since the snapshot is left out.
       const found = await page
         .locator(`aria-ref=${n.ref}`)
         .evaluate(elementFacts, FACTS_ARG, { timeout: 2_000 })
@@ -206,16 +207,45 @@ export async function takeRefs(page: Page): Promise<PageRefs> {
       if (found) facts.set(n.ref, found);
     }),
   );
+  return nodes.flatMap((node) => {
+    const own = facts.get(node.ref);
+    return own?.usable === true && framesOf(node).every((f) => facts.get(f.ref)?.usable === true) ? [{ node, facts: own }] : [];
+  });
+}
+
+/** A name as a result shows it: on one line, without what fields hold, and not too long. */
+export function nameOf({ node, facts }: { node: SnapshotNode; facts: ElementFacts }): string {
+  return clip(redactText(tidy(withoutValues(node.name || facts.text, facts.embedded))), NAME_MAX);
+}
+
+/**
+ * Number the page's controls and list those a person could see and use.
+ * Controls that were not there when the page was last listed are marked `*`,
+ * as long as it is still the same document. With `remember: false` the list
+ * is one by the way, in an error: the next one compares with the one before.
+ */
+export async function takeRefs(page: Page, { remember = true }: { remember?: boolean } = {}): Promise<PageRefs> {
+  const nodes = await readNodes(page);
+
+  // Beside the controls by role: what only a pointer cursor gives away, and
+  // elements made usable by an attribute, looked for only when there are any.
+  const plain = await plainControlsIn(page.frames());
+  const isControl = (n: SnapshotNode): boolean => CONTROL_ROLES.has(n.role);
+  const wanted = nodes.filter((n) => {
+    if (isControl(n)) return true;
+    if (n.role === "iframe" || n.within.some(isControl)) return false;
+    return plain || (n.states.has("cursor") && !n.within.some((w) => w.states.has("cursor")));
+  });
+  const looked = wanted.length > LOOKED_AT_MAX ? [...wanted.slice(0, LOOKED_AT_MAX - 200), ...wanted.slice(-200)] : wanted;
+  const usable = await usableOf(page, looked);
 
   const here = originOf(page.url());
-  const hiddenFrame = (n: SnapshotNode): boolean => n.within.some((w) => w.role === "iframe" && facts.get(w.ref)?.usable !== true);
-  const usable = looked.filter((n) => n.role !== "iframe" && facts.get(n.ref)?.usable === true && !hiddenFrame(n));
-  const holdsControl = new Set(usable.filter(isControl).flatMap((n) => n.within.map((w) => w.ref)));
-  const kept = usable.filter((n) => isControl(n) || facts.get(n.ref)!.plain || (n.states.has("cursor") && !holdsControl.has(n.ref)));
+  const holdsControl = new Set(usable.filter(({ node }) => isControl(node)).flatMap(({ node }) => node.within.map((w) => w.ref)));
+  const kept = usable.filter(({ node: n, facts }) => isControl(n) || facts.plain || (n.states.has("cursor") && !holdsControl.has(n.ref)));
 
-  const drafts = kept.map((n) => {
-    const f = facts.get(n.ref)!;
-    const name = clip(redactText(tidy(withoutValues(n.name || f.text, f.embedded))), NAME_MAX);
+  const drafts = kept.map((element) => {
+    const { node: n, facts: f } = element;
+    const name = nameOf(element);
     // Not by the number: after a page change the page's own start with "f" too.
     const inFrame = n.within.some((w) => w.role === "iframe");
     return { n, f, name, role: isControl(n) ? n.role : f.field ? "textbox" : "clickable", frame: inFrame ? f.href : undefined };
@@ -259,8 +289,16 @@ export async function takeRefs(page: Page): Promise<PageRefs> {
     return { ref: n.ref, role, name, ...(frame ? { frame } : {}), line };
   });
 
-  lastSeen.set(page, { document, refs: new Set(refs.map((r) => r.ref)), counts });
+  if (remember) lastSeen.set(page, { document, refs: new Set(refs.map((r) => r.ref)), counts });
+  tell(page, refs, remember);
   return { total: refs.length, more: looked.length < wanted.length, refs, origins: [...origins] };
+}
+
+function tell(page: Page, refs: readonly PageRef[], anew: boolean): void {
+  const context = page.context();
+  const last = lastTold.get(context);
+  const before = !anew && last?.page === page ? last.refs : [];
+  lastTold.set(context, { page, refs: new Map([...before, ...refs.map((r) => [r.ref, r] as const)]) });
 }
 
 /** The list as a result gives it: all of it, or its start and its end with a line for what is left out. */

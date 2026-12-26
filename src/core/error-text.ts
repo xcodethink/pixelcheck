@@ -71,6 +71,17 @@ function callLog(message: string): string {
   return at === -1 ? "" : plain.slice(at);
 }
 
+/** The `error_code` of a step that did not happen because something lies over its element. */
+export const COVERED = "covered";
+
+const blockerIn = (log: string): string | undefined => /- (<.+?>) intercepts pointer events/.exec(log)?.[1];
+
+/** The element that lay over the one an action was for until its time ran out; undefined for any other failure. */
+export function coveredBy(err: unknown): string | undefined {
+  if (!(err instanceof Error) || sentBeforeTimeout(err)) return undefined;
+  return /^\w+\.\w+: Timeout \d+ms exceeded/.test(firstLine(cleanMessage(err.message))) ? blockerIn(callLog(err.message)) : undefined;
+}
+
 function firstLine(text: string): string {
   return (
     text
@@ -263,7 +274,7 @@ function summarize(message: string, log: string, ctx: ErrorContext, sent: boolea
     const action = ctx.action ?? method;
     const sel = clipText(ctx.selector ?? /waiting for (locator\(.*?\)|getBy\w+\(.*?\))/.exec(log)?.[1] ?? "the target", 50);
     if (sent) return `${capitalized(action)} on ${sel} did not finish within ${ms} ms, ${MAY_HAVE_TAKEN_EFFECT}`;
-    const blocker = /- (<.+?>) intercepts pointer events/.exec(log)?.[1];
+    const blocker = blockerIn(log);
     if (blocker) {
       return `${capitalized(action)} on ${sel} did not happen: ${clipText(blocker, 50)} is covering it. Dismiss that first (its close or accept button, or Escape), then retry.`;
     }

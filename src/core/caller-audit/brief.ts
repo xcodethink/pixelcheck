@@ -7,6 +7,7 @@ import { isIP } from "node:net";
 import { DIMENSION_GUIDE, type ScoringDimension } from "../dimension-guide.js";
 import { RESULT_SCHEMA_VERSION, type AuditBrief } from "../result-schema.js";
 import type { Schema } from "../schema-problems.js";
+import { inOwnWords } from "./recorder.js";
 import type { Persona } from "../types.js";
 import { redactUrl } from "../url-redaction.js";
 import {
@@ -188,7 +189,7 @@ export function briefOf(audit: CallerAudit): AuditBrief {
     verdict_format: verdictFormat(audit),
     limits: { min_steps: MIN_STEPS, max_steps: audit.max_steps, expires_at: expiresAt(audit) },
     ...(audit.steps.length > 0
-      ? { steps: audit.steps.map(({ id, tool, did, status, screenshot }) => ({ id, tool, did, status, screenshot: screenshot !== undefined })) }
+      ? { steps: audit.steps.map(({ id, tool, did, status, screenshot }) => ({ id, tool, did: did.map(inOwnWords), status, screenshot: screenshot !== undefined })) }
       : {}),
     cost_usd: 0,
   };

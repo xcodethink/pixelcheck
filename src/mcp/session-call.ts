@@ -116,6 +116,8 @@ export interface CallPlace {
   includeConsole?: true;
   _settings?: ActOptions["_settings"];
   _typed?: ActOptions["_typed"];
+  _session?: ActOptions["_session"];
+  _worksOn?: ActOptions["_worksOn"];
 }
 
 /** The parts of a `see` or `act` result that a session can change, or an audit records. */
@@ -281,7 +283,8 @@ async function runInSession<R extends CallResult>(call: SessionCall<R>): Promise
     // Read when the call has its turn: the calls before it have added their steps.
     const audit = auditId === undefined ? undefined : auditForStep(auditId);
     const { steps, zoom, mocks, offline } = args;
-    const done: RecordedCall = { tool, url, steps, zoom, mocks, offline };
+    const worksOn = new Map<number, readonly string[]>();
+    const done: RecordedCall = { tool, url, steps, worksOn, zoom, mocks, offline };
     const evidence = recordEvidence(lease, done);
     const said = async (result: R): Promise<string[]> => {
       await evidence.end(result);
@@ -289,7 +292,7 @@ async function runInSession<R extends CallResult>(call: SessionCall<R>): Promise
     };
     let result: R;
     try {
-      result = await run({ ...placeIn(lease, url, fullSpeed), _typed: evidence._typed, ...(audit ? { includeConsole: true as const } : {}) });
+      result = await run({ ...placeIn(lease, url, fullSpeed), _typed: evidence._typed, _worksOn: (step, on) => worksOn.set(step, on), ...(audit ? { includeConsole: true as const } : {}) });
     } catch (err) {
       evidence.stop();
       throw err;
@@ -318,7 +321,8 @@ function sessionPersona(hints: SeePersonaHints): NonNullable<SessionOptions["per
 }
 
 function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolean): CallPlace {
-  const { browser, persona, networkProfile, locale, timezone, userAgent } = lease.settings;
+  const { browser, persona, networkProfile, locale, timezone, userAgent, sites } = lease.settings;
+  const scope = sites && new SiteScope(sites);
   const stay = url === undefined;
   return {
     // The page chose the address it is at; credentials in it are the user's.
@@ -330,6 +334,7 @@ function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolea
     },
     _open: (cfg) => openPageInSession(lease, cfg, stay),
     _settings: { locale, timezone, userAgent },
+    _session: scope ? { mayWorkIn: (address) => scope.allows(address) } : {},
   };
 }
 
