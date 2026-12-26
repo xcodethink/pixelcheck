@@ -36,6 +36,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type BrowserContext, type JSHandle, type Page } from "playwright";
 
+import { requireAgentComponent } from "../agent-component.js";
 import { getLogger } from "../logger.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
@@ -1168,18 +1169,9 @@ async function openSession(
 const defaultOpenPlaywright: PlaywrightOpenFn = (cfg) => launchAndOpenPage(cfg);
 
 const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
-  // Lazy import — keeps the primitive importable in test environments
-  // where the Stagehand peer dep may be absent. Checked before launching
-  // Chromium so a missing package leaves nothing running.
-  const mod = (await import("@browserbasehq/stagehand").catch(() => null)) as
-    | { Stagehand?: new (...args: unknown[]) => unknown }
-    | null;
-
-  if (!mod || !mod.Stagehand) {
-    throw new Error(
-      "Stagehand not installed — `act` steps require @browserbasehq/stagehand. Run `npm install @browserbasehq/stagehand`.",
-    );
-  }
+  // Loaded here, when a step needs it, since it is optional; and before
+  // launching Chromium, so a missing component leaves nothing running.
+  const Stagehand = await requireAgentComponent("An `act` step");
   const { launchChromiumWithCdp, attachStagehandToCdp, DEFAULT_STAGEHAND_MODEL } = await import(
     "../stagehand-wrapper.js"
   );
@@ -1198,7 +1190,7 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
   try {
     opened = await openPageOnBrowser(browser, cfg);
     const stagehand = await attachStagehandToCdp(
-      mod.Stagehand as import("../stagehand-wrapper.js").StagehandCtor,
+      Stagehand,
       cdpWsUrl,
       // Same model the previous open path hard-coded for Stagehand.
       { modelName: DEFAULT_STAGEHAND_MODEL, apiKey: process.env.ANTHROPIC_API_KEY },

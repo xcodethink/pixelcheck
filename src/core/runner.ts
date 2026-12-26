@@ -18,7 +18,7 @@ import type {
   DimensionScore,
 } from "./types.js";
 import { createStagehandWrapper } from "./stagehand-wrapper.js";
-import { agentNeed } from "./needs-agent.js";
+import { agentNeed, requireAgentFor } from "./needs-agent.js";
 import { Recorder } from "./recorder.js";
 import { screenshotMasked } from "./masked-screenshot.js";
 import { PAGE_READ_LIMIT_MS } from "./page-read-limit.js";
@@ -126,6 +126,8 @@ async function runAuditInner(
   /** What the run could not do, one line each, without duplicates (e.g. no video). */
   warnings: string[];
 }> {
+  await requireAgentFor(opts.matrix.map((m) => m.scenario));
+
   const concurrency = opts.concurrency ?? opts.config.default_concurrency;
   const limit = pLimit(concurrency);
   const throttle = new OriginThrottle();

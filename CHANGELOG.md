@@ -7,7 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: natural-language steps need an optional component.** Stagehand,
+  which carries out instructions such as "Click Save", is no longer installed
+  with PixelCheck. Run `pixelcheck install agent` once if you use scenario
+  steps `act`, `extract` or `observe`, autonomous scenarios,
+  `pixelcheck explore`, `pixelcheck benchmark`, or the MCP tools `audit_url`,
+  `explore_url`, `extract` and `act` with an `act` step. Without it they stop
+  before any browser opens, with a message that names the command. Everything
+  else works as before. A fresh install is about 105 MB instead of 200 MB. See
+  [MIGRATION.md](MIGRATION.md#v4x--v500).
+
+### Added
+
+- **`pixelcheck install agent`** installs that component into
+  `~/.pixelcheck/agent`, about 125 MB, without changing your project. The
+  versions are the ones the release was tested with, and every download is
+  checked against its recorded checksum. A supported copy in your own project
+  is used first. A project's `.env` cannot move the folder.
+- **`pixelcheck doctor` lists the component** as optional: its version, not
+  installed, or what is wrong with the copy that is there.
+
 ### Security
+
+- **`npm audit --omit=dev` on a fresh install finds nothing.** The findings
+  in undici 5 came with Stagehand. The versions `pixelcheck install agent`
+  installs do not include undici.
 
 - **An audit without natural-language steps opens no debugging port.**
   Every browser an audit opened also listened on a local debugging port, for

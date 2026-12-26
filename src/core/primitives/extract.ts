@@ -60,6 +60,7 @@ import * as path from "node:path";
 import { type BrowserContext, type Page } from "playwright";
 import { z } from "zod";
 
+import { requireAgentComponent } from "../agent-component.js";
 import { getLogger } from "../logger.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
@@ -905,19 +906,9 @@ function safePageUrl(page: Page, fallback: string): string {
 }
 
 const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
-  // Lazy import — keeps the primitive importable in test environments
-  // where the Stagehand peer dep may be absent. Production paths fail
-  // here with a clear install hint when it isn't, before any browser is
-  // launched.
-  const mod = (await import("@browserbasehq/stagehand").catch(() => null)) as
-    | { Stagehand?: new (...args: unknown[]) => unknown }
-    | null;
-
-  if (!mod || !mod.Stagehand) {
-    throw new Error(
-      "Stagehand not installed — `extract` requires @browserbasehq/stagehand. Run `npm install @browserbasehq/stagehand`.",
-    );
-  }
+  // Loaded here since it is optional, and before launching Chromium, so a
+  // missing component leaves nothing running.
+  const Stagehand = await requireAgentComponent("`extract`");
   const { launchChromiumWithCdp, attachStagehandToCdp } = await import(
     "../stagehand-wrapper.js"
   );
@@ -936,7 +927,7 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
   try {
     opened = await openPageOnBrowser(browser, cfg);
     const stagehand = await attachStagehandToCdp(
-      mod.Stagehand as import("../stagehand-wrapper.js").StagehandCtor,
+      Stagehand,
       cdpWsUrl,
       { modelName: cfg.model, apiKey: process.env.ANTHROPIC_API_KEY },
     );

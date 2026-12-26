@@ -7,6 +7,7 @@
  * that does not need the component is driven over Playwright's own pipe and
  * opens no port.
  */
+import { requireAgentComponent } from "./agent-component.js";
 import type { Scenario, Step } from "./types.js";
 
 /**
@@ -46,4 +47,18 @@ export function agentNeed(scenario: Pick<Scenario, "mode" | "steps">): AgentNeed
   const needs = (scenario.steps ?? []).map((step) => STEP_NEEDS[step.type]);
   if (needs.includes("required")) return "required";
   return needs.includes("if-installed") ? "if-installed" : "none";
+}
+
+/**
+ * Refuse a run that needs the component when it is not installed. Called
+ * before anything starts, so the answer is one message that names the
+ * scenarios, and not one failure per unit.
+ */
+export async function requireAgentFor(scenarios: Iterable<Pick<Scenario, "name" | "mode" | "steps">>): Promise<void> {
+  const names = new Set<string>();
+  for (const s of scenarios) if (agentNeed(s) === "required") names.add(`"${s.name}"`);
+  if (names.size === 0) return;
+  const shown = [...names].slice(0, 3).join(", ");
+  const more = names.size > 3 ? ` and ${names.size - 3} more` : "";
+  await requireAgentComponent(names.size === 1 ? `The scenario ${shown}` : `This run (scenarios ${shown}${more})`);
 }

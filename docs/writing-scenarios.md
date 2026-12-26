@@ -49,6 +49,11 @@ steps:
 | `computer_use` | Full Computer Use task | Computer Use API | yes |
 | `custom` | TypeScript file with default-exported handler | user code | depends |
 
+The three Stagehand steps need the optional natural-language component. Run
+`npx pixelcheck install agent` once; without it, a run that contains one of
+them stops before any browser opens. A `custom` step gets the component as
+`ctx.stagehand` when it is installed.
+
 ## Common step fields
 
 ```yaml

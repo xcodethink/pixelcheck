@@ -19,7 +19,7 @@
 │  └─ L4: Auto Computer Use    (Sonnet lightweight / Opus critical)│
 ├──────────────────────────────────────────────────────────────────┤
 │  Core services                                                    │
-│  ├─ Stagehand wrapper  (Stagehand 3.x + opt-in stealth)          │
+│  ├─ Audit browser      (Playwright; Stagehand attached if needed)│
 │  ├─ Computer Use loop  (Playwright-backed action handlers)       │
 │  ├─ Vision critic      (Claude vision + 5-dim scoring)           │
 │  ├─ axe-core engine    (WCAG accessibility analysis)             │
@@ -34,7 +34,7 @@
 │  stealth-core          (vendored, see ADR-032)                   │
 │  ├─ 9 device fingerprints (4 desktop / 2 tablet / 3 mobile)      │
 │  ├─ 15 anti-detection JS patches                                 │
-│  ├─ buildStealthLaunchOptions() — Stagehand-compatible           │
+│  ├─ buildStealthLaunchOptions() — launch switches                │
 │  └─ withRetry() — classification-based exponential backoff       │
 ├──────────────────────────────────────────────────────────────────┤
 │  Playwright (chromium)                                           │
@@ -45,10 +45,10 @@
 
 1. **Resolve** — load persona YAML, scenario YAML, project config
 2. **Resolve fingerprint** — pick a device profile matching `persona.ua_class` or `device_class`
-3. **Build launch opts** — `stealth-core.buildStealthLaunchOptions()` produces a Stagehand-compatible config (proxy, viewport, locale, timezone, recordHar, recordVideo, args including `--user-agent=...`)
-4. **Construct Stagehand** — `new Stagehand({ env: "LOCAL", localBrowserLaunchOptions, modelName: "claude-sonnet-4-6", ... })`
-5. **Init Stagehand** — Stagehand launches its own Chromium with our launch args (the stealth ones only when `PIXELCHECK_STEALTH=1`)
-6. **Inject 15 stealth patches, only when `PIXELCHECK_STEALTH=1`** — `stagehand.context.addInitScript(buildStealthScript(fp))`
+3. **Decide whether the run needs Stagehand** — `src/core/needs-agent.ts`: a scenario with an `act`, `extract` or `observe` step, or an autonomous one, needs it; a `custom` step gets it when it is installed; nothing else does. When it is needed and not installed, the run stops here, before any browser opens
+4. **Open the browser** — `src/core/browser/launch-context.ts` launches Chromium with Playwright for this unit: proxy, viewport, locale, timezone, user agent, video and HAR (the stealth switches and script only when `PIXELCHECK_STEALTH=1`). A debugging port is opened only when Stagehand is going to attach
+5. **Attach Stagehand, only when the run needs it** — `src/core/stagehand-wrapper.ts` connects it to that browser over the debugging port. Both drive the same pages, so the cookies and page state are shared
+6. **Hand both to the handlers** — `ctx.page` is the Playwright page; `ctx.stagehand` works only in a run that attached it
 7. **Inject cookies** — admin cookies if scenario targets `/admin`
 8. **Inject temp inbox** — if scenario has any `check_email` step, create a mail.tm inbox upfront
 9. **Attach Recorder** — listen to `console`/`pageerror`/`requestfailed` on the page
@@ -56,19 +56,13 @@
 11. **Visual diff** — every screenshot is compared against the baseline (if `--baseline` is set)
 12. **Critical fail** — if a critical step fails, abort the scenario early
 13. **Aggregate** — collect critic scores, console errors, diff regressions
-14. **Close** — stop tracing, close Stagehand (which closes the browser), save video/HAR
+14. **Close** — stop tracing, close Stagehand if it was attached, close the browser, save video/HAR
 
-## Why we let Stagehand own the browser
+## Why Stagehand is optional and attaches to our browser
 
-Stagehand 3.x's `init()` does not accept a BYO `BrowserContext`. We have three options:
+Playwright records the video, the HAR and the console of every audit, so PixelCheck launches the browser itself and Stagehand joins it. Stagehand 3.x can join a running browser in one way, over Chromium's debugging port, and any program on the machine can connect to that port while it is open. So the port is opened only for a run that uses Stagehand; every other run is driven over a pipe.
 
-| Option | Pros | Cons |
-|---|---|---|
-| Launch our own browser, use Stagehand `cdpUrl` to attach | Full control over stealth | Requires opening a CDP port; concurrency complications |
-| Let Stagehand launch via `localBrowserLaunchOptions` + post-init `addInitScript` | One process, parallel-safe, all features work | Lose access to setting raw `userAgent` (workaround: `--user-agent=...` Chromium arg) |
-| Use a fork of Stagehand | Full control | Maintenance burden |
-
-We chose option 2. The `--user-agent=...` Chromium CLI flag fully equates to Playwright's `userAgent` context option, so we lose nothing.
+Stagehand would also nearly double the size of the install, so it is an optional peer dependency. `src/core/agent-component.ts` is the one place that loads it: the copy next to PixelCheck first, then the one `pixelcheck install agent` put in `~/.pixelcheck/agent`. See [ADR-035](decisions/ADR-035-stagehand-v3-migration.md) for the bridge and [ADR-040](decisions/ADR-040-optional-natural-language-component.md) for making it optional.
 
 ## How Computer Use is wired
 

@@ -21,6 +21,7 @@ const seen = vi.hoisted(() => ({
   attached: 0,
   closed: 0,
   installed: true,
+  onLaunch: undefined as (() => void) | undefined,
 }));
 
 vi.mock("playwright", () => {
@@ -30,6 +31,7 @@ vi.mock("playwright", () => {
     chromium: {
       launch: async (opts: { args: string[] }) => {
         seen.args = opts.args;
+        seen.onLaunch?.();
         return {
           newContext: async () => context,
           close: async () => {
@@ -57,6 +59,23 @@ vi.mock("@browserbasehq/stagehand", () => {
   return {
     get Stagehand() {
       return seen.installed ? Stagehand : undefined;
+    },
+  };
+});
+
+const logged = vi.hoisted(() => [] as string[]);
+vi.mock("../src/core/logger.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/core/logger.js")>();
+  return {
+    ...actual,
+    getLogger: (name: string) => {
+      const log = actual.getLogger(name);
+      const info = log.info.bind(log) as (...args: unknown[]) => void;
+      log.info = ((...args: unknown[]) => {
+        logged.push(String(args.at(-1)));
+        info(...args);
+      }) as typeof log.info;
+      return log;
     },
   };
 });
@@ -147,7 +166,9 @@ const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "needs-agent-"));
-  Object.assign(seen, { args: [], attached: 0, closed: 0, installed: true });
+  // A component installed on this machine must not stand in for the missing one.
+  vi.stubEnv("PIXELCHECK_HOME", dir);
+  Object.assign(seen, { args: [], attached: 0, closed: 0, installed: true, onLaunch: undefined });
   globalThis.fetch = vi.fn(async () => ({
     ok: true,
     json: async () => ({ webSocketDebuggerUrl: "ws://127.0.0.1:9/devtools/browser/x" }),
@@ -156,12 +177,29 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  vi.unstubAllEnvs();
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
 const opensPort = (): boolean => seen.args.some((a) => a.startsWith("--remote-debugging-port"));
 
 describe("the session a run gets", () => {
+  // First, since it is said once per process.
+  it("with the component: says once, before the browser opens, that other programs can connect to it", async () => {
+    const notices = (): string[] => logged.filter((line) => /any program on this computer/.test(line));
+    await createStagehandWrapper({ persona, artifactsDir: dir, agent: "none" });
+    expect(notices()).toEqual([]);
+
+    let before: string[] | undefined;
+    seen.onLaunch = () => {
+      before ??= notices();
+    };
+    await createStagehandWrapper({ persona, artifactsDir: dir, agent: "required" });
+    expect(before).toHaveLength(1);
+    await createStagehandWrapper({ persona, artifactsDir: dir, agent: "required" });
+    expect(notices()).toHaveLength(1);
+  });
+
   it("without the component: no debugging port, nothing attached, a page that works", async () => {
     const w = await createStagehandWrapper({ persona, artifactsDir: dir, agent: "none" });
     expect(seen.args.length).toBeGreaterThan(0);

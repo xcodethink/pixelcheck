@@ -127,8 +127,9 @@ For each **(persona x scenario)** combination:
  1. Launch Chromium with device-accurate fingerprint
     (viewport, locale, timezone, UA, regional proxy)
                         |
- 2. Execute scenario steps semantically via Stagehand 3.x
-    ("click the sign-up button" not "click #btn-37")
+ 2. Execute scenario steps: fixed ones (visit, wait_for, assert_dom, ...)
+    with Playwright, natural-language ones with the optional Stagehand
+    component ("click the sign-up button" not "click #btn-37")
                         |
  3. 5-Layer Reliability Stack ensures 98%+ step success
     Stability Gate -> LLM Rewrite -> Selector Discovery -> Auto Selector -> Computer Use
@@ -425,6 +426,22 @@ npx pixelcheck install            # headless audits (default)
 npx pixelcheck install --headed   # also fetch full Chromium for --headed runs
 ```
 
+Natural-language steps (`act`, `extract` and `observe` in a scenario) and
+the runs the model drives (`explore`, `benchmark`, `audit_url`,
+`explore_url`) use Stagehand, which is optional and not part of the default
+install. If you want them, add it once:
+
+```bash
+npx pixelcheck install agent      # about 125 MB
+```
+
+It goes into PixelCheck's own folder (`~/.pixelcheck/agent`) at the versions
+this release was tested with, each download checked against its recorded
+checksum, and your project is not changed. Without it, everything else
+works, and a run that needs it stops before any browser opens and names this
+command. A copy in your own project (`npm install -D
+@browserbasehq/stagehand@~3.7.4`) is used first when there is one.
+
 You never need a bare `npx playwright install` — pixelcheck installs the exact
 browser revision it launches (a bare install can pull a mismatched revision).
 A missing browser also self-heals on the first `run`/`explore`, and
@@ -534,6 +551,8 @@ audit-after-deploy:
     - uses: actions/checkout@v4
     # CI sets CI=true, which skips the auto browser-download; fetch it explicitly.
     - run: npm install pixelcheck && npx pixelcheck install
+    # Only if your scenarios use natural-language steps (act, extract, observe).
+    - run: npx pixelcheck install agent
     - run: npx pixelcheck run --project .audit --min-score 7.0
       env:
         ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -627,6 +646,8 @@ pixelcheck doctor --for mcp      # exit code 0: the page tools are ready
 Install it globally. Clients start `pixelcheck-mcp` by name, and a project-local install puts it in `node_modules/.bin`, which is not on the client's PATH. If a client still cannot find it, use the full path that `which pixelcheck-mcp` (Windows: `where pixelcheck-mcp`) prints as the command.
 
 `see`, `act` with fixed steps, `doctor` and the list tools need no API key. `audit_url`, `explore_url`, `judge`, `compare`, `extract`, `diagnose`, `calibrate_critic`, `see` with a `goal`, and the `act` and `note` steps of `act` need `ANTHROPIC_API_KEY` in the server's environment; each client section below shows where it goes.
+
+`audit_url`, `explore_url`, `extract` and the `act` step of `act` also need the optional natural-language component. Install it once with `pixelcheck install agent`; no server restart is needed. Until then they answer with that command and open no browser.
 
 ### Register with your client
 
@@ -778,7 +799,7 @@ Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/
 
 #### `act` — execute an action sequence
 
-Run a sequence of browser actions (deterministic + AI), get back a per-step trace, the final DOM, and a final screenshot. Engine is auto-selected: pure-deterministic step lists run on raw Playwright (~1 s cold start, no LLM key needed), Stagehand only spins up when at least one step is `{ "type": "act" }`.
+Run a sequence of browser actions (deterministic + AI), get back a per-step trace, the final DOM, and a final screenshot. Engine is auto-selected: pure-deterministic step lists run on raw Playwright (~1 s cold start, no LLM key needed), Stagehand only spins up when at least one step is `{ "type": "act" }`, which needs `pixelcheck install agent` once.
 
 ```jsonc
 // MCP tools/call arguments
@@ -803,14 +824,14 @@ Each step kind:
 | `goto` | 0 | Re-navigate. Supports `wait_for` (load / domcontentloaded / networkidle / CSS selector). |
 | `click` / `fill` / `press` / `wait` / `wait_for` / `scroll` | 0 | Direct Playwright. No LLM. |
 | `screenshot` | 0 | Writes `<label>.png` (default `step-<index>.png`) into the per-call artefacts dir; a name already used in the call gets `-2`, `-3`, and so on. |
-| `act` | ~1 LLM call | Stagehand-resolved natural-language action. Forces the engine to Stagehand for the whole session. |
+| `act` | ~1 LLM call | Stagehand-resolved natural-language action. Forces the engine to Stagehand for the whole session. Needs the optional component (`pixelcheck install agent`). |
 | `note` | ~$0.005 | One vision call against the current page. Works on either engine. |
 
 Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas/act-result.schema.json)) with `engine` (`"playwright"` | `"stagehand"`), `steps[]` (each with `status`, `duration_ms`, `cost_usd`, optional `screenshot` / `note` / `output` / `error`), final `dom` / `console` / `screenshot`, and total `cost_usd`. Failure semantics: `stop_on_error: true` (default) skips remaining steps after the first failure (recorded as `status: "skipped"`); `false` runs them all and the top-level `status` is `"error"` if any failed. Artefacts land under `$AUDIT_ACTS_DIR` or `~/.pixelcheck/acts/<UTC-iso>-<rand6>/`. See [ADR-012](./docs/decisions/ADR-012-act-primitive.md) for design rationale.
 
 #### `extract` — schema-bound structured extraction
 
-Hand the tool a JSON Schema describing the payload you want; get back `data` matching the shape. One LLM call per invocation. Always Stagehand (extract is fundamentally LLM-driven; there is no deterministic alternative for "give me an arbitrarily-shaped object").
+Hand the tool a JSON Schema describing the payload you want; get back `data` matching the shape. One LLM call per invocation. Always Stagehand (extract is fundamentally LLM-driven; there is no deterministic alternative for "give me an arbitrarily-shaped object"), so it needs the optional component (`pixelcheck install agent`).
 
 ```jsonc
 // MCP tools/call arguments
@@ -1136,7 +1157,7 @@ Setting a retention to `0` means **infinite retention** (skip prune for that kin
 ## Built With
 
 - [Playwright](https://playwright.dev/) — browser automation
-- [Stagehand 3.x](https://github.com/browserbase/stagehand) — AI-driven semantic browser control
+- [Stagehand 3.x](https://github.com/browserbase/stagehand) — AI-driven semantic browser control (optional, `pixelcheck install agent`)
 - [Claude](https://anthropic.com/claude) (Vision + Computer Use) — visual evaluation and pixel-level review
 - [axe-core](https://github.com/dequelabs/axe-core) — WCAG accessibility auditing
 - [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) — local audit history and trend tracking

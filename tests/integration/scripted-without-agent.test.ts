@@ -44,6 +44,12 @@ vi.mock("../../src/core/needs-agent.js", async (importOriginal) => {
 import { runAudit } from "../../src/core/runner.js";
 
 const POSIX = process.platform !== "win32";
+/**
+ * CI runs this file once more with the component taken out of node_modules
+ * (integration.yml). There is nothing to compare with then; the scenarios
+ * must still run, by the runner's own decision.
+ */
+const NOT_INSTALLED = process.env.PIXELCHECK_TEST_WITHOUT_AGENT === "1";
 const HANDLER = path.resolve("tests/fixtures/scripted-parity/hands-on.mjs");
 
 const FORM = `<!doctype html><html lang="en"><title>Form</title>
@@ -258,9 +264,11 @@ const SCENARIOS: Array<[string, string, () => Scenario]> = [
 
 describe("a scripted scenario, with and without the component attached", () => {
   it.each(SCENARIOS)("gives the same result: %s", async (_name, personaFile, make) => {
-    const attached = await run(make(), personaFile, "required");
-    const plain = await run(make(), personaFile, "none");
-    expect(comparable(plain)).toEqual(comparable(attached));
+    const plain = await run(make(), personaFile, NOT_INSTALLED ? undefined : "none");
+    if (!NOT_INSTALLED) {
+      const attached = await run(make(), personaFile, "required");
+      expect(comparable(plain)).toEqual(comparable(attached));
+    }
     // Not two empty runs: the steps ran, the user's code worked the page and the files are there.
     expect(plain.result.steps.length).toBeGreaterThan(3);
     const custom = plain.result.steps.find((x) => x.step_type === "custom");
@@ -285,7 +293,7 @@ describe("a scripted scenario, with and without the component attached", () => {
     expect(plain.files).toContain("network.har");
   }, 120_000);
 
-  it("gives the same result on a phone persona", async () => {
+  it.skipIf(NOT_INSTALLED)("gives the same result on a phone persona", async () => {
     const phone = fs
       .readdirSync("personas")
       .find((f) => loadPersonaFile(path.resolve("personas", f)).device_class === "mobile")!;
@@ -378,7 +386,7 @@ describe.skipIf(!POSIX)("ports the browser listens on while a scripted scenario 
     expect(forced.decided).toEqual(["none"]);
   }, 60_000);
 
-  it("the debugging port, when the component is attached", async () => {
+  it.skipIf(NOT_INSTALLED)("the debugging port, when the component is attached", async () => {
     expect(await portsDuring(probe(), "required")).toHaveLength(1);
   }, 60_000);
 });

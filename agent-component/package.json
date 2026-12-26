@@ -1,0 +1,20 @@
+{
+  "name": "pixelcheck-agent",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "@browserbasehq/stagehand": "3.7.5",
+    "zod": "4.6.7"
+  },
+  "overrides": {
+    "langsmith": "^0.6.0",
+    "uuid": "^14.0.0",
+    "ip-address": "^10.2.0",
+    "hono": "^4.12.34",
+    "@hono/node-server": "^2.0.9",
+    "fast-uri": "^3.1.5",
+    "openai": {
+      "zod": "$zod"
+    }
+  }
+}

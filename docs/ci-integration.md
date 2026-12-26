@@ -24,7 +24,7 @@ Set these in your GitHub repo Settings → Secrets and variables → Actions:
 
 | Secret | Purpose |
 |---|---|
-| `ANTHROPIC_API_KEY` | LLM access for Stagehand, critic, Computer Use |
+| `ANTHROPIC_API_KEY` | LLM access for natural-language steps, critic, Computer Use |
 | `TEST_GOOGLE_US`, `TEST_GOOGLE_US_PASSWORD` | Dedicated Google OAuth test account for `01-google-oauth-signup` (US persona) |
 | `TEST_GOOGLE_JP`, `TEST_GOOGLE_JP_PASSWORD` | Same for JP persona |
 | `AUDIT_SLACK_WEBHOOK` | Optional, for completion notifications |
@@ -125,7 +125,7 @@ Failure summaries include the minimum repro command for each failing unit so on-
 
 | Symptom | Likely cause |
 |---|---|
-| All units fail with "Stagehand not installed" | npm install didn't run, or `--with-deps` flag missing on `playwright install` |
+| The run stops with "Stagehand not installed" | A scenario has a natural-language step (`act`, `extract`, `observe`), and the optional component is not on the runner. Add `npx pixelcheck install agent` before the run |
 | OAuth scenarios fail with "captcha" | Google challenged the test account; rotate or rerun later |
 | Localization scenario reports false English mixins | Brand names like your product name should be in the critic's exempt list — verify the prompt template |
 | Budget exhausted before all units run | Increase `--budget` or use `--scenario` to filter |

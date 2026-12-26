@@ -88,7 +88,10 @@ Apache-2.0 is fully compatible with MIT redistribution.
 
 ### Stagehand (MIT)
 
-`@browserbasehq/stagehand@^2.0.0` is **MIT**. No special concerns.
+`@browserbasehq/stagehand` is **MIT**. It is an optional peer dependency:
+`npm install pixelcheck` does not install it, and `pixelcheck install agent`
+does. `tests/agent-lock.test.ts` checks the licences of every package that
+command installs.
 
 ### Other non-MIT packages (verified safe)
 

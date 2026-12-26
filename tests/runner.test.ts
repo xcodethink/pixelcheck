@@ -66,6 +66,12 @@ vi.mock("../src/core/stagehand-wrapper.js", () => ({
   })),
 }));
 
+// The component behind that wrapper: there, unless a test takes it away.
+const mockRequireAgent = vi.fn<(who: string) => Promise<unknown>>(async () => class {});
+vi.mock("../src/core/agent-component.js", () => ({
+  requireAgentComponent: (who: string) => mockRequireAgent(who),
+}));
+
 vi.mock("../src/core/recorder.js", () => ({
   Recorder: class {
     constructor(_page: unknown, _dir: string) {}
@@ -292,6 +298,55 @@ describe("runAudit — the natural-language component", () => {
       ["us-desktop__own-code", "if-installed"],
       ["us-desktop__driven", "required"],
     ]);
+  });
+
+  describe("when it is not installed", () => {
+    const worded = (id: string): Scenario =>
+      mkScenario({ id, name: `Scenario ${id}`, steps: [{ id: "s1", type: "act", instruction: "Click Save" }] as Scenario["steps"] });
+
+    function run(scenarios: Scenario[], matrix = scenarios): ReturnType<typeof runAudit> {
+      const persona = mkPersona();
+      return runAudit({
+        config: mkConfig(),
+        personas: new Map([[persona.id, persona]]),
+        scenarios,
+        matrix: matrix.map((scenario) => ({ scenario, personaId: persona.id })),
+        outputRoot: path.join(tmp, "out"),
+      });
+    }
+
+    beforeEach(() => {
+      vi.mocked(createStagehandWrapper).mockClear();
+      mockRequireAgent.mockReset().mockImplementation(async (who) => {
+        throw new Error(`Stagehand not installed. ${who} needs it.`);
+      });
+    });
+    afterEach(() => {
+      mockRequireAgent.mockReset().mockImplementation(async () => class {});
+    });
+
+    it("refuses a run that needs it, by name, before a browser opens or a folder is made", async () => {
+      const scripted = mkScenario({ id: "scripted" });
+      await expect(run([scripted, worded("a")])).rejects.toThrow('The scenario "Scenario a" needs it.');
+      await expect(run([worded("a"), worded("b"), scripted])).rejects.toThrow(
+        'This run (scenarios "Scenario a", "Scenario b") needs it.',
+      );
+      await expect(run(["a", "b", "c", "d", "e"].map(worded))).rejects.toThrow(
+        'This run (scenarios "Scenario a", "Scenario b", "Scenario c" and 2 more) needs it.',
+      );
+      expect(createStagehandWrapper).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(tmp, "out"))).toBe(false);
+    });
+
+    it("runs scenarios that do not need it, and does not ask for it", async () => {
+      const scripted = mkScenario({ id: "scripted" });
+      const ownCode = mkScenario({ id: "own", steps: [{ id: "s1", type: "custom", handler: "./h.js" }] as Scenario["steps"] });
+      // A scenario that was loaded but is not in the matrix does not count.
+      const { audit } = await run([scripted, ownCode, worded("filtered-out")], [scripted, ownCode]);
+      expect(audit.results).toHaveLength(2);
+      expect(createStagehandWrapper).toHaveBeenCalledTimes(2);
+      expect(mockRequireAgent).not.toHaveBeenCalled();
+    });
   });
 });
 

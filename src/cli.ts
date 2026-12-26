@@ -79,11 +79,13 @@ import {
   SUPPORTED_SHELLS,
   type Shell,
 } from "./commands/completions.js";
+import { installAgentComponent } from "./commands/install-agent.js";
 import {
   runInitInteractive,
   writeSampleScenario,
 } from "./commands/init-interactive.js";
 import { ensureConsent } from "./core/consent.js";
+import { requireAgentFor } from "./core/needs-agent.js";
 import { getPackageVersion } from "./core/version.js";
 
 // Both env files are parsed with dotenv.parse, which writes nothing.
@@ -871,12 +873,30 @@ program
     "Download what pixelcheck needs: Chrome Headless Shell, and Playwright's ffmpeg for audit video. " +
       "Usually automatic via postinstall; run this if either is missing, or if the browser cannot be run.",
   )
+  .argument(
+    "[component]",
+    "agent: install the optional natural-language component instead (Stagehand, about 125 MB), " +
+      "into PixelCheck's own folder; your project is not changed",
+  )
   .option(
     "--headed",
     "Also install full Chromium (only needed for `--headed` runs)",
   )
-  .action(async (installOpts: { headed?: boolean }) => {
+  .action(async (component: string | undefined, installOpts: { headed?: boolean }) => {
     const progress = (line: string) => console.log(chalk.gray(`  ${line}`));
+    if (component !== undefined) {
+      if (component !== "agent") {
+        console.error(`There is no component "${component}". \`pixelcheck install agent\` installs the natural-language one.`);
+        process.exit(2);
+      }
+      const agent = await installAgentComponent({ onProgress: progress });
+      if (agent.status === "error") {
+        console.error(chalk.red(`[FAIL] ${agent.message}`));
+        process.exit(1);
+      }
+      console.log(chalk.green(`[OK] ${agent.message}`));
+      return;
+    }
     let failed = false;
 
     if (!resolveHeadlessShell()?.present) {
@@ -1255,7 +1275,13 @@ program
 
     // The execute() hook wires each task into the autonomous agent loop.
     // Implementation lives in a separate module so the runner stays pure/unit-testable.
-    const { executeBenchmarkTask } = await import("./benchmark/executor.js");
+    const { executeBenchmarkTask, taskToScenario } = await import("./benchmark/executor.js");
+    try {
+      await requireAgentFor(tasks.map(taskToScenario));
+    } catch (err) {
+      safeError(chalk.red("[FATAL]"), err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
 
     const report = await runBenchmark({
       tasks,
@@ -1618,6 +1644,9 @@ async function runCommand(opts: RunOpts): Promise<void> {
       console.log(`  - ${m.scenario.id} × ${m.personaId}`);
     }
   }
+
+  // Said before any URL is probed. A dry run starts nothing, so it needs nothing.
+  if (!opts.dryRun) await requireAgentFor(matrix.map((m) => m.scenario));
 
   // URL pre-flight: HEAD probe every concrete visit URL before running any
   // LLM-spending step. Catches 404s / DNS issues / SSL problems for free.

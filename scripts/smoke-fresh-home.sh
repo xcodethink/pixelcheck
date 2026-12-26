@@ -13,8 +13,9 @@
 #   3. The verify command from docs/INSTALLATION.md ("Verifying your install")
 #      passes and reports this version. npm is offline for it, so npx cannot
 #      fall back to a published copy.
-#   4. scripts/smoke-mcp-calls.mjs: the handshake, `see` on a local page, and
-#      `audit_url` with a fake key against a local stand-in for the model API.
+#   4. scripts/smoke-mcp-calls.mjs: the handshake, `see` on a local page,
+#      `pixelcheck install agent`, and `audit_url` with a fake key against a
+#      local stand-in for the model API.
 #
 # Linux and macOS. Needs no API key and spends nothing. The work folder is
 # printed and left in place.
@@ -77,7 +78,7 @@ cat "$WORK/verify.log"
 grep -q "Ready\." "$WORK/verify.log" || fail "the verify command did not report Ready."
 grep -q "pixelcheck-mcp $VERSION answered" "$WORK/verify.log" || fail "the verify command did not run pixelcheck-mcp $VERSION"
 
-echo "--- 4. an MCP client: handshake, see, audit_url with a fake key"
+echo "--- 4. an MCP client: handshake, see, install agent, audit_url with a fake key"
 (cd "$WORK/mcp" && node "$REPO/scripts/smoke-mcp-calls.mjs" "$VERSION")
 
 echo "Fresh-install smoke passed for pixelcheck $VERSION."

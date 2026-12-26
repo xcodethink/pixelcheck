@@ -5,6 +5,7 @@ import {
   type Page,
 } from "playwright";
 import type { DeviceFingerprint } from "../vendor/stealth-core/index.js";
+import { AGENT_INSTALL_COMMAND, findAgentComponent, requireAgentComponent } from "./agent-component.js";
 import { meterStagehandCall } from "./stagehand-spend.js";
 import { getLogger } from "./logger.js";
 import { waitAtMost } from "./browser/close-on-cancel.js";
@@ -402,7 +403,7 @@ function noAgent(page: Page, context: BrowserContext): StagehandLike {
   const refuse = (method: string) => async (): Promise<never> => {
     throw new Error(
       `stagehand.${method}() needs the natural-language component, and this browser was opened without it. ` +
-        "Install it with `pixelcheck install agent`, then run the scenario again.",
+        `Install it with \`${AGENT_INSTALL_COMMAND}\`, then run the scenario again.`,
     );
   };
   return {
@@ -415,10 +416,12 @@ function noAgent(page: Page, context: BrowserContext): StagehandLike {
   };
 }
 
-/** Load Stagehand's class, or null when the package is not installed. */
-async function loadStagehand(): Promise<StagehandCtor | null> {
-  const mod = (await import("@browserbasehq/stagehand").catch(() => null)) as { Stagehand?: StagehandCtor } | null;
-  return mod?.Stagehand ?? null;
+/** Stagehand's class when the run needs it, or may use it and it is there. Null otherwise. */
+async function stagehandFor(need: AgentNeed): Promise<StagehandCtor | null> {
+  if (need === "none") return null;
+  if (need === "required") return requireAgentComponent("This scenario");
+  const found = await findAgentComponent();
+  return found.found ? found.Stagehand : null;
 }
 
 /**
@@ -432,12 +435,7 @@ export async function createStagehandWrapper(
 
   // Checked BEFORE launching Chromium: a missing package used to throw after
   // launch and leave the browser running.
-  const Stagehand = agent === "none" ? null : await loadStagehand();
-  if (!Stagehand && agent === "required") {
-    throw new Error(
-      "Stagehand not installed. Run `npm install @browserbasehq/stagehand`.",
-    );
-  }
+  const Stagehand = await stagehandFor(agent);
 
   const browser = await launchContext({ ...launch, debuggingPort: Stagehand !== null });
   const session = {

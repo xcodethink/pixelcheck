@@ -8,11 +8,38 @@ breaking changes only land in major version bumps.
 
 ## Table of contents
 
+- [v4.x → v5.0.0](#v4x--v500)
 - [v3.x → v4.0.0](#v3x--v400)
 - [v2.x → v3.0.0](#v2x--v300)
 - [v1.x → v2.0.0](#v1x--v200)
 - [v0.3.x → v1.0.0](#v03x--v100)
 - [General upgrade tips](#general-upgrade-tips)
+
+---
+
+## v4.x → v5.0.0
+
+- **Natural-language steps need one more command.** Stagehand, which carries
+  them out, is no longer installed with PixelCheck. If you use any of these,
+  run `pixelcheck install agent` once per machine, and once per CI job before
+  the run:
+  - scenario steps `act`, `extract` and `observe`, and autonomous scenarios;
+  - the commands `pixelcheck explore` and `pixelcheck benchmark`;
+  - the MCP tools `audit_url`, `explore_url` and `extract`, and `act` calls
+    that contain an `act` step.
+
+  Without it they stop with a message that names the command, before any
+  browser opens. Everything else works as before: `see`, `judge`, `compare`,
+  `diagnose`, `act` with fixed steps, and scenarios made of the other steps.
+- **The command does not touch your project.** It installs into
+  `~/.pixelcheck/agent` (`$PIXELCHECK_HOME/agent` when that is set in your
+  environment). If your project already lists `@browserbasehq/stagehand` in
+  the range `~3.7.4`, that copy is used and there is nothing to do.
+- **A project with another Stagehand version** can no longer install
+  PixelCheck next to it: npm stops with `ERESOLVE`. Install PixelCheck
+  globally, or in a folder of its own, and use `pixelcheck install agent`.
+- **Code that imports `@browserbasehq/stagehand` and relied on PixelCheck to
+  bring it** has to list it itself.
 
 ---
 

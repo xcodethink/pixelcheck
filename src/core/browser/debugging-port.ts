@@ -10,6 +10,10 @@
 import * as net from "node:net";
 
 import { throwIfCallCancelled } from "../call-scope.js";
+import { getLogger } from "../logger.js";
+
+const log = getLogger("debugging-port");
+let noticeGiven = false;
 
 /**
  * Ports handed out by reserveDebuggingPort() but not yet confirmed bound by
@@ -41,9 +45,17 @@ export interface ReservedPort {
  * tiny race against an *external* process binding the port between our
  * close and Chromium's bind, but the in-process collision (the realistic
  * one under our own fan-out) is closed. The caller must release it once
- * Chromium owns the port (or on launch failure).
+ * Chromium owns the port (or on launch failure). The first call in a process
+ * logs what an open port means.
  */
 export async function reserveDebuggingPort(): Promise<ReservedPort> {
+  if (!noticeGiven) {
+    noticeGiven = true;
+    log.info(
+      "Natural-language steps drive the browser through a local debugging port. Until the browser closes, " +
+        "any program on this computer can connect to it. Runs without such steps open no port.",
+    );
+  }
   const port = await freePort();
   let released = false;
   return {
