@@ -36,6 +36,7 @@ import {
   type FailedRequest,
   type GuardProxy,
 } from "./proxy.js";
+import { HostLookups } from "./lookups.js";
 import { addGuardRecord, guardRecordKinds, guardRecordsLeftOut, newGuardRecords } from "./records.js";
 
 export interface NetGuardScope {
@@ -55,6 +56,8 @@ export interface NetGuardScope {
    * partway through the call is refused in each of its browser contexts.
    */
   publicNames: Set<string>;
+  /** The call's name lookups, shared by the check of a tool's URL and every guard proxy (lookups.ts). */
+  lookups: HostLookups;
   /** The call that is using a lasting scope's browser now: it gets every record too. */
   alsoIn?: NetGuardScope;
 }
@@ -70,6 +73,7 @@ export function newNetGuardScope(policy: NetGuardPolicy): NetGuardScope {
     failed: newGuardRecords<FailedRequest>(true),
     proxies: [],
     publicNames: new Set(),
+    lookups: new HostLookups(),
   };
 }
 
@@ -110,6 +114,7 @@ export async function startScopedGuardProxy(upstream?: URL): Promise<GuardProxy 
     policy: scope.policy,
     ...(upstream ? { upstream } : {}),
     publicNames: scope.publicNames,
+    lookups: scope.lookups,
     onBlock: (b) => {
       addGuardRecord(scope.blocked, b);
       if (scope.alsoIn) addGuardRecord(scope.alsoIn.blocked, b);

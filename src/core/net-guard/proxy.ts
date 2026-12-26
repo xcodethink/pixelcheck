@@ -36,6 +36,7 @@ import type { Duplex } from "node:stream";
 
 import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostOf, judgeHost } from "./judge.js";
+import { HostLookups } from "./lookups.js";
 import { isOwnAddress } from "./own-addresses.js";
 import { bypassesUpstream, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
 import { addGuardRecord, clipTarget, newGuardRecords } from "./records.js";
@@ -101,6 +102,8 @@ export interface GuardProxyOptions {
    * keeps its own.
    */
   publicNames?: Set<string>;
+  /** The call's name lookups, shared the same way (lookups.ts). */
+  lookups?: HostLookups;
   onBlock?: (blocked: BlockedRequest) => void;
   onFail?: (failed: FailedRequest) => void;
 }
@@ -459,6 +462,7 @@ function connectDirect(address: string, port: number): Promise<net.Socket> {
 export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardProxy> {
   const { policy } = opts;
   const publicNames = opts.publicNames ?? new Set<string>();
+  const lookups = opts.lookups ?? new HostLookups();
 
   const username = `pc-${randomBytes(6).toString("hex")}`;
   const password = randomBytes(18).toString("base64url");
@@ -608,7 +612,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       const port = Number(url.port || 80);
-      let verdict = await judgeHost(policy, url.hostname, port, publicNames);
+      let verdict = await judgeHost(policy, url.hostname, port, publicNames, lookups);
       if (chainRules(url.hostname, port, verdict, false) && loopbackRequestAllowed(req.headers, "http", url.hostname, port)) {
         verdict = { allow: true, address: chainAddress(url.hostname, verdict) };
       }
@@ -827,7 +831,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       }
       const port = Number(url.port || 443);
       const target = `${url.hostname}:${port}`;
-      const verdict = await judgeHost(policy, url.hostname, port, publicNames);
+      const verdict = await judgeHost(policy, url.hostname, port, publicNames, lookups);
       if (chainRules(url.hostname, port, verdict, true)) {
         // Answer first: the client says what the tunnel is for only once it is open.
         socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");

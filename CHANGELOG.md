@@ -77,6 +77,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the page waited for its whole timeout, 30 seconds by default, and blamed
   a slow page. It now fails within about a second and says that the server
   closed the connection.
+- **A name lookup that gets no answer fails after 5 seconds.** The network
+  guard waited for the system's lookup as long as it took. It also looks a
+  host up once for the requests of 30 seconds instead of once for each
+  request, and connects to the address it checked for all of them. Only
+  public addresses are kept this way, within one tool call.
 - **`--observe` no longer records secrets.** The event files in the run
   folder, the live dashboard and the log now show `[REDACTED]` in place of
   the run's known secrets (test credentials, environment values a scenario
