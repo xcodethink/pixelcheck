@@ -66,15 +66,20 @@ import { runInCallScope } from "../core/call-scope.js";
 import { argNotice, argProblems, argRefusal } from "./arg-check.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { clipFirstLine, describeError } from "../core/error-text.js";
+import { markQuotes, newPageTextMarker } from "./page-text.js";
 
 /**
  * The reply when a tool handler throws (a bad argument, a blocked address,
  * an unexpected fault). Its first line says what failed and what to do
  * next, without colour codes or Playwright's call log, in at most 200
- * characters; detail lines follow.
+ * characters; detail lines follow. The parts that quote the page or a
+ * model's reply are fenced as page text from `url`.
  */
-export function thrownToolError(name: string, err: unknown): ToolResult {
-  return errorResult(clipFirstLine(`${name} failed: ${describeError(err)}`));
+export function thrownToolError(name: string, err: unknown, url?: unknown): ToolResult {
+  const text = `${name} failed: ${describeError(err)}`;
+  const marker = newPageTextMarker();
+  const fenced = markQuotes(text, (quoted) => marker.wrap(quoted, typeof url === "string" ? url : ""), { fitFirstLine: true });
+  return errorResult(fenced === text ? clipFirstLine(text) : fenced);
 }
 import { getPackageVersion, PACKAGE_JSON_PATH } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
@@ -309,7 +314,7 @@ export function makeCallToolHandler(
       try {
         result = await guard.result;
       } catch (err) {
-        result = thrownToolError(name, err);
+        result = thrownToolError(name, err, args.url);
       } finally {
         await closeScope(guard.scope);
       }

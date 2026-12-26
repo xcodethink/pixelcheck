@@ -355,6 +355,8 @@ const NO_JSON_LEAD = "No valid JSON found in response: ";
  *   - Stagehand's reason for an action it could not perform, to the end;
  *   - the start of a vision model's reply that held no JSON, which judge
  *     and diagnose quote in their errors.
+ * With `fitFirstLine`, the page's part of the first line is cut so that the
+ * line, fence markers included, stays within 200 characters.
  * With `coveredInStep`, the covering element is not kept at all: the
  * sentence says an element the step's error names covers the target, and
  * the first line, fence markers included, is kept to 200 characters. The
@@ -368,13 +370,13 @@ const NO_JSON_LEAD = "No valid JSON found in response: ";
 export function markQuotes(
   text: string,
   fence: (quoted: string) => string,
-  opts: { coveredInStep?: boolean } = {},
+  opts: { coveredInStep?: boolean; fitFirstLine?: boolean } = {},
 ): string {
-  return fenceQuotes(text, fence, opts.coveredInStep ? "say" : "fence");
+  return fenceQuotes(text, fence, opts.coveredInStep ? "say" : opts.fitFirstLine ? "fit" : "fence");
 }
 
-/** markQuotes, with what to do about a covering element: fence it, say it is named in the step, or nothing (it was said). */
-function fenceQuotes(text: string, fence: (quoted: string) => string, covered: "fence" | "say" | "done"): string {
+/** markQuotes, with what to do about a covering element: fence it (or fence it and fit the first line), say it is named in the step, or nothing (it was said). */
+function fenceQuotes(text: string, fence: (quoted: string) => string, covered: "fence" | "fit" | "say" | "done"): string {
   const spans: Array<[number, number]> = [];
 
   const firstLineEnd = text.includes("\n") ? text.indexOf("\n") : text.length;
