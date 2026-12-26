@@ -149,7 +149,7 @@ describe("stampedTextResult", () => {
     const parsed = JSON.parse(body);
     expect(parsed.schema_version).toBe(RESULT_SCHEMA_VERSION);
     // schema_version should be the first key in the serialized JSON.
-    expect(body.startsWith(`{\n  "schema_version":`)).toBe(true);
+    expect(body.startsWith(`{"schema_version":`)).toBe(true);
   });
 
   it("does not wrap arrays — passes them through verbatim", () => {

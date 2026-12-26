@@ -8,11 +8,26 @@ breaking changes only land in major version bumps.
 
 ## Table of contents
 
+- [v4.x → v5.0.0](#v4x--v500)
 - [v3.x → v4.0.0](#v3x--v400)
 - [v2.x → v3.0.0](#v2x--v300)
 - [v1.x → v2.0.0](#v1x--v200)
 - [v0.3.x → v1.0.0](#v03x--v100)
 - [General upgrade tips](#general-upgrade-tips)
+
+---
+
+## v4.x → v5.0.0
+
+- **MCP replies of `see` and `act` carry a summary of the page diagnostics.**
+  `diagnostics.network`, `cookies`, `storage` and `performance` moved to the
+  JSON file named by `diagnostics.file`; the reply keeps a line of counts,
+  the first failed requests and any pop-ups. To keep the full object in the
+  reply, pass `diagnostics: "full"` on the call, or set
+  `PIXELCHECK_DIAGNOSTICS=full` in the MCP server's environment. The result
+  contract is 3.0.0. The library and the command line are not affected.
+- **MCP replies are JSON without indentation.** Code that parses them needs
+  no change.
 
 ---
 

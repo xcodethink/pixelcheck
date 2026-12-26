@@ -100,8 +100,13 @@ import { getLogger } from "./logger.js";
  *           `see` already returned them when given a goal; the contract
  *           did not declare them, so the published JSON Schema (which
  *           allows no other fields) rejected those replies. Additive minor.
+ *   3.0.0 — major. The MCP replies of `see` and `act` no longer hold
+ *           `diagnostics.network`, `cookies`, `storage` and `performance`
+ *           by default: `summary`, `failures` and `file` stand for them.
+ *           `diagnostics: "full"` and the library's results keep them. The
+ *           schemas themselves only gained optional fields.
  */
-export const RESULT_SCHEMA_VERSION = "2.1.0";
+export const RESULT_SCHEMA_VERSION = "3.0.0";
 
 const SchemaVersionField = z
   .string()
@@ -352,6 +357,19 @@ export const VisualScoringSchema = z.object({
   duration_ms: z.number().nonnegative().default(0),
 });
 
+/** One entry of `DiagnosticsSchema.failures`: a request that was answered
+ *  with a status of 400 or above, or got no answer. */
+export const FailedRequestSchema = z.object({
+  /** The first 160 characters of the address. */
+  url: z.string(),
+  /** Absent for GET. */
+  method: z.string().optional(),
+  /** Present when the request was answered. */
+  status: z.number().int().optional(),
+  /** Why there was no answer (e.g. "net::ERR_CONNECTION_REFUSED"). */
+  error: z.string().optional(),
+});
+
 export const DiagnosticsSchema = z.object({
   /** Provenance: when did the collectors run.
    *  - `'always'`: collectors ran unconditionally. ADR-034 default.
@@ -367,6 +385,16 @@ export const DiagnosticsSchema = z.object({
   storage: StorageSnapshotSchema.optional(),
   performance: PerformanceMetricsSchema.optional(),
   visual: VisualScoringSchema.optional(),
+  /** Added in 3.0.0, with `failures` and `file`: in place of the fields
+   *  above in the MCP replies of `see` and `act`, unless the call or the
+   *  server asks for the full diagnostics. One line of counts, such as
+   *  "network 23 requests, 2 failed; cookies 4; load 812 ms, LCP 640 ms";
+   *  what there was none of is left out. */
+  summary: z.string().optional(),
+  /** The first failed requests, each once. Absent when none failed. */
+  failures: z.array(FailedRequestSchema).optional(),
+  /** Path of the JSON file with the full diagnostics. */
+  file: z.string().optional(),
 });
 
 // ─────────────────────────────────────────────────────────────

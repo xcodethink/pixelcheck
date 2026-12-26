@@ -24,7 +24,7 @@ import { ActResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { pageStatusNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
-import { markPageText } from "../page-text.js";
+import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
 import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
@@ -150,6 +150,7 @@ const inputSchema = {
       type: "boolean",
       description: `Include captured console errors: the first ${CONSOLE_ERRORS_KEPT} distinct ones, with errors_count counting all of them. Default true.`,
     },
+    diagnostics: DIAGNOSTICS_ARG,
     timeout_ms: {
       type: "number",
       description: "Default per-action timeout. Default 30000.",
@@ -317,7 +318,9 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (w && h) opts.viewport = { width: w, height: h };
 
   const result = await act(opts);
-  return withNotice(stampedTextResult("ActResult", ActResultSchema, markPageText(result)), pageStatusNotice(result));
+  const reply = pageReply(result, diagnosticsMode(args.diagnostics));
+  const stamped = withNotice(stampedTextResult("ActResult", ActResultSchema, reply.result), reply.notice);
+  return withNotice(stamped, pageStatusNotice(result));
 }
 
 export const actTool: ToolDefinition = {

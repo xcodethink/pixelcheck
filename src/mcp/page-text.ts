@@ -116,8 +116,10 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
  *   - what the page wrote: `title`, `dom.headings`, `dom.summary`,
  *     `dom.text_excerpt`, each console message's text and location, the
  *     value a `fill` step read back from its field, the title and text of
- *     every popup, each cookie's name, and the keys of `local_storage` and
- *     `session_storage`;
+ *     every popup, each cookie's name (and its path, unless that is short
+ *     and plain, see {@link PLAIN_PATH}), the addresses of the failed
+ *     requests a short `diagnostics` names, and the keys of `local_storage`
+ *     and `session_storage`;
  *   - what a model wrote about the page: `see`'s `note` and the label and
  *     type of its `key_elements`, a `note` step's answer, the message and
  *     descriptions of a natural-language (`act`) step's output, the
@@ -153,6 +155,13 @@ function markValue(value: unknown, marker: PageTextMarker): unknown {
   if (sides) markComparison(out, sides, marker);
   return out;
 }
+
+/**
+ * A cookie path that is left bare: nearly every cookie's is `/`, and a fence
+ * around it is 60 characters that say nothing. Without white space, and this
+ * short, it holds no instruction.
+ */
+const PLAIN_PATH = /^\/[A-Za-z0-9/_-]{0,32}$/;
 
 /** What wraps one piece of text, with a given source; non-strings pass through. */
 type Wrap = (text: unknown, from?: string | readonly string[]) => unknown;
@@ -258,7 +267,26 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
       if (!isObject(cookie)) continue;
       if (typeof cookie.name === "string") cookie.name = wrap(cookie.name);
       // A page sets its cookies' paths, and a path can hold a sentence.
-      if (typeof cookie.path === "string") cookie.path = wrap(cookie.path);
+      if (typeof cookie.path === "string" && !PLAIN_PATH.test(cookie.path)) cookie.path = wrap(cookie.path);
+    }
+  }
+
+  // Request addresses stay bare. A browser writes `<` in one as %3C, so none
+  // should hold a marker; one that did is defused all the same.
+  const network = diagnostics.network;
+  if (isObject(network)) {
+    for (const list of [network.requests, network.failures]) {
+      if (!Array.isArray(list)) continue;
+      for (const entry of list) {
+        if (isObject(entry) && typeof entry.url === "string") entry.url = defuse(entry.url);
+      }
+    }
+  }
+
+  // The failed requests a short `diagnostics` names (diagnostics-brief.ts).
+  if (Array.isArray(diagnostics.failures)) {
+    for (const failure of diagnostics.failures) {
+      if (isObject(failure)) failure.url = wrap(failure.url);
     }
   }
 

@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Replies of `see` and `act` are shorter: page diagnostics are a summary
+  and a file.** Every reply carried each request, cookie, storage key and
+  timing of the page. `diagnostics` now holds one line of counts
+  (`summary`), the first five failed requests (`failures`), any pop-ups, and
+  the path of a JSON file with everything (`file`). On ten test pages an
+  average `see` reply went from 3,072 to 2,023 characters. A script that
+  reads `diagnostics.network`, `cookies`, `storage` or `performance` from a
+  reply finds them in the file; to keep them in the reply, pass
+  `diagnostics: "full"` or set `PIXELCHECK_DIAGNOSTICS=full` in the server's
+  environment. If the file cannot be written, the reply holds everything and
+  says so. The library's results are unchanged.
+- **Replies are JSON without indentation**, for every tool. The content is
+  the same.
+- **A cookie path such as `/` or `/app` is no longer fenced** as page text
+  in a reply. Longer paths, and paths with other characters, still are.
+- The result contract is now 3.0.0; the published schemas gained three
+  optional fields under `diagnostics`.
+
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 
 ### Changed

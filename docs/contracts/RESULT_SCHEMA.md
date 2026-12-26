@@ -1,10 +1,10 @@
 # Result Schema — Stability Contract
 
-> **Status**: stable (v2.1.0) — applies to every result the auditor emits to AI agents and external consumers.
+> **Status**: stable (v3.0.0) — applies to every result the auditor emits to AI agents and external consumers.
 > **Source of truth**: [`src/core/result-schema.ts`](../../src/core/result-schema.ts)
 > **Generated artefacts**: [`docs/schemas/`](../schemas/) (Draft-7 JSON Schema files, regenerable via `npm run schemas`)
 > **Related ADRs**: [ADR-007](../decisions/ADR-007-result-schema-versioning.md), [ADR-015](../decisions/ADR-015-result-cache.md), [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md)
-> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult`
+> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult` · 3.0.0 made `diagnostics` in the MCP replies of `see` and `act` a summary and a file
 
 This document is the long-form spec for the `RESULT_SCHEMA_VERSION` SemVer string and the rules for evolving it. The TL;DR lives in `result-schema.ts`; everything below is binding.
 
@@ -35,7 +35,7 @@ stays the audit verdict, so a completed audit that found serious problems is
 The body of a failure reply is still a valid instance of the tool's result
 type, written to be read in full by a client that truncates long errors:
 
-- at most 5,000 characters, written without indentation;
+- at most 5,000 characters;
 - `error` first, then the URL, the screenshot path when there is one, and
   report paths; `error` is cut to 500 characters;
 - fields that only matter when the call worked are emptied: a `compare`
@@ -45,7 +45,7 @@ type, written to be read in full by a client that truncates long errors:
   `diagnostics` is dropped and `dom` set to `null`, then other lists and
   text are shortened. A second line of `error` says what was cut.
 
-Successful replies are unchanged.
+Every reply is JSON without indentation.
 
 ### Screenshots and page layout in primitive results
 
@@ -131,6 +131,31 @@ They are a model's reading of a screenshot, not a measurement of the page.
 them, so a consumer validating replies against the published JSON Schema,
 which allows no other fields, rejected them.
 
+### Diagnostics in the replies of `see` and `act`
+
+Both tools record every request, cookie, storage key and timing. The library
+returns them all in `diagnostics`. An MCP reply holds, by default:
+
+- `summary`: one line of counts, such as `network 23 requests, 2 failed;
+  cookies 4; storage 3 keys; popups 1; load 812 ms, LCP 640 ms`. What there
+  was none of is left out. It is made of numbers only, so it is not fenced.
+- `failures`: the first five failed requests, each once: those answered with
+  a status of 400 or above (`status`), then those that got no answer
+  (`error`). `url` is cut to 160 characters and `method` is there when it is
+  not `GET`. Absent when nothing failed; when more than five did, the summary
+  says so.
+- `popups` when the page opened any: the first five, each with the first 500
+  characters of its text.
+- `visual`, unchanged, when visual scoring was asked for.
+- `file`: the path of `diagnostics.json` in the call's `artifacts_dir`, which
+  holds the full object, redacted and fenced as a full reply is, readable by
+  its owner only.
+
+`diagnostics: "full"` on the call, or `PIXELCHECK_DIAGNOSTICS=full` in the
+server's environment, puts the full object in the reply and writes no file;
+the argument wins over the variable. When the file cannot be written the
+reply holds the full object too, and a line after the JSON says why.
+
 ### Page text in MCP replies is fenced
 
 In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
@@ -143,7 +168,9 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
 - **Fenced fields:** in every page capture (an object with a string
   `url_final`), `title`, each entry of `dom.headings`, `dom.summary`,
   `dom.text_excerpt`, the console messages and their locations, the title
-  and text of each popup, and cookie names and storage keys. The origin is
+  and text of each popup, the `url` of each entry of `diagnostics.failures`,
+  storage keys, cookie names, and cookie paths other than short plain ones
+  such as `/` or `/app` (letters, digits, `/`, `_` and `-`). The origin is
   the page the text came from; a popup's is its own, and a console entry's
   is that of the address it names (the script or frame that logged it, the
   first script in an uncaught error's stack, the address that failed to
@@ -179,7 +206,7 @@ model that follows the text anyway (ADR-039).
 ## 2. The version
 
 ```ts
-export const RESULT_SCHEMA_VERSION = "2.1.0";
+export const RESULT_SCHEMA_VERSION = "3.0.0";
 ```
 
 ### Version history
@@ -234,6 +261,16 @@ export const RESULT_SCHEMA_VERSION = "2.1.0";
   `key_elements` (see "Visual state and key elements on `see`" above). `see`
   already returned them when given a goal; the published JSON Schema did not
   list them and allows no other fields, so those replies failed validation.
+
+- **3.0.0** (major) — in the MCP replies of `see` and `act`,
+  `diagnostics.network`, `cookies`, `storage` and `performance` are no longer
+  there by default; `summary`, `failures` and `file` stand for them (see
+  "Diagnostics in the replies of `see` and `act`" above). The published
+  schemas only gained these three optional fields, and the library's results
+  are as in 2.x. **Migration**: a consumer that reads those four fields from
+  an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
+  in the server's environment, or reads them from the JSON at
+  `diagnostics.file`.
 
 - **1.4.0** (additive minor) — added optional `summary.planned` on `AuditRun`:
   the number of units the matrix asked for, alongside `summary.total`, which

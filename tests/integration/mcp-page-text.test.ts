@@ -163,7 +163,7 @@ describe("act over stdio: cookie names, storage keys, console locations and quot
 
     const reply = await client.callTool({
       name: "act",
-      arguments: { url: `${origin}/`, steps: [{ type: "click", selector: "#go", timeout_ms: 1000 }] },
+      arguments: { url: `${origin}/`, steps: [{ type: "click", selector: "#go", timeout_ms: 1000 }], diagnostics: "full" },
     });
     const result = JSON.parse((reply.content as Array<{ text: string }>)[0]!.text) as Record<string, any>;
     const one = (text: unknown) => {

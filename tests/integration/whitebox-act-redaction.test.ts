@@ -84,9 +84,19 @@ describe("act after a sign-in", () => {
 
   it("keeps the values out of the MCP reply", async () => {
     const tool = buildDefaultRegistry().get("act")!;
-    const reply = await tool.handler({ url: `${fixture.url}/sign-in.html`, steps: STEPS });
+    const reply = await tool.handler({ url: `${fixture.url}/sign-in.html`, steps: STEPS, diagnostics: "full" });
     const text = JSON.stringify(reply);
     expect(text).toContain("PHPSESSID");
     expect(leaks(text)).toEqual([]);
+  }, 60_000);
+
+  it("keeps the values out of the default reply and of the file it names", async () => {
+    const tool = buildDefaultRegistry().get("act")!;
+    const reply = await tool.handler({ url: `${fixture.url}/sign-in.html`, steps: STEPS });
+    expect(leaks(JSON.stringify(reply))).toEqual([]);
+    const { file } = (JSON.parse(reply.content[0]!.text) as { diagnostics: { file: string } }).diagnostics;
+    const written = fs.readFileSync(file, "utf8");
+    expect(written).toContain("PHPSESSID");
+    expect(leaks(written)).toEqual([]);
   }, 60_000);
 });
