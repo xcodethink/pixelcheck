@@ -109,6 +109,7 @@ export default defineConfig({
         "tests/integration/mcp-run-tests.test.ts",
         "tests/integration/session-sites.test.ts",
         "tests/integration/saved-login.test.ts",
+        "tests/integration/handoff.test.ts",
         "tests/integration/mocks.test.ts",
     ],
     // Forks pool — fresh Node process per file, one file at a time.

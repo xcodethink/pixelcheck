@@ -4,7 +4,6 @@
  * processes share are real. tests/integration/browser-sessions.test.ts runs
  * the same code with Chromium.
  */
-import { EventEmitter } from "node:events";
 import type { Cookie } from "playwright";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -15,99 +14,10 @@ import { CallCancelledError } from "../src/core/call-scope.js";
 import { policyFromEnv } from "../src/core/net-guard/policy.js";
 import { currentNetGuard, runWithNetGuard } from "../src/core/net-guard/scope.js";
 import { checkLocale, checkTimezone, SessionArgumentError, sessionLimits, type SessionLease, type SessionOptions } from "../src/core/session/index.js";
-import type { SessionBrowser, SessionLaunch } from "../src/core/session/launch.js";
 import { SessionRecords } from "../src/core/session/records.js";
-import type { StorageChange } from "../src/core/session/saved-login.js";
+import { HANDOFF_TIMES } from "../src/core/session/handoff.js";
 import { BrowserSessionRegistry, type RegistryDeps } from "../src/core/session/registry.js";
-
-class FakePage extends EventEmitter {
-  address = "about:blank";
-  closed = false;
-  viewport: unknown;
-  constructor(private readonly context: FakeContext) {
-    super();
-  }
-  url() {
-    return this.address;
-  }
-  isClosed() {
-    return this.closed;
-  }
-  mainFrame() {
-    return {};
-  }
-  async goto(url: string) {
-    this.address = url;
-  }
-  /** Runs a script that does not return. */
-  stuck = false;
-  async setViewportSize(size: unknown) {
-    this.viewport = size;
-  }
-  async evaluate() {
-    return this.stuck ? new Promise(() => undefined) : 0;
-  }
-  async close() {
-    this.closed = true;
-    this.context.tabs.delete(this);
-    this.emit("close");
-  }
-}
-
-class FakeContext extends EventEmitter {
-  tabs = new Set<FakePage>();
-  jar: Array<Partial<Cookie>> = [];
-  async cookies() {
-    return this.jar;
-  }
-  constructor() {
-    super();
-    this.tabs.add(new FakePage(this));
-  }
-  pages() {
-    return [...this.tabs];
-  }
-  async newPage() {
-    const page = new FakePage(this);
-    this.tabs.add(page);
-    this.emit("page", page);
-    return page;
-  }
-}
-
-class FakeBrowser implements SessionBrowser {
-  readonly fake = new FakeContext();
-  readonly context = this.fake as never;
-  readonly process = null;
-  hung = false;
-  closeTakesMs = 0;
-  /** It does not close and has to be killed. */
-  killed = false;
-  /** Says that a page has stored something. */
-  stored: ((change: StorageChange) => void) | undefined;
-  closedWith: number | undefined;
-  private gone: Array<() => void> = [];
-  constructor(readonly launch: SessionLaunch) {}
-  ping(): Promise<void> {
-    return this.hung ? new Promise(() => undefined) : Promise.resolve();
-  }
-  async close(graceMs: number) {
-    this.closedWith = graceMs;
-    if (this.closeTakesMs) await tick(this.closeTakesMs);
-    this.disappear();
-    return !this.killed;
-  }
-  async watchStorage(_page: unknown, changed: (change: StorageChange) => void) {
-    this.stored = changed;
-  }
-  onGone(listener: () => void) {
-    this.gone.push(listener);
-  }
-  /** What a crash looks like from here. */
-  disappear() {
-    for (const listener of this.gone.splice(0)) listener();
-  }
-}
+import { FakeBrowser, type FakePage, tick } from "./helpers/fake-session-browser.js";
 
 let home: string;
 let launched: FakeBrowser[];
@@ -137,6 +47,8 @@ function registry(changes: Partial<RegistryDeps> = {}): BrowserSessionRegistry {
     maxOnMachine: 6,
     idleMs: 60_000,
     turnWaitMs: 30_000,
+    handoff: HANDOFF_TIMES,
+    whyNoWindow: () => undefined,
     ...changes,
   });
   registries.push(r);
@@ -151,7 +63,6 @@ const visit = (url: string) => async (lease: SessionLease) => {
 const SAVED = { profile: "work", sites: ["shop.example"] };
 const records = () => fs.readdirSync(path.join(home, "run")).filter((n) => n.endsWith(".json"));
 const codes = (lease: SessionLease) => lease.notices.map((n) => n.code);
-const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 
 /** Work that ends when the test says so. */
 function held(): { work: () => Promise<void>; end: () => void; started: Promise<void> } {

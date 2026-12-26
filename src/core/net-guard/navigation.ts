@@ -477,9 +477,11 @@ function watch(page: WatchedPage, scope: NetGuardScope): void {
   if (watched.has(page)) return;
   watched.add(page);
   page.on("request", (req) => {
-    const landing = landings.get(page);
+    let landing = landings.get(page);
     if (!landing || !isTopLevel(page, req)) return;
     const url = req.url();
+    // Where a person went is not kept, and an address they left again does not fail the next call.
+    if (landing.scope.withPerson && !req.redirectedFrom()) landings.set(page, (landing = newLanding(landing.scope, url)));
     if (landing.hops.length < MAX_HOPS) landing.hops.push(url);
     if (landing.scope.sites?.allows(url) === false) landing.stop ??= { kind: "site", url };
   });

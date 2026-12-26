@@ -233,7 +233,7 @@ export async function waitOutBotCheck(page: Page, pause: (ms: number) => Promise
   return false;
 }
 
-const ASK = "Tell your user, who can open the page in their own browser";
+const ASK = "Tell your user, who can open the page in their own browser, or get past it in the window of a session that you give them with handoff";
 
 const MEANING: Record<PageProblemKind, (evidence: string) => string> = {
   captcha: (e) =>
@@ -242,7 +242,7 @@ const MEANING: Record<PageProblemKind, (evidence: string) => string> = {
     `The site was still checking the browser after ${BOT_CHECK_LIMIT_MS / 1000} s, so this is not the page that was asked for (${e}). Try again once, a few minutes later. ${ASK}.`,
   blocked: (e) =>
     `The site refused this browser, so this is not the page that was asked for (${e}). Do not retry: that can make the block last longer. ${ASK}.`,
-  captcha_in_form: () => "The page has a CAPTCHA next to its form. PixelCheck does not solve one, so sending the form may need a person.",
+  captcha_in_form: () => "The page has a CAPTCHA next to its form. PixelCheck does not solve one, so sending the form may need a person (handoff).",
   blank: (e) => `The page is blank: no text, picture or control on it. Why: ${e}.`,
 };
 

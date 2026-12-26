@@ -32,7 +32,7 @@ function described(info: SessionInfo, marker: PageTextMarker): SessionResult["se
   return {
     name,
     // The page writes its address, so it is fenced like the rest of its text.
-    url: url === "about:blank" ? null : marker.wrap(redactUrl(url), url),
+    url: url === undefined || url === "about:blank" ? null : marker.wrap(redactUrl(url), url),
     tabs,
     headless,
     ...(profile !== undefined ? { profile } : {}),

@@ -12,11 +12,12 @@
  */
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
-import type { BrowserContext, Page } from "playwright";
+import type { BrowserContext, Cookie, Page } from "playwright";
 
 import { CallCancelledError, runInCallScope, settlesWithin } from "../call-scope.js";
 import { deleteAtExit, keepAtExit } from "../delete-at-exit.js";
 import { getLogger } from "../logger.js";
+import { takeSimulation } from "../mocks.js";
 import { followPage, passOverRefusedSite, placeOf } from "../net-guard/navigation.js";
 import { PageNotAnsweringError, withinReadLimit } from "../page-read-limit.js";
 import type { NetGuardPolicy } from "../net-guard/policy.js";
@@ -32,6 +33,7 @@ import {
 } from "../net-guard/scope.js";
 import { createOwnedTempDir } from "../temp-dir.js";
 import { SessionArgumentError, SessionError, type SessionNotice } from "./errors.js";
+import { afterHandoff, Handoff, openedByPerson, type HandoffEnd, type HandoffTimes } from "./handoff.js";
 import type { SessionBrowser, SessionLauncher } from "./launch.js";
 import type { SessionSettings, Viewport } from "./options.js";
 import type { SessionRecords } from "./records.js";
@@ -71,6 +73,9 @@ export interface SessionDeps {
   maxOnMachine: number;
   idleMs: number;
   turnWaitMs: number;
+  handoff: HandoffTimes;
+  /** Why this machine cannot show a browser window; undefined when it can. */
+  whyNoWindow: () => string | undefined;
 }
 
 /** What a call gets to work with. Valid until its work has ended. */
@@ -102,6 +107,12 @@ export interface SessionLease {
   addClosingNotices(): Promise<void>;
 }
 
+/** How a handoff stands, for the caller. */
+export type HandoffState =
+  | { status: "with_person"; onBlockPage: boolean; msLeft: number }
+  | { status: Exclude<HandoffEnd, "browser_gone">; text: string }
+  | { status: "browser_gone" };
+
 export interface LeaseRequest {
   tool: string;
   signal: AbortSignal | undefined;
@@ -118,6 +129,8 @@ export class BrowserSession {
   private readonly login: SavedLogin | undefined;
   /** Ends a launch that is under way. Not aborted once the browser is there, which has its own close. */
   private readonly launching = new AbortController();
+  /** It was opened without a window, and again with one for a person: a call can go on asking for none. */
+  gotWindow = false;
   private starting: Promise<void> | undefined;
   private browser: SessionBrowser | undefined;
   private current: Page | undefined;
@@ -128,6 +141,12 @@ export class BrowserSession {
   private ownTab = false;
   private tempDir: string | undefined;
   private notices: SessionNotice[] = [];
+  /** The last time a person had the browser, or has it now. */
+  private handoff: Handoff | undefined;
+  /** During it a page tried to go to a site that is not on the list. */
+  private siteMissed = false;
+  /** How it ended has been said. */
+  private handoffTold = false;
   private timeouts = 0;
   private lastUsed = performance.now();
   private idleTimer: NodeJS.Timeout | undefined;
@@ -159,8 +178,15 @@ export class BrowserSession {
     return this.current?.url() ?? "about:blank";
   }
 
+  /** How many there are, without PixelCheck's own during a handoff. */
   get tabs(): number {
-    return this.browser && !this.over ? this.browser.context.pages().length : 0;
+    if (!this.browser || this.over) return 0;
+    return this.browser.context.pages().filter((page) => !this.handoff?.isDoneTab(page)).length;
+  }
+
+  /** A person has the browser: no call can use it, and nothing about it is told. */
+  get withPerson(): boolean {
+    return this.handoff !== undefined && this.handoff.ended === undefined;
   }
 
   get unusedMs(): number {
@@ -172,8 +198,11 @@ export class BrowserSession {
     return this.login?.notWrittenMs ?? 0;
   }
 
-  /** Start the browser. The caller has the turn. On a failure the session is over. */
-  async open(): Promise<void> {
+  /**
+   * Start the browser, with `cookies` in it if there are any. The caller has
+   * the turn. On a failure the session is over.
+   */
+  async open(cookies: Cookie[] = []): Promise<void> {
     try {
       await this.deps.records.reserve(
         { id: this.id, name: this.name, profile: this.settings.profile, idleMs: this.deps.idleMs },
@@ -181,7 +210,7 @@ export class BrowserSession {
       );
       if (this.over) throw new CallCancelledError("the session was closed while it opened");
       // Not the call's own cancel: a browser that is starting is kept for the next call.
-      this.starting = runInCallScope(this.launching.signal, () => runInNetGuardScope(this.scope, () => this.start()));
+      this.starting = runInCallScope(this.launching.signal, () => runInNetGuardScope(this.scope, () => this.start(cookies)));
       await this.starting;
     } catch (err) {
       await this.end("closed");
@@ -189,7 +218,7 @@ export class BrowserSession {
     }
   }
 
-  private async start(): Promise<void> {
+  private async start(cookies: Cookie[]): Promise<void> {
     const guard = (await startScopedGuardProxy())!;
     const browser = await this.deps.launch({
       ...this.settings,
@@ -202,6 +231,7 @@ export class BrowserSession {
     if (this.over) throw new CallCancelledError("the session was closed while it opened");
     const { context } = browser;
     registerGuard(context, guard);
+    if (cookies.length > 0) await context.addCookies(cookies);
     this.login?.begin(await context.cookies());
     await Promise.all(context.pages().map((page) => this.follow(page)));
     context.on("page", (page) => this.newTab(page));
@@ -262,9 +292,13 @@ export class BrowserSession {
     return false;
   }
 
-  /** Mark it as unused, and close it once it has been for long enough. */
+  /** The call that had the turn has ended. While a person has the browser it stays in use. */
   async release(): Promise<void> {
-    if (this.over) return;
+    if (!this.over && !this.withPerson) await this.unused();
+  }
+
+  /** Mark it as unused, and close it once it has been for long enough. */
+  private async unused(): Promise<void> {
     this.lastUsed = performance.now();
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
@@ -277,11 +311,67 @@ export class BrowserSession {
     });
   }
 
+  /** Give the browser to a person. The caller has the turn; from now on nobody gets one until the person is done. */
+  async handOver(): Promise<void> {
+    this.handoffTold = false;
+    clearTimeout(this.idleTimer);
+    const { context } = this.browser!;
+    this.handoff = await Handoff.begin({
+      context,
+      page: this.current!,
+      sites: this.sites?.sites,
+      times: this.deps.handoff,
+      openTab: () => this.openTab(),
+      takeBack: (how) => this.takeBack(how),
+    });
+    this.scope.withPerson = true;
+  }
+
+  /** Wait for the person, at most as long as one call may. Undefined when nobody was given the browser. */
+  async waitForPerson(signal: AbortSignal | undefined): Promise<HandoffState | undefined> {
+    if (!this.handoff) return undefined;
+    await this.handoff.wait(signal);
+    return this.handoffState();
+  }
+
+  /** How the last handoff stands. Once it is over, this is when the caller is told. */
+  handoffState(): HandoffState {
+    const { handoff, deps } = this;
+    const { ended, onBlockPage, msLeft } = handoff!;
+    if (ended === undefined) return { status: "with_person", onBlockPage, msLeft };
+    if (ended === "browser_gone") return { status: ended };
+    this.handoffTold = true;
+    const { newTabs } = handoff!;
+    return {
+      status: ended,
+      text: afterHandoff(ended, { limitMs: deps.handoff.limitMs, newTabs, ...(this.siteMissed ? { sites: this.sites!.sites } : {}) }),
+    };
+  }
+
+  /** For the reply of the first call after a handoff, when no call that waited has been told. */
+  private handoffNotice(): SessionNotice[] {
+    if (!this.handoff || this.handoffTold) return [];
+    const state = this.handoffState();
+    return "text" in state ? [{ code: "handoff_over", text: state.text }] : [];
+  }
+
+  /** The person is done. What happened meanwhile is not told to anyone, so it is dropped here. */
+  private async takeBack(how: HandoffEnd): Promise<void> {
+    this.scope.withPerson = false;
+    if (how === "browser_gone") void this.end("lost");
+    if (this.over) return;
+    takeSimulation(this.browser!.context);
+    // Only that it happened, which can be why the person got no further.
+    this.siteMissed = (this.sites?.takeUntold() ?? []).length > 0;
+    this.notices = [];
+    await this.unused();
+  }
+
   /** Run one call's work in the browser. The caller has the turn and has claimed the session. */
   async use<T>(request: LeaseRequest, opened: boolean, before: SessionNotice[], work: (lease: SessionLease) => Promise<T>): Promise<T> {
     const { signal, tool } = request;
     this.sites?.beginCall();
-    const notices = [...before, ...this.notices];
+    const notices = [...before, ...this.handoffNotice(), ...this.notices];
     this.notices = notices;
     const call = currentNetGuard();
     const detach = call ? recordAlsoIn(this.scope, call) : undefined;
@@ -386,6 +476,7 @@ export class BrowserSession {
   /** Make sure there is a tab that can be used, and that it holds a page when the call needs one. */
   private async preparePage(request: LeaseRequest): Promise<void> {
     const page = this.current!;
+    const { context } = this.browser!;
     // What it tried between the calls does not fail this one: it is told as a notice.
     await passOverRefusedSite(page);
     const say = (code: SessionNotice["code"], text: string): void => void this.notices.push({ code, text });
@@ -393,11 +484,11 @@ export class BrowserSession {
       await this.replacePage();
       say("tab_replaced", `The page in session ${this.name} crashed, so its tab was replaced by an empty one.`);
     } else if (page.isClosed()) {
-      const others = this.browser!.context.pages().filter((p) => !this.crashed.has(p));
+      const others = context.pages().filter((p) => !this.crashed.has(p) && !openedByPerson(p));
       this.current = others.at(-1) ?? (await this.openTab());
       say(
         "tab_closed",
-        `The tab that session ${this.name} was working in was closed by the page. ` +
+        `The tab that session ${this.name} was working in was closed${this.handoff ? "" : " by the page"}. ` +
           (others.length > 0 ? "The newest of its other tabs is used instead." : "An empty one was opened instead."),
       );
     } else if (this.timeouts >= TIMEOUTS_BEFORE_NEW_TAB) {
@@ -407,7 +498,9 @@ export class BrowserSession {
         `The page in session ${this.name} did not answer in ${TIMEOUTS_BEFORE_NEW_TAB} calls in a row, so its tab was replaced by an empty one. The session's cookies are kept.`,
       );
     }
-    if (request.needsPage && this.url === "about:blank") {
+    // From an empty tab, `act` can still switch to one that a person opened.
+    const canSwitch = request.tool === "act" && context.pages().some(openedByPerson);
+    if (request.needsPage && this.url === "about:blank" && !canSwitch) {
       throw noPage(this.name, [...this.notices, ...this.refusedSites()]);
     }
     if (request.viewport) this.viewport = request.viewport;
@@ -487,6 +580,7 @@ export class BrowserSession {
     let done!: (byItself: boolean) => void;
     this.ending = new Promise((resolve) => (done = resolve));
     this.onEnd(this, how, this.ending);
+    void this.handoff?.end("browser_gone");
     log.info({ session: this.name, how }, "session ended");
     void this.takeDown(graceMs).then(done, () => done(false));
     return this.ending;

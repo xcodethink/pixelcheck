@@ -137,6 +137,8 @@ describe("loadGlobalEnvFile", () => {
     LOCALAPPDATA: "the system's (Windows)",
     SystemRoot: "the system's (Windows)",
     TMPDIR: "the system's",
+    DISPLAY: "the system's (Linux): whether there is a screen",
+    WAYLAND_DISPLAY: "the system's (Linux): whether there is a screen",
     CI: "set by CI services",
     NODE_ENV: "Node's convention",
     NODE_EXTRA_CA_CERTS: "Node's own, read as Node starts",

@@ -65,6 +65,8 @@ export interface NetGuardScope {
   lookups: HostLookups;
   /** The only sites its pages may go to: a browser session's `sites`. */
   sites?: SiteScope;
+  /** A person has the lasting scope's browser: of each tab only its last navigation counts (navigation.ts). */
+  withPerson?: boolean;
   /** The call that is using a lasting scope's browser now: it gets every record too. */
   alsoIn?: NetGuardScope;
 }

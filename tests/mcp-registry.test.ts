@@ -101,13 +101,15 @@ describe("ToolRegistry", () => {
 });
 
 describe("ALL_TOOLS catalog invariants", () => {
-  it("contains the 16 shipped tools in stable order", () => {
+  it("contains the 18 shipped tools in stable order", () => {
     expect(ALL_TOOLS.map((t) => t.name)).toEqual([
       "audit_url",
       "explore_url",
       "see",
       "act",
       "session",
+      "handoff",
+      "wait_for_human",
       "extract",
       "judge",
       "compare",
@@ -237,6 +239,8 @@ describe("ALL_TOOLS catalog invariants", () => {
       see: true,
       act: false,
       session: false,
+      handoff: false,
+      wait_for_human: false,
       extract: true,
       judge: true,
       compare: false,

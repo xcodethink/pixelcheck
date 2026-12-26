@@ -36,6 +36,7 @@ import {
   CalibrateCriticResultSchema,
   ListPersonasResultSchema,
   ListScenariosResultSchema,
+  HandoffResultSchema,
   SessionResultSchema,
   HistoryEntrySchema,
   RunTestsResultSchema,
@@ -234,6 +235,12 @@ const ENTRIES: SchemaEntry[] = [
     description:
       "MCP tool envelope returned by `session`: the browsers that `see` and `act` keep open under a name, and which of them the call closed.",
     schema: SessionResultSchema,
+  },
+  {
+    slug: "handoff-result",
+    title: "HandoffResult",
+    description: "MCP tool envelope returned by `handoff` and `wait_for_human`: whether a person has a session's browser, or how that ended.",
+    schema: HandoffResultSchema,
   },
   {
     slug: "history-entry",

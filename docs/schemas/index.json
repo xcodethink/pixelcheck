@@ -161,6 +161,12 @@
       "file": "session-result.schema.json"
     },
     {
+      "slug": "handoff-result",
+      "title": "HandoffResult",
+      "description": "MCP tool envelope returned by `handoff` and `wait_for_human`: whether a person has a session's browser, or how that ended.",
+      "file": "handoff-result.schema.json"
+    },
+    {
       "slug": "history-entry",
       "title": "HistoryEntry",
       "description": "Compact summary of a historical audit run as returned by get_last_report.",

@@ -20,6 +20,8 @@
  *   - see               (primitive) — one-shot navigation snapshot (N-1)
  *   - act               (primitive) — execute a sequence of actions (N-2)
  *   - session           (meta)      — the browsers see and act keep open, and their saved sign-ins
+ *   - handoff           (meta)      — give a session's browser window to a person
+ *   - wait_for_human    (meta)      — wait until that person is done
  *   - extract           (primitive) — schema-bound structured extraction (N-4)
  *   - judge             (primitive) — rubric-driven page critic (N-8)
  *   - compare           (primitive) — A/B page comparison (N-3)
@@ -110,6 +112,7 @@ import { calibrateCriticTool } from "./tools/calibrate-critic.js";
 import { getLastReportTool } from "./tools/get-last-report.js";
 import { doctorTool } from "./tools/doctor.js";
 import { sessionTool } from "./tools/session.js";
+import { handoffTool, waitForHumanTool } from "./tools/handoff.js";
 import { runTestsTool } from "./tools/run-tests.js";
 import { toMcpTool } from "./annotations.js";
 import { policyFromEnv } from "../core/net-guard/policy.js";
@@ -147,6 +150,8 @@ export const ALL_TOOLS: readonly ToolDefinition<ToolContent>[] = [
   seeTool,
   actTool,
   sessionTool,
+  handoffTool,
+  waitForHumanTool,
   extractTool,
   judgeTool,
   compareTool,

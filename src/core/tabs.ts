@@ -21,6 +21,7 @@ import { currentNetGuard, runInNetGuardScope } from "./net-guard/scope.js";
 import { withinReadLimit } from "./page-read-limit.js";
 import { trackRequests, type RequestTracker } from "./page-settle.js";
 import { removableListeners } from "./removable-listeners.js";
+import { openedByPerson } from "./session/handoff.js";
 import type { ConsoleError } from "./types.js";
 import { redactUrl } from "./url-redaction.js";
 
@@ -32,6 +33,8 @@ export interface TabInfo {
   url: string;
   /** Set on the tab the steps work in. */
   current?: true;
+  /** Set on a tab that opened while a person had the browser. */
+  opened_by?: "person";
 }
 
 /** What happened to the tabs during a step. */
@@ -152,6 +155,7 @@ export class Tabs {
       title: clipText(title, NAME_MAX_CHARS),
       url: redactUrl(page.url() || "about:blank"),
       ...(page === this.current ? { current: true as const } : {}),
+      ...(openedByPerson(page) ? { opened_by: "person" as const } : {}),
     };
   }
 
@@ -186,18 +190,29 @@ export class Tabs {
     const pages = this.all();
     const page = index === undefined ? this.current : this.at(index);
     if (pages.length === 1) throw new Error("This is the only tab, so it was not closed: there would be none to go on with.");
-    if (page === this.current) this.use(await this.fallback(page));
+    if (page !== this.current && openedByPerson(page)) {
+      throw new Error(`Tab ${index} was opened by the person who had the browser, so it was not closed. To close it, switch to it first and see what it holds.`);
+    }
+    if (page === this.current) {
+      const next = await this.fallback(page);
+      if (!next) throw new Error(`The tab was not closed: the person who had the browser opened the others, and the steps go on in one of those only after a tab step with do: "switch".`);
+      this.use(next);
+    }
     if (!(await settlesWithin(page.close(), CLOSE_LIMIT_MS))) throw new Error("The tab did not close in time.");
   }
 
-  /** Where to go on when `gone` is not there any more: the tab that opened it, or the one before it. */
-  private async fallback(gone: Page): Promise<Page> {
+  /**
+   * Where to go on when `gone` is not there any more: the tab that opened it,
+   * or the one before it. Undefined when a person opened all that are left:
+   * the steps go into such a tab only when they switch to it.
+   */
+  private async fallback(gone: Page): Promise<Page | undefined> {
     const pages = this.all();
+    const others = pages.filter((p) => p !== gone && !openedByPerson(p));
     const opener = await gone.opener().catch(() => null);
-    if (opener && pages.includes(opener)) return opener;
+    if (opener && others.includes(opener)) return opener;
     const at = pages.indexOf(gone);
-    const others = pages.filter((p) => p !== gone);
-    return others[Math.max(0, at - 1)]!;
+    return others.filter((p) => pages.indexOf(p) < at).at(-1) ?? others[0];
   }
 
   /** Wait until no new tab is on its way, at most `limitMs`. */
@@ -248,8 +263,13 @@ export class Tabs {
     } else delete news.opened_tabs;
 
     if (this.current.isClosed?.() && this.all().length > 0) {
-      this.use(await this.fallback(this.current));
-      news.warnings.push(`The tab the steps were in was closed. They go on in tab ${this.all().indexOf(this.current)}.`);
+      const next = await this.fallback(this.current);
+      if (next) this.use(next);
+      news.warnings.push(
+        next
+          ? `The tab the steps were in was closed. They go on in tab ${this.all().indexOf(next)}.`
+          : 'The tab the steps were in was closed, and the person who had the browser opened the others. To go on in one of them, use a tab step with do: "switch".',
+      );
     }
     return news;
   }

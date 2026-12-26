@@ -822,6 +822,11 @@ const SAMPLES: SamplePair[] = [
     invalid: { schema_version: "3.0.0", sessions: [{ name: "mail", url: null, tabs: -1, headless: true }], saved_profiles: [] },
   },
   {
+    slug: "handoff-result",
+    valid: { schema_version: "3.0.0", session: "shop", status: "with_person", seconds_left: 840, message: "Still waiting." },
+    invalid: { schema_version: "3.0.0", session: "shop", status: "solved", message: "x" },
+  },
+  {
     slug: "scenario-run-result",
     valid: scenarioRunResult,
     invalid: { ...scenarioRunResult, status: "exploded" }, // bad enum

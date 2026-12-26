@@ -17,6 +17,7 @@ import { gotoChecked, throwIfGuardRefused } from "../../src/core/net-guard/navig
 import { policyFromEnv } from "../../src/core/net-guard/policy.js";
 import { beginChainFor, runWithNetGuard } from "../../src/core/net-guard/scope.js";
 import type { SessionLease } from "../../src/core/session/index.js";
+import { HANDOFF_TIMES } from "../../src/core/session/handoff.js";
 import { launchSessionBrowser, type SessionBrowser } from "../../src/core/session/launch.js";
 import { EVICT_AFTER_IDLE_MS, SessionRecords } from "../../src/core/session/records.js";
 import { BrowserSessionRegistry, type RegistryDeps } from "../../src/core/session/registry.js";
@@ -79,6 +80,8 @@ function registry(changes: Partial<RegistryDeps> = {}): BrowserSessionRegistry {
     maxOnMachine: 6,
     idleMs: 60_000,
     turnWaitMs: 30_000,
+    handoff: HANDOFF_TIMES,
+    whyNoWindow: () => undefined,
     ...changes,
   });
   registries.push(r);
