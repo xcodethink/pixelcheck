@@ -88,7 +88,7 @@ describe("clickVerb", () => {
     "Clicking is not what this says",
     // The page and the scenario may be in any language.
     "Nhấn nút Lưu",
-    "点击保存",
+    "Cliquez sur Enregistrer",
     "",
     // A key, not a button.
     "Press Enter",
