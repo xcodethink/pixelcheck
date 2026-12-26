@@ -30,10 +30,14 @@ const EXPECTED: Record<
   diagnose: { readOnlyHint: true, openWorldHint: true },
   compare: { readOnlyHint: true, openWorldHint: true },
   calibrate_critic: { readOnlyHint: true, openWorldHint: true },
+  // Closes browsers PixelCheck opened: what they held is gone, nothing outside is touched.
+  session: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
   // Click, type and submit on the page.
   act: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   audit_url: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   explore_url: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  // Runs the project's own code, which may do anything its user may.
+  run_tests: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 };
 
 describe("tools/list annotations", () => {

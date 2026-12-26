@@ -21,7 +21,12 @@
  * When the limit passes, the call is stopped the way a cancel stops it (its
  * browser is closed, model requests are aborted, nothing is cached) and the
  * reply says so. The limit starts when the call starts, after any wait for
- * a place in the page-call queue. Other tools have no limit.
+ * a place in the page-call queue. `run_tests` has a limit of its own for
+ * the whole run (core/test-runner/run.ts), which can then still reply with
+ * the results so far. Other tools have no limit.
+ *
+ * A call in a browser session gets `TURN_WAIT_MS` more, to wait for the
+ * session's earlier calls. When it is stopped, the browser stays open.
  *
  * A call stopped by its limit or by the client is waited for at most
  * `STOPPED_WORK_WAIT_MS`; work still running then (a model request the
@@ -34,8 +39,11 @@ import {
   STOPPED_WORK_WAIT_MS,
 } from "../core/call-scope.js";
 import { LLM_MAX_RETRIES, llmTimeoutMs } from "../core/llm.js";
+import { whoJudges } from "../core/judgement/request.js";
+import { TURN_WAIT_MS } from "../core/session/turns.js";
 import { stepTypesOf } from "./arg-check.js";
 import { boundedNumber, TIMEOUT_MS, WAIT_MS } from "./bounded-args.js";
+import { isFollowUp } from "./judgement-reply.js";
 import type { ToolCallContext } from "./registry.js";
 import { stepShape as actStepShape } from "./tools/act.js";
 import { sideOpensPage } from "./tools/compare.js";
@@ -100,8 +108,10 @@ export interface CallTimeLimit {
   modelRequests: number;
   /** `modelRequestAllowanceMs()` when the limit was set. */
   modelRequestMs: number;
-  /** `CALL_TIME_MARGIN_MS`. */
+  /** `CALL_TIME_MARGIN_MS`, and in a session the wait for its turn. */
   marginMs: number;
+  /** The browser session the call works in. */
+  session?: string;
   /** `pageWaitMs + modelRequests * modelRequestMs + marginMs`. */
   totalMs: number;
 }
@@ -128,6 +138,11 @@ function openWaitMs(waitFor: unknown, wait: number): number {
 
 function hasText(value: unknown): boolean {
   return typeof value === "string" && value.length > 0;
+}
+
+/** `requests` when a model does the judging, 0 when the caller does. */
+function ifModelJudges(args: Record<string, unknown>, requests: number): number {
+  return whoJudges(args.judge_by) === "model" ? requests : 0;
 }
 
 /** What one `act` step may wait for, and the model requests it can make. */
@@ -168,24 +183,24 @@ const CALL_PARTS: Record<string, (args: Record<string, unknown>, wait: number) =
   // With a goal: one request answers it, one reads the page state.
   see: (args, wait) => ({
     pageWaitMs: openWaitMs(args.wait_for, wait),
-    modelRequests: hasText(args.goal) ? 2 : 0,
+    modelRequests: hasText(args.goal) ? ifModelJudges(args, 2) : 0,
   }),
   // A usable capture wins over a URL and opens no page.
   judge: (args, wait) => ({
     pageWaitMs: judgeOpensPage(args) ? openWaitMs(args.wait_for, wait) : 0,
-    modelRequests: 1,
+    modelRequests: ifModelJudges(args, 1),
   }),
   // The visual scoring of the page, then the diagnosis.
-  diagnose: (args, wait) => ({ pageWaitMs: openWaitMs(args.wait_for, wait), modelRequests: 2 }),
+  diagnose: (args, wait) => ({ pageWaitMs: openWaitMs(args.wait_for, wait), modelRequests: ifModelJudges(args, 2) }),
   extract: (args, wait) => ({
     pageWaitMs: openWaitMs(args.wait_for, wait),
-    modelRequests: STAGEHAND_EXTRACT_REQUESTS,
+    modelRequests: ifModelJudges(args, STAGEHAND_EXTRACT_REQUESTS),
   }),
   // Two pages. double_blind (the default) judges each side, then compares
   // them; fast only compares.
   compare: (args, wait) => ({
     pageWaitMs: sidePageWaitMs(args.a, args.wait_for, wait) + sidePageWaitMs(args.b, args.wait_for, wait),
-    modelRequests: args.mode === "fast" ? 1 : 3,
+    modelRequests: ifModelJudges(args, args.mode === "fast" ? 1 : 3),
   }),
   act: (args, wait) => {
     const parts: CallParts = { pageWaitMs: openWaitMs(args.wait_for, wait), modelRequests: 0 };
@@ -200,6 +215,9 @@ const CALL_PARTS: Record<string, (args: Record<string, unknown>, wait: number) =
   },
 };
 
+/** The tools that can work in a browser session. */
+const SESSION_TOOLS = new Set(["see", "act"]);
+
 /**
  * The limit of a call to `tool` with `args`, or undefined when the tool has
  * none. It is finite whatever the arguments are: the numbers in them count
@@ -211,14 +229,19 @@ export function callTimeLimit(
 ): CallTimeLimit | undefined {
   const partsOf = Object.hasOwn(CALL_PARTS, tool.name) ? CALL_PARTS[tool.name] : undefined;
   if (!partsOf) return undefined;
-  const { pageWaitMs: waits, modelRequests } = partsOf(args, pageWaitMs(args.timeout_ms, DEFAULT_PAGE_WAIT_MS));
+  const { pageWaitMs: waits, modelRequests } = isFollowUp(tool.name, args)
+    ? { pageWaitMs: 0, modelRequests: 0 }
+    : partsOf(args, pageWaitMs(args.timeout_ms, DEFAULT_PAGE_WAIT_MS));
   const modelRequestMs = modelRequestAllowanceMs();
+  const session = SESSION_TOOLS.has(tool.name) && typeof args.session === "string" ? args.session : undefined;
+  const marginMs = CALL_TIME_MARGIN_MS + (session === undefined ? 0 : TURN_WAIT_MS);
   return {
     pageWaitMs: waits,
     modelRequests,
     modelRequestMs,
-    marginMs: CALL_TIME_MARGIN_MS,
-    totalMs: waits + modelRequests * modelRequestMs + CALL_TIME_MARGIN_MS,
+    marginMs,
+    ...(session === undefined ? {} : { session }),
+    totalMs: waits + modelRequests * modelRequestMs + marginMs,
   };
 }
 
@@ -229,7 +252,10 @@ function seconds(ms: number): string {
 /** What the limit of `limit` is made of, as one sentence. */
 function describeLimit(limit: CallTimeLimit): string {
   const pages = `the page waits its timeout_ms allows (${seconds(limit.pageWaitMs)} s)`;
-  const rest = `${seconds(limit.marginMs)} s to start and close the browser and read the page`;
+  const rest =
+    limit.session === undefined
+      ? `${seconds(limit.marginMs)} s to start and close the browser and read the page`
+      : `${seconds(limit.marginMs)} s to wait for the session, start its browser and read the page`;
   if (limit.modelRequests === 0) return `The limit is ${pages} plus ${rest}.`;
   const requests =
     limit.modelRequests === 1 ? "its model request" : `each of its ${limit.modelRequests} model requests`;
@@ -243,7 +269,10 @@ function describeLimit(limit: CallTimeLimit): string {
 export class CallTimeLimitError extends Error {
   constructor(readonly limit: CallTimeLimit) {
     super(
-      `The call did not finish within ${seconds(limit.totalMs)} s, so it was stopped and its browser closed.\n` +
+      `The call did not finish within ${seconds(limit.totalMs)} s, so it was stopped ` +
+        (limit.session === undefined
+          ? "and its browser closed.\n"
+          : "and its session left open. The step it was at may have taken effect: look at the page before you repeat it.\n") +
         `${describeLimit(limit)} ` +
         "A page that keeps running a script can hold a call this long. " +
         "Retry, or pass a larger timeout_ms.",

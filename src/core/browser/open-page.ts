@@ -5,6 +5,10 @@
  * Each of the three used to carry its own copy of this sequence. With one
  * copy, a change to how a page is opened reaches all three at once.
  *
+ * `see` and `act` can also work in a browser session, whose browser and page
+ * are there already ({@link openPageInSession}): then the sequence starts at
+ * the collectors, and closing takes them off the page and leaves it open.
+ *
  * The order is deliberate:
  * - The white-box collector attaches after `newPage`, so its popup listener
  *   does not count the main page, and before `goto`, so the first
@@ -16,11 +20,14 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 
 import type { PerformanceSignalCollector } from "../../agent/signals/performance.js";
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
+import { waitOutBotCheck } from "../block-page.js";
+import { endsWithCall, orCancelled, settlesWithin } from "../call-scope.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf } from "./close-on-cancel.js";
 import type { GuardProxy } from "../net-guard/proxy.js";
 import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
-import { registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
-import { settleAfterLoad, trackRequests } from "../page-settle.js";
+import { beginChainFor, registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
+import { withinReadLimit } from "../page-read-limit.js";
+import { settleAfterLoad, settleAfterStep, trackRequests, type RequestTracker } from "../page-settle.js";
 import type { WaitFor } from "../primitives/see.js";
 import type { ConsoleError } from "../types.js";
 import { listenForConsoleErrors, newConsoleErrorLog } from "../console-errors.js";
@@ -52,6 +59,8 @@ export interface OpenedPage {
   performance: PerformanceSignalCollector;
   /** Close the context, then the browser. Never throws. */
   close: () => Promise<void>;
+  /** Told when the call goes on in another tab. Only a browser session has a use for it. */
+  usePage?: (page: Page) => void;
 }
 
 /** Launch Chromium, installing it first when it is missing, and open the page. */
@@ -118,6 +127,8 @@ async function openGuardedPage(
     locale: cfg.locale,
     timezoneId: cfg.timezone,
     userAgent: cfg.userAgent,
+    // A download is told, not saved.
+    acceptDownloads: false,
     ...(guard ? { proxy: guard.proxy } : {}),
   });
   registerGuard(context, guard);
@@ -125,43 +136,8 @@ async function openGuardedPage(
   const page = await context.newPage();
   cfg.onPage?.(page);
 
-  if (cfg.networkProfile) {
-    const { resolveNetworkProfile } = await import("../network-profiles.js");
-    const profile = resolveNetworkProfile(cfg.networkProfile);
-    if (profile) {
-      const cdp = await context.newCDPSession(page);
-      await cdp.send("Network.emulateNetworkConditions", {
-        offline: profile.offline,
-        downloadThroughput: profile.downloadThroughput,
-        uploadThroughput: profile.uploadThroughput,
-        latency: profile.latency,
-      });
-    }
-  }
-
-  const { WhiteboxCollector } = await import("../whitebox-collector.js");
-  const whitebox = new WhiteboxCollector(context, page);
-  whitebox.attach();
-  const { PerformanceSignalCollector } = await import("../../agent/signals/performance.js");
-  const performance = new PerformanceSignalCollector(page);
-  await performance.attach();
-  const consoleErrors = recordConsoleErrors(page);
-  // Counted from before the navigation, so a request the page sends while
-  // it loads holds the settle step until it finishes.
-  const requests = cfg.settle ? trackRequests(page) : undefined;
-
-  let settled: boolean | undefined;
-  try {
-    await gotoChecked(page, cfg.url, { waitUntil: navigationWaitUntil(cfg.waitFor), timeout: cfg.timeoutMs });
-    if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
-      await page.waitForSelector(cfg.waitFor.selector, { timeout: cfg.timeoutMs });
-    }
-    settled = cfg.settle ? await settleAfterLoad(page, requests) : undefined;
-  } finally {
-    requests?.stop();
-  }
-  // The page may have sent the browser somewhere the guard refuses while it settled.
-  await throwIfGuardRefused(page);
+  const { consoleErrors, whitebox, performance } = await watchPage(context, page, cfg.networkProfile);
+  const settled = await load(page, cfg);
 
   return {
     context,
@@ -183,15 +159,175 @@ async function openGuardedPage(
   };
 }
 
+/** What a call gathers from a page while it has it. */
+interface PageWatch {
+  consoleErrors: ConsoleError[];
+  whitebox: WhiteboxCollector;
+  performance: PerformanceSignalCollector;
+  /** Take everything off the page again. What was gathered can still be read. Never rejects. */
+  stop: () => Promise<void>;
+}
+
+/** Load the page at the given network speed from now on, and gather what happens on it. */
+async function watchPage(context: BrowserContext, page: Page, networkProfile: string | undefined): Promise<PageWatch> {
+  const stops: Array<() => unknown> = [];
+  const stop = async (): Promise<void> => {
+    await Promise.allSettled(stops.map(async (s) => s()));
+  };
+  try {
+    if (networkProfile) {
+      const { resolveNetworkProfile } = await import("../network-profiles.js");
+      const profile = resolveNetworkProfile(networkProfile);
+      if (profile) {
+        const cdp = await context.newCDPSession(page);
+        // The speed is this connection's: it ends with it.
+        stops.push(() => cdp.detach());
+        await cdp.send("Network.emulateNetworkConditions", {
+          offline: profile.offline,
+          downloadThroughput: profile.downloadThroughput,
+          uploadThroughput: profile.uploadThroughput,
+          latency: profile.latency,
+        });
+      }
+    }
+
+    const { WhiteboxCollector } = await import("../whitebox-collector.js");
+    const whitebox = new WhiteboxCollector(context, page);
+    whitebox.attach();
+    stops.push(() => whitebox.detach());
+    const { PerformanceSignalCollector } = await import("../../agent/signals/performance.js");
+    const performance = new PerformanceSignalCollector(page);
+    stops.push(() => performance.detach());
+    await performance.attach();
+    const consoleErrors = recordConsoleErrors(page, stops);
+    return { consoleErrors, whitebox, performance, stop };
+  } catch (err) {
+    await stop();
+    throw err;
+  }
+}
+
+/** Open `cfg.url` in `page` and wait for it. Returns whether it settled, or undefined when that was not asked for. */
+async function load(page: Page, cfg: OpenPageConfig): Promise<boolean | undefined> {
+  // Counted from before the navigation, so a request the page sends while
+  // it loads holds the settle step until it finishes.
+  const requests = cfg.settle ? trackRequests(page) : undefined;
+  let settled: boolean | undefined;
+  try {
+    const limits = { timeout: cfg.timeoutMs, ...endsWithCall() };
+    await gotoChecked(page, cfg.url, { waitUntil: navigationWaitUntil(cfg.waitFor), ...limits });
+    if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
+      await page.waitForSelector(cfg.waitFor.selector, limits);
+    }
+    if (cfg.settle) {
+      settled = await settleAfterLoad(page, requests);
+      // Behind the check is the page that was asked for, to be waited for like it.
+      if (await waitOutBotCheck(page, (ms) => orCancelled(page.waitForTimeout(ms)))) {
+        await page.waitForLoadState("load", limits).catch(() => undefined);
+        settled = await settleAfterLoad(page, requests);
+      }
+    }
+  } finally {
+    requests?.stop();
+  }
+  // The page may have sent the browser somewhere the guard refuses while it settled.
+  await throwIfGuardRefused(page);
+  return settled;
+}
+
+/** The same for the document `page` already holds. */
+async function waitForOpenPage(page: Page, cfg: OpenPageConfig, requests: RequestTracker): Promise<boolean | undefined> {
+  const { waitFor } = cfg;
+  const limits = { timeout: cfg.timeoutMs, ...endsWithCall() };
+  let settled: boolean | undefined;
+  if (cfg.settle) settled = await settleAfterStep(page, requests);
+  else if (typeof waitFor === "object") await page.waitForSelector(waitFor.selector, limits);
+  else await page.waitForLoadState(waitFor, limits);
+  await throwIfGuardRefused(page);
+  return settled;
+}
+
+/** How long taking the collectors off a page may hold up the reply. A page that does not answer never confirms it. */
+const DETACH_LIMIT_MS = 1_000;
+
+/** The page of a browser session, as {@link openPageInSession} needs it. */
+export interface SessionPage {
+  page: Page;
+  context: BrowserContext;
+  /** Go on in another tab, in this call and the ones after it. */
+  usePage?(page: Page): void;
+}
+
+/**
+ * Open `cfg.url` in the page of a browser session or, with `stay`, look at
+ * the document that is in it now. The viewport, language and time zone are
+ * the session's own; those in `cfg` are not used. The caller runs this inside
+ * the session's network guard. `close()` takes the collectors off the page
+ * and leaves the page open.
+ */
+export async function openPageInSession(
+  session: SessionPage,
+  cfg: OpenPageConfig,
+  stay: boolean,
+): Promise<OpenedPage> {
+  const { page, context } = session;
+  if (stay) {
+    // Where the page went by itself since the last call.
+    await throwIfGuardRefused(page);
+    if (page.url().startsWith("chrome-error:")) {
+      throw new Error("The last address this session opened did not load, so there is no page to go on with. Pass url to open one.");
+    }
+  }
+  cfg.onPage?.(page);
+  const starting = watchPage(context, page, cfg.networkProfile);
+  let watch: PageWatch;
+  try {
+    watch = await withinReadLimit(starting, "starting to watch it");
+  } catch (err) {
+    void starting.then((late) => late.stop()).catch(() => undefined);
+    throw err;
+  }
+  const close = async (): Promise<void> => void (await settlesWithin(watch.stop(), DETACH_LIMIT_MS));
+  try {
+    let settled: boolean | undefined;
+    if (stay) {
+      const requests = trackRequests(page, { navigations: true });
+      try {
+        settled = await waitForOpenPage(page, cfg, requests);
+      } finally {
+        requests.stop();
+      }
+    } else {
+      beginChainFor(page, cfg.url);
+      settled = await load(page, cfg);
+    }
+    const { consoleErrors, whitebox, performance } = watch;
+    return {
+      context,
+      page,
+      ...(settled === undefined ? {} : { settled }),
+      consoleErrors,
+      whitebox,
+      performance,
+      close,
+      usePage: (next) => session.usePage?.(next),
+    };
+  } catch (err) {
+    await close();
+    throw err;
+  }
+}
+
 /**
  * Collect console errors, failed assertions, uncaught page errors and
  * failed requests as they happen, each problem once (see
  * `listenForConsoleErrors`), with credentials removed from their text and
  * location. The list holds the first distinct ones, within the limits in
  * `console-errors.ts`; `consoleErrorCount(list)` counts all of them.
+ * `stops` gets a function that stops listening.
  */
-export function recordConsoleErrors(page: Pick<Page, "on">): ConsoleError[] {
+export function recordConsoleErrors(page: Pick<Page, "on">, stops: Array<() => unknown> = []): ConsoleError[] {
   const log = newConsoleErrorLog();
-  listenForConsoleErrors(page, (entry) => log.add(entry));
+  stops.push(listenForConsoleErrors(page, (entry) => log.add(entry)));
   return log.entries;
 }

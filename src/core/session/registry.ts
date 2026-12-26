@@ -7,10 +7,12 @@
  * about a session that ended by itself (its page and its unsaved sign-ins
  * are gone) is kept until the next call that uses the name has been told.
  */
+import * as fs from "node:fs";
+
 import { callSignal } from "../call-scope.js";
 import { howLong, SessionError, type SessionNotice } from "./errors.js";
 import { BrowserSession, noPage, type SessionDeps, type SessionEnd, type SessionLease } from "./browser-session.js";
-import { checkName, checkUnchanged, settingsFor, type SessionOptions, type SessionSettings, type Viewport } from "./options.js";
+import { checkHasSites, checkName, checkUnchanged, settingsFor, type SessionOptions, type SessionSettings, type Viewport } from "./options.js";
 
 /** How many ended sessions are remembered for the next call that uses their name. */
 const ENDED_KEPT = 50;
@@ -36,6 +38,9 @@ export interface SessionInfo {
   tabs: number;
   headless: boolean;
   profile?: string;
+  sites?: string[];
+  /** How long until what changed in its cookies and storage is in the profile. */
+  notSavedMs?: number;
   /** The tool using it now. */
   busyWith?: string;
   unusedMs: number;
@@ -53,7 +58,7 @@ export interface RegistryDeps extends SessionDeps {
 export class BrowserSessionRegistry {
   private readonly sessions = new Map<string, BrowserSession>();
   /** Sessions whose browser is still closing: a new one under the name waits for it. */
-  private readonly closing = new Map<string, Promise<void>>();
+  private readonly closing = new Map<string, Promise<unknown>>();
   private readonly ended = new Map<string, Ended>();
   /** Every session whose browser may still be there. */
   private readonly records = new Set<string>();
@@ -103,10 +108,12 @@ export class BrowserSessionRegistry {
     if (needsPage) throw noPage(name, this.whatBecameOf(name));
     if (this.sessions.size >= this.deps.maxSessions) throw this.full();
     const earlier = this.ended.get(name)?.settings;
-    const settings = settingsFor(options);
+    const given = settingsFor(options);
+    const settings = earlier ? { ...given, ...keptFrom(earlier, options) } : given;
+    checkHasSites(settings);
     const session = new BrowserSession(
       name,
-      earlier ? { ...settings, ...keptFrom(earlier, options) } : settings,
+      settings,
       this.deps,
       (s, how, closed) => this.onEnd(s, how, closed),
     );
@@ -115,7 +122,7 @@ export class BrowserSessionRegistry {
     return session;
   }
 
-  private onEnd(session: BrowserSession, how: SessionEnd, closed: Promise<void>): void {
+  private onEnd(session: BrowserSession, how: SessionEnd, closed: Promise<unknown>): void {
     const { name } = session;
     if (this.sessions.get(name) === session) this.sessions.delete(name);
     this.closing.set(name, closed);
@@ -134,8 +141,8 @@ export class BrowserSessionRegistry {
     const ended = this.ended.get(name);
     if (!ended) return [];
     const { profile } = ended.settings;
-    // Chromium writes cookies to disk every 30 seconds, and when it closes.
-    const lately = ended.how === "lost" ? ", except any from its last 30 seconds" : "";
+    // Chromium writes them within about a minute (saved-login.ts), and when it closes.
+    const lately = ended.how === "lost" ? ", except any from its last minute" : "";
     const gone = profile
       ? `Its tabs are gone; its sign-ins are kept in the profile ${profile}${lately}.`
       : "Its tabs and its sign-ins are gone.";
@@ -151,7 +158,7 @@ export class BrowserSessionRegistry {
 
   private full(): SessionError {
     const lines = this.list().map(
-      (s) => `- ${s.name}: ${s.busyWith ? `in use by ${s.busyWith}` : `unused for ${howLong(s.unusedMs)}`}, at ${s.url}`,
+      (s) => `- ${s.name}: ${s.busyWith ? `in use by ${s.busyWith}` : `unused for ${howLong(s.unusedMs)}`}, at ${siteOf(s.url)}`,
     );
     return new SessionError(
       "session_limit",
@@ -168,24 +175,53 @@ export class BrowserSessionRegistry {
       tabs: s.tabs,
       headless: s.settings.headless,
       ...(s.settings.profile !== undefined ? { profile: s.settings.profile } : {}),
+      ...(s.settings.sites !== undefined ? { sites: s.settings.sites } : {}),
+      ...(s.notSavedMs > 0 ? { notSavedMs: s.notSavedMs } : {}),
       ...(s.turns.tool !== undefined ? { busyWith: s.turns.tool } : {}),
       unusedMs: s.unusedMs,
     }));
   }
 
-  /** Close one session, after the calls before this one. False when there is none by that name. */
-  async close(name: string, signal: AbortSignal | undefined = callSignal()): Promise<boolean> {
+  /**
+   * Close one session, after the calls before this one. Returns what there is
+   * to say about it, normally nothing, or undefined when there is none by
+   * that name.
+   */
+  async close(name: string, signal: AbortSignal | undefined = callSignal()): Promise<SessionNotice[] | undefined> {
     const session = this.sessions.get(name);
     this.ended.delete(name);
-    if (!session) return false;
+    if (!session) return undefined;
+    let wasKilled: boolean;
     const giveBack = await session.turns.take("session", signal);
     try {
-      await session.end("closed");
+      wasKilled = !(await session.end("closed"));
     } finally {
       giveBack();
     }
     this.ended.delete(name);
-    return true;
+    const { profile } = session.settings;
+    if (!wasKilled || profile === undefined) return [];
+    return [
+      {
+        code: "login_not_saved",
+        text: `The browser of session ${name} did not close and was killed, so what changed in its last minute, a sign-in too, may be missing from the profile ${profile}.`,
+      },
+    ];
+  }
+
+  /**
+   * Delete a saved profile, with every sign-in in it. Returns false when there
+   * is none by that name. Fails with `profile_busy` while a session uses it,
+   * here or in another process.
+   */
+  async forget(profile: string): Promise<boolean> {
+    checkName("profile", profile);
+    const dir = this.deps.profileDir(profile);
+    return this.deps.records.withFreeProfile(profile, async () => {
+      if (!fs.existsSync(dir)) return false;
+      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 20 });
+      return true;
+    });
   }
 
   /** Close every session now, also those in use, and open no more. Never rejects. */
@@ -201,14 +237,34 @@ export class BrowserSessionRegistry {
   }
 }
 
+/** Which site a tab is at. Only that: the page chooses the rest of its address, which is not repeated in PixelCheck's own words. */
+function siteOf(url: string): string {
+  if (url === "about:blank") return "an empty page";
+  try {
+    const { origin, protocol } = new URL(url);
+    return origin === "null" ? protocol : origin;
+  } catch {
+    return "an unknown address";
+  }
+}
+
 /** What an ended session was opened with, where the call that reopens it does not say otherwise. */
 function keptFrom(earlier: SessionSettings, now: SessionOptions): Partial<SessionSettings> {
-  const { locale, timezone, headless, persona, profile, userAgent, viewport } = earlier;
+  const { locale, timezone, headless, persona, profile, sites, userAgent, networkProfile, viewport } = earlier;
+  const sameProfile = now.profile === undefined || now.profile === profile;
   return {
     ...(now.locale === undefined && !now.persona ? { locale } : {}),
     ...(now.timezone === undefined && !now.persona ? { timezone } : {}),
     ...(now.headless === undefined ? { headless } : {}),
     ...(now.profile === undefined && profile !== undefined ? { profile } : {}),
-    ...(now.persona ? {} : { viewport, ...(persona ? { persona } : {}), ...(userAgent ? { userAgent } : {}) }),
+    ...(now.sites === undefined && sameProfile && sites !== undefined ? { sites } : {}),
+    ...(now.persona
+      ? {}
+      : {
+          viewport,
+          ...(persona ? { persona } : {}),
+          ...(userAgent ? { userAgent } : {}),
+          ...(networkProfile ? { networkProfile } : {}),
+        }),
   };
 }

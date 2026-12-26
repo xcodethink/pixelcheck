@@ -42,7 +42,12 @@ export interface SessionNotice {
     | "call_cancelled"
     | "tab_replaced"
     | "tab_closed"
-    | "tab_limit";
+    | "tab_limit"
+    | "site_refused"
+    | "login_not_saved_yet"
+    | "login_saved"
+    | "login_not_saved"
+    | "login_not_kept";
   text: string;
 }
 

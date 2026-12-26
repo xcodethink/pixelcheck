@@ -72,6 +72,13 @@ function makeEntry(
   return sub;
 }
 
+function makeFile(dir: string, name: string, ageDays: number, bytes = 100): void {
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, Buffer.alloc(bytes));
+  const past = new Date(Date.now() - ageDays * 24 * 60 * 60 * 1000);
+  fs.utimesSync(file, past, past);
+}
+
 beforeEach(() => {
   savedEnv = { ...process.env };
   tmpHome = makeTmpHome();
@@ -221,16 +228,32 @@ describe("pruneOneKind", () => {
 });
 
 describe("pruneAllArtifacts", () => {
-  it("walks all 6 kinds and aggregates totals", () => {
+  it("walks all 7 kinds and aggregates totals", () => {
     for (const kind of ARTIFACT_KINDS) {
       const dir = path.join(tmpHome, kind);
       fs.mkdirSync(dir);
-      makeEntry(dir, "old", 60, 100);
+      if (kind === "judgements") makeFile(dir, "9f2c4a1be07d3355.json", 60, 100);
+      else makeEntry(dir, "old", 60, 100);
     }
     const result = pruneAllArtifacts({ skipStamp: true });
-    expect(result.entries.length).toBe(6);
-    expect(result.totalDeleted).toBe(6);
-    expect(result.totalBytesFreed).toBeGreaterThanOrEqual(600);
+    expect(result.entries.length).toBe(7);
+    expect(result.totalDeleted).toBe(7);
+    expect(result.totalBytesFreed).toBeGreaterThanOrEqual(700);
+  });
+
+  it("deletes the old files of judgements, and nothing else in their folder", () => {
+    const dir = path.join(tmpHome, "judgements");
+    fs.mkdirSync(dir);
+    const old = ["9f2c4a1be07d3355.json", "9f2c4a1be07d3355.answer.json", "9f2c4a1be07d3355.answer.json.4321-a1b2c3"];
+    for (const name of old) makeFile(dir, name, 31);
+    const kept = ["0123456789abcdef.json", "notes.json", "9f2c4a1be07d3355.txt", "9f2c4a1be07d33551.json"];
+    makeFile(dir, kept[0]!, 29);
+    for (const name of kept.slice(1)) makeFile(dir, name, 400);
+    makeEntry(dir, "a folder", 400);
+
+    const entry = pruneOneKind("judgements");
+    expect(entry).toMatchObject({ scanned: 4, deleted: 3, bytesFreed: 300, leftAlone: 4, errors: [] });
+    expect(fs.readdirSync(dir).sort()).toEqual([...kept, callName("a folder")].sort());
   });
 
   it("writes the prune-stamp.json with mode 0600 (POSIX)", () => {
@@ -348,7 +371,7 @@ describe("formatBytes", () => {
 });
 
 describe("ARTIFACT_KINDS", () => {
-  it("lists exactly the 6 artifact kinds", () => {
+  it("lists exactly the 7 artifact kinds", () => {
     expect(ARTIFACT_KINDS).toEqual([
       "sees",
       "acts",
@@ -356,6 +379,7 @@ describe("ARTIFACT_KINDS", () => {
       "judges",
       "compares",
       "diagnoses",
+      "judgements",
     ]);
   });
 

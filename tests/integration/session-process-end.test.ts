@@ -3,9 +3,10 @@
  * client closes the connection or is killed, a signal stops it, or it is
  * killed outright; and two servers do not share a saved profile.
  *
- * Real MCP server (dist/, so `npm run build` first) and real Chromium. No
- * tool opens a session yet, so tests/fixtures/session/server.mjs does it on
- * request. macOS and Linux only: the browsers are watched by their pids.
+ * Real MCP server (dist/, so `npm run build` first) and real Chromium. The
+ * sessions are opened without a tool, by tests/fixtures/session/server.mjs:
+ * what is tested here is the process. macOS and Linux only: the browsers are
+ * watched by their pids.
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
@@ -139,10 +140,12 @@ function groupAlive(pgid: number): boolean {
   }
 }
 
-async function waitUntil(ms: number, done: () => boolean, what: string): Promise<number> {
+async function waitUntil(ms: number, done: () => boolean, what: string, state?: () => unknown): Promise<number> {
   const start = Date.now();
   while (!done()) {
-    if (Date.now() - start > ms) throw new Error(`${what}: not within ${ms} ms`);
+    if (Date.now() - start > ms) {
+      throw new Error(`${what}: not within ${ms} ms${state ? `, but: ${JSON.stringify(state(), null, 1)}` : ""}`);
+    }
     await new Promise((r) => setTimeout(r, 5));
   }
   return Date.now() - start;
@@ -160,6 +163,12 @@ async function withSession(options?: object): Promise<{ server: Server; browser:
 }
 
 const leftOver = () => ({ records: records().length, folders: fs.readdirSync(path.join(home, "tmp")) });
+
+/** What is left in detail, for the message of a test that fails on it. */
+const leftOverInDetail = () => ({
+  records: records(),
+  files: (fs.readdirSync(path.join(home, "tmp"), { recursive: true }) as string[]).slice(0, 60),
+});
 
 describe.skipIf(!POSIX)("a server with an open session", () => {
   it("ends soon after its idle client closes the connection, with nothing left", async () => {
@@ -257,7 +266,8 @@ describe.skipIf(!POSIX)("a server that is killed", () => {
     expect(killed.filter(groupAlive)).toEqual([]);
     // What it could not delete itself, the next server does.
     await startServer();
-    await waitUntil(3_000 * SLOW, () => leftOver().records === 0 && leftOver().folders.length === 0, "the files to be deleted");
+    const nothingLeft = () => leftOver().records === 0 && leftOver().folders.length === 0;
+    await waitUntil(3_000 * SLOW, nothingLeft, "the files to be deleted", leftOverInDetail);
   }, 180_000);
 
   it("leaves a browser that hangs to the next server, which ends it within two seconds of its start", async () => {
@@ -274,11 +284,13 @@ describe.skipIf(!POSIX)("a server that is killed", () => {
 });
 
 describe.skipIf(!POSIX)("two servers and one saved profile", () => {
+  const saved = { profile: "work", sites: ["127.0.0.1"] };
+
   it("the second is told who has it, within a second and without a browser of its own", async () => {
-    const { server: first } = await withSession({ profile: "work" });
+    const { server: first } = await withSession(saved);
     const second = await startServer();
     const start = Date.now();
-    const refused = await second.ask("visit", { name: "mine", url: `${origin}/`, options: { profile: "work" } });
+    const refused = await second.ask("visit", { name: "mine", url: `${origin}/`, options: saved });
     expect(refused.error).toMatchObject({ code: "profile_busy" });
     expect(refused.error!.message).toContain(`session shop of another PixelCheck process (${first.child.pid})`);
     expect(Date.now() - start).toBeLessThan(1_000 * SLOW);
@@ -288,7 +300,7 @@ describe.skipIf(!POSIX)("two servers and one saved profile", () => {
     // Once the first has ended, its sign-in is there for the second.
     first.child.stdin!.end();
     await first.exited;
-    const answer = await second.ask("visit", { name: "mine", url: `${origin}/`, options: { profile: "work" } });
+    const answer = await second.ask("visit", { name: "mine", url: `${origin}/`, options: saved });
     expect(answer.error).toBeUndefined();
     expect((await second.ask("read", { name: "mine" })).value!.cookie).toBe("user=ana");
   }, 60_000);

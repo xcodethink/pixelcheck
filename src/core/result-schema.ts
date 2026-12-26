@@ -315,6 +315,13 @@ export const VisualFindingSchema = z.object({
   recommendation: z.string(),
 });
 
+/** A criterion that got no score because the AI judging could not tell, and
+ *  its reason. Only when the caller judged (see `JudgementRequestSchema`). */
+export const NotScoredSchema = z.object({
+  criterion_id: z.string().min(1),
+  reason: z.string(),
+});
+
 /** Visual scoring. Concretized in PR-D: rubric-based AI scoring of the
  *  primitive's final screenshot. Fields mirror a normalized subset of
  *  `JudgeResult` so any downstream consumer that already understands judge
@@ -346,6 +353,9 @@ export const VisualScoringSchema = z.object({
   verdicts: z.array(VisualVerdictSchema).default([]),
   /** High-signal findings called out by the rubric. */
   findings: z.array(VisualFindingSchema).default([]),
+  /** Added in 3.0.0. The criteria that could not be judged. They have no
+   *  verdict and do not count in `overall_score`. */
+  not_scored: z.array(NotScoredSchema).optional(),
   /** Mean of verdict scores (null when no verdicts or scored=false). */
   overall_score: z.number().min(0).max(10).nullable(),
   /** Free-form summary (≤ 2 sentences) of the dominant issue. Null on skip. */
@@ -845,6 +855,19 @@ export const InlineImageSchema = z.object({
   height: z.number().int().positive(),
 });
 
+/** The part of the page a close-up shows, in page pixels from the top left,
+ *  and how much larger than on the page it is. `note` says why it shows less
+ *  than was asked for, or is smaller. */
+export const ZoomSchema = z.object({
+  selector: z.string().optional(),
+  x: z.number().int().nonnegative(),
+  y: z.number().int().nonnegative(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  scale: z.number().positive(),
+  note: z.string().optional(),
+});
+
 /** Page geometry measured after load. `scroll_width` is the larger of the
  *  scroll widths of `html` and `body`, so content cut off by
  *  `overflow-x: hidden` counts the same whether that is set on `html`, on
@@ -873,6 +896,29 @@ export const PageLayoutSchema = z.object({
  *  and layout may not show the same page. Absent means neither happened,
  *  or the payload predates 2.0.0. */
 const MayStillBeLoadingField = z.boolean().optional();
+
+/** Added in 5.0.0. Set when the page the call read is not what a visitor
+ *  would come for: a CAPTCHA in its place (`captcha`), a check of the
+ *  browser that had not ended after 15 s (`bot_check`), a page that says
+ *  access was refused (`blocked`), or nothing at all (`blank`). With
+ *  `captcha_in_form` it is an ordinary page with a CAPTCHA next to its form.
+ *  `evidence` says what it was told by, two signs at least, or why a blank
+ *  page is blank. */
+const PageProblemField = z
+  .object({
+    kind: z.enum(["captcha", "bot_check", "blocked", "captcha_in_form", "blank"]),
+    evidence: z.array(z.string()).min(1),
+  })
+  .optional();
+
+/** Added in 3.0.0. The kind of a failure the caller has to act on in its
+ *  own way, next to the `error` that says what happened:
+ *  `timeout_maybe_applied` (the action's time ran out after it was sent to
+ *  the page: look at the page, do not repeat it) and `session_lost` (the
+ *  browser of the session is gone, with its tabs). Absent for any other
+ *  failure. More codes may be added, so read an unknown one as a failure
+ *  that `error` explains. */
+const ErrorCodeField = z.string().optional();
 
 /** What the page looks like it is doing, as the vision model reads the
  *  screenshot. `see` sets it only when it was given a goal. */
@@ -912,14 +958,21 @@ export const SeeResultSchema = z.object({
   loaded_at: z.string(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
+  error_code: ErrorCodeField,
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
   /** Added in 3.0.0. In an MCP reply that holds the screenshot as an image. */
   inline_image: InlineImageSchema.optional(),
+  /** Added in 5.0.0. What the screenshot shows, when `see` was asked for a close-up. */
+  zoom: ZoomSchema.optional(),
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
+  page_problem: PageProblemField,
   note: z.string().nullable(),
+  /** Added in 3.0.0. In an MCP reply to a call with a goal that no model
+   *  answered: the question, for the AI that made the call to answer. */
+  goal_for_caller: z.string().optional(),
   /** Added in 2.1.0. Set only when `see` was given a goal and the vision
    *  model's answer named one of the five states. */
   visual_state: VisualStateSchema.optional(),
@@ -951,56 +1004,99 @@ const WaitForSelectorObjSchema = z.object({
 
 const WaitForSchema = z.union([WaitForLiteralSchema, WaitForSelectorObjSchema]);
 
-export const ActStepSchema = z.discriminatedUnion("type", [
+/** One kind of step, with what any step can say about the dialogs that open during it. */
+const actStep = <T extends z.ZodRawShape>(shape: T) =>
   z.object({
+    ...shape,
+    on_dialog: z.enum(["accept", "dismiss"]).optional(),
+    prompt_text: z.string().optional(),
+  });
+
+export const ActStepSchema = z.discriminatedUnion("type", [
+  actStep({
     type: z.literal("goto"),
     url: z.string(),
     wait_for: WaitForSchema.optional(),
     timeout_ms: z.number().int().positive().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("click"),
     selector: z.string(),
     timeout_ms: z.number().int().positive().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("fill"),
     selector: z.string(),
     value: z.string(),
     timeout_ms: z.number().int().positive().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("press"),
     key: z.string(),
     selector: z.string().optional(),
     timeout_ms: z.number().int().positive().optional(),
   }),
-  z.object({
+  actStep({
+    type: z.literal("hover"),
+    selector: z.string(),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
+    type: z.literal("select"),
+    selector: z.string(),
+    label: z.union([z.string(), z.array(z.string())]).optional(),
+    value: z.union([z.string(), z.array(z.string())]).optional(),
+    index: z.union([z.number(), z.array(z.number())]).optional(),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
+    type: z.literal("upload"),
+    selector: z.string(),
+    files: z.array(z.string()),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
+    type: z.literal("drag"),
+    from: z.string(),
+    to: z.string(),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
+    type: z.literal("tab"),
+    do: z.enum(["list", "switch", "close"]),
+    index: z.number().int().nonnegative().optional(),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
+    type: z.literal("back"),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
     type: z.literal("wait"),
     ms: z.number().int().nonnegative(),
   }),
-  z.object({
+  actStep({
     type: z.literal("wait_for"),
     selector: z.string(),
     state: z.enum(["visible", "attached", "hidden"]).optional(),
     timeout_ms: z.number().int().positive().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("scroll"),
     selector: z.string().optional(),
     delta_y: z.number().optional(),
     to_bottom: z.boolean().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("screenshot"),
     label: z.string().optional(),
     full_page: z.boolean().optional(),
   }),
-  z.object({
+  actStep({
     type: z.literal("act"),
     instruction: z.string(),
   }),
-  z.object({
+  actStep({
     type: z.literal("note"),
     goal: z.string(),
   }),
@@ -1013,6 +1109,12 @@ export const ActStepResultSchema = z.object({
     "click",
     "fill",
     "press",
+    "hover",
+    "select",
+    "upload",
+    "drag",
+    "tab",
+    "back",
     "wait",
     "wait_for",
     "scroll",
@@ -1023,6 +1125,7 @@ export const ActStepResultSchema = z.object({
   status: z.enum(["ok", "error", "skipped"]),
   duration_ms: z.number().nonnegative(),
   error: z.string().optional(),
+  error_code: ErrorCodeField,
   screenshot: SeeScreenshotSchema.optional(),
   note: z.string().optional(),
   /** The page's address after the step, credentials redacted. Present only
@@ -1041,6 +1144,7 @@ export const ActResultSchema = z.object({
   finished_at: z.string(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
+  error_code: ErrorCodeField,
   engine: z.enum(["playwright", "stagehand"]),
   steps: z.array(ActStepResultSchema),
   dom: SeeDomSchema.nullable(),
@@ -1050,6 +1154,7 @@ export const ActResultSchema = z.object({
   inline_image: InlineImageSchema.optional(),
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
+  page_problem: PageProblemField,
   persona_id: z.string(),
   artifacts_dir: z.string(),
   cost_usd: z.number().nonnegative(),
@@ -1089,7 +1194,8 @@ export const ExtractResultSchema = z.object({
   loaded_at: z.string(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
-  engine: z.literal("stagehand"),
+  /** `caller` was added in 3.0.0: the AI that called the tool found the data. */
+  engine: z.enum(["stagehand", "caller"]),
   data: z.unknown().optional(),
   schema_used: z.unknown().optional(),
   instruction_used: z.string().optional(),
@@ -1099,6 +1205,7 @@ export const ExtractResultSchema = z.object({
   screenshot: SeeScreenshotSchema.nullable(),
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
+  page_problem: PageProblemField,
   persona_id: z.string(),
   artifacts_dir: z.string(),
   cost_usd: z.number().nonnegative(),
@@ -1170,6 +1277,9 @@ export const JudgeResultSchema = z.object({
   criteria: z.array(JudgeCriterionSpecSchema),
   verdicts: z.array(JudgeVerdictSchema),
   findings: z.array(JudgeFindingSchema),
+  /** Added in 3.0.0. The criteria that could not be judged. They have no
+   *  verdict and do not count in `overall_score`. */
+  not_scored: z.array(NotScoredSchema).optional(),
   /** Mean of verdict scores. Convenience field; consumers may recompute. */
   overall_score: z.number().min(0).max(10).nullable(),
   /** Free-form summary (≤ 2 sentences) of the dominant issue. */
@@ -1177,6 +1287,7 @@ export const JudgeResultSchema = z.object({
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
+  page_problem: PageProblemField,
   persona_id: z.string(),
   artifacts_dir: z.string(),
   model: z.string(),
@@ -1195,6 +1306,70 @@ export const JudgeResultSchema = z.object({
 });
 
 // ─────────────────────────────────────────────────────────────
+// JudgementRequest: a review that waits for the calling AI's answer
+//
+// Without an API key, or with `judge_by: "caller"`, `judge`, `compare`,
+// `diagnose` and `extract` return this instead of their result: the page,
+// what to judge it by and the format of the answer. The AI that called the
+// tool looks at the images and calls the tool again with `judgement_id` and
+// `answer`, and gets the tool's usual result, with `model: "caller"`.
+// ─────────────────────────────────────────────────────────────
+
+/** One image to look at: a JPEG on disk that shows rows `y` to `y + height`
+ *  of the page's screenshot. `part` numbers the images of the request;
+ *  `page` says which page it shows when there are two. */
+export const JudgementImageSchema = z.object({
+  part: z.number().int().positive(),
+  of: z.number().int().positive(),
+  page: z.enum(["first", "second"]).optional(),
+  path: z.string(),
+  y: z.number().int().nonnegative(),
+  height: z.number().int().positive(),
+});
+
+/** Added in 3.0.0. */
+export const JudgementRequestSchema = z.object({
+  schema_version: SchemaVersionField,
+  schema: z.literal("JudgementRequest"),
+  status: z.literal("awaiting_judgement"),
+  /** Names this judgement in the second call. */
+  judgement_id: z.string().regex(/^[0-9a-f]{16}$/),
+  /** The tool to send the answer to. */
+  kind: z.enum(["judge", "compare", "diagnose", "extract"]),
+  how_to_answer: z.string(),
+  /** Empty for `extract`. */
+  criteria: z.array(
+    z.object({
+      id: z.string().min(1),
+      label: z.string().min(1),
+      description: z.string().min(1),
+      /** Whether the answer may say `cannot_tell` instead of giving a score. */
+      may_answer_cannot_tell: z.boolean(),
+    }),
+  ),
+  images: z.array(JudgementImageSchema),
+  /** JSON Schema of `answer`. */
+  answer_format: z.record(z.string(), z.unknown()),
+  /** The judgement can be answered until then. */
+  expires_at: z.string(),
+  /** Absent for `compare`, which does not say which page is which. */
+  url_final: z.string().optional(),
+  title: z.string().optional(),
+  /** What `extract` is asked to find. */
+  instruction: z.string().optional(),
+  /** The page's visible text, for `extract`: the start of it when it is
+   *  long, and then `page_text_file` holds all of it. */
+  page_text: z.string().optional(),
+  page_text_file: z.string().optional(),
+  /** What `diagnose` measured, as lines an answer can cite. */
+  measurements: z.string().optional(),
+  may_still_be_loading: MayStillBeLoadingField,
+  page_problem: PageProblemField,
+  artifacts_dir: z.string(),
+  cost_usd: z.number().nonnegative(),
+});
+
+// ─────────────────────────────────────────────────────────────
 // `compare` primitive (N-3)
 //
 // A/B comparison primitive. Default behaviour is the **double-blind +
@@ -1210,7 +1385,9 @@ export const JudgeResultSchema = z.object({
 // difference between the two pages.
 // ─────────────────────────────────────────────────────────────
 
-export const CompareModeSchema = z.enum(["double_blind", "fast"]);
+/** `single_pass` was added in 3.0.0: the AI that called the tool scored both
+ *  pages at once, in an order picked at random. It is not blind. */
+export const CompareModeSchema = z.enum(["double_blind", "fast", "single_pass"]);
 
 export const CompareWinnerSchema = z.enum(["a", "b", "tie"]);
 
@@ -1231,6 +1408,7 @@ export const CompareSideSchema = z.object({
   /** Embedded judge result for this side. `null` when caller pre-supplied a capture and judge was skipped. */
   judge: JudgeResultSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
+  page_problem: PageProblemField,
   artifacts_dir: z.string(),
 });
 
@@ -1246,8 +1424,15 @@ export const CompareResultSchema = z.object({
   error: z.string().optional(),
   side_a: CompareSideSchema,
   side_b: CompareSideSchema,
+  /** Added in 3.0.0. With `mode: "single_pass"`, the side that was shown
+   *  first: "the first page" in a rationale is this side. */
+  first_side: z.enum(["a", "b"]).optional(),
   per_criterion: z.array(CompareCriterionVerdictSchema),
-  /** Overall winner across all criteria. Tie when no clear majority. */
+  /** Added in 3.0.0. The criteria that could not be judged. They have no
+   *  entry in `per_criterion`. */
+  not_scored: z.array(NotScoredSchema).optional(),
+  /** The side that won more criteria. When both won as many, the overall
+   *  winner the judge named, or else a tie. */
   overall_winner: CompareWinnerSchema,
   /** Free-form summary (≤ 3 sentences) of the dominant difference. */
   summary: z.string().nullable(),
@@ -1407,10 +1592,14 @@ export const DiagnoseResultSchema = z.object({
   /** Convenience index: dimension → array of finding ids. Saves
    *  consumers from scanning findings[] when grouping for a UI. */
   findings_by_dimension: z.partialRecord(DiagnoseDimensionSchema, z.array(z.string())),
+  /** Added in 3.0.0. The findings that were left out, and why: they cited
+   *  nothing that was measured, or named a dimension that was not checked. */
+  dropped_findings: z.array(z.object({ title: z.string(), reason: z.string() })).optional(),
   /** Upstream `see`-style metadata so consumers don't need to read the
    *  raw see envelope to get screenshot / dom / console info. */
   screenshot: SeeScreenshotSchema.nullable(),
   may_still_be_loading: MayStillBeLoadingField,
+  page_problem: PageProblemField,
   /** Persona id used for the upstream capture. */
   persona_id: z.string(),
   artifacts_dir: z.string(),
@@ -1445,6 +1634,43 @@ export const PersonaSummarySchema = z.object({
 
 export const ListPersonasResultSchema = z.array(PersonaSummarySchema);
 export const ListScenariosResultSchema = z.array(z.string());
+
+// ─────────────────────────────────────────────────────────────
+// `session`: the browsers `see` and `act` keep open
+// ─────────────────────────────────────────────────────────────
+
+export const SessionResultSchema = z.object({
+  schema_version: SchemaVersionField,
+  /** Names of the sessions this call closed. Only after a `close`. */
+  closed: z.array(z.string()).optional(),
+  /** The saved profile this call deleted. Only after a `forget`. */
+  forgotten: z.string().optional(),
+  /** Sessions this call did not close, and why. `error_code` is set when one is still open. */
+  not_closed: z.array(z.object({ name: z.string(), error: z.string(), error_code: z.string().optional() })).optional(),
+  /** The open sessions of this server, oldest first; after a `close`, those that are left. */
+  sessions: z.array(
+    z.object({
+      name: z.string(),
+      /** Where its current tab is, credentials redacted. Null when no page has been opened in it. */
+      url: z.string().nullable(),
+      tabs: z.number().int().nonnegative(),
+      headless: z.boolean(),
+      /** Where its cookies and localStorage are saved. Absent when they go with the session. */
+      profile: z.string().optional(),
+      /** Seconds until what has changed in them is saved. Absent when it is. */
+      saved_in_seconds: z.number().int().positive().optional(),
+      /** The only sites its pages may go to. Absent when they may go anywhere. */
+      sites: z.array(z.string()).optional(),
+      /** The tool whose call is using it now. */
+      busy_with: z.string().optional(),
+      /** Seconds since its last call ended. Absent while it is in use. */
+      unused_seconds: z.number().int().nonnegative().optional(),
+    }),
+  ),
+  /** The names of the saved profiles on this machine, open or not. */
+  saved_profiles: z.array(z.string()),
+});
+export type SessionResult = z.infer<typeof SessionResultSchema>;
 
 // ─────────────────────────────────────────────────────────────
 // `list_capabilities` self-describe tool (ADR-016)
@@ -1513,8 +1739,11 @@ export const ToolSideEffectSchema = z.enum([
  * dependency get a normal error from the tool body.
  */
 export const ToolRequirementsSchema = z.object({
-  /** Env var names this tool's code path will read (e.g. "ANTHROPIC_API_KEY"). */
+  /** Env var names of the keys this tool does not work without (e.g. "ANTHROPIC_API_KEY"). */
   api_keys: z.array(z.string()),
+  /** Added in 3.0.0. Keys it uses when they are set and works without: the
+   *  AI that called it then does the part a model would have done. */
+  optional_api_keys: z.array(z.string()).optional(),
   /** Whether the handler launches a Chromium instance. */
   browser: z.boolean(),
   /** Whether the project is expected to ship a personas/ directory. */
@@ -1610,6 +1839,61 @@ export const ListCapabilitiesResultSchema = z.object({
   /** result cache state. */
   cache: CacheInfoSchema,
 });
+
+/** One failed test in a `run_tests` reply. */
+export const TestFailureSchema = z.object({
+  /** The test file, from the project folder. */
+  file: z.string(),
+  /** The line that failed, or the one the test starts on when the failure is in another file. */
+  line: z.number().int().nonnegative(),
+  title: z.string(),
+  /** What Playwright said, cut short and fenced: it can quote the page. */
+  error: z.string(),
+  /** Files, from `artifacts_dir`; null when there is none. */
+  trace: z.string().nullable(),
+  screenshot: z.string().nullable(),
+  /** The picture of what differs from the baseline image. */
+  diff: z.string().nullable(),
+});
+
+/** Reply of `run_tests`. */
+export const RunTestsResultSchema = z.object({
+  schema_version: SchemaVersionField,
+  /**
+   * `passed_with_flaky`: some tests passed only when run again. `no_tests`:
+   * none was found, or all are skipped. `timed_out`: the counts are of what
+   * had finished. `error`: the tests could not be run.
+   */
+  status: z.enum(["passed", "passed_with_flaky", "failed", "no_tests", "timed_out", "error"]),
+  /** Why there is no usable result, or why a run without a failed test failed. */
+  error: z.string().nullable(),
+  /** What Playwright said about the run as a whole, fenced. */
+  detail: z.string().nullable(),
+  passed: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  flaky: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+  /** Tests that neither ran nor were skipped, because the run ended before them. */
+  did_not_run: z.number().int().nonnegative(),
+  /** Assertions written in the test files of this run. */
+  assertions: z.number().int().nonnegative(),
+  /** Baseline images that did not exist and were written by this run. */
+  new_baselines: z.number().int().nonnegative(),
+  duration_ms: z.number().nonnegative(),
+  /** The folder of the files that `failures` names, from the project folder; null when no test failed. */
+  artifacts_dir: z.string().nullable(),
+  /** At most ten; `failed` is the number of all. */
+  failures: z.array(TestFailureSchema),
+  /** Fewer assertions than at the last run, new baseline images, failures left out. */
+  notes: z.array(z.string()),
+  /** The copy of Playwright that ran; null when none was started. */
+  playwright: z.object({ version: z.string(), from: z.enum(["project", "pixelcheck"]) }).nullable(),
+  /** The HTML report and Playwright's own results, from the project folder. */
+  report: z.string().nullable(),
+  results: z.string().nullable(),
+});
+
+export type RunTestsResult = z.infer<typeof RunTestsResultSchema>;
 
 // HistoryEntry — used by get_last_report. Match history.ts shape.
 export const HistoryEntrySchema = z.object({
@@ -1716,6 +2000,8 @@ export type JudgeCriterionSpec = z.infer<typeof JudgeCriterionSpecSchema>;
 export type JudgeVerdict = z.infer<typeof JudgeVerdictSchema>;
 export type JudgeFinding = z.infer<typeof JudgeFindingSchema>;
 export type JudgeResultShape = z.infer<typeof JudgeResultSchema>;
+export type NotScored = z.infer<typeof NotScoredSchema>;
+export type JudgementRequest = z.infer<typeof JudgementRequestSchema>;
 export type CompareMode = z.infer<typeof CompareModeSchema>;
 export type CompareWinner = z.infer<typeof CompareWinnerSchema>;
 export type CompareCriterionVerdict = z.infer<typeof CompareCriterionVerdictSchema>;

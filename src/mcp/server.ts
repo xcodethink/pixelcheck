@@ -19,6 +19,7 @@
  *   - explore_url       (preset)    — autonomous agent run with a goal
  *   - see               (primitive) — one-shot navigation snapshot (N-1)
  *   - act               (primitive) — execute a sequence of actions (N-2)
+ *   - session           (meta)      — the browsers see and act keep open, and their saved sign-ins
  *   - extract           (primitive) — schema-bound structured extraction (N-4)
  *   - judge             (primitive) — rubric-driven page critic (N-8)
  *   - compare           (primitive) — A/B page comparison (N-3)
@@ -29,6 +30,7 @@
  *   - calibrate_critic  (meta)      — run the critic calibration gate
  *   - get_last_report   (meta)      — read the most recent audit summary
  *   - doctor            (meta)      — diagnose / self-heal the environment
+ *   - run_tests         (preset)    — run the project's Playwright tests
  *
  * Adding a new tool: drop a file under `src/mcp/tools/<name>.ts` exporting
  * a `ToolDefinition`, then push it into the `ALL_TOOLS` array below.
@@ -74,9 +76,12 @@ import { markQuotes, newPageTextMarker } from "./page-text.js";
  * an unexpected fault). Its first line says what failed and what to do
  * next, without colour codes or Playwright's call log, in at most 200
  * characters; detail lines follow. The parts that quote the page or a
- * model's reply are fenced as page text from `url`.
+ * model's reply are fenced as page text from `url`. What a browser session
+ * refuses is said whole, with its code: it ends with what to do next.
  */
 export function thrownToolError(name: string, err: unknown, url?: unknown): ToolResult {
+  if (err instanceof SessionError) return errorResult(`${name} failed: ${err.code}: ${err.message}`);
+  if (err instanceof SessionArgumentError) return errorResult(`${name} failed: ${err.message}`);
   const text = `${name} failed: ${describeError(err)}`;
   const marker = newPageTextMarker();
   const fenced = markQuotes(text, (quoted) => marker.wrap(quoted, typeof url === "string" ? url : ""), { fitFirstLine: true });
@@ -84,7 +89,7 @@ export function thrownToolError(name: string, err: unknown, url?: unknown): Tool
 }
 import { getPackageVersion, PACKAGE_JSON_PATH } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
-import { stopBrowserSessions, sweepAbandonedSessions } from "../core/session/index.js";
+import { SessionArgumentError, SessionError, stopBrowserSessions, sweepAbandonedSessions } from "../core/session/index.js";
 import { sweepAtStart } from "../core/temp-dir.js";
 import { ToolRegistry, type ToolCallContext, type ToolDefinition } from "./registry.js";
 import { auditUrlTool } from "./tools/audit-url.js";
@@ -101,6 +106,8 @@ import { listCapabilitiesTool } from "./tools/list-capabilities.js";
 import { calibrateCriticTool } from "./tools/calibrate-critic.js";
 import { getLastReportTool } from "./tools/get-last-report.js";
 import { doctorTool } from "./tools/doctor.js";
+import { sessionTool } from "./tools/session.js";
+import { runTestsTool } from "./tools/run-tests.js";
 import { toMcpTool } from "./annotations.js";
 import { policyFromEnv } from "../core/net-guard/policy.js";
 import { blockedNotice, closeScope, failedNotice, runWithNetGuard } from "../core/net-guard/scope.js";
@@ -136,6 +143,7 @@ export const ALL_TOOLS: readonly ToolDefinition<ToolContent>[] = [
   exploreUrlTool,
   seeTool,
   actTool,
+  sessionTool,
   extractTool,
   judgeTool,
   compareTool,
@@ -146,6 +154,7 @@ export const ALL_TOOLS: readonly ToolDefinition<ToolContent>[] = [
   calibrateCriticTool,
   getLastReportTool,
   doctorTool,
+  runTestsTool,
 ];
 
 /** Build a fresh registry containing every shipped tool. */
@@ -308,10 +317,14 @@ export function makeCallToolHandler(
         // then runs under its time limit (call-time-limit.ts), which aborts
         // that signal too.
         return tool
-          ? await pageCalls.run(tool, ctx.signal, () =>
-              runWithinCallLimit(callTimeLimit(tool, args), ctx, (callCtx) =>
-                runInCallScope(callCtx.signal, () => tool.handler(args, callCtx)),
-              ),
+          ? await pageCalls.run(
+              tool,
+              ctx.signal,
+              () =>
+                runWithinCallLimit(callTimeLimit(tool, args), ctx, (callCtx) =>
+                  runInCallScope(callCtx.signal, () => tool.handler(args, callCtx)),
+                ),
+              args,
             )
           : errorResult(`unknown tool: ${name}`);
       });

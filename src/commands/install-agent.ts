@@ -85,6 +85,16 @@ function environment(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => !setByProjectEnv(name)));
 }
 
+/**
+ * Whether Windows would find npm. There a shell starts it, and what a shell
+ * says about a command it cannot find is in the language of the system.
+ */
+function windowsHasNpm(env: NodeJS.ProcessEnv): boolean {
+  const name = Object.keys(env).find((k) => k.toUpperCase() === "PATH");
+  const dirs = (name ? (env[name] ?? "") : "").split(";").map((dir) => dir.replace(/^"|"$/g, ""));
+  return dirs.some((dir) => dir !== "" && ["npm.cmd", "npm.exe", "npm.bat"].some((file) => fs.existsSync(path.join(dir, file))));
+}
+
 /** Why npm failed, in one sentence. */
 function npmFailure(output: string): string {
   if (/\bEINTEGRITY\b/.test(output)) {
@@ -168,15 +178,19 @@ async function install(target: string, manifestDir: string, progress: (line: str
     fs.writeFileSync(path.join(staging, AGENT_ENTRY), 'export { Stagehand } from "@browserbasehq/stagehand";\n');
 
     progress(`Installing ${what} (${Object.keys(packages).length - 1} packages, checksums verified) into ${target} ...`);
+    const windows = process.platform === "win32";
+    const env = environment();
+    const notFound = "npm was not found on PATH";
+    if (windows && !windowsHasNpm(env)) return { status: "error", message: failed(target, notFound) };
     let npm: Exit;
     try {
       // npm is a .cmd shim on Windows, which Node only starts through a shell.
-      npm = await run("npm", NPM_ARGS, { cwd: staging, env: environment(), shell: process.platform === "win32" });
+      npm = await run("npm", NPM_ARGS, { cwd: staging, env, shell: windows });
     } catch (err) {
       const missing = (err as NodeJS.ErrnoException).code === "ENOENT";
       return {
         status: "error",
-        message: failed(target, missing ? "npm was not found on PATH" : `npm could not be started: ${(err as Error).message}`),
+        message: failed(target, missing ? notFound : `npm could not be started: ${(err as Error).message}`),
       };
     }
     if (npm.code !== 0) return { status: "error", message: failed(target, npmFailure(npm.output)) };

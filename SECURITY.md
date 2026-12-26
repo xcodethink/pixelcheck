@@ -339,6 +339,7 @@ elsewhere (the README's Safety section describes it).
 | `pixelcheck run`, `explore`, `benchmark` | on | the same, `--no-guard`, `--guard` |
 | `runAudit` in your own program | off | `netGuard: "auto"` or `"on"` |
 | The library's `see`, `act`, `extract`, `judge`, `compare`, `diagnose` | off | nothing |
+| The project's own tests: `pixelcheck test`, the MCP tool `run_tests` | off | nothing |
 
 **Runs from the command line.** You wrote the config and the scenario, so
 the addresses in them open, on their port, on this machine and on your
@@ -381,6 +382,15 @@ network, and show it to the model or put it in a report. A visit the model
 writes is then still checked by its address and by the page the browser is
 on when the navigation ends, and nothing after that. To let an AI browse
 sites you do not trust, use the MCP server or leave the guard on.
+
+**The project's own tests.** `pixelcheck test` runs the project's own
+Playwright tests. So does the MCP tool `run_tests`, the one tool whose
+browser is not behind the guard: test files are code that runs with your
+user's rights, and a guard on their browser would not contain them. The tool
+runs only tests of the folder the server was started in, and its annotations
+tell the client that it can change things, so that the client can ask you
+first. Read the tests of a project you did not write before you let anything
+run them.
 
 ---
 

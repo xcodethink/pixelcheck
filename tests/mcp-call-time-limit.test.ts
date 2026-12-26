@@ -37,6 +37,11 @@ const REQUEST_MS = 3 * 120_000 + 2 * RETRY_WAIT_ALLOWANCE_MS;
 const limitOf = (name: string, args: Record<string, unknown> = {}) => callTimeLimit({ name }, args);
 
 describe("callTimeLimit", () => {
+  beforeEach(() => {
+    // With a key a model does the judging; without one no request is counted.
+    vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key");
+  });
+
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -86,6 +91,29 @@ describe("callTimeLimit", () => {
     // the tool is given; one that is no number counts as the default.
     expect(limitOf("see", { timeout_ms: -1 })!.pageWaitMs).toBe(100);
     expect(limitOf("see", { timeout_ms: "5000" })!.pageWaitMs).toBe(30_000);
+  });
+
+  it("counts no model request when the AI that calls the tool judges", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+    const sides = { a: { url: "https://a.example" }, b: { url: "https://b.example" } };
+    const url = "https://example.com";
+    for (const [name, args, pages] of [
+      ["see", { url, goal: "Is there a cart?" }, 1],
+      ["judge", { url }, 1],
+      ["compare", sides, 2],
+      ["diagnose", { url }, 1],
+      ["extract", { url }, 1],
+    ] as const) {
+      expect(limitOf(name, args), name).toMatchObject({
+        pageWaitMs: pages * 30_000,
+        modelRequests: 0,
+        totalMs: pages * 30_000 + CALL_TIME_MARGIN_MS,
+      });
+    }
+    // The call decides over the environment.
+    expect(limitOf("judge", { url, judge_by: "model" })!.modelRequests).toBe(1);
+    vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key");
+    expect(limitOf("judge", { url, judge_by: "caller" })!.modelRequests).toBe(0);
   });
 
   it("counts the wait for a wait_for selector after the load", () => {
@@ -292,9 +320,11 @@ async function slowModelRequest(): Promise<void> {
 describe("a call through the server", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key");
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   it("stops a call that runs past its limit, closes its browser and says why", async () => {

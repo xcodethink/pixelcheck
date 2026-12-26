@@ -50,12 +50,14 @@ beforeAll(async () => {
   server = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const d = url.searchParams.get("d") ?? "0";
+    const asked = Number(d);
+    const wait = asked < 10_000 ? asked : 0;
     const send = (type: string, body: string) => {
       res.writeHead(200, { "content-type": `${type}; charset=utf-8` });
       res.end(body);
     };
-    if (url.pathname === "/api") setTimeout(() => send("text/plain", "Paid"), Number(d));
-    else if (url.pathname === "/done") setTimeout(() => send("text/html", `<!doctype html>${PAGES["/done"]!(d)}`), Number(d));
+    if (url.pathname === "/api") setTimeout(() => send("text/plain", "Paid"), wait);
+    else if (url.pathname === "/done") setTimeout(() => send("text/html", `<!doctype html>${PAGES["/done"]!(d)}`), wait);
     else send("text/html", `<!doctype html>${(PAGES[url.pathname] ?? PAGES["/done"]!)(d)}`);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

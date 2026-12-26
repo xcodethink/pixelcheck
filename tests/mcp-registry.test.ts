@@ -101,12 +101,13 @@ describe("ToolRegistry", () => {
 });
 
 describe("ALL_TOOLS catalog invariants", () => {
-  it("contains the 14 shipped tools in stable order", () => {
+  it("contains the 16 shipped tools in stable order", () => {
     expect(ALL_TOOLS.map((t) => t.name)).toEqual([
       "audit_url",
       "explore_url",
       "see",
       "act",
+      "session",
       "extract",
       "judge",
       "compare",
@@ -117,6 +118,7 @@ describe("ALL_TOOLS catalog invariants", () => {
       "calibrate_critic",
       "get_last_report",
       "doctor",
+      "run_tests",
     ]);
   });
 
@@ -209,14 +211,15 @@ describe("ALL_TOOLS catalog invariants", () => {
     }
   });
 
-  it("network_egress matches non-empty apiKeys requirement", () => {
+  it("network_egress matches a key the tool needs or can use", () => {
     // If a tool calls an LLM provider, it must (a) declare network_egress
-    // and (b) declare ANTHROPIC_API_KEY in requires.apiKeys. The two flags
+    // and (b) declare ANTHROPIC_API_KEY in requires.apiKeys, or in
+    // requires.optionalApiKeys when it works without the key. The two flags
     // are independent encodings of the same underlying fact and must agree.
     for (const t of ALL_TOOLS) {
       const hasEgress = t.sideEffects.includes("network_egress");
-      const hasKey = t.requires.apiKeys.length > 0;
-      expect(hasEgress).toBe(hasKey);
+      const hasKey = t.requires.apiKeys.length + (t.requires.optionalApiKeys ?? []).length > 0;
+      expect(hasEgress, t.name).toBe(hasKey);
     }
   });
 
@@ -233,6 +236,7 @@ describe("ALL_TOOLS catalog invariants", () => {
       explore_url: false,
       see: true,
       act: false,
+      session: false,
       extract: true,
       judge: true,
       compare: false,
@@ -243,6 +247,7 @@ describe("ALL_TOOLS catalog invariants", () => {
       calibrate_critic: false,
       get_last_report: false,
       doctor: false,
+      run_tests: false,
     };
     for (const t of ALL_TOOLS) {
       expect(`${t.name}=${t.cacheable}`).toBe(`${t.name}=${expected[t.name]}`);

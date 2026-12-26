@@ -82,6 +82,7 @@ import {
   type Shell,
 } from "./commands/completions.js";
 import { INSTALL_COMPONENTS, installComponent } from "./commands/install-components.js";
+import { testCommand, type TestCommandOptions } from "./commands/test.js";
 import {
   runInitInteractive,
   writeSampleScenario,
@@ -879,6 +880,25 @@ program
       process.exit(exitCodeFor(report.checks, doctorOpts.for));
     },
   );
+
+// ── test command: the project's own Playwright tests ────────────────
+
+program
+  .command("test")
+  .description(
+    "Run this project's Playwright tests, with the project's own @playwright/test or, without one, PixelCheck's. " +
+      "Results go to reports/tests. Exits 0 if all pass, 1 if a test fails, 2 if no test could be run.",
+  )
+  .argument("[files...]", "Test files or folders to run, such as tests/e2e/login.spec.ts, or tests/e2e/login.spec.ts:12 for one test (default: all)")
+  .option("--init", "Write a configuration and an example test, then stop")
+  .option("--grep <pattern>", "Run only tests whose title matches this regular expression")
+  .option("--workers <n>", "How many tests run at once (default: the project's setting, or half the processor cores, at most 4)")
+  .option("--retries <n>", "Run a failed test again up to this often")
+  .option("--time-limit <minutes>", "Stop the whole run after this long: 10 by default, at most 30")
+  .option("--update-baselines", "Accept what the pages look like now as the new baseline images")
+  .action(async (files: string[], testOpts: TestCommandOptions) => {
+    process.exit(await testCommand(files, testOpts, { out: console.log, err: console.error }));
+  });
 
 // ── install command: download the browser binary pixelcheck needs ───
 

@@ -263,6 +263,25 @@
             }
           }
         },
+        "dropped_findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
         "screenshot": {
           "anyOf": [
             {
@@ -303,6 +322,33 @@
         },
         "may_still_be_loading": {
           "type": "boolean"
+        },
+        "page_problem": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "captcha",
+                "bot_check",
+                "blocked",
+                "captcha_in_form",
+                "blank"
+              ]
+            },
+            "evidence": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "evidence"
+          ],
+          "additionalProperties": false
         },
         "persona_id": {
           "type": "string"
@@ -824,6 +870,26 @@
                       "criterion_id",
                       "description",
                       "recommendation"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "not_scored": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "criterion_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "criterion_id",
+                      "reason"
                     ],
                     "additionalProperties": false
                   }

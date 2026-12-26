@@ -466,6 +466,23 @@ const minimalSide = {
   artifacts_dir: "/tmp/compares/abc/a",
 };
 
+const minimalJudgementRequest = {
+  schema_version: RESULT_SCHEMA_VERSION,
+  schema: "JudgementRequest",
+  status: "awaiting_judgement",
+  judgement_id: "0123456789abcdef",
+  kind: "judge",
+  how_to_answer: "Look at the image.",
+  criteria: [{ id: "typography", label: "Typography", description: "Readable type.", may_answer_cannot_tell: false }],
+  images: [{ part: 1, of: 1, path: "/tmp/image-part-1.jpg", y: 0, height: 800 }],
+  answer_format: { type: "object" },
+  expires_at: "2026-01-02T00:00:00.000Z",
+  url_final: "https://example.com/",
+  title: "Example",
+  artifacts_dir: "/tmp",
+  cost_usd: 0,
+};
+
 const minimalCompare = {
   schema_version: SV,
   mode: "double_blind" as const,
@@ -570,6 +587,29 @@ const minimalListCapabilities = {
   tools: [minimalToolCap],
   env: [minimalEnvDoc],
   cache: { enabled: true, ttl_ms_default: 86400000, path: "/tmp/cache.db" },
+};
+
+const minimalRunTestsResult = {
+  schema_version: "3.0.0",
+  status: "failed",
+  error: null,
+  detail: null,
+  passed: 11,
+  failed: 1,
+  flaky: 0,
+  skipped: 0,
+  did_not_run: 0,
+  assertions: 31,
+  new_baselines: 0,
+  duration_ms: 18400,
+  artifacts_dir: "reports/tests/2026-12-26/test-results",
+  failures: [
+    { file: "tests/e2e/checkout.spec.ts", line: 14, title: "checkout works", error: "x", trace: "a/trace.zip", screenshot: null, diff: null },
+  ],
+  notes: [],
+  playwright: { version: "1.66.1", from: "pixelcheck" },
+  report: "reports/tests/2026-12-26/report/index.html",
+  results: null,
 };
 
 const minimalHistoryEntry = {
@@ -741,6 +781,21 @@ const SAMPLES: SamplePair[] = [
     invalid: [{ id: "smoke" }], // schema is array of string, not object
   },
   {
+    slug: "session-result",
+    valid: {
+      schema_version: "3.0.0",
+      closed: ["shop"],
+      not_closed: [{ name: "mail", error: "Session mail is busy.", error_code: "session_busy" }],
+      sessions: [
+        { name: "mail", url: null, tabs: 1, headless: true, busy_with: "act" },
+        { name: "news", url: null, tabs: 1, headless: true, profile: "news-test", sites: ["news.example"], saved_in_seconds: 9, unused_seconds: 0 },
+      ],
+      forgotten: "shop-test",
+      saved_profiles: ["news-test"],
+    },
+    invalid: { schema_version: "3.0.0", sessions: [{ name: "mail", url: null, tabs: -1, headless: true }], saved_profiles: [] },
+  },
+  {
     slug: "scenario-run-result",
     valid: scenarioRunResult,
     invalid: { ...scenarioRunResult, status: "exploded" }, // bad enum
@@ -769,6 +824,11 @@ const SAMPLES: SamplePair[] = [
     slug: "judge-result",
     valid: minimalJudge,
     invalid: { ...minimalJudge, overall_score: 99 },
+  },
+  {
+    slug: "judgement-request",
+    valid: minimalJudgementRequest,
+    invalid: { ...minimalJudgementRequest, judgement_id: "../../etc/passwd" },
   },
   {
     slug: "compare-result",
@@ -814,6 +874,11 @@ const SAMPLES: SamplePair[] = [
     slug: "history-entry",
     valid: minimalHistoryEntry,
     invalid: { ...minimalHistoryEntry, durationMs: -1 }, // minimum 0
+  },
+  {
+    slug: "run-tests-result",
+    valid: minimalRunTestsResult,
+    invalid: { ...minimalRunTestsResult, status: "green" }, // bad enum
   },
   {
     slug: "critic-result",

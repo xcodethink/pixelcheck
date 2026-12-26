@@ -53,6 +53,14 @@ function findCheck(report: DoctorReport, name: string): DoctorCheck {
   return c;
 }
 
+/** A report with a failed check: PixelCheck's folder is a file, so nothing can be written in it. */
+async function failingDoctor(): Promise<DoctorReport> {
+  fs.writeFileSync(process.env.AUDIT_HOME!, "a file, not a folder");
+  const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
+  expect(findCheck(r, "Data directory writable").status).toBe("fail");
+  return r;
+}
+
 describe("runDoctor — individual checks", () => {
   it("Node.js version reports ok on the running interpreter (>= 18)", async () => {
     const r = await runDoctor({
@@ -71,11 +79,16 @@ describe("runDoctor — individual checks", () => {
     expect(c.message).toContain(process.platform);
   });
 
-  it("ANTHROPIC_API_KEY: fails when unset", async () => {
+  it("ANTHROPIC_API_KEY: unset is not a failure, and says what needs it", async () => {
     const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
     const c = findCheck(r, "ANTHROPIC_API_KEY");
-    expect(c.status).toBe("fail");
-    expect(c.remedy).toContain("console.anthropic.com");
+    expect(c.status).toBe("skip");
+    expect(c.message).toMatch(/^not set, and most uses do not need it/);
+    for (const user of ["audit_url", "explore_url", "calibrate_critic", "run", "act and note steps"]) {
+      expect(c.message).toContain(user);
+    }
+    // Nothing to fix, so nobody is told to go and get a key.
+    expect(c.remedy).toBeUndefined();
   });
 
   it("ANTHROPIC_API_KEY: ok when set with sk-ant- prefix", async () => {
@@ -236,9 +249,13 @@ describe("runDoctor — individual checks", () => {
 });
 
 describe("runDoctor — aggregate exitCode", () => {
-  it("exitCode 1 when ANTHROPIC_API_KEY missing (fail)", async () => {
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
-    expect(r.exitCode).toBe(1);
+  it("exitCode 0 when ANTHROPIC_API_KEY is missing", async () => {
+    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
+    expect(r.exitCode).toBe(0);
+  });
+
+  it("exitCode 1 when a check fails", async () => {
+    expect((await failingDoctor()).exitCode).toBe(1);
   });
 
   it("exitCode 0 when no fails (warnings allowed)", async () => {
@@ -256,22 +273,22 @@ describe("runDoctor — aggregate exitCode", () => {
 });
 
 describe("renderDoctorReport", () => {
-  it("includes [OK] / [WARN] / [FAIL] glyph + name + message per check", async () => {
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
-    const lines = renderDoctorReport(r);
-    const apiLine = lines.find((l) => l.includes("ANTHROPIC_API_KEY"));
-    expect(apiLine).toBeTruthy();
-    expect(apiLine!).toContain("[FAIL]");
-    expect(apiLine!).toContain("not set");
+  it("includes [OK] / [WARN] / [FAIL] / [SKIP] glyph + name + message per check", async () => {
+    const lines = renderDoctorReport(await failingDoctor());
+    expect(lines.find((l) => l.includes("Data directory writable"))).toMatch(/^\[FAIL\] /);
+    expect(lines.find((l) => l.includes("ANTHROPIC_API_KEY:"))).toMatch(/^\[SKIP\] ANTHROPIC_API_KEY: not set/);
+    expect(lines.find((l) => l.includes("config.yaml"))).toMatch(/^\[WARN\] /);
+    expect(lines.find((l) => l.includes("Node.js version"))).toMatch(/^\[OK\] /);
   });
 
   it("includes the remedy on the next line for fail / warn checks", async () => {
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
+    const r = await failingDoctor();
     const lines = renderDoctorReport(r);
-    const idx = lines.findIndex((l) => l.includes("ANTHROPIC_API_KEY"));
-    expect(idx).toBeGreaterThanOrEqual(0);
-    expect(lines[idx + 1]).toContain("→");
-    expect(lines[idx + 1]).toContain("console.anthropic.com");
+    for (const name of ["Data directory writable", "config.yaml"]) {
+      const idx = lines.findIndex((l) => l.includes(`${name}:`));
+      expect(idx, name).toBeGreaterThanOrEqual(0);
+      expect(lines[idx + 1], name).toContain(`→ ${findCheck(r, name).remedy}`);
+    }
   });
 
   it("includes detail line when --verbose AND check has detail", async () => {
@@ -289,9 +306,8 @@ describe("renderDoctorReport", () => {
     expect(lines.find((l) => l.includes("sk-ant-fake"))).toBeUndefined();
   });
 
-  it("ends with summary: '0 blocking failure(s)' when fails exist", async () => {
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
-    const lines = renderDoctorReport(r);
+  it("ends with summary: 'N blocking failure(s)' when fails exist", async () => {
+    const lines = renderDoctorReport(await failingDoctor());
     const tail = lines[lines.length - 1]!;
     expect(tail).toMatch(/blocking failure/);
   });
@@ -442,11 +458,9 @@ describe("runDoctor — edge cases", () => {
   });
 
   it("renderDoctorReport summary shows fail count when failures present", async () => {
-    delete process.env.ANTHROPIC_API_KEY; // forces 1 fail
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
-    const lines = renderDoctorReport(r);
+    const lines = renderDoctorReport(await failingDoctor());
     const tail = lines.slice(-3).join("\n");
-    expect(tail).toMatch(/blocking failure/);
+    expect(tail).toMatch(/^1 blocking failure/m);
   });
 
   it("renderDoctorReport ends with 'All checks passed' on a clean project", async () => {

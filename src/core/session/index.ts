@@ -5,18 +5,22 @@
  * behind it. Nothing is started, and no file is written, until a session is
  * opened.
  */
+import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
 import { policyFromEnv } from "../net-guard/policy.js";
 import { launchSessionBrowser } from "./launch.js";
+import { isUsableName } from "./options.js";
 import { SessionRecords } from "./records.js";
 import { BrowserSessionRegistry } from "./registry.js";
 import { TURN_WAIT_MS } from "./turns.js";
 
 export { SessionArgumentError, SessionError, type SessionErrorCode, type SessionNotice } from "./errors.js";
-export type { SessionLease } from "./browser-session.js";
+export { noPage, type SessionLease } from "./browser-session.js";
+export { checkLocale, checkTimezone } from "./options.js";
+export { checkSites, MAX_SITES, SiteScope } from "./site-scope.js";
 export type { SessionOptions, SessionPersona, SessionSettings, Viewport } from "./options.js";
 export type { BrowserSessionRegistry, SessionInfo, SessionUse } from "./registry.js";
 
@@ -29,8 +33,21 @@ const MAX_ON_MACHINE = 6;
 /** The longest a session can be set to stay open unused. */
 const MAX_IDLE_MINUTES = 24 * 60;
 
+/** The settings the environment has for sessions. */
+interface SessionEnv {
+  PIXELCHECK_MAX_SESSIONS?: string;
+  PIXELCHECK_SESSION_IDLE_MINUTES?: string;
+}
+
+function sessionEnv(): SessionEnv {
+  return {
+    PIXELCHECK_MAX_SESSIONS: process.env.PIXELCHECK_MAX_SESSIONS,
+    PIXELCHECK_SESSION_IDLE_MINUTES: process.env.PIXELCHECK_SESSION_IDLE_MINUTES,
+  };
+}
+
 /** A positive number from the environment, or `fallback` when it is not set or not usable. */
-function setting(name: string, fallback: number, max: number, env: NodeJS.ProcessEnv): number {
+function setting(name: keyof SessionEnv, fallback: number, max: number, env: SessionEnv): number {
   const raw = env[name]?.trim();
   if (!raw) return fallback;
   const value = Number(raw);
@@ -40,10 +57,27 @@ function setting(name: string, fallback: number, max: number, env: NodeJS.Proces
 }
 
 /** The limits the environment sets. */
-export function sessionLimits(env: NodeJS.ProcessEnv = process.env): { maxSessions: number; maxOnMachine: number; idleMs: number } {
+export function sessionLimits(env: SessionEnv = sessionEnv()): { maxSessions: number; maxOnMachine: number; idleMs: number } {
   const maxSessions = Math.max(1, Math.floor(setting("PIXELCHECK_MAX_SESSIONS", DEFAULT_MAX_SESSIONS, 100, env)));
   const idleMs = Math.round(setting("PIXELCHECK_SESSION_IDLE_MINUTES", DEFAULT_IDLE_MINUTES, MAX_IDLE_MINUTES, env) * 60_000);
   return { maxSessions, maxOnMachine: Math.max(MAX_ON_MACHINE, maxSessions), idleMs };
+}
+
+function profilesDir(): string {
+  return path.join(pixelcheckHome(), "profiles");
+}
+
+/** The names of the saved profiles, in alphabetical order. */
+export function savedProfiles(): string[] {
+  try {
+    return fs
+      .readdirSync(profilesDir(), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && isUsableName(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
 }
 
 function sessionRecords(): SessionRecords {
@@ -60,7 +94,7 @@ export function browserSessions(): BrowserSessionRegistry {
       launch: launchSessionBrowser,
       records: sessionRecords(),
       policy: policyFromEnv,
-      profileDir: (profile) => path.join(pixelcheckHome(), "profiles", profile),
+      profileDir: (profile) => path.join(profilesDir(), profile),
       turnWaitMs: TURN_WAIT_MS,
     });
     // Playwright kills a browser that is still open when the process ends.

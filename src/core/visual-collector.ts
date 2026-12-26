@@ -49,6 +49,7 @@ import {
 import type {
   JudgeCriterionSpec,
   JudgeRubricKind,
+  NotScored,
   VisualScoring,
 } from "./result-schema.js";
 
@@ -214,10 +215,13 @@ export function buildVisualScoring(args: {
     raw?: VisionResponse;
   };
   criteria: JudgeCriterionSpec[];
+  /** Those of `criteria` the judge could not decide; they do not count in the overall score. */
+  notScored?: NotScored[];
   rubrics: JudgeRubricKind[];
   model: string;
   durationMs: number;
 }): VisualScoring {
+  const { notScored = [] } = args;
   // Index criterion id → spec so we can attach label + kind to each
   // verdict (the diagnostics envelope is self-contained — no need to
   // join back to the rubric to render the report).
@@ -238,7 +242,8 @@ export function buildVisualScoring(args: {
   }
 
   return {
-    scored: true,
+    // Nothing was scored when no verdict could be used, whatever was paid for.
+    ...(verdicts.length > 0 ? { scored: true } : { scored: false, skip_reason: "vision_error" as const }),
     rubrics: args.rubrics,
     verdicts,
     findings: args.raw.findings.map((f) => ({
@@ -248,7 +253,8 @@ export function buildVisualScoring(args: {
       location: f.location,
       recommendation: f.recommendation,
     })),
-    overall_score: computeOverallScore(args.raw.verdicts, args.criteria.length),
+    ...(notScored.length > 0 ? { not_scored: notScored } : {}),
+    overall_score: computeOverallScore(args.raw.verdicts, args.criteria.length - notScored.length),
     summary: args.raw.summary,
     model: args.model,
     cost_usd: args.raw.costUsd,

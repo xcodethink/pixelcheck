@@ -9,6 +9,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`pixelcheck test`** runs the project's Playwright tests, without a key and
+  without installing Playwright first. It uses the project's own
+  `@playwright/test` if there is one, and otherwise the Playwright that
+  PixelCheck brings. `--init` writes a configuration and an example test.
+  A run without any test, or without complete results, never counts as
+  passed. Interrupting a run ends its browsers and its web server. See
+  [docs/running-tests.md](docs/running-tests.md).
+- **`run_tests`**, a tool for AI agents, does the same over MCP: counts, up to
+  ten failures with file, line, message, trace and screenshot, and a note when
+  the test files have fewer assertions than at the last run. It has no way to
+  change a test or a baseline image. It runs the project's own code, to which
+  the network guard does not apply.
+- **`judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`, work
+  without an API key.** The AI that calls them does the judging. The first
+  call opens the page and replies with `status: "awaiting_judgement"`: the
+  page's image or text, what to judge and by which criteria, and the format
+  of the answer. A second call to the same tool with `judgement_id` and
+  `answer` opens no page: it checks the answer, names every problem in one it
+  cannot use, works out the scores or winners and saves the result. `see`
+  replies with its picture and gives the question back. `judge_by`, or
+  `PIXELCHECK_JUDGE_BY` for the server, chooses between `caller` and `model`.
+  Judgements are kept in `~/.pixelcheck/judgements` and pruned like other
+  artifacts (`AUDIT_JUDGEMENTS_RETENTION_DAYS`).
+- **`see` can show one part of a page larger.** `zoom` takes a `selector` or a
+  `region` and puts a close-up of it in the reply, drawn at twice its size
+  (`scale`, up to 4) and at most 1568 px a side, so that small text can be
+  read. It works in a `session` too, and the page does not notice. The result
+  says in `zoom` what is shown. An element that is not there and one that is
+  not visible are told apart.
+- **A CAPTCHA is no longer reviewed as if it were the page.** When a site
+  answers with a CAPTCHA, a check of the browser or a refusal, `see`, `act`,
+  `extract`, `judge`, `compare` and `diagnose` say so at the end of the
+  reply, with what to do, and in `page_problem`. A check of the browser that
+  lets the visitor through is waited for, up to 15 seconds. It takes two
+  signs to call a page one of these. A blank page is told too, with the
+  reason. PixelCheck does not solve CAPTCHAs.
+- `extract` needs no optional component when the caller finds the data. The
+  reply holds all of the page's visible text, links and controls up to 20,000
+  characters, and names a file with the rest.
+- `not_scored` in the results of `judge` and `compare` and in visual scoring:
+  the criteria the caller could not tell from the page, with the reason. They
+  do not count in the total.
+- `dropped_findings` in `diagnose`'s result: the findings that were left out
+  because they cite nothing that was measured. They used to disappear without
+  a word.
 - **The screenshot can be in the reply.** `see` and `act` take
   `inline_image: true` and put it in the reply as a JPEG, so its file need
   not be opened in a second call. A page taller than about 1,700 px is cut
@@ -32,6 +77,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pixelcheck install <component>` installs one thing by name:
   `headless-shell`, `ffmpeg` or `chromium`. A name it does not know ends with
   exit code 2 and the list of names.
+- **A browser can stay open between calls.** Give `see` and `act` a
+  `session` name, and the next call with that name goes on in the same
+  browser: signed in, on the same page. Without a `url` it uses the page as
+  it is. The new tool `session` lists the open sessions and closes them.
+  A session closes after 30 minutes without a call
+  (`PIXELCHECK_SESSION_IDLE_MINUTES`); a server keeps up to 3
+  (`PIXELCHECK_MAX_SESSIONS`). When its browser has gone or its tab had to be
+  replaced, the reply says so. No API key is needed. Natural-language steps
+  do not work in a session. Calls without `session` work as before.
+- **`act` can hover, choose from a list, upload files, drag, go back and
+  work in other tabs**, with the step types `hover`, `select`, `upload`,
+  `drag`, `back` and `tab`. Only files inside the project folder can be
+  uploaded, and none that usually holds passwords or keys;
+  `PIXELCHECK_UPLOAD_DIR` names another folder.
+- **A step can say how to answer a dialog**: `on_dialog: "accept"` or
+  `"dismiss"`, and `prompt_text` for a prompt. Without it, dialogs are
+  dismissed as before. The step's `output.dialogs` now lists what each said
+  and how it was answered.
+- **A click that opens a tab or starts a download says so**, in
+  `output.opened_tabs` and `output.downloads`. Both used to look like a
+  click that did nothing. The steps go on in the tab they were in, and no
+  downloaded file is saved.
+- `see` and `act` take `locale` and `timezone`, which win over the persona's.
+- **`act` says when a step may have taken effect although it timed out.** A
+  click on an order button whose page then stops answering was reported as
+  timed out, with the advice to retry. The step and the result now have
+  `error_code: "timeout_maybe_applied"`, and the error says to look at the
+  page first.
+- **A sign-in can outlast the browser.** With `profile`, the cookies and
+  localStorage of a session are saved under that name, and a later session
+  with the same `profile` is still signed in, also after a restart. The
+  replies say when a new sign-in is not on disk yet and when it is. Cookies
+  without an expiry date cannot be kept, and the reply says so. Two browsers
+  cannot use one profile at a time (`profile_busy`). The new action `forget`
+  of the tool `session` deletes a profile. It is stored unencrypted in
+  `~/.pixelcheck/profiles/`: use test accounts. Not tried with a real browser
+  on Windows yet.
+- **A session can be kept to certain sites.** With `sites`, its tabs open no
+  other site, whether a link, a script, a redirect or a new tab leads there;
+  the step fails, or the reply says so (`site_refused`). `profile` needs it.
+  What a page loads from other sites is not limited.
 
 ### Changed
 
@@ -51,6 +137,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`list_scenarios`, `list_personas` and `audit_url` read folders inside the
   project only**, those that come with PixelCheck, and the ones
   `PIXELCHECK_SCENARIO_DIRS` names.
+- **Without an API key, `judge`, `compare`, `diagnose` and `extract` no
+  longer fail; their first reply is a request to judge.** A script that calls
+  them without a key must handle `status: "awaiting_judgement"`, or pass
+  `judge_by: "model"` to get the error as before. With a key nothing changes.
+- **`compare`'s overall winner is the side that won more criteria.** The
+  model's own choice was used, which could contradict the list above it: five
+  criteria for B, one for A, winner A. When the two differ, `summary` now
+  says so. When both sides won as many, the model's choice still decides.
+- **`pixelcheck doctor` does not count a missing API key as a failure.** It
+  is shown as skipped with what needs it, audits are reported as not ready,
+  and the exit code is 0. A script that used the exit code to check for the
+  key must check the variable itself.
 - **The accessibility table is complete for WCAG 2.1 A and AA and for the
   criteria 2.2 adds.** 3.2.3, 3.2.4, 3.3.3, 3.3.4, 2.4.12, 2.4.13 and 3.3.9
   were missing, so an issue under one of them was counted as unmapped.
@@ -97,7 +195,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`act` waits for what a step started before it captures the page.** A
   click that sends a request shows "Processing" first; the page was captured
   right away, so the reply could show that with `status: "ok"` and no hint.
-  After a click, fill, press or natural-language step, the page now gets up
+  After a step that acts on the page, such as a click, the page now gets up
   to 3 seconds to settle when the final capture, a `screenshot` or a `note`
   comes next. A page still busy then is captured as it is, with
   `may_still_be_loading: true`. A quiet page takes about 0.3 s more. With an
@@ -283,6 +381,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gives each archiver's own reason, such as a full disk.
 - With a network that never answers, installing ffmpeg gives up after 60
   seconds instead of 90: a host that stayed silent is not asked twice.
+- **A page could hold up a call with one very long word.** Finding the
+  addresses in a page's text took time that grew with the square of its
+  length: 300,000 letters without a space, in a console message for
+  instance, kept a call busy for minutes. It now takes milliseconds.
 
 ### Security
 
@@ -296,9 +398,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   port and read the page's cookies. The component is now attached only to a
   run that uses it: a scenario with one of those three steps, an autonomous
   scenario, and `benchmark`. A scenario with a `custom` step still gets it
-  when it is installed, since the step's code may call `ctx.stagehand`. Every other scenario is
-  driven over a pipe only the audit itself can use, and gives the same
-  results.
+  when it is installed, since the step's code may call `ctx.stagehand`. Every
+  other scenario is driven over a pipe only the audit itself can use, and
+  gives the same results.
 
 ### Known limits
 

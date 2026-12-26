@@ -23,6 +23,7 @@
 import type { Frame, Page, Request } from "playwright";
 
 import { redactConsoleError } from "./console-redaction.js";
+import { removableListeners } from "./removable-listeners.js";
 import type { ConsoleError } from "./types.js";
 
 /** How many distinct errors are kept. */
@@ -129,8 +130,11 @@ export function consoleErrorCount(list: ConsoleError[]): number {
  * 204 or 205 response, one the page stopped) leaves nothing behind. A
  * request cancelled while such a navigation still waits for its response is
  * dropped all the same: until then, it cannot be told from one that will.
+ *
+ * Returns a function that stops listening.
  */
-export function listenForConsoleErrors(page: Pick<Page, "on">, add: (entry: ConsoleError) => void): void {
+export function listenForConsoleErrors(target: Pick<Page, "on">, add: (entry: ConsoleError) => void): () => void {
+  const page = removableListeners(target);
   const reports = new FailureReports();
   const navigations = new Navigations();
   page.on("console", (msg) => {
@@ -180,6 +184,7 @@ export function listenForConsoleErrors(page: Pick<Page, "on">, add: (entry: Cons
       timestamp: new Date().toISOString(),
     });
   });
+  return page.removeAll;
 }
 
 /** The kinds of report Chromium gives for one failed request, one bit each. */

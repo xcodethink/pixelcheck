@@ -10,7 +10,11 @@
  *      output, and computes the overall health score).
  *   4. Stamps a JSON ToolResult (envelope) for the dispatcher.
  *
- * Cost band: ~$0.02-0.04 per call (1 visual-scoring vision call inside
+ * Who judges (`judge_by`): with an API key a vision model; without one the
+ * reply is a `JudgementRequest`, and the AI that called sends its answer in
+ * a second call (judgement-reply.ts).
+ *
+ * Cost band with a model: ~$0.02-0.04 per call (1 visual-scoring vision call inside
  * see + 1 diagnose vision call). Cacheable so repeated calls on the
  * same URL reuse the prior diagnosis until the cache TTL expires.
  *
@@ -19,9 +23,15 @@
  * tool call in `withCostRun`, so per-run counters stay correct.
  */
 
+import { whoJudges } from "../../core/judgement/request.js";
+import { openJudgement } from "../../core/judgement/store.js";
 import {
+  answerDiagnose,
   diagnose,
+  requestDiagnose,
+  type DiagnoseMaterial,
   type DiagnoseOptions,
+  type DiagnoseResult,
 } from "../../core/primitives/diagnose.js";
 import type { WaitFor } from "../../core/primitives/see.js";
 import {
@@ -29,8 +39,17 @@ import {
   type JudgeRubricKind,
   type JudgeCriterionSpec,
 } from "../../core/result-schema.js";
-import { stampedTextResult, type ToolResult } from "../result.js";
-import { pageStatusNotice } from "../page-status-notice.js";
+import {
+  followUpReply,
+  isFollowUp,
+  JUDGEMENT_ARGS,
+  refuseLoneAnswer,
+  requestReply,
+  savedAs,
+  withoutPage,
+} from "../judgement-reply.js";
+import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
+import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
@@ -39,15 +58,12 @@ import type { ToolDefinition } from "../registry.js";
 const inputSchema = {
   type: "object",
   properties: {
-    url: {
-      type: "string",
-      description:
-        "The URL to diagnose. Required. The primitive captures the page (with eager visual scoring), reads every diagnostics dimension (performance / network / popups / cookies / storage / visual), and asks an LLM to produce a structured commercial-grade diagnosis.",
-    },
+    url: { type: "string", description: "The page to diagnose." },
+    ...JUDGEMENT_ARGS,
     persona: {
       type: "string",
       description:
-        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed for the upstream capture. Default: 1280x800 / en-US / UTC.",
+        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed. Default: 1280x800 / en-US / UTC.",
     },
     network_profile: NETWORK_PROFILE_PARAM,
     viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
@@ -74,13 +90,13 @@ const inputSchema = {
     visual_rubrics: {
       type: "array",
       description:
-        "Built-in rubrics for the upstream visualScoring='eager' call. Default ['aesthetic']. Allowed values: 'aesthetic', 'dark_pattern', 'custom'.",
+        "How the page's looks are scored, as `rubrics` in `judge`. Default ['aesthetic'].",
       items: { type: "string", enum: ["aesthetic", "dark_pattern", "custom"] },
     },
     visual_custom_criteria: {
       type: "array",
       description:
-        "Caller-supplied custom criteria forwarded to the upstream visual scoring call. Each must include id (snake_case), label, description.",
+        "Your own criteria for its looks, as in `judge`.",
       items: {
         type: "object",
         properties: {
@@ -94,7 +110,7 @@ const inputSchema = {
     visual_model: {
       type: "string",
       description:
-        "Vision model id used for the upstream visual scoring call. Default: same as `model`.",
+        "Model id for scoring the looks. Default: same as `model`.",
     },
     cache: {
       type: "boolean",
@@ -112,7 +128,6 @@ const inputSchema = {
         "Per-call cache TTL override (ms). Default: AUDIT_RESULT_CACHE_TTL_MS env or 24h.",
     },
   },
-  required: ["url"],
 };
 
 const KNOWN_WAIT_LITERALS = new Set(["load", "domcontentloaded", "networkidle"]);
@@ -155,7 +170,16 @@ function asCustomCriteria(
   return out.length > 0 ? out : undefined;
 }
 
-async function handler(args: Record<string, unknown>): Promise<ToolResult> {
+/** The reply to an answer: the checked findings and scores, without what the caller already has. */
+function answeredReply(result: DiagnoseResult): ToolResult {
+  const { executive_summary, findings, dropped_findings, ...page } = withoutPage(result);
+  const reply = { ...markPageText(page), executive_summary, findings, dropped_findings };
+  return withNotice(stampedTextResult("DiagnoseResult", DiagnoseResultSchema, reply), savedAs(result, "diagnose.json"));
+}
+
+async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
+  if (isFollowUp("diagnose", args)) return followUpReply("diagnose", args, answerDiagnose, answeredReply);
+  refuseLoneAnswer("diagnose", args);
   const url = asString(args.url);
   if (!url) {
     throw new Error("diagnose: `url` is required");
@@ -186,27 +210,35 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const h = typeof args.viewport_height === "number" ? args.viewport_height : undefined;
   if (w && h) opts.viewport = { width: w, height: h };
 
+  if (whoJudges(args.judge_by) === "caller") {
+    const asked = await requestDiagnose(opts);
+    if ("judgement_id" in asked) {
+      const { subject } = openJudgement<DiagnoseMaterial>("diagnose", asked.judgement_id).material;
+      return withNotice(await requestReply(asked, args.image_part), pageNotice({ ...subject, status: "ok" }));
+    }
+    return stampedTextResult("DiagnoseResult", DiagnoseResultSchema, markPageText(asked));
+  }
   const result = await diagnose(opts);
-  return withNotice(stampedTextResult("DiagnoseResult", DiagnoseResultSchema, markPageText(result)), pageStatusNotice(result));
+  return withNotice(stampedTextResult("DiagnoseResult", DiagnoseResultSchema, markPageText(result)), pageNotice(result));
 }
 
-export const diagnoseTool: ToolDefinition = {
+export const diagnoseTool: ToolDefinition<ToolContent> = {
   name: "diagnose",
   description:
-    "Holistic page-health diagnosis (ADR-034 / Phase 0 entrypoint). Captures a URL with eager visual scoring, reads every diagnostics dimension (performance / network / popups / cookies / storage / visual), and produces a commercial-grade structured report: per-finding severity + dimension + confidence + evidence_refs (cited diagnostics paths) + standards_mapping (Core Web Vitals, WCAG, OWASP, GDPR), a 0-100 overall_health_score, per-dimension drill-down scores, and a CTO-readable executive_summary. 2 vision calls per invocation (visual scoring + diagnosis). Needs ANTHROPIC_API_KEY.",
+    "What is wrong with one page, why, and how to fix it: findings with severity, evidence and the standard they break (Core Web Vitals, WCAG, OWASP, GDPR), from its speed, network, cookies, storage and looks, and a health score from 0 to 100. Without an API key you are the judge: the reply has status awaiting_judgement, the page's images, its measurements and an answer_format; look, then tell your user, or call again with judgement_id and answer for a checked, scored and saved report. With ANTHROPIC_API_KEY 2 vision calls judge instead.",
   kind: "preset",
   resultSchema: "DiagnoseResult",
   cacheable: true,
   costEstimateUsd: {
     typical: 0.03,
-    min: 0.02,
+    min: 0,
     max: 0.08,
     unit: "per_call",
     notes:
-      "2 vision calls per invocation: 1 for upstream visualScoring='eager' (~$0.005-0.02), 1 for the diagnosis itself (~$0.01-0.06). result cache always engaged (key includes url + persona + visual rubrics + model).",
+      "Free when the caller judges. With a key, 2 vision calls per invocation: 1 for upstream visualScoring='eager' (~$0.005-0.02), 1 for the diagnosis itself (~$0.01-0.06). result cache always engaged (key includes url + persona + visual rubrics + model).",
   },
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
-  requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
+  requires: { apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
   handler: withPersonaNotice(handler),
 };

@@ -126,6 +126,7 @@ describe("the variables a scenario or persona may not read", () => {
         artifactsDir: dir,
         modelName: "m",
         headless: true,
+        agent: "none",
       } as Parameters<typeof createStagehandWrapper>[0]),
     ).rejects.toThrow(/SLACK_WEBHOOK .*another name/s);
   });

@@ -7,7 +7,7 @@
  * itself is unchanged: the line is a separate text block, like the notice
  * for an unknown persona.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { pageErrorStatus, pageStatusNotice, proxyFetchedPage } from "../src/mcp/page-status-notice.js";
 import { redactUrl } from "../src/core/url-redaction.js";
@@ -191,6 +191,12 @@ describe("a gateway error from the proxy in the server's environment", () => {
 describe("the page tools end their reply with it", () => {
   beforeEach(() => {
     state.reply = reply([doc(URL_FINAL, 404)]);
+    // The primitives that call a model are the ones replaced here.
+    vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it.each([
