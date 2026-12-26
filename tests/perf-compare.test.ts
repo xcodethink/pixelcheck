@@ -21,22 +21,18 @@ import {
 // flattenBenchReport — vitest JSON shape extraction
 // ─────────────────────────────────────────────────────────────
 
+/** One test of the report that ran one benchmark. */
+function ran(name: string, hz: number) {
+  return { title: name, benchmarks: [{ name, tasks: [{ name, throughput: { mean: hz } }] }] };
+}
+
 describe("flattenBenchReport", () => {
   it("extracts name → hz from vitest's nested report structure", () => {
     const report: VitestBenchReport = {
-      files: [
+      testResults: [
         {
-          filepath: "tests/perf.bench.ts",
-          groups: [
-            {
-              fullName: "tests/perf.bench.ts > renderPdfHtml",
-              benchmarks: [{ name: "renderPdfHtml — typical", hz: 7357 }],
-            },
-            {
-              fullName: "tests/perf.bench.ts > summarizeWcag",
-              benchmarks: [{ name: "summarizeWcag — 50 issues", hz: 500_000 }],
-            },
-          ],
+          name: "tests/perf.bench.ts",
+          assertionResults: [ran("renderPdfHtml — typical", 7357), ran("summarizeWcag — 50 issues", 500_000)],
         },
       ],
     };
@@ -46,43 +42,44 @@ describe("flattenBenchReport", () => {
     });
   });
 
-  it("flattens benchmarks across multiple files + groups", () => {
+  it("flattens benchmarks across multiple files + tests", () => {
     const report: VitestBenchReport = {
-      files: [
-        {
-          groups: [
-            { benchmarks: [{ name: "a", hz: 1 }] },
-            { benchmarks: [{ name: "b", hz: 2 }] },
-          ],
-        },
-        {
-          groups: [{ benchmarks: [{ name: "c", hz: 3 }] }],
-        },
+      testResults: [
+        { assertionResults: [ran("a", 1), ran("b", 2)] },
+        { assertionResults: [ran("c", 3)] },
       ],
     };
     expect(flattenBenchReport(report)).toEqual({ a: 1, b: 2, c: 3 });
   });
 
   it("returns {} for an empty report", () => {
-    expect(flattenBenchReport({ files: [] })).toEqual({});
+    expect(flattenBenchReport({ testResults: [] })).toEqual({});
   });
 
-  it("ignores benchmark entries missing name or hz (defensive)", () => {
+  it("returns {} for a test that ran no benchmark", () => {
+    expect(flattenBenchReport({ testResults: [{ assertionResults: [{ title: "t" }] }] })).toEqual({});
+  });
+
+  it("ignores benchmark entries missing name or throughput (defensive)", () => {
     const report = {
-      files: [
+      testResults: [
         {
-          groups: [
+          assertionResults: [
             {
               benchmarks: [
-                { name: "ok", hz: 1000 },
-                { hz: 9000 } as unknown as { name: string; hz: number },
-                { name: "no-hz" } as unknown as { name: string; hz: number },
+                {
+                  tasks: [
+                    { name: "ok", throughput: { mean: 1000 } },
+                    { throughput: { mean: 9000 } },
+                    { name: "no-throughput" },
+                  ],
+                },
               ],
             },
           ],
         },
       ],
-    } as VitestBenchReport;
+    } as unknown as VitestBenchReport;
     expect(flattenBenchReport(report)).toEqual({ ok: 1000 });
   });
 });
