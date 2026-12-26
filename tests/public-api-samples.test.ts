@@ -466,6 +466,23 @@ const minimalSide = {
   artifacts_dir: "/tmp/compares/abc/a",
 };
 
+const minimalJudgementRequest = {
+  schema_version: RESULT_SCHEMA_VERSION,
+  schema: "JudgementRequest",
+  status: "awaiting_judgement",
+  judgement_id: "0123456789abcdef",
+  kind: "judge",
+  how_to_answer: "Look at the image.",
+  criteria: [{ id: "typography", label: "Typography", description: "Readable type.", may_answer_cannot_tell: false }],
+  images: [{ part: 1, of: 1, path: "/tmp/image-part-1.jpg", y: 0, height: 800 }],
+  answer_format: { type: "object" },
+  expires_at: "2026-01-02T00:00:00.000Z",
+  url_final: "https://example.com/",
+  title: "Example",
+  artifacts_dir: "/tmp",
+  cost_usd: 0,
+};
+
 const minimalCompare = {
   schema_version: SV,
   mode: "double_blind" as const,
@@ -769,6 +786,11 @@ const SAMPLES: SamplePair[] = [
     slug: "judge-result",
     valid: minimalJudge,
     invalid: { ...minimalJudge, overall_score: 99 },
+  },
+  {
+    slug: "judgement-request",
+    valid: minimalJudgementRequest,
+    invalid: { ...minimalJudgementRequest, judgement_id: "../../etc/passwd" },
   },
   {
     slug: "compare-result",

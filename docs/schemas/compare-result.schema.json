@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/compare-result.schema.json",
   "title": "CompareResult",
-  "description": "MCP tool envelope returned by `compare` (N-3 primitive). A/B comparison primitive. Default mode is `double_blind`: judges each side independently with the same rubric, then runs a synthesis vision call that sees both screenshots and emits per-criterion winners. `fast` mode collapses to a single side-by-side call (cheaper but susceptible to anchoring bias).",
+  "description": "MCP tool envelope returned by `compare` (N-3 primitive). A/B comparison primitive. `single_pass`: the AI that called scored both pages. With a model the default mode is `double_blind`: judges each side independently with the same rubric, then runs a synthesis vision call that sees both screenshots and emits per-criterion winners. `fast` mode collapses to a single side-by-side call (cheaper but susceptible to anchoring bias).",
   "x-result-schema-version": "3.0.0",
   "$ref": "#/definitions/CompareResult",
   "definitions": {
@@ -17,7 +17,8 @@
           "type": "string",
           "enum": [
             "double_blind",
-            "fast"
+            "fast",
+            "single_pass"
           ]
         },
         "rubrics": {
@@ -239,6 +240,26 @@
                           "criterion_id",
                           "description",
                           "recommendation"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "not_scored": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "criterion_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "criterion_id",
+                          "reason"
                         ],
                         "additionalProperties": false
                       }
@@ -907,6 +928,26 @@
                                   "criterion_id",
                                   "description",
                                   "recommendation"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "not_scored": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "criterion_id": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "criterion_id",
+                                  "reason"
                                 ],
                                 "additionalProperties": false
                               }
@@ -1227,6 +1268,26 @@
                         "additionalProperties": false
                       }
                     },
+                    "not_scored": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "criterion_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "criterion_id",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "overall_score": {
                       "anyOf": [
                         {
@@ -1895,6 +1956,26 @@
                                 "additionalProperties": false
                               }
                             },
+                            "not_scored": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "criterion_id": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "criterion_id",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "overall_score": {
                               "anyOf": [
                                 {
@@ -2050,6 +2131,13 @@
           ],
           "additionalProperties": false
         },
+        "first_side": {
+          "type": "string",
+          "enum": [
+            "a",
+            "b"
+          ]
+        },
         "per_criterion": {
           "type": "array",
           "items": {
@@ -2101,6 +2189,26 @@
               "score_b",
               "winner",
               "rationale"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "not_scored": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "criterion_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "criterion_id",
+              "reason"
             ],
             "additionalProperties": false
           }
@@ -2636,6 +2744,26 @@
                       "criterion_id",
                       "description",
                       "recommendation"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "not_scored": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "criterion_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "criterion_id",
+                      "reason"
                     ],
                     "additionalProperties": false
                   }

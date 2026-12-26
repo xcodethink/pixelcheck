@@ -1,7 +1,7 @@
 /**
  * `compare` primitive (N-3) — A/B page comparison primitive.
  *
- * Two modes:
+ * With a vision model, two modes:
  *   - `double_blind` (default): judges each side independently with the
  *     same rubric, then runs ONE synthesis vision call that sees both
  *     screenshots and emits per-criterion winners. 3 vision calls total
@@ -10,6 +10,12 @@
  *     emits per-side scores + winners directly. Cheaper (~3× cheaper)
  *     but vulnerable to anchoring bias — the model's absolute scores
  *     get dragged toward the difference between the two sides.
+ *
+ * Without one, `requestCompare` returns both pages for the AI that called to
+ * judge, and `answerCompare` makes the result of its answer (`single_pass`).
+ * That AI sees both pages at once, so it scores them in one pass; which page
+ * comes first is picked at random and not said, so that being first favours
+ * neither side. It gave the two addresses, so it is never called blind.
  *
  * Why double-blind by default? Commercial UX-review practice (Nielsen
  * Norman, Baymard Institute) evaluates each candidate independently
@@ -42,9 +48,30 @@ import type {
   CompareSide,
   CompareWinner,
   JudgeCriterionSpec,
+  JudgementRequest,
   JudgeRubricKind,
   JudgeResultShape,
+  NotScored,
 } from "../result-schema.js";
+import type { Schema } from "../schema-problems.js";
+import {
+  CANNOT_TELL_RULE,
+  checkedAnswer,
+  criterionEntryFormat,
+  criterionProblems,
+  mayAnswerCannotTell,
+  notScoredIn,
+} from "../judgement/answer.js";
+import {
+  CALLER_MODEL,
+  lookAtImages,
+  numbered,
+  READING_RULES,
+  requestJudgement,
+  sendAnswer,
+  writeImageParts,
+  type BaseMaterial,
+} from "../judgement/request.js";
 import {
   judge,
   resolveCriteria,
@@ -216,41 +243,129 @@ export function buildCompareUserPrompt(args: {
 // Primitive
 // ─────────────────────────────────────────────────────────────
 
-export async function compare(opts: CompareOptions): Promise<CompareResult> {
-  const t0 = Date.now();
-  const startedAt = new Date().toISOString();
+/** What is compared, and by what. */
+interface CompareSubject {
+  mode: CompareMode;
+  rubrics: JudgeRubricKind[];
+  criteria: JudgeCriterionSpec[];
+  started_at: string;
+  artifacts_dir: string;
+}
 
+/** What came of comparing. */
+interface CompareOutcome {
+  /** Set when the comparison failed. */
+  error?: string;
+  perCriterion: CompareCriterionVerdict[];
+  overallWinner: CompareWinner;
+  summary: string | null;
+  notScored?: NotScored[];
+  firstSide?: "a" | "b";
+  model: string;
+  costUsd: number;
+  durationMs: number;
+}
+
+const FAILED = { perCriterion: [], overallWinner: "tie", summary: null } as const;
+
+const sideDir = (subject: CompareSubject, side: "a" | "b") => path.join(subject.artifacts_dir, side);
+
+/** The subject of a call, before its pages were captured, with a folder for each side's files. */
+function compareSubject(opts: CompareOptions, mode: CompareMode): CompareSubject {
   if (!opts.a.url && !opts.a.capture) {
     throw new Error("compare: side A requires either `url` or `capture`");
   }
   if (!opts.b.url && !opts.b.capture) {
     throw new Error("compare: side B requires either `url` or `capture`");
   }
-
-  const mode: CompareMode = opts.mode ?? DEFAULT_COMPARE_MODE;
   const { criteria, rubrics } = resolveCriteria({
     rubrics: opts.rubrics,
     customCriteria: opts.customCriteria,
   });
-  const model = opts.model ?? DEFAULT_COMPARE_MODEL;
-
   const artifactsRoot = opts.artifactsRoot ?? defaultCompareArtifactsRoot();
   fs.mkdirSync(artifactsRoot, { recursive: true, mode: 0o700 });
-  const runDir = makeRunDir(artifactsRoot);
-  const sideADir = path.join(runDir, "a");
-  const sideBDir = path.join(runDir, "b");
-  fs.mkdirSync(sideADir, { recursive: true, mode: 0o700 });
-  fs.mkdirSync(sideBDir, { recursive: true, mode: 0o700 });
+  const subject = { mode, rubrics, criteria, started_at: new Date().toISOString(), artifacts_dir: makeRunDir(artifactsRoot) };
+  for (const side of ["a", "b"] as const) fs.mkdirSync(sideDir(subject, side), { recursive: true, mode: 0o700 });
+  return subject;
+}
+
+/** One side as the result holds it. */
+function compareSide(
+  input: CompareSideInput,
+  capture: ExistingCapture | null,
+  judged: JudgeResultShape | null,
+  dir: string,
+): CompareSide {
+  return {
+    url_input: capture?.url_input ?? input.url ?? "",
+    url_final: capture?.url_final ?? input.url ?? "",
+    title: capture?.title ?? "",
+    judge: judged,
+    screenshot: judged?.screenshot ?? captureToScreenshot(capture),
+    artifacts_dir: judged?.artifacts_dir ?? dir,
+  };
+}
+
+/** The result of a comparison, also written to `compare.json` in its folder. */
+function compareResult(
+  subject: CompareSubject,
+  sides: { a: CompareSide; b: CompareSide },
+  outcome: CompareOutcome,
+): CompareResult {
+  const { error, notScored = [], firstSide } = outcome;
+  const result: CompareResult = {
+    schema_version: RESULT_SCHEMA_VERSION,
+    mode: subject.mode,
+    rubrics: subject.rubrics,
+    criteria: subject.criteria,
+    started_at: subject.started_at,
+    finished_at: new Date().toISOString(),
+    status: error === undefined ? "ok" : "error",
+    error,
+    side_a: sides.a,
+    side_b: sides.b,
+    ...(firstSide ? { first_side: firstSide } : {}),
+    per_criterion: outcome.perCriterion,
+    ...(notScored.length > 0 ? { not_scored: notScored } : {}),
+    overall_winner: outcome.overallWinner,
+    summary: outcome.summary,
+    artifacts_dir: subject.artifacts_dir,
+    model: outcome.model,
+    cost_usd: outcome.costUsd,
+    duration_ms: outcome.durationMs,
+  };
+
+  // Sidecar JSON for replay.
+  try {
+    fs.writeFileSync(
+      path.join(subject.artifacts_dir, "compare.json"),
+      JSON.stringify(result, null, 2) + "\n",
+      "utf8",
+    );
+  } catch (err) {
+    log.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      "compare: failed to write compare.json sidecar",
+    );
+  }
+
+  return result;
+}
+
+export async function compare(opts: CompareOptions): Promise<CompareResult> {
+  const t0 = Date.now();
+  const mode: CompareMode = opts.mode ?? DEFAULT_COMPARE_MODE;
+  const subject = compareSubject(opts, mode);
+  const { criteria } = subject;
+  const model = opts.model ?? DEFAULT_COMPARE_MODEL;
+  const sideADir = sideDir(subject, "a");
+  const sideBDir = sideDir(subject, "b");
 
   const judgeImpl = opts._judge ?? judge;
   const callVisionImpl = opts._callVision ?? callVision;
 
   let costUsd = 0;
-  let status: CompareResult["status"] = "ok";
-  let errorMsg: string | undefined;
-  let perCriterion: CompareCriterionVerdict[] = [];
-  let overallWinner: CompareWinner = "tie";
-  let summary: string | null = null;
+  let outcome: Pick<CompareOutcome, "error" | "perCriterion" | "overallWinner" | "summary">;
   let judgeA: JudgeResultShape | null = null;
   let judgeB: JudgeResultShape | null = null;
 
@@ -279,22 +394,13 @@ export async function compare(opts: CompareOptions): Promise<CompareResult> {
       sideACapture = sideACapture ?? captureFromJudge(resA);
       sideBCapture = sideBCapture ?? captureFromJudge(resB);
     } else {
-      // Fast mode: just ensure we have screenshots for both sides via judge's
-      // upstream see; we still want DOM/console for the result envelope.
-      // Run two see-only captures in parallel by piggybacking on judge with
-      // an empty-vision stub — but that complicates ledger accounting. So
-      // in fast mode we delegate capture to a lightweight inline path:
-      // we directly call the upstream see via judge with an empty rubric
-      // pass... actually simplest: just use judge with a stub that returns
-      // empty verdicts AND skip the cost double-count. But cleaner:
-      // require fast mode to receive captures (or run minimal see calls
-      // ourselves below).
-      const [capA, capB] = await Promise.all([
-        ensureCapture(opts.a, sideADir, model, opts, judgeImpl),
-        ensureCapture(opts.b, sideBDir, model, opts, judgeImpl),
-      ]);
-      sideACapture = capA;
-      sideBCapture = capB;
+      // Fast mode: only the captures; the synthesis call below emits the
+      // only scores.
+      const captures = await forBothSides((side) =>
+        ensureCapture(opts[side], side === "a" ? sideADir : sideBDir, model, opts, judgeImpl),
+      );
+      sideACapture = captures.a;
+      sideBCapture = captures.b;
     }
 
     // Synthesis vision call. Both modes share this step; double-blind passes
@@ -314,78 +420,174 @@ export async function compare(opts: CompareOptions): Promise<CompareResult> {
       callVisionImpl,
     });
     costUsd += synthesis.costUsd;
-    perCriterion = synthesis.perCriterion;
-    overallWinner = synthesis.overallWinner;
-    summary = synthesis.summary;
+    outcome = synthesis;
   } catch (err) {
-    status = "error";
-    errorMsg = err instanceof Error ? err.message : String(err);
+    const error = err instanceof Error ? err.message : String(err);
     log.warn(
-      { err: errorMsg, runDir },
+      { err: error, runDir: subject.artifacts_dir },
       "compare: failed",
     );
+    outcome = { error, ...FAILED, perCriterion: [] };
   }
 
-  const finishedAt = new Date().toISOString();
-  const durationMs = Date.now() - t0;
+  const { error, perCriterion, overallWinner, summary } = outcome;
+  return compareResult(
+    subject,
+    {
+      a: compareSide(opts.a, sideACapture, judgeA, sideADir),
+      b: compareSide(opts.b, sideBCapture, judgeB, sideBDir),
+    },
+    { error, perCriterion, overallWinner, summary, model, costUsd, durationMs: Date.now() - t0 },
+  );
+}
 
-  const sideA: CompareSide = {
-    url_input: sideACapture?.url_input ?? opts.a.url ?? "",
-    url_final: sideACapture?.url_final ?? opts.a.url ?? "",
-    title: sideACapture?.title ?? "",
-    judge: judgeA,
-    screenshot: judgeA?.screenshot ?? captureToScreenshot(sideACapture),
-    artifacts_dir: judgeA?.artifacts_dir ?? sideADir,
-  };
-  const sideB: CompareSide = {
-    url_input: sideBCapture?.url_input ?? opts.b.url ?? "",
-    url_final: sideBCapture?.url_final ?? opts.b.url ?? "",
-    title: sideBCapture?.title ?? "",
-    judge: judgeB,
-    screenshot: judgeB?.screenshot ?? captureToScreenshot(sideBCapture),
-    artifacts_dir: judgeB?.artifacts_dir ?? sideBDir,
-  };
+// ─────────────────────────────────────────────────────────────
+// Judged by the AI that called the tool
+// ─────────────────────────────────────────────────────────────
 
-  const result: CompareResult = {
-    schema_version: RESULT_SCHEMA_VERSION,
-    mode,
-    rubrics,
-    criteria,
-    started_at: startedAt,
-    finished_at: finishedAt,
-    status,
-    error: errorMsg,
-    side_a: sideA,
-    side_b: sideB,
-    per_criterion: perCriterion,
-    overall_winner: overallWinner,
-    summary,
-    artifacts_dir: runDir,
-    model,
-    cost_usd: costUsd,
-    duration_ms: durationMs,
-  };
+/** What a compare call without a model keeps until its answer comes. */
+export interface CompareMaterial extends BaseMaterial {
+  subject: CompareSubject;
+  sides: { a: CompareSide; b: CompareSide };
+  /** The side shown first. The request does not say it. */
+  first: "a" | "b";
+  answer_format: Schema;
+  durationMs: number;
+}
 
-  // Sidecar JSON for replay.
+const SCORE_FIELDS = ["score_first", "score_second"] as const;
+
+/** What an answer to a compare request looks like. */
+function compareAnswerFormat(criteria: JudgeCriterionSpec[]): Schema {
+  return {
+    type: "object",
+    required: ["per_criterion"],
+    properties: {
+      per_criterion: { type: "array", items: criterionEntryFormat(criteria, SCORE_FIELDS, { evidence: false }) },
+      overall_winner: { type: "string", enum: ["first", "second", "tie"] },
+      summary: { type: "string" },
+    },
+  };
+}
+
+/**
+ * Capture both pages and return what the calling AI needs to compare them.
+ * Calls no model. When a page cannot be captured, returns the same error
+ * result as {@link compare}.
+ */
+export async function requestCompare(opts: CompareOptions): Promise<JudgementRequest | CompareResult> {
+  const t0 = Date.now();
+  const subject = compareSubject(opts, "single_pass");
+  const { criteria, artifacts_dir } = subject;
+  const captured: { a: SideCapture | null; b: SideCapture | null } = { a: null, b: null };
+  const sides = () => ({
+    a: compareSide(opts.a, captured.a ?? opts.a.capture ?? null, null, sideDir(subject, "a")),
+    b: compareSide(opts.b, captured.b ?? opts.b.capture ?? null, null, sideDir(subject, "b")),
+  });
   try {
-    fs.writeFileSync(
-      path.join(runDir, "compare.json"),
-      JSON.stringify(result, null, 2) + "\n",
-      "utf8",
+    await forBothSides(async (side) => {
+      captured[side] = await ensureCapture(opts[side], sideDir(subject, side), CALLER_MODEL, opts, judge);
+    });
+    const first = crypto.randomInt(2) === 0 ? "a" : "b";
+    const second = first === "a" ? "b" : "a";
+    const parts = await forBothSides(async (side) =>
+      writeImageParts(
+        readScreenshotFile(captured[side]!.screenshot_path),
+        artifacts_dir,
+        side === first ? "first" : "second",
+      ),
     );
+    const images = numbered([...parts[first], ...parts[second]]);
+    const answerFormat = compareAnswerFormat(criteria);
+    const material: CompareMaterial = {
+      subject,
+      sides: sides(),
+      first,
+      images,
+      answer_format: answerFormat,
+      durationMs: Date.now() - t0,
+    };
+    return requestJudgement("compare", material, criteria, {
+      how_to_answer: [
+        "Two pages, shown as the first and the second in an order picked at random; the result says which was which.",
+        lookAtImages("compare", images),
+        "Score both pages on every criterion from 0 to 10; 10 is best, and for a dark pattern it means there is none. Give each criterion a one-sentence rationale naming what you saw on each page.",
+        ...(criteria.some(mayAnswerCannotTell) ? [CANNOT_TELL_RULE] : []),
+        READING_RULES,
+        "In summary, say what the main difference is.",
+        sendAnswer("compare", "to get the winners worked out from the scores and saved"),
+      ].join(" "),
+      answer_format: answerFormat,
+      ...(captured.a?.may_still_be_loading || captured.b?.may_still_be_loading ? { may_still_be_loading: true } : {}),
+      artifacts_dir,
+    });
   } catch (err) {
-    log.warn(
-      { err: err instanceof Error ? err.message : String(err) },
-      "compare: failed to write compare.json sidecar",
-    );
+    const error = err instanceof Error ? err.message : String(err);
+    log.warn({ err: error, runDir: artifacts_dir }, "compare: could not capture the pages to be compared");
+    return compareResult(subject, sides(), {
+      error,
+      ...FAILED,
+      perCriterion: [],
+      model: CALLER_MODEL,
+      costUsd: 0,
+      durationMs: Date.now() - t0,
+    });
   }
+}
 
-  return result;
+/**
+ * The result of the comparison `material` with the calling AI's `answer`.
+ * Throws `AnswerError`, and writes nothing, when the answer cannot be used.
+ */
+export function answerCompare(material: CompareMaterial, answer: unknown): CompareResult {
+  const { subject, first } = material;
+  const { criteria } = subject;
+  const second = first === "a" ? "b" : "a";
+  const { per_criterion, overall_winner, summary } = checkedAnswer("compare", answer, material.answer_format, (a) =>
+    criterionProblems(a, "per_criterion", criteria, SCORE_FIELDS),
+  );
+  const byId = new Map((per_criterion as Array<Record<string, unknown>>).map((e) => [e.criterion_id, e]));
+  const perCriterion = criteria.flatMap((c): CompareCriterionVerdict[] => {
+    const e = byId.get(c.id);
+    if (!e || e.cannot_tell === true) return [];
+    const scores = { [first]: e.score_first as number, [second]: e.score_second as number } as Record<"a" | "b", number>;
+    return [
+      {
+        criterion_id: c.id,
+        score_a: scores.a,
+        score_b: scores.b,
+        winner: reconcileWinner(scores.a, scores.b, "tie"),
+        rationale: e.rationale as string,
+      },
+    ];
+  });
+  const stated = overall_winner === "first" ? first : overall_winner === "second" ? second : overall_winner === "tie" ? "tie" : null;
+  return compareResult(subject, material.sides, {
+    perCriterion,
+    ...overallWinnerOf(perCriterion, stated, typeof summary === "string" && summary !== "" ? summary : null, "answer"),
+    notScored: notScoredIn(per_criterion),
+    firstSide: first,
+    model: CALLER_MODEL,
+    costUsd: 0,
+    durationMs: material.durationMs,
+  });
 }
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────
+
+/**
+ * `work` for both sides at once. Throws the failure of one only when the
+ * other has ended too, so that no browser and no file write is left running
+ * behind the reply.
+ */
+async function forBothSides<T>(work: (side: "a" | "b") => Promise<T>): Promise<{ a: T; b: T }> {
+  const [a, b] = await Promise.allSettled([work("a"), work("b")]);
+  if (a.status === "rejected") throw a.reason;
+  if (b.status === "rejected") throw b.reason;
+  return { a: a.value, b: b.value };
+}
 
 function buildJudgeOpts(
   opts: CompareOptions,
@@ -446,10 +648,13 @@ function captureToScreenshot(
   }
 }
 
+/** A side's capture, and whether its page was still changing when taken. */
+type SideCapture = ExistingCapture & { may_still_be_loading?: boolean };
+
 /**
- * Fast-mode capture: take each side's screenshot, DOM and console with
- * `see` (no goal, so no model call). The synthesis call is the only
- * vision call in fast mode.
+ * Capture one side without judging it: its screenshot, DOM and console with
+ * `see` (no goal, so no model call). In fast mode the synthesis call is the
+ * only vision call; when the calling AI judges there is none.
  *
  * This used to run `judge` with a stand-in model that answered `{}`.
  * That judge result went into the result cache under the same key as a
@@ -464,7 +669,7 @@ async function ensureCapture(
   model: string,
   opts: CompareOptions,
   judgeImpl: typeof judge,
-): Promise<ExistingCapture> {
+): Promise<SideCapture> {
   if (side.capture) return side.capture;
   if (!side.url) {
     throw new Error("compare: side has neither url nor capture");
@@ -494,6 +699,7 @@ async function ensureCapture(
       loaded_at: captured.loaded_at,
       dom: captured.dom,
       console: captured.console,
+      may_still_be_loading: captured.may_still_be_loading,
     };
   }
   // A test that replaces judge gets it called for the capture.
@@ -628,14 +834,32 @@ export function parseCompareRawJson(
     });
   }
 
-  const overallRaw = typeof obj.overall_winner === "string" ? obj.overall_winner : "";
-  const overallWinner: CompareWinner = allowedWinners.has(overallRaw as CompareWinner)
-    ? (overallRaw as CompareWinner)
-    : majorityWinner(perCriterion);
-
+  const stated = allowedWinners.has(obj.overall_winner as CompareWinner) ? (obj.overall_winner as CompareWinner) : null;
   const summary = typeof obj.summary === "string" && obj.summary.length > 0 ? obj.summary : null;
 
-  return { perCriterion, overallWinner, summary };
+  return { perCriterion, ...overallWinnerOf(perCriterion, stated, summary, "model") };
+}
+
+/**
+ * The overall winner is the side that won more criteria, so that it agrees
+ * with the list above it. When the judge named another one, the summary says
+ * so. When both sides won as many, the judge's choice decides, or else it is
+ * a tie.
+ */
+function overallWinnerOf(
+  perCriterion: CompareCriterionVerdict[],
+  stated: CompareWinner | null,
+  summary: string | null,
+  judgedBy: "model" | "answer",
+): { overallWinner: CompareWinner; summary: string | null } {
+  const majority = majorityWinner(perCriterion);
+  if (majority === "tie") return { overallWinner: stated ?? "tie", summary };
+  if (stated === null || stated === majority) return { overallWinner: majority, summary };
+  const won = (side: CompareWinner) => perCriterion.filter((v) => v.winner === side).length;
+  const other = majority === "a" ? "b" : "a";
+  const said = stated === "tie" ? "called it a tie" : `named ${stated} the overall winner`;
+  const note = `The ${judgedBy} ${said}, but ${majority} won more criteria (${won(majority)} to ${won(other)}).`;
+  return { overallWinner: majority, summary: summary ? `${summary} ${note}` : note };
 }
 
 /**

@@ -12,7 +12,7 @@
  * (`src/core/url-redaction.ts`; code that runs in the page cannot import it).
  */
 
-import type { Page } from "playwright";
+import type { ElementHandle, Page } from "playwright";
 import { redactUrl } from "../core/url-redaction.js";
 
 export interface DomSummary {
@@ -239,6 +239,36 @@ export async function extractDomSummary(
   }
 }
 
+export interface DomReadOptions {
+  /** Longest a line of visible text may be before it is cut. Default 200. */
+  lineMax?: number;
+  /** Read only what is inside this element. */
+  within?: ElementHandle<Element> | null;
+}
+
+/** Most links and other controls `readPageText` lists. */
+const PAGE_CONTROLS_MAX = 1_000;
+/** Longest the visible text `readPageText` returns may be. */
+const PAGE_TEXT_MAX = 500_000;
+/** Longest one line of it may be. */
+const PAGE_LINE_MAX = 20_000;
+
+/**
+ * All the visible text of the page, then its headings, links and other
+ * controls, as the DOM summary writes them but without its short limits.
+ * With `selector`, only of the first element it matches. Throws when the
+ * page cannot be read or nothing matches.
+ */
+export async function readPageText(page: Page, selector?: string): Promise<string> {
+  const within = selector ? await page.$(selector) : null;
+  if (selector && !within) throw new Error(`Nothing on the page matches the selector ${JSON.stringify(selector)}.`);
+  const summary = await readDomSummary(page, PAGE_CONTROLS_MAX, PAGE_TEXT_MAX, {
+    lineMax: PAGE_LINE_MAX,
+    within: within as ElementHandle<Element> | null,
+  });
+  return [summary.textContent, summary.outline].filter(Boolean).join("\n\n");
+}
+
 /**
  * The DOM summary, as `extractDomSummary` returns it, or an error when the
  * page cannot be read: a result built from it then has no summary at all
@@ -248,6 +278,7 @@ export async function readDomSummary(
   page: Page,
   maxElements = 50,
   maxTextLength = 500,
+  { lineMax = LINE_MAX, within = null }: DomReadOptions = {},
 ): Promise<DomSummary> {
   const url = page.url();
 
@@ -280,8 +311,9 @@ export async function readDomSummary(
         altMax,
         sensitiveHint,
         safeWords,
+        scope,
       }) => {
-        const root = document.body;
+        const root = scope ?? document.body;
         const SKIP = "script,style,noscript,template,textarea,select,datalist,svg title,svg desc";
 
         // ── 1. Text nodes, in document order ──────────────────────
@@ -341,7 +373,7 @@ export async function readDomSummary(
         // question above its answer, a paragraph being edited, a table row.
         const TEXT_CONTROL = `details > summary:first-of-type, ${EDITABLE}, [onclick]:not(html, body)`;
         const CONTROL = `${OWN_CONTROL}, ${TEXT_CONTROL}`;
-        const controls = Array.from(document.querySelectorAll(CONTROL));
+        const controls = Array.from((scope ?? document).querySelectorAll(CONTROL));
 
         // ── 2. Visibility ─────────────────────────────────────────
         // Text has to be seen to count: a pre-rendered "Payment successful"
@@ -717,7 +749,7 @@ export async function readDomSummary(
                   // child beside the text does not rescue it.
                   if (underlays === null) {
                     underlays = [];
-                    const all = root ? root.getElementsByTagName("*") : [];
+                    const all = document.body ? document.body.getElementsByTagName("*") : [];
                     if (all.length > painterCap) underlaysOverCap = true;
                     else {
                       for (const el of Array.from(all)) {
@@ -1158,7 +1190,7 @@ export async function readDomSummary(
         // A heading with no text shown in it (a logo with alt text) is named
         // by its aria-label, its images or its title.
         const named = new Set(headingItems.map(([h]) => h));
-        for (const h of Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
+        for (const h of Array.from((scope ?? document).querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
           if (named.has(h)) continue;
           const hCheck = (h as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
           if (
@@ -1285,7 +1317,7 @@ export async function readDomSummary(
           },
         ];
         const unread = { frames: 0, openShadowRoots: 0, closedHosts: 0, canvases: 0, pseudoText: 0 };
-        const all = document.querySelectorAll("*");
+        const all = (scope ?? document).querySelectorAll("*");
         for (let i = 0; i < all.length && i < nodeCap; i++) {
           const el = all[i]!;
           const tag = el.tagName;
@@ -1345,7 +1377,7 @@ export async function readDomSummary(
       {
         maxEl: maxElements,
         maxText: maxTextLength,
-        lineMax: LINE_MAX,
+        lineMax,
         headingMax: HEADING_MAX,
         headingsMax: HEADINGS_MAX,
         nodeCap: TEXT_NODE_CAP,
@@ -1361,6 +1393,7 @@ export async function readDomSummary(
         minChromaGap: MIN_CHROMA_GAP,
         painterCap: PAINTER_SCAN_CAP,
         minOpacity: MIN_OPACITY,
+        scope: within,
       },
     );
   if (!raw || typeof raw !== "object") throw new Error("the page's content could not be read");

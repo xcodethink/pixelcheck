@@ -21,6 +21,8 @@ vi.mock("../src/handlers/index.js", () => ({ executeStep: () => step() }));
 vi.mock("../src/agent/agent-loop.js", () => ({
   runAutonomousLoop: (opts: { eventBus: AgentEventBus }) => loop(opts),
 }));
+// The browser below stands in for the component too, so the run may go ahead without it.
+vi.mock("../src/core/agent-component.js", () => ({ requireAgentComponent: async () => class {} }));
 vi.mock("../src/core/stagehand-wrapper.js", () => ({
   createStagehandWrapper: vi.fn(async () => ({
     page: { on: vi.fn(), off: vi.fn(), url: () => "https://example.com" },

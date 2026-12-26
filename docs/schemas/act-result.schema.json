@@ -890,6 +890,26 @@
                     "additionalProperties": false
                   }
                 },
+                "not_scored": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "criterion_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "criterion_id",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
                 "overall_score": {
                   "anyOf": [
                     {

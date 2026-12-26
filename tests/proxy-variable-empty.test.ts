@@ -74,7 +74,7 @@ describe("doctor reads proxy variables the way the guard does", () => {
     process.env.https_proxy = "http://corp.example:3128";
     process.env.NO_PROXY = "";
     process.env.no_proxy = "internal.example";
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
+    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
     const check = r.checks.find((c) => c.name === "Network proxy");
     expect(check?.status).toBe("ok");
     expect(check?.message).toContain("HTTPS_PROXY=http://corp.example:3128");
@@ -83,7 +83,7 @@ describe("doctor reads proxy variables the way the guard does", () => {
 
   it("does not count a blank variable as a proxy", async () => {
     process.env.HTTPS_PROXY = "  ";
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
+    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
     expect(r.checks.find((c) => c.name === "Network proxy")?.status).toBe("skip");
   });
 });

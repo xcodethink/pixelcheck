@@ -63,18 +63,15 @@ describe("pixelcheck doctor, without an API key", () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("MCP page tools");
     expect(r.stdout).toContain("Audits and model calls");
-    expect(r.stdout).toContain("[FAIL] ANTHROPIC_API_KEY: not set");
+    expect(r.stdout).toContain("[SKIP] ANTHROPIC_API_KEY: not set");
     const [pageTools, audits] = r.stdout.split("Audits and model calls");
     expect(pageTools).toContain("  Ready.");
-    expect(audits).toContain("  Not ready: 1 blocking failure(s).");
+    expect(audits).toContain("  Not ready: ANTHROPIC_API_KEY is not set.");
   }, SPAWN_TIMEOUT_MS);
 
-  it("without --for, the missing key fails the run", () => {
-    expect(doctor().status).toBe(1);
-  }, SPAWN_TIMEOUT_MS);
-
-  it("--for all, the missing key fails the run", () => {
-    expect(doctor("--for", "all").status).toBe(1);
+  it("without --for, and with --for all, the missing key does not fail the run", () => {
+    expect(doctor().status).toBe(0);
+    expect(doctor("--for", "all").status).toBe(0);
   }, SPAWN_TIMEOUT_MS);
 
   it("rejects an unknown --for value with exit 2", () => {

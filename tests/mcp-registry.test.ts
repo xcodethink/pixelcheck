@@ -209,14 +209,15 @@ describe("ALL_TOOLS catalog invariants", () => {
     }
   });
 
-  it("network_egress matches non-empty apiKeys requirement", () => {
+  it("network_egress matches a key the tool needs or can use", () => {
     // If a tool calls an LLM provider, it must (a) declare network_egress
-    // and (b) declare ANTHROPIC_API_KEY in requires.apiKeys. The two flags
+    // and (b) declare ANTHROPIC_API_KEY in requires.apiKeys, or in
+    // requires.optionalApiKeys when it works without the key. The two flags
     // are independent encodings of the same underlying fact and must agree.
     for (const t of ALL_TOOLS) {
       const hasEgress = t.sideEffects.includes("network_egress");
-      const hasKey = t.requires.apiKeys.length > 0;
-      expect(hasEgress).toBe(hasKey);
+      const hasKey = t.requires.apiKeys.length + (t.requires.optionalApiKeys ?? []).length > 0;
+      expect(hasEgress, t.name).toBe(hasKey);
     }
   });
 

@@ -188,10 +188,12 @@ file is damaged, often by an install that stopped part-way:
 
 ### A tool says `ANTHROPIC_API_KEY` is missing
 
-`see`, `act` with fixed steps, `doctor` and the list tools need no key. The
-others call a model and need `ANTHROPIC_API_KEY` in the server's
-environment, set in the client's configuration (the README shows where for
-each client). A key exported in your shell reaches the server only when the
+Only `audit_url`, `explore_url`, `calibrate_critic`, and the `act` and `note`
+steps of `act`, need `ANTHROPIC_API_KEY`. `judge`, `compare`, `diagnose` and
+`extract` ask for it only when the call says `judge_by: "model"` or the
+server has `PIXELCHECK_JUDGE_BY=model`; leave that out and the AI that calls
+them does the review. To use a key, set it in the server's environment, in the
+client's configuration (the README shows where for each client). A key exported in your shell reaches the server only when the
 client itself was started from that shell; a desktop app opened from the
 Dock or the Start menu does not see it.
 
@@ -199,8 +201,7 @@ Dock or the Start menu does not see it.
 
 ### `Missing required environment variables: ANTHROPIC_API_KEY`
 
-The auditor needs an Anthropic API key for every step that calls Claude
-(see / judge / compare / extract / act / audit_url). v1.0 friendly catch
+Audits need an Anthropic API key for every step that calls Claude. v1.0 friendly catch
 already prints the remedy:
 
 ```

@@ -208,7 +208,9 @@ try {
 
   // 4: install it.
   {
-    const r = spawnSync("pixelcheck", ["install", "agent"], { env: baseEnv, encoding: "utf8", timeout: 600_000 });
+    // On Windows the command is a .cmd file, which only a shell starts.
+    const r = spawnSync("pixelcheck install agent", { env: baseEnv, encoding: "utf8", timeout: 600_000, shell: true });
+    if (r.error) fail(`pixelcheck install agent could not be run: ${r.error.message}`);
     if (r.status !== 0) fail(`pixelcheck install agent exited ${r.status}:\n${r.stdout}${r.stderr}`);
     console.log(r.stdout.trim());
   }

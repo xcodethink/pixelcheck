@@ -34,8 +34,10 @@ import {
   STOPPED_WORK_WAIT_MS,
 } from "../core/call-scope.js";
 import { LLM_MAX_RETRIES, llmTimeoutMs } from "../core/llm.js";
+import { whoJudges } from "../core/judgement/request.js";
 import { stepTypesOf } from "./arg-check.js";
 import { boundedNumber, TIMEOUT_MS, WAIT_MS } from "./bounded-args.js";
+import { isFollowUp } from "./judgement-reply.js";
 import type { ToolCallContext } from "./registry.js";
 import { stepShape as actStepShape } from "./tools/act.js";
 import { sideOpensPage } from "./tools/compare.js";
@@ -130,6 +132,11 @@ function hasText(value: unknown): boolean {
   return typeof value === "string" && value.length > 0;
 }
 
+/** `requests` when a model does the judging, 0 when the caller does. */
+function ifModelJudges(args: Record<string, unknown>, requests: number): number {
+  return whoJudges(args.judge_by) === "model" ? requests : 0;
+}
+
 /** What one `act` step may wait for, and the model requests it can make. */
 function actStepParts(step: unknown, callWait: number): CallParts {
   if (step === null || typeof step !== "object") return { pageWaitMs: callWait, modelRequests: 0 };
@@ -168,24 +175,24 @@ const CALL_PARTS: Record<string, (args: Record<string, unknown>, wait: number) =
   // With a goal: one request answers it, one reads the page state.
   see: (args, wait) => ({
     pageWaitMs: openWaitMs(args.wait_for, wait),
-    modelRequests: hasText(args.goal) ? 2 : 0,
+    modelRequests: hasText(args.goal) ? ifModelJudges(args, 2) : 0,
   }),
   // A usable capture wins over a URL and opens no page.
   judge: (args, wait) => ({
     pageWaitMs: judgeOpensPage(args) ? openWaitMs(args.wait_for, wait) : 0,
-    modelRequests: 1,
+    modelRequests: ifModelJudges(args, 1),
   }),
   // The visual scoring of the page, then the diagnosis.
-  diagnose: (args, wait) => ({ pageWaitMs: openWaitMs(args.wait_for, wait), modelRequests: 2 }),
+  diagnose: (args, wait) => ({ pageWaitMs: openWaitMs(args.wait_for, wait), modelRequests: ifModelJudges(args, 2) }),
   extract: (args, wait) => ({
     pageWaitMs: openWaitMs(args.wait_for, wait),
-    modelRequests: STAGEHAND_EXTRACT_REQUESTS,
+    modelRequests: ifModelJudges(args, STAGEHAND_EXTRACT_REQUESTS),
   }),
   // Two pages. double_blind (the default) judges each side, then compares
   // them; fast only compares.
   compare: (args, wait) => ({
     pageWaitMs: sidePageWaitMs(args.a, args.wait_for, wait) + sidePageWaitMs(args.b, args.wait_for, wait),
-    modelRequests: args.mode === "fast" ? 1 : 3,
+    modelRequests: ifModelJudges(args, args.mode === "fast" ? 1 : 3),
   }),
   act: (args, wait) => {
     const parts: CallParts = { pageWaitMs: openWaitMs(args.wait_for, wait), modelRequests: 0 };
@@ -211,7 +218,9 @@ export function callTimeLimit(
 ): CallTimeLimit | undefined {
   const partsOf = Object.hasOwn(CALL_PARTS, tool.name) ? CALL_PARTS[tool.name] : undefined;
   if (!partsOf) return undefined;
-  const { pageWaitMs: waits, modelRequests } = partsOf(args, pageWaitMs(args.timeout_ms, DEFAULT_PAGE_WAIT_MS));
+  const { pageWaitMs: waits, modelRequests } = isFollowUp(tool.name, args)
+    ? { pageWaitMs: 0, modelRequests: 0 }
+    : partsOf(args, pageWaitMs(args.timeout_ms, DEFAULT_PAGE_WAIT_MS));
   const modelRequestMs = modelRequestAllowanceMs();
   return {
     pageWaitMs: waits,

@@ -263,6 +263,25 @@
             }
           }
         },
+        "dropped_findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
         "screenshot": {
           "anyOf": [
             {
@@ -824,6 +843,26 @@
                       "criterion_id",
                       "description",
                       "recommendation"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "not_scored": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "criterion_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "criterion_id",
+                      "reason"
                     ],
                     "additionalProperties": false
                   }

@@ -11,23 +11,22 @@
 /** Upper bound on the instructions, in characters. */
 export const INSTRUCTIONS_MAX = 4096;
 
-export const SERVER_INSTRUCTIONS = `PixelCheck: a real browser for looking at and using web pages. Screenshots, the page's headings, controls and visible text, console errors, layout width; clicking, typing and form filling; visual review of a page. Works on live sites, deployed previews, local dev servers (localhost), multilingual pages, and pages behind a login.
+export const SERVER_INSTRUCTIONS = `PixelCheck: a real browser for looking at and using web pages. Screenshots, headings, controls, visible text, console errors, layout width; clicking, typing and form filling; visual review of a page. Works on live sites, deployed previews, local dev servers (localhost), multilingual pages, and pages behind a login.
 
-When to use it instead of writing a Playwright script: to look at a page and get a screenshot plus a text summary in one call, to run a short fixed sequence of steps (goto, click, fill, press, wait, scroll, screenshot) and see the result, or to have a vision model review a page. Write your own script for long flows with branching logic.
+When to use it instead of writing a Playwright script: to get a screenshot and a text summary of a page in one call, to run a short fixed sequence of steps (goto, click, fill, press, wait, scroll, screenshot) and see the result, or to review a page by a rubric. Write your own script for long flows with branching logic.
 
 Tools:
-- see: open a URL; returns a screenshot file path, the page summary (dom.summary, dom.text_excerpt), console errors and layout. No API key unless you pass goal (one vision-model answer about the page).
+- see: open a URL; returns a screenshot file path, the page summary (dom.summary, dom.text_excerpt), console errors and layout.
 - act: open a URL and run steps in one browser session. Deterministic steps need no API key; "act" (natural-language) and "note" steps need ANTHROPIC_API_KEY.
-- extract: pull structured data from a page with a model. Needs ANTHROPIC_API_KEY.
-- judge, compare, diagnose: vision-model review of one page, two pages, or a full diagnosis. Need ANTHROPIC_API_KEY.
+- judge, compare, diagnose, extract: review one page, two pages, find what is wrong with a page, or pull data from it. No API key: you do the looking. The reply (status awaiting_judgement) says what to judge and how; tell your user, or call the tool again with judgement_id and answer to have it checked, scored and saved. With ANTHROPIC_API_KEY a model does it in one call.
 - audit_url, explore_url: full audits that write HTML and JSON reports. Need ANTHROPIC_API_KEY. get_last_report reads the latest audit's summary.
 - list_personas, list_scenarios, calibrate_critic: audit configuration in the current project.
 - doctor: checks Node, the browser and the API key; with fix: true it downloads a missing browser. Use it when a browser tool fails to launch.
-- list_capabilities: which tools need which keys, and the environment variables PixelCheck reads.
+- list_capabilities: the keys tools need or can use, and the environment variables.
 
 Limits:
 - Every call starts a new browser. Cookies, logins and page state are not kept between calls, so do a login and the checks after it in one act call.
-- see, act, extract, judge, compare and diagnose stop after their page waits (timeout_ms, default 30 s, per page and act step), the time each model request may take, and 120 s; they close the browser and reply with an error saying so.
+- A page tool stops after its page waits (timeout_ms, default 30 s, per page and act step), the time each model request may take, and 120 s, and replies with an error saying so.
 - Pages on this machine open at localhost, 127.0.0.1 or [::1]. Other private network addresses are blocked unless PIXELCHECK_ALLOW_PRIVATE=1, or PIXELCHECK_ALLOW_HOSTS naming the host (with its port, for a name on this machine), is set in this server's environment (the MCP client must restart the server after it changes). A page opened from elsewhere cannot reach this machine. file:// addresses are not opened; serve the folder over http instead.
 - Screenshots are PNG files on disk, at their real size. To look at one, open the file, or pass inline_image: true to see or act to get it in the reply.
 - Without wait_for, a page is captured after its load event (in act, also after its last step) and up to 3 seconds of settling, which also waits for the page's unfinished requests, an empty app root and a "Loading…" message to go; may_still_be_loading: true means one of these, or the page itself, was still changing when the 3 seconds ran out, or that the page changed between its screenshot and the text read after it. Pass a CSS selector as wait_for to wait for a specific element.

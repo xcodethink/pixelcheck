@@ -85,8 +85,8 @@ export function _resetDeprecationWarningForTests(): void {
  */
 const PRIVATE_FILE = /^(?:(?:result-cache|plan-cache|memory)\.db(?:-wal|-shm)?|cost-ledger\.json|consent\.json|prune-stamp\.json|\.env)$/;
 
-/** Per-call artifact folders (screenshots, page text, extracted data). */
-const PRIVATE_DIRS = new Set(["sees", "acts", "extracts", "judges", "compares", "diagnoses"]);
+/** Per-call artifact folders (screenshots, page text, extracted data), and the judgements. */
+const PRIVATE_DIRS = new Set(["sees", "acts", "extracts", "judges", "compares", "diagnoses", "judgements"]);
 
 /**
  * True when neither `PIXELCHECK_HOME` nor `AUDIT_HOME` is set, so the data

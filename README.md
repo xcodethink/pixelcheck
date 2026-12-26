@@ -82,7 +82,7 @@ pixelcheck doctor --for mcp                                # launches it once an
 claude mcp add --scope user pixelcheck -- pixelcheck-mcp   # Claude Code
 ```
 
-Cursor, Codex and Claude Desktop: see [Register with your client](#register-with-your-client). `see` and `act` with fixed steps need no API key; the tools that call a model say so in their descriptions. Then ask your agent to look at a page. Your agent has eyes.
+Cursor, Codex and Claude Desktop: see [Register with your client](#register-with-your-client). No API key is needed: your agent does the looking and the judging. Then ask your agent to look at a page. Your agent has eyes.
 
 ## Three promises that aren't going anywhere.
 
@@ -490,7 +490,8 @@ npx pixelcheck doctor
 
 The report has two parts:
 
-- **MCP page tools** (`see`, `act` with fixed steps; no API key needed):
+- **MCP page tools and reviews** (`see`, `act` with fixed steps, `judge`,
+  `compare`, `diagnose`, `extract`; no API key needed):
   Node version, platform, proxy, the data directory and disk space, the
   browser binaries, a real headless launch that opens a page, and a
   handshake with the MCP server.
@@ -499,11 +500,11 @@ The report has two parts:
   costs nothing). A value that looks like a placeholder is flagged
   without being sent.
 
-Each part ends with `Ready.` or `Not ready: N blocking failure(s).`. The
-command exits 0 when ready and 1 when any check fails, so CI scripts can
-fail fast before running an audit. If you only use the MCP page tools,
-`--for mcp` lets the first part alone decide the exit code, so a missing
-key does not fail it.
+Each part ends with `Ready.` or `Not ready: ...`. The command exits 0 when no
+check failed and 1 when any did, so CI scripts can fail fast. A missing API
+key is not a failure, since most uses do not need one; the second part then
+says that audits are not ready. If you only use the MCP tools, `--for mcp`
+lets the first part alone decide the exit code.
 
 Add `--verbose` for diagnostic detail, `--skip-network` for offline /
 air-gapped environments, and `--skip-browser` to skip the browser and MCP
@@ -530,6 +531,9 @@ Either path scaffolds:
 - a starter scenario in `scenarios/` (`00-smoke.yaml`; the wizard writes `homepage-smoke.yaml`)
 
 ### 4. Set your API key
+
+Audits on the command line are judged by a model, so they need a key. The MCP
+page tools and reviews do not.
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
@@ -668,9 +672,9 @@ pixelcheck doctor --for mcp      # exit code 0: the page tools are ready
 
 Install it globally. Clients start `pixelcheck-mcp` by name, and a project-local install puts it in `node_modules/.bin`, which is not on the client's PATH. If a client still cannot find it, use the full path that `which pixelcheck-mcp` (Windows: `where pixelcheck-mcp`) prints as the command.
 
-`see`, `act` with fixed steps, `doctor` and the list tools need no API key. `audit_url`, `explore_url`, `judge`, `compare`, `extract`, `diagnose`, `calibrate_critic`, `see` with a `goal`, and the `act` and `note` steps of `act` need `ANTHROPIC_API_KEY` in the server's environment; each client section below shows where it goes.
+Most tools need no API key. `judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`, are done by the AI that calls them: see [Reviews without an API key](#reviews-without-an-api-key). Only `audit_url`, `explore_url`, `calibrate_critic`, and the `act` and `note` steps of `act`, need `ANTHROPIC_API_KEY` in the server's environment; each client section below shows where it goes.
 
-`audit_url`, `explore_url`, `extract` and the `act` step of `act` also need the optional natural-language component. Install it once with `pixelcheck install agent`; no server restart is needed. Until then they answer with that command and open no browser.
+`audit_url`, `explore_url`, the `act` step of `act`, and `extract` when a model does it, also need the optional natural-language component. Install it once with `pixelcheck install agent`; no server restart is needed. Until then they answer with that command and open no browser.
 
 ### Register with your client
 
@@ -776,7 +780,7 @@ Paste these lines into `CLAUDE.md`, `AGENTS.md` or your client's rules file:
 
 `pixelcheck-mcp --version` prints the installed version and `pixelcheck-mcp --help` says what the program is. Started by hand, the server writes `pixelcheck-mcp <version> running on stdio, waiting for an MCP client` to stderr and waits for a client; press Ctrl+C to stop it.
 
-When it connects, the server sends the client a short set of instructions (what PixelCheck is for, which tools need `ANTHROPIC_API_KEY`, and its limits), which clients show to the model. After you upgrade PixelCheck, reconnect the server in your client (Claude Code: `/mcp`); until you do, each tool reply ends with a line naming the installed version and the one still running.
+When it connects, the server sends the client a short set of instructions (what PixelCheck is for, how reviews work, and its limits), which clients show to the model. After you upgrade PixelCheck, reconnect the server in your client (Claude Code: `/mcp`); until you do, each tool reply ends with a line naming the installed version and the one still running.
 
 ### Tools
 
@@ -784,12 +788,12 @@ When it connects, the server sends the client a short set of instructions (what 
 |---|---|---|
 | `audit_url` | preset | You want the full audit pipeline against one URL — agent loop, scoring, JSON + HTML report. |
 | `explore_url` | preset | You want a quick autonomous run with a free-form goal; no scenario YAML needed. |
-| `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional natural-language note. 0 LLM cost when `goal` is omitted. |
+| `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), and the screenshot itself when you ask for it. No API key needed. |
 | `act` | primitive | You want to drive an action sequence (click / fill / scroll / screenshot / natural-language `act` / vision `note`) and get back per-step status + final DOM + screenshot. |
-| `extract` | primitive | You want a typed payload back from a URL — pricing tiers, feature lists, FAQ entries — shaped exactly the way you asked for. Hand the tool a JSON Schema; get back `data` matching it plus DOM / console / screenshot. |
-| `judge` | primitive | You want a rubric-driven critique of one URL — aesthetic polish, dark-pattern risk, or any custom rubric. Returns per-criterion scores (0..10) + severity-graded findings with on-screen locations. 1 vision call. |
-| `compare` | primitive | You want an A/B comparison of two URLs against the same rubric. Default `double_blind` mode judges each side independently then synthesises a comparison (3 vision calls, free of anchoring bias). `fast` mode is 1 call (cheaper, anchored). |
-| `diagnose` | preset | You want a page-health report on one URL: performance, network, pop-ups, cookies, storage and visual findings, each with a severity and the evidence it cites. Needs `ANTHROPIC_API_KEY`. |
+| `extract` | primitive | You want a typed payload back from a URL — pricing tiers, feature lists, FAQ entries — shaped exactly the way you asked for. Hand the tool a JSON Schema; your agent finds the data in the page's text and the tool checks it against the schema. No API key needed. |
+| `judge` | primitive | You want a rubric-driven critique of one URL — aesthetic polish, dark-pattern risk, or any custom rubric. Returns per-criterion scores (0..10) + severity-graded findings with on-screen locations. No API key needed. |
+| `compare` | primitive | You want an A/B comparison of two URLs against the same rubric: a score and a winner per criterion, and the overall winner. No API key needed. |
+| `diagnose` | preset | You want a page-health report on one URL: performance, network, pop-ups, cookies, storage and visual findings, each with a severity and the evidence it cites. No API key needed. |
 | `list_personas` | meta | Discover the personas (a project's `personas/` folder, or the bundled ones): id, country, language, device, locale and viewport. |
 | `list_scenarios` | meta | Discover which scenarios are installed in a project. |
 | `list_capabilities` | meta | Every tool's kind, what it needs (API keys, a browser, project folders), result schema and cost band, plus the environment variables PixelCheck reads and the result-cache state, in under 10,000 characters. Call it to find out which tools need an API key, what a call may cost, or which environment variables apply. |
@@ -798,6 +802,31 @@ When it connects, the server sends the client a short set of instructions (what 
 | `doctor` | meta | You want to know whether PixelCheck is ready: Node, the browser (a real launch), the MCP page tools, the API key. `fix: true` downloads a missing browser. |
 
 A page tool's `status` says whether the call worked, not what the site answered: a URL that answers 404 or 500 still opens, and the reply describes the error page the site sent. When the page answered with a status of 400 or above, the reply of `see`, `act`, `extract` and `diagnose` ends with a line that names it, for example `The page answered HTTP 404 (Not Found).` The status comes from the reply's network log, which does not say which frame a document belongs to, so the line is given only when every answer for the page's address agrees (redirects aside). There is no line from `judge`, which keeps no log; none when those answers disagree, one has no status yet, or one failed; none when the log was cut at its 500-request limit, since the page's own answer may be among the requests left out; and none for a page that changed its address with `history.pushState` after it loaded. When `PIXELCHECK_UPSTREAM_RESOLVES=1` had the proxy set by `HTTP_PROXY` or `ALL_PROXY` in the server's environment fetch a plain-http page itself, a 502, 503 or 504 may be that proxy's own answer, and the line says so.
+
+#### Reviews without an API key
+
+`judge`, `compare`, `diagnose` and `extract` take two calls. PixelCheck does what an AI cannot: it opens the page, takes the pictures at full size, measures, checks the answer and keeps the record. The AI that called it does the judging.
+
+1. The first call opens the page and replies with `status: "awaiting_judgement"`: what to judge and by which criteria, the page's image (or, for `extract`, its text), an `answer_format`, and a `judgement_id`.
+2. The agent looks. It can tell you what it found right away, or call the same tool again with `judgement_id` and `answer`. That second call opens no page. It checks the answer, works out the scores or the winners, and saves the result.
+
+```jsonc
+// First call
+{ "url": "https://example.com/pricing", "rubrics": ["aesthetic"] }
+// Second call, to the same tool
+{ "judgement_id": "3f9a2c1d5e6b7a80", "answer": { "verdicts": [ { "criterion_id": "typography", "score": 6, "rationale": "..." } /* , ... */ ] } }
+```
+
+- **A bad answer is refused** with every problem named (a criterion left out, a score of 11, data that does not fit the schema), and nothing is saved. Correct it and send it again.
+- **A tall page has several images.** The reply shows the first; the files of all are listed, and `image_part` with the `judgement_id` shows another one.
+- **What a picture cannot show is not scored.** For four dark patterns that take more than one look (`forced_continuity`, `obstruction`, `bait_and_switch`, `nagging`) the agent may answer `cannot_tell`. Those are listed under `not_scored` and do not count in the total.
+- **`compare` shows the two pages as the first and the second**, in an order picked at random, without their addresses. The result says which was which. The scores of one agent that sees both pages are not blind; `mode: "single_pass"` in the result says so.
+- **`diagnose` leaves out a finding that cites nothing that was measured**, and lists it under `dropped_findings`.
+- A judgement can be answered for 24 hours.
+
+`see` with a `goal` replies with the picture and the question, for the agent to answer itself.
+
+**With `ANTHROPIC_API_KEY` in the server's environment**, a model does all of this in one call, at the price of its requests. `judge_by: "caller"` or `"model"` in a call, or `PIXELCHECK_JUDGE_BY` for the server, chooses.
 
 #### `see` — one-shot navigation snapshot
 
@@ -877,7 +906,7 @@ After a `click`, `fill`, `press` or `act` step, the page gets up to 3 seconds to
 
 #### `extract` — schema-bound structured extraction
 
-Hand the tool a JSON Schema describing the payload you want; get back `data` matching the shape. One LLM call per invocation. Always Stagehand (extract is fundamentally LLM-driven; there is no deterministic alternative for "give me an arbitrarily-shaped object"), so it needs the optional component (`pixelcheck install agent`).
+Hand the tool a JSON Schema describing the payload you want; get back `data` matching the shape. Without an API key the first reply holds the page's visible text with its links and controls (`page_text`; past 20,000 characters the rest is in `page_text_file`), your agent finds the data in it, and the second call checks it against your schema: see [Reviews without an API key](#reviews-without-an-api-key). With a key, one model call through Stagehand reads the page instead, which needs the optional component (`pixelcheck install agent`).
 
 ```jsonc
 // MCP tools/call arguments
@@ -914,15 +943,15 @@ JSON Schema subset accepted (the converter rejects everything else with a precis
 | `type: ["string", "null"]` (nullable shorthand) | `$ref`, `patternProperties`, `dependencies` |
 | `properties`, `required`, `items`, `enum`, `description`, `nullable` | `if` / `then` / `else`, `const` (use a single-element `enum` instead) |
 | `additionalProperties` (accepted, ignored — `z.object` strips by default) | |
-| `pattern`, `minLength`, `maxLength`, `minimum`, `maximum` (accepted, not enforced — the LLM does not honour them) | |
+| `pattern`, `minLength`, `maxLength`, `minimum`, `maximum` (accepted, not enforced) | |
 
-The root must be `type: "object"` because Stagehand's `extract()` requires an object schema. A bare `{ properties: {…} }` (no `type`) is accepted as object-shorthand.
+The root must be `type: "object"`. A bare `{ properties: {…} }` (no `type`) is accepted as object-shorthand.
 
-Returns an `ExtractResult` (see [docs/schemas/extract-result.schema.json](./docs/schemas/extract-result.schema.json)) with `engine: "stagehand"`, `data` (matching your schema), `schema_used` / `instruction_used` / `selector_used` (echoed for client-side re-validation and debugging), `dom` / `console` / `screenshot`, and `cost_usd` derived from Stagehand's `metrics.extractPromptTokens` × `estimateCost(model, …)`. The `data.json` artefact is also persisted alongside the screenshot for replay. If a tight cost-guard cap trips during `recordUsage`, `status` flips to `"error"` but `data` and `cost_usd` are still surfaced (partial-success). Artefacts land under `$AUDIT_EXTRACTS_DIR` or `~/.pixelcheck/extracts/<UTC-iso>-<rand6>/`. See [ADR-013](./docs/decisions/ADR-013-extract-primitive.md) for design rationale.
+Returns an `ExtractResult` (see [docs/schemas/extract-result.schema.json](./docs/schemas/extract-result.schema.json)) with `engine` (`"caller"` when your agent found the data, `"stagehand"` when a model did), `data` (matching your schema), `schema_used` / `instruction_used` / `selector_used` (echoed for client-side re-validation and debugging), `dom` / `console` / `screenshot`, and `cost_usd` (0 without a model; else derived from Stagehand's token counts). The `data.json` artefact is also persisted alongside the screenshot for replay. If a tight cost-guard cap trips during `recordUsage`, `status` flips to `"error"` but `data` and `cost_usd` are still surfaced (partial-success). Artefacts land under `$AUDIT_EXTRACTS_DIR` or `~/.pixelcheck/extracts/<UTC-iso>-<rand6>/`. See [ADR-013](./docs/decisions/ADR-013-extract-primitive.md) for design rationale.
 
 #### `judge` — rubric-driven page critic
 
-Score one URL against a rubric — aesthetic polish, dark-pattern risk, or any custom criteria you supply. One vision call per invocation. Built-in rubrics are reified data in `src/core/critics/`; the criterion ids are part of the public contract so consumers can join verdicts back to the rubric across runs.
+Score one URL against a rubric — aesthetic polish, dark-pattern risk, or any custom criteria you supply. Your agent judges, or one vision call does when there is a key: see [Reviews without an API key](#reviews-without-an-api-key). Built-in rubrics are reified data in `src/core/critics/`; the criterion ids are part of the public contract so consumers can join verdicts back to the rubric across runs.
 
 ```jsonc
 // MCP tools/call arguments
@@ -951,7 +980,9 @@ Returns a `JudgeResult` (see [docs/schemas/judge-result.schema.json](./docs/sche
 
 #### `compare` — A/B page comparison
 
-Run an A/B comparison of two pages against a shared rubric. Default mode is **`double_blind`**: judge each side independently (parallel) with the same rubric, then run ONE synthesis vision call that sees both screenshots side-by-side with the prior judgements as context. Three vision calls total; wall-clock ≈ two calls because the judges run in parallel. This mirrors commercial UX-review practice — Nielsen Norman, Baymard Institute — where each candidate is evaluated independently before the comparison synthesis. The reason is anchoring bias: when a model is asked to score two pages in one prompt, absolute scores get pulled toward the difference between them, not the page itself.
+Run an A/B comparison of two pages against a shared rubric. Without an API key your agent scores both pages: see [Reviews without an API key](#reviews-without-an-api-key). The two modes below are for a model, with a key.
+
+The default is **`double_blind`**: judge each side independently (parallel) with the same rubric, then run ONE synthesis vision call that sees both screenshots side-by-side with the prior judgements as context. Three vision calls total; wall-clock ≈ two calls because the judges run in parallel. This mirrors commercial UX-review practice — Nielsen Norman, Baymard Institute — where each candidate is evaluated independently before the comparison synthesis. The reason is anchoring bias: when a model is asked to score two pages in one prompt, absolute scores get pulled toward the difference between them, not the page itself.
 
 `fast` mode collapses to a single side-by-side vision call — cheaper (~3× cheaper) but anchored. Opt in for batch comparisons (e.g. evaluating 100 competitors overnight) where the cost ratio matters more than per-call accuracy.
 
@@ -969,7 +1000,7 @@ In `fast` mode, and in the synthesis call of `double_blind`, each side is a sing
 
 Per-side `viewport` lets you compare e.g. desktop A vs mobile B. Either side may be a pre-captured snapshot from a prior `see` / `extract` / `judge` call (`{ "capture": { ... } }`); the tool will skip the browser for that side.
 
-Returns a `CompareResult` (see [docs/schemas/compare-result.schema.json](./docs/schemas/compare-result.schema.json)) with `mode`, `rubrics`, `criteria`, `side_a` / `side_b` (each carrying the embedded JudgeResult in double_blind mode + per-side screenshot + artefacts dir), `per_criterion[]` (`{ criterion_id, score_a, score_b, winner: "a"|"b"|"tie", rationale }`), `overall_winner`, `summary`, and total `cost_usd`. Artefacts land under `$AUDIT_COMPARES_DIR` or `~/.pixelcheck/compares/<UTC-iso>-<rand6>/` with `a/` and `b/` subdirs and a `compare.json` sidecar.
+Returns a `CompareResult` (see [docs/schemas/compare-result.schema.json](./docs/schemas/compare-result.schema.json)) with `mode`, `rubrics`, `criteria`, `side_a` / `side_b` (each carrying the embedded JudgeResult in double_blind mode + per-side screenshot + artefacts dir), `per_criterion[]` (`{ criterion_id, score_a, score_b, winner: "a"|"b"|"tie", rationale }`), `overall_winner` (the side that won more criteria; when the judge named the other one, `summary` says so), `summary`, and total `cost_usd`. Artefacts land under `$AUDIT_COMPARES_DIR` or `~/.pixelcheck/compares/<UTC-iso>-<rand6>/` with `a/` and `b/` subdirs and a `compare.json` sidecar.
 
 #### `list_capabilities` — self-describe
 
@@ -1048,7 +1079,8 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 
 | Variable | Default | What it does |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | unset | Key for the tools and audits that call a model. `see`, `act` with fixed steps, `doctor` and the list tools work without it. |
+| `ANTHROPIC_API_KEY` | unset | Key for audits, `calibrate_critic`, and the `act` and `note` steps of `act`. Everything else works without it. With it, a model instead of your agent does `judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`. |
+| `PIXELCHECK_JUDGE_BY` | unset | Who does those five: `caller`, the AI that calls the tool, at no cost, or `model`. Unset, it is a model when `ANTHROPIC_API_KEY` is set and the caller when it is not. A call's `judge_by` argument wins over it. |
 | `PIXELCHECK_HOME` | `~/.pixelcheck` | Folder for PixelCheck's own files: caches, the cost ledger, per-call artifacts and notices. |
 | `PIXELCHECK_DIAGNOSTICS` | `summary` | `full` puts all page diagnostics in the replies of `see` and `act`, in place of a one-line summary and the path of a file. A call's `diagnostics` argument wins over it. |
 | `PIXELCHECK_INLINE_IMAGE` | unset | `1` puts the screenshot in the replies of `see` and `act` as an image. A call's `inline_image` argument wins over it. |
@@ -1198,6 +1230,7 @@ window skip prune entirely).
 | `AUDIT_JUDGES_RETENTION_DAYS` | 30 | Same, for `judge` |
 | `AUDIT_COMPARES_RETENTION_DAYS` | 30 | Same, for `compare` |
 | `AUDIT_DIAGNOSE_RETENTION_DAYS` | 30 | Same, for `diagnose` (its directory is `~/.pixelcheck/diagnoses`) |
+| `AUDIT_JUDGEMENTS_RETENTION_DAYS` | 30 | Same, for the material of reviews your agent does (its directory is `~/.pixelcheck/judgements`) |
 | `AUDIT_<KIND>_DIR` | `~/.pixelcheck/<kind>` | Custom storage dir per kind; for `diagnose` it is `AUDIT_DIAGNOSE_DIR` |
 
 Setting a retention to `0` means **infinite retention** (skip prune for that kind), matching how every Linux retention tool behaves. To bulk-delete a kind, use `rm -rf ~/.pixelcheck/<kind>` directly.

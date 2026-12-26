@@ -17,7 +17,7 @@ import {
   type DoctorProbes,
   type DoctorReport,
 } from "../src/commands/doctor.js";
-import { SECTION_TITLES, exitCodeFor, sectionFailures } from "../src/commands/doctor-sections.js";
+import { SECTION_TITLES, auditsReady, exitCodeFor, sectionFailures } from "../src/commands/doctor-sections.js";
 
 let tmpRoot: string;
 const savedKey = process.env.ANTHROPIC_API_KEY;
@@ -65,14 +65,19 @@ describe("two sections", () => {
     expect(check(r, "Headless-shell binary").section).toBe("mcp");
   });
 
-  it("without a key: the page tools are ready, audits are not", async () => {
+  it("without a key: the page tools are ready, audits are not, and nothing has failed", async () => {
     const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
-    expect(check(r, "ANTHROPIC_API_KEY").status).toBe("fail");
+    expect(check(r, "ANTHROPIC_API_KEY").status).toBe("skip");
     expect(sectionFailures(r.checks, "mcp")).toBe(0);
-    expect(sectionFailures(r.checks, "audit")).toBeGreaterThan(0);
+    expect(sectionFailures(r.checks, "audit")).toBe(0);
+    expect(auditsReady(r.checks)).toBe(false);
     expect(exitCodeFor(r.checks, "mcp")).toBe(0);
-    expect(exitCodeFor(r.checks, "all")).toBe(1);
-    expect(r.exitCode).toBe(1);
+    expect(exitCodeFor(r.checks, "all")).toBe(0);
+    expect(r.exitCode).toBe(0);
+
+    process.env.ANTHROPIC_API_KEY = "sk-ant-test-1234";
+    const withKey = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
+    expect(auditsReady(withKey.checks)).toBe(true);
   });
 
   it("renders both sections, each with its verdict, and keeps the summary last", async () => {
@@ -83,8 +88,21 @@ describe("two sections", () => {
     expect(mcpAt).toBeGreaterThanOrEqual(0);
     expect(auditAt).toBeGreaterThan(mcpAt);
     expect(lines.slice(mcpAt, auditAt)).toContain("  Ready.");
-    expect(lines.slice(auditAt).some((l) => /^ {2}Not ready: \d+ blocking failure\(s\)\.$/.test(l))).toBe(true);
-    expect(lines.at(-1)).toMatch(/blocking failure\(s\)/);
+    expect(lines.slice(auditAt)).toContain("  Not ready: ANTHROPIC_API_KEY is not set.");
+    expect(lines.at(-1)).toMatch(/The page tools and reviews are ready; audits need ANTHROPIC_API_KEY\.$/);
+  });
+
+  it("counts the failures of a section that has any", async () => {
+    process.env.ANTHROPIC_API_KEY = "sk-ant-test-1234";
+    const r = await runDoctor({
+      projectDir: tmpRoot,
+      skipBrowser: true,
+      verifyKey: true,
+      probes: probes({ verifyKey: async () => ({ kind: "rejected", status: 401 }) }),
+    });
+    const lines = renderDoctorReport(r);
+    expect(lines.slice(lines.indexOf(SECTION_TITLES.audit))).toContain("  Not ready: 1 blocking failure(s).");
+    expect(lines.at(-1)).toMatch(/^1 blocking failure\(s\)/);
   });
 });
 
