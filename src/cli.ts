@@ -80,6 +80,7 @@ import {
   type Shell,
 } from "./commands/completions.js";
 import { INSTALL_COMPONENTS, installComponent } from "./commands/install-components.js";
+import { recordCommand, type RecordCommandOptions } from "./commands/record.js";
 import { testCommand, type TestCommandOptions } from "./commands/test.js";
 import {
   runInitInteractive,
@@ -885,6 +886,22 @@ program
     process.exit(await testCommand(files, testOpts, { out: console.log, err: console.error }));
   });
 
+// ── record command: a test out of what a person does ────────────────
+
+program
+  .command("record")
+  .description(
+    "Open Playwright's recorder on a page, and save what you do there as a Playwright test of this project. " +
+      "What you type is not saved: the test reads it from environment variables. Needs `pixelcheck install --headed`.",
+  )
+  .argument("<url>", "The page to begin at, such as http://localhost:3000/login")
+  .requiredOption("--output <file>", "The test to write, in this project, such as tests/e2e/login.spec.ts")
+  .option("--keep-values", "Save what is typed into ordinary fields, such as an email address or a city, in the test. Passwords, codes, card numbers and tokens are never saved")
+  .option("--overwrite", "Replace the file when it is there")
+  .action(async (url: string, recordOpts: RecordCommandOptions) => {
+    process.exit(await recordCommand(url, recordOpts, { out: console.log, err: console.error }));
+  });
+
 // ── install command: download the browser binary pixelcheck needs ───
 
 program
@@ -900,7 +917,7 @@ program
   )
   .option(
     "--headed",
-    "Also install full Chromium (only needed for `--headed` runs)",
+    "Also install full Chromium (only needed for `--headed` runs and `pixelcheck record`)",
   )
   .action(async (component: string | undefined, installOpts: { headed?: boolean }) => {
     const progress = (line: string) => console.log(chalk.gray(`  ${line}`));

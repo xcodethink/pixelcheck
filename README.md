@@ -423,6 +423,15 @@ pixelcheck test --update-baselines            # accept the new look of the pages
 
 Tests are ordinary Playwright files that import from `@playwright/test`, so they run without PixelCheck too. A project that has its own `@playwright/test` is tested with that copy, any other with the one PixelCheck brings, and the last line of a run says which. The exit code is 0 when all pass, 1 when a test fails, 2 when no test could be run and 130 when the run was interrupted. The report, and the trace and screenshot of each failure, are in `reports/tests/`.
 
+To write a test by using the site, record it. Your agent can do the same with [`save_test`](#save-test).
+
+```bash
+pixelcheck install --headed                   # once: the browser with a window
+pixelcheck record http://localhost:3000/login --output tests/e2e/login.spec.ts
+```
+
+This opens Playwright's own recorder, and saves the test when you close the browser window. Nothing you typed is in the file: the test reads it from environment variables, which the command lists. With `--keep-values`, what you typed into ordinary fields, such as an email address or a city, is kept; passwords, codes, card numbers and tokens never are. The recorder's window is an ordinary browser that the network guard does not check.
+
 Your tests are your own code: they run with your user's rights, and the network guard of the MCP tools does not apply to them. See [docs/running-tests.md](docs/running-tests.md) for how files are found, baseline images, time limits and what stays on disk.
 
 ## Quick Start
@@ -442,7 +451,7 @@ box, or `PIXELCHECK_SKIP_BROWSER_DOWNLOAD=1` — fetch them on demand with:
 
 ```bash
 npx pixelcheck install            # headless audits (default)
-npx pixelcheck install --headed   # also fetch full Chromium for --headed runs
+npx pixelcheck install --headed   # also fetch full Chromium for --headed runs and `record`
 npx pixelcheck install ffmpeg     # only this one: headless-shell, ffmpeg or chromium
 ```
 

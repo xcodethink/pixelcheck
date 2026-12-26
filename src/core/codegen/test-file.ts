@@ -18,6 +18,8 @@ export interface TestFileTarget {
   file: string;
   /** Replace the file when it is there. */
   overwrite?: boolean;
+  /** How the caller says so, for the message when it did not. */
+  toReplace?: string;
 }
 
 export interface TestFile {
@@ -58,7 +60,7 @@ function partThere(p: string): { there: string; missing: string[] } {
 }
 
 /** Check where a test is to be written. Throws a {@link TestFileError} that says what to change. */
-export function checkTestFile({ file, overwrite }: TestFileTarget): TestFile {
+export function checkTestFile({ file, overwrite, toReplace = "overwrite: true" }: TestFileTarget): TestFile {
   const refuse = (why: string): never => {
     throw new TestFileError(`${JSON.stringify(file)} cannot be used for the test: ${why}.`);
   };
@@ -84,8 +86,13 @@ export function checkTestFile({ file, overwrite }: TestFileTarget): TestFile {
   if (!fs.existsSync(base) || !isInside(project, path.join(fs.realpathSync(base), ...missing))) return refuse(outside);
   if (missing.length > 0 && !fs.statSync(base).isDirectory()) return refuse(`${path.basename(base)} is a file, not a folder`);
   if (there && !there.isFile()) return refuse("it is there and is not a file");
-  if (there && !overwrite) return refuse("it is already there. Choose another name, or pass overwrite: true to replace it");
+  if (there && !overwrite) return refuse(`it is already there. Choose another name, or pass ${toReplace} to replace it`);
   return { path: full, shown: path.relative(project, full).split(path.sep).join("/"), project };
+}
+
+/** The title of a test nobody named: that of its file. */
+export function testTitle(file: string): string {
+  return file.replace(/^.*\/|\.\w+\.ts$/g, "");
 }
 
 function errorCode(err: unknown): unknown {

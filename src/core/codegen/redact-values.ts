@@ -81,6 +81,12 @@ function isOrdinaryText(value: string): boolean {
   return value.length < 6 || (value.length <= 12 && /^(?:[A-Z]?[a-z]+|[A-Z]+)$/.test(value));
 }
 
+/** A pattern for `value`. A short one counts only where it stands alone, as in {@link secretMask}. */
+function anywhere(value: string): string {
+  const pattern = value.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+  return value.length < 8 ? `(?<![A-Za-z0-9])${pattern}(?![A-Za-z0-9])` : pattern;
+}
+
 /** A name for a variable out of any text: `user[pin]` becomes `TEST_USER_PIN`. */
 function variableName(hint: string): string {
   const words = hint
@@ -151,7 +157,7 @@ export class TestSecrets {
   private readonly origins = new Map<string, { hint: string; what: string }>();
   private readonly list: TestVariable[] = [];
   private known: string[] = [];
-  private mask: ((text: string) => string) | undefined;
+  private masks: Record<"text" | "place", (text: string) => string> | undefined;
 
   /** `ofProject`: secrets of the environment and its `.env` files, which the run may have used. */
   constructor(private readonly ofProject: readonly string[]) {}
@@ -162,7 +168,7 @@ export class TestSecrets {
     if (value.length < MIN_CHARS || /\p{Cs}/u.test(value) || this.known.includes(value)) return;
     this.known.push(value);
     this.origins.set(value, { hint, what });
-    this.mask = undefined;
+    this.masks = undefined;
   }
 
   /** The same for the secrets in an address. */
@@ -174,11 +180,13 @@ export class TestSecrets {
     return this.list;
   }
 
-  /** Whether `text` is or holds a secret. */
-  isIn(text: string): boolean {
+  /** Whether `text` is or holds a secret. In a `place` (see {@link CodeText}) an ordinary word is none. */
+  isIn(text: string, place = false): boolean {
+    if (looksLikeSecretValue(text) || isCardNumber(text) || (!place && this.ofProject.includes(text))) return true;
     // `AUTH_PROVIDER=google` does not make every text with that word one.
-    this.mask ??= secretMask([...this.known, ...this.ofProject.filter((value) => !isOrdinaryText(value))]);
-    return looksLikeSecretValue(text) || isCardNumber(text) || this.ofProject.includes(text) || this.mask(text) !== text;
+    const strong = this.ofProject.filter((value) => !isOrdinaryText(value));
+    this.masks ??= { text: secretMask([...this.known, ...strong]), place: secretMask([...this.known.filter((value) => !isOrdinaryText(value)), ...strong]) };
+    return this.masks[place ? "place" : "text"](text) !== text;
   }
 
   /** Whether a value of made-up data is a secret: by its name, unless it is only a word. */
@@ -190,7 +198,8 @@ export class TestSecrets {
   variable(value: string, hint: string, what: string): string {
     this.add(value, hint, what);
     const origin = this.origins.get(value) ?? { hint, what };
-    const base = variableName(origin.hint);
+    // A name on the page can hold a secret, too.
+    const base = variableName(this.isIn(origin.hint, true) ? "value" : origin.hint);
     // A short value, the digit of a code, is only the same one in the same field.
     const key = value.length < MIN_CHARS ? `${base} ${value}` : value;
     let name = this.names.get(key);
@@ -208,12 +217,34 @@ export class TestSecrets {
     return this.isIn(value) ? this.variable(value, hint, what) : stringCode(value);
   }
 
-  /** The code of an address, its secrets put back when the test runs. */
-  address(address: string, what: string): string {
+  /**
+   * The code of an address, its secrets put back when the test runs.
+   * `rest` writes the parts between them.
+   */
+  address(address: string, what: string, rest: (part: string) => string = stringCode): string {
     return addressParts(address)
       .filter((part) => part !== "")
-      .map((part) => (typeof part === "string" ? stringCode(part) : part.code(this.variable(part.value, part.hint, inAddress(part.hint, what)))))
+      .map((part) => (typeof part === "string" ? rest(part) : part.code(this.variable(part.value, part.hint, inAddress(part.hint, what)))))
       .join(" + ");
+  }
+
+  /**
+   * The code of a text with each secret of the run in it read from its
+   * variable: as it is, or in an address encoded. `rest` writes the parts
+   * between them. In a `place` (see {@link CodeText}) an ordinary word is left.
+   */
+  filledIn(text: string, rest: (part: string) => string, { place = false, inUrl = false } = {}): string {
+    const values = new Map(this.known.filter((value) => !place || !isOrdinaryText(value)).map((value) => [inUrl ? encodeURIComponent(value) : value, value]));
+    if (values.size === 0) return rest(text);
+    const forms = [...values.keys()].sort((a, b) => b.length - a.length).map(anywhere);
+    const parts = text.split(new RegExp(`(${forms.join("|")})`)).flatMap((part, i) => {
+      if (part === "") return [];
+      if (i % 2 === 0) return [{ code: rest(part), variable: false }];
+      const variable = this.variable(values.get(part)!, "value", "a value of the run");
+      return [{ code: inUrl ? `encodeURIComponent(${variable})` : variable, variable: !inUrl }];
+    });
+    if (parts.length === 0) return stringCode("");
+    return parts.length === 1 ? parts[0]!.code : parts.map(({ code, variable }) => (variable ? `(${code})` : code)).join(" + ");
   }
 
   /**

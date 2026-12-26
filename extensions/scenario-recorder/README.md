@@ -30,7 +30,7 @@ The extension icon appears in the toolbar. Pin it for easy access.
 |---|---|
 | Navigation / first visit | `visit` step |
 | Click on link / button / anything | `act` step with natural-language instruction + `selector_hint` |
-| Form field change | `act` step "Type ... into the ... field" + `selector_hint` |
+| Form field change | `act` step such as `Type "${env.TEST_EMAIL}" into the Email field` + `selector_hint` |
 | Form submit | `act` step "Submit the form" |
 | Enter / Escape key | `act` step "Press Enter" |
 
@@ -53,9 +53,16 @@ natural-language instructions; hints are a fallback.
 
 ## Privacy
 
+- **What you type is never kept**, not in the browser's storage either. The
+  step names an environment variable instead, such as `${env.TEST_EMAIL}`, after
+  the field's label. Set it before you run the scenario.
 - **Password fields are never recorded.** The content script explicitly
   ignores any `<input type="password">` change event.
-- **Long input values are truncated** to 40 characters in storage.
+- **Credentials are taken out of addresses**: a user name and password, and
+  parameters such as `token`, `code` or `session`. A long random part of the
+  path becomes `REMOVED`, so put the right address in the scenario by hand.
+- **At most 60 characters of a page's text** are kept for a step. Read the file
+  before you share it: a page can show personal data in fewer.
 - **Nothing leaves your browser.** The extension uses `chrome.storage.local`
   only — no background fetches, no analytics.
 
@@ -74,4 +81,6 @@ The authoritative compile logic lives at
 `tests/recorder-core.test.ts` (round-tripped through the auditor's
 `ScenarioSchema`). The `popup.js` inlines a simplified version so the
 extension runs without a bundler — when changing either, keep the two
-in sync or run a build step.
+in sync or run a build step. What is left out of a scenario is decided in one
+place, `privacy.js`, which all of them load. `tests/recorder-extension.test.ts`
+runs the extension's own files.

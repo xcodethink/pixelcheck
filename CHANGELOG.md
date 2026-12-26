@@ -35,6 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   numbers and tokens become environment variables, which the reply lists,
   and no file is written when one of them would still be in it. A step in
   plain words becomes a comment, and the test is then marked `test.fixme`.
+- **`pixelcheck record <url> --output <file>`** opens Playwright's recorder
+  and saves what you do there as a test of your project. What you type is not
+  saved: the test reads it from environment variables, which the command
+  lists. `--keep-values` keeps what you type into ordinary fields; passwords,
+  codes, card numbers and tokens are never kept. It needs the browser with a
+  window (`pixelcheck install --headed`).
 - **`judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`, work
   without an API key.** The AI that calls them does the judging. The first
   call opens the page and replies with `status: "awaiting_judgement"`: the
@@ -399,6 +405,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when it is installed, since the step's code may call `ctx.stagehand`. Every
   other scenario is driven over a pipe only the audit itself can use, and
   gives the same results.
+- **The scenario recorder extension no longer writes what you type.** Values
+  other than passwords, tokens in addresses and long page texts got into the
+  scenarios it exports, and into the browser's storage. A step now names an
+  environment variable, such as `${env.TEST_EMAIL}`; credentials are taken
+  out of addresses, and at most 60 characters of a page's text are kept.
+  Reload the extension from this version's folder, and look through
+  scenarios you recorded with an earlier one before you share them.
 
 ### Known limits
 

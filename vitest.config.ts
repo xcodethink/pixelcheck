@@ -122,6 +122,7 @@ export default defineConfig({
       "tests/integration/test-runner.test.ts",
       "tests/integration/mcp-run-tests.test.ts",
       "tests/integration/mocks.test.ts",
+      "tests/integration/record.test.ts",
       "tests/integration/save-test.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-

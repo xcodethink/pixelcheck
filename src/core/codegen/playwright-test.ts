@@ -18,7 +18,7 @@ import type { ActStep } from "../primitives/act.js";
 import type { WaitFor } from "../primitives/see.js";
 import { REDACTED, redactUrl } from "../url-redaction.js";
 import { isSecretField, isSecretName, nameInSelector, quoted, TestSecrets, type CodeText, type FieldFacts, type TestVariable } from "./redact-values.js";
-import { numbersOpen, objectCode, patternOf, stringCode } from "./source-text.js";
+import { objectCode, patternOf, stringCode } from "./source-text.js";
 
 export { NotWritableError } from "./redact-values.js";
 

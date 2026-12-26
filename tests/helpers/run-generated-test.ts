@@ -48,7 +48,7 @@ export async function runGenerated(code: string, env: Record<string, string> = {
         if (/^\d+$/.test(name)) return recorder(`${path}[${name}]`);
         return (...args: unknown[]) => {
           const call = `${path}.${name}(${args.map(shown).join(", ")})`;
-          const builds = /^(locator|getBy\w+|first|not|mouse|keyboard)$/.test(name);
+          const builds = /^(locator|getBy\w+|filter|first|nth|not|mouse|keyboard)$/.test(name);
           if (!builds) run.calls.push(call);
           if (name === "route") run.routes.push({ url: args[0] as string, handler: args[1] as (route: unknown) => unknown });
           return recorder(name === "waitForEvent" ? `<${String(args[0])}>` : call);

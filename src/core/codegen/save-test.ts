@@ -9,7 +9,7 @@
  */
 import { secretValues } from "../test-runner/secret-values.js";
 import { NotWritableError, playwrightTest, type RecordedRun } from "./playwright-test.js";
-import { checkTestFile, TestFileError, writeTestFile, type TestFileTarget } from "./test-file.js";
+import { checkTestFile, TestFileError, testTitle, writeTestFile, type TestFileTarget } from "./test-file.js";
 import type { ActStep } from "../primitives/act.js";
 import type { PageProblem } from "../block-page.js";
 import type { TestVariable } from "./redact-values.js";
@@ -87,7 +87,7 @@ export function saveTest(save: SaveTest, run: FinishedRun): SavedTest {
     const why = whyNot(run);
     if (why !== undefined) return not(why);
     if (!run.end) return not("The call did not succeed, and a test is saved only when it does.");
-    const name = (save.name ?? file.replace(/^.*\/|\.\w+\.ts$/g, "")).replace(/\s+/g, " ").trim();
+    const name = (save.name ?? testTitle(file)).replace(/\s+/g, " ").trim();
     const { code, env, fixme, notes } = playwrightTest({
       ...run,
       end: run.end,
