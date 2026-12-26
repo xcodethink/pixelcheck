@@ -17,7 +17,7 @@ import type { BrowserContext, Page } from "playwright";
 import { CallCancelledError, runInCallScope, settlesWithin } from "../call-scope.js";
 import { deleteAtExit, keepAtExit } from "../delete-at-exit.js";
 import { getLogger } from "../logger.js";
-import { followPage } from "../net-guard/navigation.js";
+import { followPage, passOverRefusedSite, placeOf } from "../net-guard/navigation.js";
 import { PageNotAnsweringError, withinReadLimit } from "../page-read-limit.js";
 import type { NetGuardPolicy } from "../net-guard/policy.js";
 import {
@@ -35,6 +35,8 @@ import { SessionArgumentError, SessionError, type SessionNotice } from "./errors
 import type { SessionBrowser, SessionLauncher } from "./launch.js";
 import type { SessionSettings, Viewport } from "./options.js";
 import type { SessionRecords } from "./records.js";
+import { SavedLogin } from "./saved-login.js";
+import { SiteScope } from "./site-scope.js";
 import { Turns } from "./turns.js";
 
 const log = getLogger("session");
@@ -93,6 +95,11 @@ export interface SessionLease {
    * the tab is replaced.
    */
   checkAfterFailure(): Promise<SessionError | undefined>;
+  /**
+   * Add to the notices what is known only when the call's work is done:
+   * where its tabs were kept from going, and whether the sign-in is saved.
+   */
+  addClosingNotices(): Promise<void>;
 }
 
 export interface LeaseRequest {
@@ -107,6 +114,8 @@ export class BrowserSession {
   readonly id = `session-${randomBytes(8).toString("hex")}`;
   readonly turns: Turns;
   private readonly scope: NetGuardScope;
+  private readonly sites: SiteScope | undefined;
+  private readonly login: SavedLogin | undefined;
   /** Ends a launch that is under way. Not aborted once the browser is there, which has its own close. */
   private readonly launching = new AbortController();
   private starting: Promise<void> | undefined;
@@ -115,24 +124,27 @@ export class BrowserSession {
   /** The size a call last asked for, for the tabs after it too. */
   private viewport: Viewport | undefined;
   private readonly crashed = new WeakSet<object>();
-  /** A tab the session itself is opening does not count towards the limit. */
+  /** Set while the session itself opens a tab, which does not count towards the limit and is no page's doing. */
   private ownTab = false;
   private tempDir: string | undefined;
   private notices: SessionNotice[] = [];
   private timeouts = 0;
   private lastUsed = performance.now();
   private idleTimer: NodeJS.Timeout | undefined;
-  private ending: Promise<void> | undefined;
+  private ending: Promise<boolean> | undefined;
 
   constructor(
     readonly name: string,
     readonly settings: SessionSettings,
     private readonly deps: SessionDeps,
     /** Called once, as soon as the session is over; `closed` settles when its browser is gone too. */
-    private readonly onEnd: (session: BrowserSession, how: SessionEnd, closed: Promise<void>) => void,
+    private readonly onEnd: (session: BrowserSession, how: SessionEnd, closed: Promise<unknown>) => void,
   ) {
     this.turns = new Turns(name, deps.turnWaitMs);
     this.scope = newNetGuardScope(deps.policy());
+    const { sites, profile } = settings;
+    if (sites) this.sites = this.scope.sites = new SiteScope(sites);
+    if (profile !== undefined && this.sites) this.login = new SavedLogin(profile, this.sites);
   }
 
   get over(): boolean {
@@ -153,6 +165,11 @@ export class BrowserSession {
 
   get unusedMs(): number {
     return performance.now() - this.lastUsed;
+  }
+
+  /** How long until the changes to its cookies and storage are in its profile. 0 without one. */
+  get notSavedMs(): number {
+    return this.login?.notWrittenMs ?? 0;
   }
 
   /** Start the browser. The caller has the turn. On a failure the session is over. */
@@ -177,6 +194,7 @@ export class BrowserSession {
     const browser = await this.deps.launch({
       ...this.settings,
       userDataDir: this.profileFolder(),
+      siteScope: this.sites,
       proxy: guard.proxy,
     });
     this.browser = browser;
@@ -184,9 +202,10 @@ export class BrowserSession {
     if (this.over) throw new CallCancelledError("the session was closed while it opened");
     const { context } = browser;
     registerGuard(context, guard);
-    for (const page of context.pages()) this.follow(page);
+    this.login?.begin(await context.cookies());
+    await Promise.all(context.pages().map((page) => this.follow(page)));
     context.on("page", (page) => this.newTab(page));
-    this.current = context.pages()[0] ?? (await context.newPage());
+    this.current = context.pages()[0] ?? (await this.openTab());
     if (browser.process) await this.deps.records.update(this.id, { browser: browser.process });
   }
 
@@ -201,13 +220,20 @@ export class BrowserSession {
     return this.tempDir;
   }
 
-  private follow(page: Page): void {
+  private async follow(page: Page, newTab = false): Promise<void> {
     page.once("crash", () => this.crashed.add(page));
-    runInNetGuardScope(this.scope, () => followPage(page));
+    runInNetGuardScope(this.scope, () => followPage(page, newTab));
+    const { login } = this;
+    try {
+      if (login) await this.browser!.watchStorage(page, (change) => login.storageChanged(change));
+    } catch (err) {
+      // A tab that closed at once.
+      log.debug({ err: err instanceof Error ? err.message : String(err) }, "could not watch a tab's storage");
+    }
   }
 
   private newTab(page: Page): void {
-    this.follow(page);
+    void this.follow(page, !this.ownTab);
     if (this.ownTab || this.tabs <= MAX_TABS) return;
     void page.close().catch(() => undefined);
     if (this.notices.some((n) => n.code === "tab_limit")) return;
@@ -254,6 +280,7 @@ export class BrowserSession {
   /** Run one call's work in the browser. The caller has the turn and has claimed the session. */
   async use<T>(request: LeaseRequest, opened: boolean, before: SessionNotice[], work: (lease: SessionLease) => Promise<T>): Promise<T> {
     const { signal, tool } = request;
+    this.sites?.beginCall();
     const notices = [...before, ...this.notices];
     this.notices = notices;
     const call = currentNetGuard();
@@ -322,19 +349,52 @@ export class BrowserSession {
       },
       replacePage: () => this.replacePage(),
       checkAfterFailure,
+      addClosingNotices: async () => void notices.push(...this.refusedSites(), ...(await this.loginNotices())),
     };
+  }
+
+  /** The sites its tabs were kept from that the call's own error does not name. */
+  private refusedSites(): SessionNotice[] {
+    const refused = this.sites?.takeUntold() ?? [];
+    return [false, true].flatMap((opened) => {
+      // Named by their address without the path, which the page chose.
+      const places = refused
+        .filter((r) => (r.opened === true) === opened)
+        .map(({ url, newTab }) => `${placeOf(url)}${newTab ? ", in a new tab" : ""}`);
+      if (places.length === 0) return [];
+      const [went, was] = opened ? ["went", "closed again"] : ["tried to go", "stopped"];
+      return {
+        code: "site_refused" as const,
+        text:
+          `A page ${went} to a site that is not one of this session's, and was ${was}: ${[...new Set(places)].join("; ")}. ` +
+          `The sites are ${this.sites!.sites.join(", ")}.`,
+      };
+    });
+  }
+
+  private async loginNotices(): Promise<SessionNotice[]> {
+    if (!this.login) return [];
+    let notices: SessionNotice[] = [];
+    const reading = this.browser!.context.cookies().then((cookies) => {
+      notices = this.login!.afterCall(cookies);
+    });
+    // Nothing is said when the browser does not answer; the next call finds that out.
+    await settlesWithin(reading, PING_LIMIT_MS);
+    return notices;
   }
 
   /** Make sure there is a tab that can be used, and that it holds a page when the call needs one. */
   private async preparePage(request: LeaseRequest): Promise<void> {
     const page = this.current!;
+    // What it tried between the calls does not fail this one: it is told as a notice.
+    await passOverRefusedSite(page);
     const say = (code: SessionNotice["code"], text: string): void => void this.notices.push({ code, text });
     if (this.crashed.has(page)) {
       await this.replacePage();
       say("tab_replaced", `The page in session ${this.name} crashed, so its tab was replaced by an empty one.`);
     } else if (page.isClosed()) {
       const others = this.browser!.context.pages().filter((p) => !this.crashed.has(p));
-      this.current = others.at(-1) ?? (await this.browser!.context.newPage());
+      this.current = others.at(-1) ?? (await this.openTab());
       say(
         "tab_closed",
         `The tab that session ${this.name} was working in was closed by the page. ` +
@@ -348,7 +408,7 @@ export class BrowserSession {
       );
     }
     if (request.needsPage && this.url === "about:blank") {
-      throw noPage(this.name, this.notices);
+      throw noPage(this.name, [...this.notices, ...this.refusedSites()]);
     }
     if (request.viewport) this.viewport = request.viewport;
     const size = this.viewport;
@@ -356,15 +416,19 @@ export class BrowserSession {
     if (size) await withinReadLimit(this.current!.setViewportSize(size), "changing its size");
   }
 
-  private async replacePage(): Promise<Page> {
-    const old = this.current!;
-    // The new one first: a browser whose last tab closes can close too.
+  private async openTab(): Promise<Page> {
     this.ownTab = true;
     try {
-      this.current = await this.browser!.context.newPage();
+      return await this.browser!.context.newPage();
     } finally {
       this.ownTab = false;
     }
+  }
+
+  private async replacePage(): Promise<Page> {
+    const old = this.current!;
+    // The new one first: a browser whose last tab closes can close too.
+    this.current = await this.openTab();
     this.timeouts = 0;
     await settlesWithin(old.close(), TAB_CLOSE_LIMIT_MS);
     return this.current;
@@ -414,25 +478,26 @@ export class BrowserSession {
   /**
    * End the session: close the browser, or kill it after `graceMs`, then
    * its guard, its temporary profile and its record. Does it once, whoever
-   * asks first; everyone gets the same promise. Never rejects.
+   * asks first; everyone gets the same promise. Resolves with whether the
+   * browser closed by itself, or had not opened. Never rejects.
    */
-  end(how: SessionEnd, graceMs: number = CLOSE_GRACE_MS): Promise<void> {
+  end(how: SessionEnd, graceMs: number = CLOSE_GRACE_MS): Promise<boolean> {
     if (this.ending) return this.ending;
     clearTimeout(this.idleTimer);
-    let done!: () => void;
+    let done!: (byItself: boolean) => void;
     this.ending = new Promise((resolve) => (done = resolve));
     this.onEnd(this, how, this.ending);
     log.info({ session: this.name, how }, "session ended");
-    void this.takeDown(graceMs).then(done, done);
+    void this.takeDown(graceMs).then(done, () => done(false));
     return this.ending;
   }
 
-  private async takeDown(graceMs: number): Promise<void> {
+  private async takeDown(graceMs: number): Promise<boolean> {
     if (!this.browser && this.starting) {
       this.launching.abort("the session was closed");
       await settlesWithin(this.starting, graceMs);
     }
-    await this.browser?.close(graceMs);
+    const byItself = (await this.browser?.close(graceMs)) ?? true;
     await closeScope(this.scope).catch(() => undefined);
     if (this.tempDir) {
       try {
@@ -444,6 +509,7 @@ export class BrowserSession {
       }
     }
     this.deps.records.remove(this.id);
+    return byItself;
   }
 }
 
@@ -454,6 +520,7 @@ const PAGE_GONE: ReadonlySet<SessionNotice["code"]> = new Set([
   "session_evicted",
   "tab_replaced",
   "tab_closed",
+  "site_refused",
 ]);
 
 /** The error of a call without an address in a session without a page, saying what became of the page. */

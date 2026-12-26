@@ -790,7 +790,7 @@ When it connects, the server sends the client a short set of instructions (what 
 | `explore_url` | preset | You want a quick autonomous run with a free-form goal; no scenario YAML needed. |
 | `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), and the screenshot itself when you ask for it. No API key needed. |
 | `act` | primitive | You want to drive an action sequence (click / fill / scroll / screenshot / natural-language `act` / vision `note`) and get back per-step status + final DOM + screenshot. |
-| `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused), or close one or all of them. |
+| `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused, whether the sign-in is saved), close one or all of them, or delete a saved profile. |
 | `extract` | primitive | You want a typed payload back from a URL — pricing tiers, feature lists, FAQ entries — shaped exactly the way you asked for. Hand the tool a JSON Schema; your agent finds the data in the page's text and the tool checks it against the schema. No API key needed. |
 | `judge` | primitive | You want a rubric-driven critique of one URL — aesthetic polish, dark-pattern risk, or any custom rubric. Returns per-criterion scores (0..10) + severity-graded findings with on-screen locations. No API key needed. |
 | `compare` | primitive | You want an A/B comparison of two URLs against the same rubric: a score and a winner per criterion, and the overall winner. No API key needed. |
@@ -859,6 +859,15 @@ Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/
 
 With `inline_image: true`, a `see` or `act` reply also holds the screenshot as a JPEG of at most 1 MB, for a client whose model can look at images. A page taller than about 1,700 px is cut into parts of 1,400 px at full size, because text on a long page scaled down to one image cannot be read. The reply holds part 1, or the one `image_part` names, and gives the files of all the parts. A window wider than 1,568 px is scaled down, and the reply says so. For `act` it is the screenshot taken after the last step. Set `PIXELCHECK_INLINE_IMAGE=1` to make it the default. An error reply holds no image; it names the file.
 
+**A closer look.** `zoom` makes `see` show one part of the page instead of all of it, drawn larger, so that small text can be read:
+
+```jsonc
+{ "url": "https://example.com/pricing", "zoom": { "selector": ".price" } }
+{ "url": "https://example.com/pricing", "zoom": { "region": { "x": 0, "y": 1200, "width": 600, "height": 300 }, "scale": 3 } }
+```
+
+The part is an element, of which the first visible match is taken, or an area in page pixels from the top left. `scale` is 2 unless you pass another, from 1 to 4. The image is at most 1,568 px a side: a larger part is shown at a smaller scale, or cut, and `zoom.note` in the result says so. The page is not told, so its layout stays as it is; a photo on it has no more detail than the page loaded. The image is in the reply, and the page summary is left out unless `include_dom` is `true`. When no element matches the selector, or none of the matches is visible, the call fails and says which.
+
 In a `see` or `act` reply, `diagnostics` is short:
 
 ```jsonc
@@ -871,6 +880,18 @@ In a `see` or `act` reply, `diagnostics` is short:
 ```
 
 `failures` names the first five requests that were answered with 400 or above or got no answer, `popups` is there when the page opened any, and `file` holds everything: each request, cookie, storage key and timing. Pass `diagnostics: "full"` to get all of it in the reply, or set `PIXELCHECK_DIAGNOSTICS=full` to make that the default. If the file cannot be written, the reply holds everything and says so.
+
+**When it is not the page you asked for.** Some sites answer an automated browser with a CAPTCHA, a check of the browser, or a refusal. Every page tool then says so at the end of its reply and in `page_problem`, so that nobody reviews a CAPTCHA as if it were the site:
+
+| `page_problem.kind` | What it is |
+|---|---|
+| `captcha` | Something only a person can answer. A retry shows it again. |
+| `bot_check` | The site was still checking the browser. The call waits up to 15 seconds for that to end, unless you pass `wait_for`. |
+| `blocked` | The site refused this browser or this address. Retrying can make that last longer. |
+| `captcha_in_form` | An ordinary page with a CAPTCHA next to its form. |
+| `blank` | Nothing to see on the page. |
+
+`page_problem.evidence` names what it was told by, or why the page is blank: no content was sent, a script did not load or ended with an error, or the page was still loading. It takes two signs, such as the HTTP status and the wording, so an article about CAPTCHAs is not taken for one; a block page that looks like nothing PixelCheck knows is not told either. PixelCheck does not solve CAPTCHAs or get around a block.
 
 #### `act` — execute an action sequence
 
@@ -933,7 +954,7 @@ Without `session`, each `see` and `act` call opens a browser and closes it again
 { "session": "shop", "url": "http://localhost:3000/orders" }
 ```
 
-The tool `session` lists the open ones and closes them:
+The tool `session` lists the open ones, closes them, and deletes a saved profile (see below):
 
 ```jsonc
 // MCP tools/call arguments
@@ -941,16 +962,38 @@ The tool `session` lists the open ones and closes them:
   "action": "close",                    // or "list"
   "session": "shop"                     // leave it out for all of them
 }
+{ "action": "forget", "profile": "shop-test" }
 ```
 
 - **Name**: up to 32 characters: `a` to `z`, digits, `-` and `_`.
-- **Fixed when it opens**: `persona`, `locale`, `timezone` and `headless` (`true` unless you pass `false`). A later call may leave them out or repeat them; with another value it is refused, since a page read in the wrong language looks like a finding. Use another session name for that. The viewport can change with every call.
+- **Fixed when it opens**: `persona`, `locale`, `timezone`, `profile`, `sites` and `headless` (`true` unless you pass `false`). A later call may leave them out or repeat them; with another value it is refused, since a page read in the wrong language looks like a finding. Use another session name for that. The viewport can change with every call.
 - **One call at a time**: a second call waits for the first, up to 30 seconds, then fails with `session_busy`.
-- **How long it lasts**: until you close it, until it was unused for 30 minutes (`PIXELCHECK_SESSION_IDLE_MINUTES`), or until the MCP server stops. Then its cookies and sign-ins are deleted.
+- **How long it lasts**: until you close it, until it was unused for 30 minutes (`PIXELCHECK_SESSION_IDLE_MINUTES`), or until the MCP server stops. Then its cookies and sign-ins are deleted, unless it has a `profile`.
 - **How many**: 3 for one server (`PIXELCHECK_MAX_SESSIONS`), 6 on the machine, 10 tabs in each. When the machine is full, the session that was unused the longest is closed, if that is more than 5 minutes; otherwise the call fails with `session_limit` and lists those in use.
 - **Not in a session**: natural-language `act` steps, which need a browser of their own (`note` steps work), and the result cache.
-- A reply that has something to say about the session ends with a line that starts with a code: `session_lost` (the browser crashed or was closed, so its tabs and sign-ins are gone; a call with a `url` opens a new one), `session_idle_closed`, `session_evicted`, `call_cancelled` (the last call was stopped in the middle of a step, which may have taken effect), `tab_replaced` (the page did not answer in two calls in a row, or crashed), `tab_closed` or `tab_limit`.
+- A reply that has something to say about the session ends with a line that starts with a code: `session_lost` (the browser crashed or was closed, so its tabs and sign-ins are gone; a call with a `url` opens a new one), `session_idle_closed`, `session_evicted`, `call_cancelled` (the last call was stopped in the middle of a step, which may have taken effect), `tab_replaced` (the page did not answer in two calls in a row, or crashed), `tab_closed` or `tab_limit`; those of `profile` and `sites` are below.
 - Console errors and page diagnostics are those of the call, not of the whole session.
+
+**Stay signed in after the browser has closed.** With `profile`, the session's cookies and localStorage are saved under that name, and a later session with the same `profile` is still signed in, also after a restart:
+
+```jsonc
+{ "session": "shop", "profile": "shop-test", "sites": ["shop.example.com"], "url": "https://shop.example.com/login", "steps": [ /* fill, fill, click */ ] }
+```
+
+- **Use test accounts only.** The profile is a folder, `~/.pixelcheck/profiles/<name>/`, that only you can read (mode `0700`). It is not encrypted: whoever can read it can use its sign-ins. The password you type is not stored.
+- **When it is saved**: the browser writes a new cookie up to 30 seconds after it was set, and localStorage up to a minute after, longer when a page stores much. A reply says `login_not_saved_yet` with the seconds that are left, and a later one `login_saved`. A browser that crashes before that loses the change. Closing the session saves everything at once; `login_not_saved` says that the browser had to be killed instead.
+- **What is not saved**: cookies without an expiry date (a reply that finds such cookies says `login_not_kept`) and sessionStorage. A site that signs in with these asks again.
+- **One browser at a time**: while a session of this or another PixelCheck server uses a profile, a call that wants it fails with `profile_busy`, which names that session.
+- **To delete it**: the action `forget` of the tool `session`, after closing the session that uses it.
+- It needs `sites`, so that a browser with your sign-ins does not end up somewhere else.
+- `see` and `act` record no video and no copy of the network traffic, in any session.
+- On Windows it has not been tried with a real browser yet.
+
+**Keep a session to certain sites.** With `sites`, its tabs open only these, whether the call, a link, a script, a form, a redirect or a new tab leads elsewhere. It works without a `profile` too.
+
+- Up to 20 host names, without `https://` or a path: `shop.example.com`, `*.example.com` for `example.com` and every name under it, `localhost:3000` for one port only. Without a port, every port is meant. Include the site a sign-in goes through.
+- A step that leads to another site fails, and the error names it; the tab keeps the page it had. For a new tab, or a page that tried between two calls, the reply says `site_refused`. A page of another site that the browser had already fetched ahead can open for a moment: it is closed at once, and nothing of it is in the reply.
+- It decides which pages open, not what they load or send: images, scripts, frames and requests to other sites work as usual, so it does not keep a page from sending data elsewhere.
 
 #### `extract` — schema-bound structured extraction
 

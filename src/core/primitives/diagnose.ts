@@ -48,6 +48,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 
 import { getLogger } from "../logger.js";
+import type { PageProblem } from "../block-page.js";
 import { fenceUntrusted, UNTRUSTED_CONTENT_RULES } from "../../agent/untrusted-content.js";
 import { urlForModel } from "../model-text.js";
 import { callVision, extractJson } from "../llm.js";
@@ -429,6 +430,7 @@ interface DiagnoseSubject {
   loaded_at: string;
   screenshot: DiagnoseResult["screenshot"];
   may_still_be_loading: boolean;
+  page_problem?: PageProblem;
   persona_id: string;
   artifacts_dir: string;
   diagnostics: DiagnoseResult["diagnostics"];
@@ -488,6 +490,7 @@ async function captureForDiagnosis(
   subject.title = captured.title;
   subject.screenshot = captured.screenshot;
   subject.may_still_be_loading = captured.may_still_be_loading === true;
+  subject.page_problem = captured.page_problem;
   subject.diagnostics = captured.diagnostics;
   if (captured.status !== "ok") {
     throw new CaptureError(captured.error ?? "see failed during diagnose capture", captured.cost_usd);
@@ -540,6 +543,7 @@ function diagnoseResult(subject: DiagnoseSubject, outcome: DiagnoseOutcome): Dia
     ...(dropped.length > 0 ? { dropped_findings: dropped } : {}),
     screenshot: subject.screenshot,
     ...(subject.may_still_be_loading ? { may_still_be_loading: true } : {}),
+    ...(subject.page_problem ? { page_problem: subject.page_problem } : {}),
     persona_id: subject.persona_id,
     artifacts_dir: subject.artifacts_dir,
     model: outcome.model,
@@ -745,6 +749,7 @@ export async function requestDiagnose(opts: DiagnoseOptions): Promise<JudgementR
       title: subject.title,
       measurements: serializeDiagnosticsForPrompt(subject.diagnostics),
       ...(subject.may_still_be_loading ? { may_still_be_loading: true } : {}),
+      ...(subject.page_problem ? { page_problem: subject.page_problem } : {}),
       artifacts_dir,
     });
   } catch (err) {

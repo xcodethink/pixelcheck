@@ -48,6 +48,7 @@ import {
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
+import { pageNotice } from "../page-status-notice.js";
 import { loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
@@ -247,11 +248,11 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
 
   if (whoJudges(args.judge_by) === "caller") {
     const asked = await requestJudge(opts);
-    if ("judgement_id" in asked) return requestReply(asked, args.image_part);
+    if ("judgement_id" in asked) return withNotice(await requestReply(asked, args.image_part), pageNotice({ page_problem: asked.page_problem }));
     return stampedTextResult("JudgeResult", JudgeResultSchema, markPageText(asked));
   }
   const result = await judge(opts);
-  return stampedTextResult("JudgeResult", JudgeResultSchema, markPageText(result));
+  return withNotice(stampedTextResult("JudgeResult", JudgeResultSchema, markPageText(result)), pageNotice(result));
 }
 
 export const judgeTool: ToolDefinition<ToolContent> = {

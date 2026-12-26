@@ -64,6 +64,7 @@ import { z } from "zod";
 
 import { requireAgentComponent } from "../agent-component.js";
 import { getLogger } from "../logger.js";
+import { findPageProblem, type PageProblem } from "../block-page.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { readDomSummary, readPageText } from "../../agent/dom-summary.js";
@@ -245,6 +246,8 @@ export interface ExtractResult {
    *  showing a loading indicator, or, with that wait, when the page changed
    *  between its screenshot and the reads that follow it. Absent otherwise. */
   may_still_be_loading?: boolean;
+  /** A CAPTCHA, a check of the browser or a refusal in place of the page asked for, or a blank page and why. Absent for an ordinary page. */
+  page_problem?: PageProblem;
   persona_id: string;
   artifacts_dir: string;
   cost_usd: number;
@@ -621,6 +624,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
   let screenshot: ExtractResult["screenshot"] = null;
   let layout: PageLayout | undefined;
   let mayStillBeLoading = false;
+  let pageProblem: PageProblem | undefined;
   let data: unknown = null;
   let costUsd = 0;
   let status: ExtractResult["status"] = "ok";
@@ -810,6 +814,12 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
           }
         }
       }
+
+      pageProblem = await findPageProblem(page, {
+        stillLoading: mayStillBeLoading,
+        consoleErrors: opened.consoleErrors,
+        network: diagnostics?.network,
+      });
     } finally {
       await opened.close().catch(() => {});
     }
@@ -824,6 +834,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       dom = null;
       screenshot = null;
       layout = undefined;
+      pageProblem = undefined;
     }
     log.warn({ err: errorMsg, url: opts.url, runDir }, "extract: open/navigate failed");
   }
@@ -846,6 +857,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
     screenshot,
     ...(layout ? { layout } : {}),
     ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
+    ...(pageProblem ? { page_problem: pageProblem } : {}),
     persona_id: personaId,
     artifacts_dir: runDir,
     cost_usd: costUsd,
@@ -990,6 +1002,7 @@ export async function requestExtract(opts: ExtractOptions): Promise<JudgementReq
       screenshot,
       ...(captured.layout ? { layout: captured.layout } : {}),
       ...(captured.may_still_be_loading ? { may_still_be_loading: true } : {}),
+      ...(captured.page_problem ? { page_problem: captured.page_problem } : {}),
       persona_id: personaId,
       artifacts_dir: runDir,
       cost_usd: 0,
@@ -1014,6 +1027,7 @@ export async function requestExtract(opts: ExtractOptions): Promise<JudgementReq
     page_text: shownText,
     ...(cut ? { page_text_file: textFile } : {}),
     ...(captured.may_still_be_loading ? { may_still_be_loading: true } : {}),
+    ...(captured.page_problem ? { page_problem: captured.page_problem } : {}),
     artifacts_dir: runDir,
   });
 }

@@ -208,6 +208,49 @@
           ],
           "additionalProperties": false
         },
+        "zoom": {
+          "type": "object",
+          "properties": {
+            "selector": {
+              "type": "string"
+            },
+            "x": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "y": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "width": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "height": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "scale": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height",
+            "scale"
+          ],
+          "additionalProperties": false
+        },
         "layout": {
           "type": "object",
           "properties": {
@@ -268,6 +311,33 @@
         },
         "may_still_be_loading": {
           "type": "boolean"
+        },
+        "page_problem": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "captcha",
+                "bot_check",
+                "blocked",
+                "captcha_in_form",
+                "blank"
+              ]
+            },
+            "evidence": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "evidence"
+          ],
+          "additionalProperties": false
         },
         "note": {
           "type": [

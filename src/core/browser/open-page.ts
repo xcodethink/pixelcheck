@@ -20,7 +20,8 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 
 import type { PerformanceSignalCollector } from "../../agent/signals/performance.js";
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
-import { endsWithCall, settlesWithin } from "../call-scope.js";
+import { waitOutBotCheck } from "../block-page.js";
+import { endsWithCall, orCancelled, settlesWithin } from "../call-scope.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf } from "./close-on-cancel.js";
 import type { GuardProxy } from "../net-guard/proxy.js";
 import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
@@ -218,7 +219,14 @@ async function load(page: Page, cfg: OpenPageConfig): Promise<boolean | undefine
     if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
       await page.waitForSelector(cfg.waitFor.selector, limits);
     }
-    settled = cfg.settle ? await settleAfterLoad(page, requests) : undefined;
+    if (cfg.settle) {
+      settled = await settleAfterLoad(page, requests);
+      // Behind the check is the page that was asked for, to be waited for like it.
+      if (await waitOutBotCheck(page, (ms) => orCancelled(page.waitForTimeout(ms)))) {
+        await page.waitForLoadState("load", limits).catch(() => undefined);
+        settled = await settleAfterLoad(page, requests);
+      }
+    }
   } finally {
     requests?.stop();
   }

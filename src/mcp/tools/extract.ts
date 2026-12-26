@@ -53,7 +53,7 @@ import {
   withoutPage,
 } from "../judgement-reply.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
-import { pageStatusNotice } from "../page-status-notice.js";
+import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { requireString, loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
@@ -209,12 +209,12 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
     const asked = await requestExtract(opts);
     if ("judgement_id" in asked) {
       const { result } = openJudgement<ExtractMaterial>("extract", asked.judgement_id).material;
-      return withNotice(await requestReply(asked, args.image_part), pageStatusNotice(result));
+      return withNotice(await requestReply(asked, args.image_part), pageNotice(result));
     }
     return stampedTextResult("ExtractResult", ExtractResultSchema, markPageText(asked));
   }
   const result = await extract(opts);
-  return withNotice(stampedTextResult("ExtractResult", ExtractResultSchema, markPageText(result)), pageStatusNotice(result));
+  return withNotice(stampedTextResult("ExtractResult", ExtractResultSchema, markPageText(result)), pageNotice(result));
 }
 
 export const extractTool: ToolDefinition<ToolContent> = {

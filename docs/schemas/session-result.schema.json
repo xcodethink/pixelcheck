@@ -19,6 +19,9 @@
             "type": "string"
           }
         },
+        "forgotten": {
+          "type": "string"
+        },
         "not_closed": {
           "type": "array",
           "items": {
@@ -63,6 +66,20 @@
               "headless": {
                 "type": "boolean"
               },
+              "profile": {
+                "type": "string"
+              },
+              "saved_in_seconds": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "sites": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "busy_with": {
                 "type": "string"
               },
@@ -80,10 +97,17 @@
             ],
             "additionalProperties": false
           }
+        },
+        "saved_profiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
-        "sessions"
+        "sessions",
+        "saved_profiles"
       ],
       "additionalProperties": false
     }

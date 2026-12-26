@@ -38,6 +38,7 @@ import { type BrowserContext, type JSHandle, type Page } from "playwright";
 
 import { requireAgentComponent } from "../agent-component.js";
 import { getLogger } from "../logger.js";
+import { findPageProblem, type PageProblem } from "../block-page.js";
 import { sentBeforeTimeout, TIMEOUT_MAYBE_APPLIED, UnconfirmedKeyError } from "../action-timeout.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
@@ -252,6 +253,8 @@ export interface ActResult {
    *  page changed between the final screenshot and the reads that follow
    *  it. Absent otherwise. */
   may_still_be_loading?: boolean;
+  /** A CAPTCHA, a check of the browser or a refusal in place of the page asked for, or a blank page and why. Absent for an ordinary page. */
+  page_problem?: PageProblem;
   persona_id: string;
   artifacts_dir: string;
   cost_usd: number;
@@ -392,6 +395,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   let finalScreenshot: ActResult["screenshot"] = null;
   let layout: PageLayout | undefined;
   let mayStillBeLoading = false;
+  let pageProblem: PageProblem | undefined;
   let costUsd = 0;
   let status: ActResult["status"] = "ok";
   let errorMsg: string | undefined;
@@ -663,6 +667,14 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         }
       }
 
+      if (!refused) {
+        pageProblem = await findPageProblem(page, {
+          stillLoading: mayStillBeLoading,
+          consoleErrors: tabs.consoleErrors,
+          network: diagnostics?.network,
+        });
+      }
+
       // What happened after the last step that ran, while the page was being
       // read, captured and its diagnostics collected, is told on that step.
       const last = stepResults.filter((s) => s.status !== "skipped").length - 1;
@@ -702,6 +714,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     finalScreenshot = null;
     layout = undefined;
     mayStillBeLoading = false;
+    pageProblem = undefined;
     diagnostics = undefined;
   }
 
@@ -723,6 +736,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     screenshot: finalScreenshot,
     ...(layout ? { layout } : {}),
     ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
+    ...(pageProblem ? { page_problem: pageProblem } : {}),
     persona_id: personaId,
     artifacts_dir: runDir,
     cost_usd: costUsd,

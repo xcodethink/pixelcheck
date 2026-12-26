@@ -32,6 +32,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PIXELCHECK_JUDGE_BY` for the server, chooses between `caller` and `model`.
   Judgements are kept in `~/.pixelcheck/judgements` and pruned like other
   artifacts (`AUDIT_JUDGEMENTS_RETENTION_DAYS`).
+- **`see` can show one part of a page larger.** `zoom` takes a `selector` or a
+  `region` and puts a close-up of it in the reply, drawn at twice its size
+  (`scale`, up to 4) and at most 1568 px a side, so that small text can be
+  read. It works in a `session` too, and the page does not notice. The result
+  says in `zoom` what is shown. An element that is not there and one that is
+  not visible are told apart.
+- **A CAPTCHA is no longer reviewed as if it were the page.** When a site
+  answers with a CAPTCHA, a check of the browser or a refusal, `see`, `act`,
+  `extract`, `judge`, `compare` and `diagnose` say so at the end of the
+  reply, with what to do, and in `page_problem`. A check of the browser that
+  lets the visitor through is waited for, up to 15 seconds. It takes two
+  signs to call a page one of these. A blank page is told too, with the
+  reason. PixelCheck does not solve CAPTCHAs.
 - `extract` needs no optional component when the caller finds the data. The
   reply holds all of the page's visible text, links and controls up to 20,000
   characters, and names a file with the rest.
@@ -92,6 +105,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   timed out, with the advice to retry. The step and the result now have
   `error_code: "timeout_maybe_applied"`, and the error says to look at the
   page first.
+- **A sign-in can outlast the browser.** With `profile`, the cookies and
+  localStorage of a session are saved under that name, and a later session
+  with the same `profile` is still signed in, also after a restart. The
+  replies say when a new sign-in is not on disk yet and when it is. Cookies
+  without an expiry date cannot be kept, and the reply says so. Two browsers
+  cannot use one profile at a time (`profile_busy`). The new action `forget`
+  of the tool `session` deletes a profile. It is stored unencrypted in
+  `~/.pixelcheck/profiles/`: use test accounts. Not tried with a real browser
+  on Windows yet.
+- **A session can be kept to certain sites.** With `sites`, its tabs open no
+  other site, whether a link, a script, a redirect or a new tab leads there;
+  the step fails, or the reply says so (`site_refused`). `profile` needs it.
+  What a page loads from other sites is not limited.
 
 ### Changed
 

@@ -284,11 +284,13 @@ describe.skipIf(!POSIX)("a server that is killed", () => {
 });
 
 describe.skipIf(!POSIX)("two servers and one saved profile", () => {
+  const saved = { profile: "work", sites: ["127.0.0.1"] };
+
   it("the second is told who has it, within a second and without a browser of its own", async () => {
-    const { server: first } = await withSession({ profile: "work" });
+    const { server: first } = await withSession(saved);
     const second = await startServer();
     const start = Date.now();
-    const refused = await second.ask("visit", { name: "mine", url: `${origin}/`, options: { profile: "work" } });
+    const refused = await second.ask("visit", { name: "mine", url: `${origin}/`, options: saved });
     expect(refused.error).toMatchObject({ code: "profile_busy" });
     expect(refused.error!.message).toContain(`session shop of another PixelCheck process (${first.child.pid})`);
     expect(Date.now() - start).toBeLessThan(1_000 * SLOW);
@@ -298,7 +300,7 @@ describe.skipIf(!POSIX)("two servers and one saved profile", () => {
     // Once the first has ended, its sign-in is there for the second.
     first.child.stdin!.end();
     await first.exited;
-    const answer = await second.ask("visit", { name: "mine", url: `${origin}/`, options: { profile: "work" } });
+    const answer = await second.ask("visit", { name: "mine", url: `${origin}/`, options: saved });
     expect(answer.error).toBeUndefined();
     expect((await second.ask("read", { name: "mine" })).value!.cookie).toBe("user=ana");
   }, 60_000);

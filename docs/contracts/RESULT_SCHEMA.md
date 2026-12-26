@@ -135,6 +135,26 @@ waited for, since that action waits for its own element, and with an
 explicit `wait_for` on the call no step is. The wait is not part of the
 step's `duration_ms`.
 
+### `page_problem`
+
+Set on `SeeResult`, `ActResult`, `ExtractResult`, `JudgeResult`,
+`DiagnoseResult`, each side of a `CompareResult` and a `JudgementRequest`
+when the page that was read is not what a visitor would come for:
+
+- `captcha`, `bot_check`, `blocked`: a CAPTCHA, a check of the browser or a
+  refusal is in the page's place.
+- `captcha_in_form`: an ordinary page with a CAPTCHA next to its form.
+- `blank`: no text, picture or control on the page.
+
+`evidence` holds at least one entry: the signs the first four were told by
+(two at least), or why a blank page is blank. The entries are PixelCheck's
+words, never the page's. The field does not change `status`: the call
+worked. It is absent for an ordinary page, and also for a block page that
+shows fewer than two known signs, so its absence is no proof of the page.
+
+With the default wait, a call that meets a check of the browser waits up to
+15 seconds for it to end, and then for the page behind it to settle.
+
 `navigated_to` on an `act` step is the page's address after the step, with
 credentials redacted. It is there only when the address changed during the
 step (or the wait after it), a `goto` step included, and not when the steps
@@ -179,16 +199,22 @@ sentence in `error`:
 
 A call that a session refuses before it starts has no result. Its reply is an
 MCP error whose text is `<tool> failed: <code>: <what happened>`, with
-`session_busy`, `session_limit` or `session_lost`.
+`session_busy`, `session_limit`, `session_lost` or `profile_busy` (another
+session, of this server or another one, uses the same saved profile).
 
 ### The `session` tool
 
 `SessionResult` has `sessions`, the open browser sessions of this server: the
 `name`, the `url` of the current tab (`null` before a page was opened, fenced
 like other page text), the number of `tabs`, `headless`, and `unused_seconds`,
-or `busy_with` while a call is using it. After `close` it also has the names
-in `closed` and, in `not_closed`, those it could not close and why; the reply
-is an MCP error when one of these is still open.
+or `busy_with` while a call is using it. A session with a saved profile has
+its name in `profile` and, while a change to its cookies or storage is not on
+disk yet, the time that is left in `saved_in_seconds`; `sites` are the only
+sites its tabs open. `saved_profiles` has the names of all saved profiles,
+whether a session uses them or not. After `close` the result also has the
+names in `closed` and, in `not_closed`, those it could not close and why; the
+reply is an MCP error when one of these is still open. After `forget` it has
+the name of the deleted profile in `forgotten`.
 
 ### Visual state and key elements on `see`
 
@@ -251,6 +277,19 @@ after the JSON, and the result has `inline_image`:
 The parts are `image-part-1.jpg` and so on in the call's `artifacts_dir`. A
 reply that has no image although one was asked for says why and has no
 `inline_image`. The library never sets the field.
+
+When `see` was asked for a close-up (`zoom`), its `screenshot` is that
+close-up, `layout` is absent, and the result has `zoom`:
+
+```jsonc
+"zoom": {
+  "selector": ".price",   // absent when an area was asked for
+  "x": 40, "y": 1230,     // the part shown, in page pixels from the top left
+  "width": 100, "height": 20,
+  "scale": 2,             // how much larger than on the page
+  "note": "…"             // only when less, or a smaller scale, is shown than asked for
+}
+```
 
 ### Reviews the caller judges
 

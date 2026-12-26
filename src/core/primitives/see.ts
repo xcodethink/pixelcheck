@@ -33,6 +33,7 @@ import { type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage } from "../browser/open-page.js";
+import { findPageProblem, type PageProblem } from "../block-page.js";
 import { throwIfCallCancelled } from "../call-scope.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
@@ -61,6 +62,7 @@ import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { consoleErrorCount } from "../console-errors.js";
 import { screenshotMasked } from "../masked-screenshot.js";
+import { captureZoom, type ZoomInfo, type ZoomOptions } from "../zoom.js";
 
 const log = getLogger("primitive.see");
 
@@ -105,7 +107,12 @@ export interface SeeOptions {
   viewport?: { width: number; height: number };
   /** Full-page screenshot vs viewport-only. Default true. */
   fullPage?: boolean;
-  /** Include DOM summary in the result. Default true. */
+  /**
+   * A close-up of one element or area, in place of the screenshot of the
+   * page. The page's layout is not measured then.
+   */
+  zoom?: ZoomOptions;
+  /** Include DOM summary in the result. Default true, and false with `zoom`. */
   includeDom?: boolean;
   /** Include console errors in the result. Default true. */
   includeConsole?: boolean;
@@ -194,7 +201,9 @@ export interface SeeResult {
     width?: number;
     height?: number;
   } | null;
-  /** Page width against the viewport; absent when the page could not be measured. */
+  /** What the screenshot shows, when it is a close-up. */
+  zoom?: ZoomInfo;
+  /** Page width against the viewport; absent when the page could not be measured, and with `zoom`. */
   layout?: PageLayout;
   /** Set only in an MCP reply that holds the screenshot as an image. */
   inline_image?: InlineImageInfo;
@@ -202,6 +211,8 @@ export interface SeeResult {
    *  showing a loading indicator, or, with that wait, when the page changed
    *  between its screenshot and the reads that follow it. Absent otherwise. */
   may_still_be_loading?: boolean;
+  /** A CAPTCHA, a check of the browser or a refusal in place of the page asked for, or a blank page and why. Absent for an ordinary page. */
+  page_problem?: PageProblem;
   note: string | null;
   /** Set only in an MCP reply to a call with a goal that no model answered. */
   goal_for_caller?: string;
@@ -313,7 +324,8 @@ function seeCacheKeyInputs(opts: SeeOptions): unknown {
     goal: opts.goal,
     waitFor: opts.waitFor ?? DEFAULT_WAIT_CACHE_KEY,
     fullPage: opts.fullPage ?? true,
-    includeDom: opts.includeDom ?? true,
+    zoom: opts.zoom,
+    includeDom: opts.includeDom ?? !opts.zoom,
     includeConsole: opts.includeConsole ?? true,
     viewport: opts.viewport ?? persona.viewport ?? { width: 1280, height: 800 },
     locale: persona.locale ?? DEFAULT_LOCALE,
@@ -367,7 +379,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
   const settle = opts.waitFor === undefined;
   const headless = opts.headless ?? true;
   const timeoutMs = opts.timeoutMs ?? 30000;
-  const includeDom = opts.includeDom ?? true;
+  const includeDom = opts.includeDom ?? !opts.zoom;
   const includeConsole = opts.includeConsole ?? true;
   const fullPage = opts.fullPage ?? true;
   const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot();
@@ -379,9 +391,11 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
   let dom: SeeResult["dom"] = null;
   let consoleSection: SeeResult["console"] = null;
   let screenshot: SeeResult["screenshot"] = null;
+  let zoom: ZoomInfo | undefined;
   let note: string | null = null;
   let layout: PageLayout | undefined;
   let mayStillBeLoading = false;
+  let pageProblem: PageProblem | undefined;
   let visualState: SeeResult["visual_state"] = undefined;
   let keyElements: SeeResult["key_elements"] = undefined;
   let costUsd = 0;
@@ -416,8 +430,8 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       // A full-page screenshot does not scroll, so content drawn only when
       // it scrolls into view would be missing from it. An explicit wait_for
       // is used as is: the page is captured as it stands then, without the
-      // seconds the scroll takes.
-      if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
+      // seconds the scroll takes. A close-up of an element scrolls to it.
+      if (fullPage && settle && opts.zoom?.selector === undefined) await scrollForLazyContent(page, { returnTo: "start" });
       // The address and title are read with the screenshot, after the
       // scroll. With the default wait, the page is watched until the last
       // read of it below; an explicit wait_for never sets
@@ -425,7 +439,9 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       urlFinal = safePageUrl(page, opts.url);
       title = await readTitle(page);
       const captureStart = settle ? await startCaptureWatch(page, { url: urlFinal, title }) : null;
-      const buf = await screenshotMasked(page, { fullPage, type: "png" });
+      let buf: Buffer;
+      if (opts.zoom) ({ png: buf, info: zoom } = await captureZoom(page, opts.zoom));
+      else buf = await screenshotMasked(page, { fullPage, type: "png" });
       const screenshotPath = path.join(runDir, "screenshot.png");
       screenshot = saveCapture(buf, screenshotPath);
 
@@ -450,7 +466,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
 
       // Measured after the DOM summary so the summary's page calls keep
       // their order; a measuring failure leaves `layout` absent.
-      layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
+      if (!opts.zoom) layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
       // A page that changed between the screenshot and these reads gives
       // a result whose parts disagree; say it may still be loading.
       if (captureStart && (await changedSinceCaptureStart(page, captureStart))) mayStillBeLoading = true;
@@ -574,6 +590,12 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
           }
         }
       }
+
+      pageProblem = await findPageProblem(page, {
+        stillLoading: mayStillBeLoading,
+        consoleErrors: opened.consoleErrors,
+        network: diagnostics?.network,
+      });
     } finally {
       await opened.close().catch(() => {});
     }
@@ -586,6 +608,8 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       title = "";
       dom = null;
       screenshot = null;
+      zoom = undefined;
+      pageProblem = undefined;
       layout = undefined;
     }
     log.warn(
@@ -606,8 +630,10 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
     dom,
     console: consoleSection,
     screenshot,
+    ...(zoom ? { zoom } : {}),
     ...(layout ? { layout } : {}),
     ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
+    ...(pageProblem ? { page_problem: pageProblem } : {}),
     note,
     ...(visualState ? { visual_state: visualState } : {}),
     ...(keyElements?.length ? { key_elements: keyElements } : {}),

@@ -833,6 +833,19 @@ export const InlineImageSchema = z.object({
   height: z.number().int().positive(),
 });
 
+/** The part of the page a close-up shows, in page pixels from the top left,
+ *  and how much larger than on the page it is. `note` says why it shows less
+ *  than was asked for, or is smaller. */
+export const ZoomSchema = z.object({
+  selector: z.string().optional(),
+  x: z.number().int().nonnegative(),
+  y: z.number().int().nonnegative(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  scale: z.number().positive(),
+  note: z.string().optional(),
+});
+
 /** Page geometry measured after load. `scroll_width` is the larger of the
  *  scroll widths of `html` and `body`, so content cut off by
  *  `overflow-x: hidden` counts the same whether that is set on `html`, on
@@ -861,6 +874,20 @@ export const PageLayoutSchema = z.object({
  *  and layout may not show the same page. Absent means neither happened,
  *  or the payload predates 2.0.0. */
 const MayStillBeLoadingField = z.boolean().optional();
+
+/** Added in 5.0.0. Set when the page the call read is not what a visitor
+ *  would come for: a CAPTCHA in its place (`captcha`), a check of the
+ *  browser that had not ended after 15 s (`bot_check`), a page that says
+ *  access was refused (`blocked`), or nothing at all (`blank`). With
+ *  `captcha_in_form` it is an ordinary page with a CAPTCHA next to its form.
+ *  `evidence` says what it was told by, two signs at least, or why a blank
+ *  page is blank. */
+const PageProblemField = z
+  .object({
+    kind: z.enum(["captcha", "bot_check", "blocked", "captcha_in_form", "blank"]),
+    evidence: z.array(z.string()).min(1),
+  })
+  .optional();
 
 /** Added in 3.0.0. The kind of a failure the caller has to act on in its
  *  own way, next to the `error` that says what happened:
@@ -915,8 +942,11 @@ export const SeeResultSchema = z.object({
   screenshot: SeeScreenshotSchema.nullable(),
   /** Added in 3.0.0. In an MCP reply that holds the screenshot as an image. */
   inline_image: InlineImageSchema.optional(),
+  /** Added in 5.0.0. What the screenshot shows, when `see` was asked for a close-up. */
+  zoom: ZoomSchema.optional(),
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
+  page_problem: PageProblemField,
   note: z.string().nullable(),
   /** Added in 3.0.0. In an MCP reply to a call with a goal that no model
    *  answered: the question, for the AI that made the call to answer. */
@@ -1102,6 +1132,7 @@ export const ActResultSchema = z.object({
   inline_image: InlineImageSchema.optional(),
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
+  page_problem: PageProblemField,
   persona_id: z.string(),
   artifacts_dir: z.string(),
   cost_usd: z.number().nonnegative(),
@@ -1152,6 +1183,7 @@ export const ExtractResultSchema = z.object({
   screenshot: SeeScreenshotSchema.nullable(),
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
+  page_problem: PageProblemField,
   persona_id: z.string(),
   artifacts_dir: z.string(),
   cost_usd: z.number().nonnegative(),
@@ -1233,6 +1265,7 @@ export const JudgeResultSchema = z.object({
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
+  page_problem: PageProblemField,
   persona_id: z.string(),
   artifacts_dir: z.string(),
   model: z.string(),
@@ -1309,6 +1342,7 @@ export const JudgementRequestSchema = z.object({
   /** What `diagnose` measured, as lines an answer can cite. */
   measurements: z.string().optional(),
   may_still_be_loading: MayStillBeLoadingField,
+  page_problem: PageProblemField,
   artifacts_dir: z.string(),
   cost_usd: z.number().nonnegative(),
 });
@@ -1352,6 +1386,7 @@ export const CompareSideSchema = z.object({
   /** Embedded judge result for this side. `null` when caller pre-supplied a capture and judge was skipped. */
   judge: JudgeResultSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
+  page_problem: PageProblemField,
   artifacts_dir: z.string(),
 });
 
@@ -1542,6 +1577,7 @@ export const DiagnoseResultSchema = z.object({
    *  raw see envelope to get screenshot / dom / console info. */
   screenshot: SeeScreenshotSchema.nullable(),
   may_still_be_loading: MayStillBeLoadingField,
+  page_problem: PageProblemField,
   /** Persona id used for the upstream capture. */
   persona_id: z.string(),
   artifacts_dir: z.string(),
@@ -1585,6 +1621,8 @@ export const SessionResultSchema = z.object({
   schema_version: SchemaVersionField,
   /** Names of the sessions this call closed. Only after a `close`. */
   closed: z.array(z.string()).optional(),
+  /** The saved profile this call deleted. Only after a `forget`. */
+  forgotten: z.string().optional(),
   /** Sessions this call did not close, and why. `error_code` is set when one is still open. */
   not_closed: z.array(z.object({ name: z.string(), error: z.string(), error_code: z.string().optional() })).optional(),
   /** The open sessions of this server, oldest first; after a `close`, those that are left. */
@@ -1595,12 +1633,20 @@ export const SessionResultSchema = z.object({
       url: z.string().nullable(),
       tabs: z.number().int().nonnegative(),
       headless: z.boolean(),
+      /** Where its cookies and localStorage are saved. Absent when they go with the session. */
+      profile: z.string().optional(),
+      /** Seconds until what has changed in them is saved. Absent when it is. */
+      saved_in_seconds: z.number().int().positive().optional(),
+      /** The only sites its pages may go to. Absent when they may go anywhere. */
+      sites: z.array(z.string()).optional(),
       /** The tool whose call is using it now. */
       busy_with: z.string().optional(),
       /** Seconds since its last call ended. Absent while it is in use. */
       unused_seconds: z.number().int().nonnegative().optional(),
     }),
   ),
+  /** The names of the saved profiles on this machine, open or not. */
+  saved_profiles: z.array(z.string()),
 });
 export type SessionResult = z.infer<typeof SessionResultSchema>;
 

@@ -15,15 +15,18 @@ import type { SeePersonaHints } from "../core/primitives/see.js";
 import {
   browserSessions,
   checkLocale,
+  checkSites,
   checkTimezone,
+  MAX_SITES,
   SessionArgumentError,
   type SessionLease,
   type SessionNotice,
   type SessionOptions,
+  SiteScope,
 } from "../core/session/index.js";
 import { redactUrl } from "../core/url-redaction.js";
 import { FULL_SPEED, lookUpPersona, personaArg, requireString } from "./helpers.js";
-import type { ToolContent, ToolResult } from "./result.js";
+import type { TextContent, ToolContent, ToolResult } from "./result.js";
 import { withNotice } from "./startup.js";
 
 /** The input-schema entries `see` and `act` share. */
@@ -31,7 +34,19 @@ export const SESSION_ARGS = {
   session: {
     type: "string",
     description:
-      "Name of a browser that stays open for later calls (a-z, 0-9, - and _). The first call opens it; the next one that names it finds the page, cookies and sign-ins as they were left. persona, locale, timezone and headless stay as the first call set them. Closed after 30 minutes unused.",
+      "Name of a browser that stays open for later calls (a-z, 0-9, - and _). The first call opens it; the next one that names it finds the page, cookies and sign-ins as they were left. profile, sites, persona, locale, timezone and headless stay as the first call set them. Closed after 30 minutes unused.",
+  },
+  profile: {
+    type: "string",
+    description:
+      "With `session`: save its cookies and localStorage under this name, so that a later session with the same profile is still signed in. Test accounts only. Needs `sites`.",
+  },
+  sites: {
+    type: "array",
+    items: { type: "string" },
+    maxItems: MAX_SITES,
+    description:
+      "With `session`: the only sites its pages may go to: shop.example.com, localhost:3000, or *.example.com for subdomains too. Include the site it signs in on. Images and scripts from other sites still load.",
   },
   locale: {
     type: "string",
@@ -91,6 +106,22 @@ function stringArg(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+/** The two settings only a session has: where its pages may go, and where its sign-ins are saved. */
+function savedLoginArgs(args: Record<string, unknown>, url: string | undefined): Pick<SessionOptions, "profile" | "sites"> {
+  const profile = args.profile ?? undefined;
+  const given = args.sites ?? undefined;
+  if (profile === undefined && given === undefined) return {};
+  if (sessionArg(args) === undefined) {
+    throw new SessionArgumentError("`profile` and `sites` are settings of a browser that stays open: give it a name with `session` as well.");
+  }
+  if (profile !== undefined && typeof profile !== "string") throw new SessionArgumentError("`profile` must be a string: the name of the saved profile.");
+  const sites = given === undefined ? undefined : checkSites(given);
+  if (sites && url !== undefined && !new SiteScope(sites).allows(url)) {
+    throw new SessionArgumentError(`\`url\` is not on one of the \`sites\` this call gives (${sites.join(", ")}). Add its site to them.`);
+  }
+  return { ...(profile !== undefined ? { profile } : {}), ...(sites ? { sites } : {}) };
+}
+
 function viewportArg(args: Record<string, unknown>): { width: number; height: number } | undefined {
   const { viewport_width: width, viewport_height: height } = args;
   return typeof width === "number" && typeof height === "number" && width && height ? { width, height } : undefined;
@@ -112,6 +143,7 @@ export async function runInPlace<R extends CallResult>(
     ...(locale !== undefined ? { locale: checkLocale(locale) } : {}),
     ...(timezone !== undefined ? { timezone: checkTimezone(timezone) } : {}),
   };
+  const saved = savedLoginArgs(args, url);
   const { hints, ...missing } = await lookUpPersona(personaArg(args), args.network_profile);
 
   if (session === undefined) {
@@ -125,6 +157,7 @@ export async function runInPlace<R extends CallResult>(
   if (missing.problem !== undefined) throw new SessionArgumentError([`${missing.problem}.`, missing.known].filter(Boolean).join(" "));
   const options: SessionOptions = {
     ...own,
+    ...saved,
     ...(headless !== undefined ? { headless } : {}),
     ...(hints ? { persona: sessionPersona(hints) } : {}),
   };
@@ -133,8 +166,12 @@ export async function runInPlace<R extends CallResult>(
     const result = await run(placeIn(lease, url, fullSpeed));
     if (result.status === "error") {
       const lost = await lease.checkAfterFailure();
-      if (lost) Object.assign(result, { error: lost.message, error_code: lost.code });
+      if (lost) {
+        Object.assign(result, { error: lost.message, error_code: lost.code });
+        return { result, notices: lease.notices.map(noticeText) };
+      }
     }
+    await lease.addClosingNotices();
     return { result, notices: lease.notices.map(noticeText) };
   });
 }
@@ -164,11 +201,11 @@ function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolea
   };
 }
 
-function noticeText(notice: SessionNotice): string {
+export function noticeText(notice: SessionNotice): string {
   return `${notice.code}: ${notice.text}`;
 }
 
 /** `reply` with each of `notices` as a block of its own after it. */
-export function withNotices(reply: ToolResult<ToolContent>, notices: readonly string[]): ToolResult<ToolContent> {
-  return notices.reduce<ToolResult<ToolContent>>((r, text) => withNotice(r, text), reply);
+export function withNotices<C extends ToolContent>(reply: ToolResult<C>, notices: readonly string[]): ToolResult<C | TextContent> {
+  return notices.reduce<ToolResult<C | TextContent>>((r, text) => withNotice(r, text), reply);
 }

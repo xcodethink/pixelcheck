@@ -53,6 +53,8 @@ export default defineConfig({
         "tests/integration/dom-summary-shown.test.ts",
         "tests/integration/act-fill-readback.test.ts",
         "tests/integration/act-operations.test.ts",
+        "tests/integration/see-zoom.test.ts",
+        "tests/integration/block-page.test.ts",
         "tests/integration/act-dialogs.test.ts",
         "tests/integration/act-waits-after-step.test.ts",
         "tests/integration/act-step-timeouts.test.ts",
@@ -100,6 +102,8 @@ export default defineConfig({
         "tests/integration/mcp-sessions.test.ts",
         "tests/integration/test-runner.test.ts",
         "tests/integration/mcp-run-tests.test.ts",
+        "tests/integration/session-sites.test.ts",
+        "tests/integration/saved-login.test.ts",
     ],
     // Forks pool — fresh Node process per file.
     // vitest 4+ moved poolOptions to top-level `forks` / `threads` keys.
