@@ -184,6 +184,16 @@ with the audit), set `AUDIT_REDACT_INPUTS=0`, or for an audit run:
 ai-audit run --no-redact-inputs
 ```
 
+### While a person has the browser (`handoff`)
+
+From the call to the MCP tool `handoff` until the person is done,
+PixelCheck takes no screenshot of that browser and records no console
+message, request, dialog, address or key, so a password typed there is in
+no tool result, log or file of PixelCheck. When it is over, the calling
+model sees the page that is open then, with password fields masked as
+above. A session with a `profile` keeps the cookies and storage the sites
+have set, as always.
+
 ### Restricting which URLs to audit
 
 Don't run `ai-audit` against pages that contain user PII, financial

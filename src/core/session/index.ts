@@ -11,6 +11,7 @@ import * as path from "node:path";
 import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
 import { policyFromEnv } from "../net-guard/policy.js";
+import { HANDOFF_TIMES, whyNoWindow } from "./handoff.js";
 import { launchSessionBrowser } from "./launch.js";
 import { isUsableName } from "./options.js";
 import { SessionRecords } from "./records.js";
@@ -18,11 +19,12 @@ import { BrowserSessionRegistry } from "./registry.js";
 import { TURN_WAIT_MS } from "./turns.js";
 
 export { SessionArgumentError, SessionError, type SessionErrorCode, type SessionNotice } from "./errors.js";
-export { noPage, type SessionLease } from "./browser-session.js";
+export { noPage, type HandoffState, type SessionLease } from "./browser-session.js";
 export { checkLocale, checkTimezone } from "./options.js";
 export { checkSites, MAX_SITES, SiteScope } from "./site-scope.js";
 export type { SessionOptions, SessionPersona, SessionSettings, Viewport } from "./options.js";
-export type { BrowserSessionRegistry, SessionInfo, SessionUse } from "./registry.js";
+export { DONE_TAB } from "./handoff.js";
+export type { BrowserSessionRegistry, HandedOver, SessionInfo, SessionUse } from "./registry.js";
 
 const log = getLogger("session");
 
@@ -96,6 +98,8 @@ export function browserSessions(): BrowserSessionRegistry {
       policy: policyFromEnv,
       profileDir: (profile) => path.join(profilesDir(), profile),
       turnWaitMs: TURN_WAIT_MS,
+      handoff: HANDOFF_TIMES,
+      whyNoWindow,
     });
     // Playwright kills a browser that is still open when the process ends.
     process.on("exit", () => registry?.forgetRecords());

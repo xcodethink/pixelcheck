@@ -199,22 +199,41 @@ sentence in `error`:
 
 A call that a session refuses before it starts has no result. Its reply is an
 MCP error whose text is `<tool> failed: <code>: <what happened>`, with
-`session_busy`, `session_limit`, `session_lost` or `profile_busy` (another
-session, of this server or another one, uses the same saved profile).
+`session_busy`, `session_limit`, `session_lost`, `profile_busy` (another
+session, of this server or another one, uses the same saved profile) or
+`handed_over` (a person has the session's browser, see `HandoffResult`).
 
 ### The `session` tool
 
 `SessionResult` has `sessions`, the open browser sessions of this server: the
 `name`, the `url` of the current tab (`null` before a page was opened, fenced
 like other page text), the number of `tabs`, `headless`, and `unused_seconds`,
-or `busy_with` while a call is using it. A session with a saved profile has
-its name in `profile` and, while a change to its cookies or storage is not on
-disk yet, the time that is left in `saved_in_seconds`; `sites` are the only
-sites its tabs open. `saved_profiles` has the names of all saved profiles,
-whether a session uses them or not. After `close` the result also has the
-names in `closed` and, in `not_closed`, those it could not close and why; the
-reply is an MCP error when one of these is still open. After `forget` it has
-the name of the deleted profile in `forgotten`.
+or `busy_with` while a call is using it. While a person has it, `busy_with` is
+`a person`, and `url` is `null`: where they are is not told. A session with a
+saved profile has its name in `profile` and, while a change to its cookies or
+storage is not on disk yet, the time that is left in `saved_in_seconds`;
+`sites` are the only sites its tabs open. `saved_profiles` has the names of
+all saved profiles, whether a session uses them or not. After `close` the
+result also has the names in `closed` and, in `not_closed`, those it could not
+close and why; the reply is an MCP error when one of these is still open.
+After `forget` it has the name of the deleted profile in `forgotten`.
+
+### The tools `handoff` and `wait_for_human`
+
+Both return a `HandoffResult`: the `session`, a `status`, and a `message` with
+what to do next and what to tell the user. `status` is one of:
+
+- `with_person`: they have the browser. `seconds_left` is the time until it
+  is taken back.
+- `done`: they said that they are done.
+- `block_page_gone`: it began on a page that stood in the way, such as a
+  CAPTCHA, and that page is gone.
+- `timed_out`: nobody finished within 15 minutes.
+
+After any but the first the browser can be used again. If no `wait_for_human`
+call has said how it ended, the reply of the next call that uses the session
+does, in a line that starts with `handoff_over`. A tab the person opened has
+`opened_by: "person"` in the `tabs` of an `act` `tab` step.
 
 ### Visual state and key elements on `see`
 

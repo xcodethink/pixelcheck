@@ -1660,7 +1660,7 @@ export const SessionResultSchema = z.object({
   sessions: z.array(
     z.object({
       name: z.string(),
-      /** Where its current tab is, credentials redacted. Null when no page has been opened in it. */
+      /** Where its current tab is, credentials redacted. Null when no page has been opened in it, and while a person has the browser. */
       url: z.string().nullable(),
       tabs: z.number().int().nonnegative(),
       headless: z.boolean(),
@@ -1670,7 +1670,7 @@ export const SessionResultSchema = z.object({
       saved_in_seconds: z.number().int().positive().optional(),
       /** The only sites its pages may go to. Absent when they may go anywhere. */
       sites: z.array(z.string()).optional(),
-      /** The tool whose call is using it now. */
+      /** The tool whose call is using it now, or `a person` after a `handoff`. */
       busy_with: z.string().optional(),
       /** Seconds since its last call ended. Absent while it is in use. */
       unused_seconds: z.number().int().nonnegative().optional(),
@@ -1680,6 +1680,26 @@ export const SessionResultSchema = z.object({
   saved_profiles: z.array(z.string()),
 });
 export type SessionResult = z.infer<typeof SessionResultSchema>;
+
+// ─────────────────────────────────────────────────────────────
+// `handoff` and `wait_for_human`: a session's browser in a person's hands
+// ─────────────────────────────────────────────────────────────
+
+export const HandoffResultSchema = z.object({
+  schema_version: SchemaVersionField,
+  session: z.string(),
+  /**
+   * `with_person`: they have the browser, and no other call can use it.
+   * Otherwise it is the caller's again: the person said they were done, the
+   * page that stood in the way is gone, or nobody finished in time.
+   */
+  status: z.enum(["with_person", "done", "block_page_gone", "timed_out"]),
+  /** Until the handoff ends by itself. Only while `with_person`. */
+  seconds_left: z.number().int().nonnegative().optional(),
+  /** What to tell the user, and what to do next. */
+  message: z.string(),
+});
+export type HandoffResult = z.infer<typeof HandoffResultSchema>;
 
 // ─────────────────────────────────────────────────────────────
 // `list_capabilities` self-describe tool (ADR-016)

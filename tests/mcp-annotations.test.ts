@@ -32,6 +32,9 @@ const EXPECTED: Record<
   calibrate_critic: { readOnlyHint: true, openWorldHint: true },
   // Closes browsers PixelCheck opened: what they held is gone, nothing outside is touched.
   session: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  // Gives a browser to a person, and may open its page again for that. Waiting for them changes nothing.
+  handoff: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  wait_for_human: { readOnlyHint: true, openWorldHint: false },
   // Click, type and submit on the page.
   act: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   audit_url: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },

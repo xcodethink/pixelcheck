@@ -791,6 +791,8 @@ When it connects, the server sends the client a short set of instructions (what 
 | `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), and the screenshot itself when you ask for it. No API key needed. |
 | `act` | primitive | You want to drive an action sequence (click / fill / scroll / screenshot / natural-language `act` / vision `note`) and get back per-step status + final DOM + screenshot. |
 | `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused, whether the sign-in is saved), close one or all of them, or delete a saved profile. |
+| `handoff` | meta | A page needs a person: a CAPTCHA, a password you should not see, an approval. It gives the window of a session to your user. No API key needed. |
+| `wait_for_human` | meta | You handed a window over and want to know when they are done. One call waits at most 45 seconds. |
 | `extract` | primitive | You want a typed payload back from a URL — pricing tiers, feature lists, FAQ entries — shaped exactly the way you asked for. Hand the tool a JSON Schema; your agent finds the data in the page's text and the tool checks it against the schema. No API key needed. |
 | `judge` | primitive | You want a rubric-driven critique of one URL — aesthetic polish, dark-pattern risk, or any custom rubric. Returns per-criterion scores (0..10) + severity-graded findings with on-screen locations. No API key needed. |
 | `compare` | primitive | You want an A/B comparison of two URLs against the same rubric: a score and a winner per criterion, and the overall winner. No API key needed. |
@@ -984,6 +986,7 @@ The tool `session` lists the open ones, closes them, and deletes a saved profile
 - **Use test accounts only.** The profile is a folder, `~/.pixelcheck/profiles/<name>/`, that only you can read (mode `0700`). It is not encrypted: whoever can read it can use its sign-ins. The password you type is not stored.
 - **When it is saved**: the browser writes a new cookie up to 30 seconds after it was set, and localStorage up to a minute after, longer when a page stores much. A reply says `login_not_saved_yet` with the seconds that are left, and a later one `login_saved`. A browser that crashes before that loses the change. Closing the session saves everything at once; `login_not_saved` says that the browser had to be killed instead.
 - **What is not saved**: cookies without an expiry date (a reply that finds such cookies says `login_not_kept`) and sessionStorage. A site that signs in with these asks again.
+- **Install the full browser first** if you will want a window (`headless: false`, or `handoff` below): `pixelcheck install --headed`. It and the smaller browser that PixelCheck comes with do not read each other's cookies (seen on macOS). Once it is installed, every session with a `profile` uses it, with a window or without, and sign-ins saved before that can be gone.
 - **One browser at a time**: while a session of this or another PixelCheck server uses a profile, a call that wants it fails with `profile_busy`, which names that session.
 - **To delete it**: the action `forget` of the tool `session`, after closing the session that uses it.
 - It needs `sites`, so that a browser with your sign-ins does not end up somewhere else.
@@ -995,6 +998,35 @@ The tool `session` lists the open ones, closes them, and deletes a saved profile
 - Up to 20 host names, without `https://` or a path: `shop.example.com`, `*.example.com` for `example.com` and every name under it, `localhost:3000` for one port only. Without a port, every port is meant. Include the site a sign-in goes through.
 - A step that leads to another site fails, and the error names it; the tab keeps the page it had. For a new tab, or a page that tried between two calls, the reply says `site_refused`. A page of another site that the browser had already fetched ahead can open for a moment: it is closed at once, and nothing of it is in the reply.
 - It decides which pages open, not what they load or send: images, scripts, frames and requests to other sites work as usual, so it does not keep a page from sending data elsewhere.
+
+#### `handoff` and `wait_for_human` — give the window to a person
+
+PixelCheck does not solve CAPTCHAs, and an AI should not be given a password. Your user can do that part, in the browser the AI is using:
+
+1. `see` or `act` opens the page with a `session` and `headless: false`.
+2. `handoff` gives the window to your user, and says what to tell them.
+3. `wait_for_human` is called until its `status` is no longer `with_person`.
+4. `see` without a `url` shows the page they left, signed in.
+
+Both tools take the name of the session:
+
+```jsonc
+// MCP tools/call arguments
+{
+  "session": "shop"
+}
+```
+
+- **When it ends**: when your user presses Done in the tab "PixelCheck: press Done here", or closes that tab (`done`); when it began on a CAPTCHA or another page that stands in the way, and that page is gone (`block_page_gone`); after 15 minutes (`timed_out`). The button is in a tab of its own, so that no page can press it.
+- **Waiting**: a call to `wait_for_human` answers after 45 seconds at the latest, with `with_person` and the `seconds_left`. The AI can also end its turn and ask later; the window stays your user's.
+- **Meanwhile** every other call that names the session fails with `handed_over`, closing it included, and it is not closed for being unused. PixelCheck takes no screenshot and records no console, network, dialog, address or key. The page that is open when it ends is seen by the AI: have your user leave a page it should not see.
+- **It needs a window.** A session without one is opened again with one if it has a `profile`: at the same address and with its cookies, but without what was typed and not sent, and without its other tabs. Without a `profile` it is refused: open it with `headless: false` instead. The window needs the full browser (`pixelcheck install --headed`) and a screen.
+- **The window closes** when the AI's MCP client ends, as every session does.
+- **`sites` still holds**: your user cannot leave these sites either. If a sign-in needed another one, the reply says that a site was refused, not which.
+- **Tabs your user opened** are listed by a `tab` step with `do: "list"` as `opened_by: "person"`. The AI has to switch to such a tab before it can use or close it.
+- If your user closes the window, the session is over: `session_lost`.
+- If no `wait_for_human` call has said how the handoff ended, the reply of the next call in the session does (`handoff_over`).
+- Tried with a real window on macOS only.
 
 #### Simulating the network: `mocks` and `offline`
 

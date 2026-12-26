@@ -125,6 +125,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other site, whether a link, a script, a redirect or a new tab leads there;
   the step fails, or the reply says so (`site_refused`). `profile` needs it.
   What a page loads from other sites is not limited.
+- **Your user can take over the browser for a while.** The new tool `handoff`
+  gives them the window of a session, to pass a CAPTCHA, sign in or approve
+  something, and `wait_for_human` says when they are done: they press Done in
+  a tab of PixelCheck's own, the CAPTCHA page is gone, or 15 minutes are
+  over. Until then every other call on that session is refused
+  (`handed_over`), nothing is captured, and nothing they type or visit is
+  recorded. Then the AI goes on in the same browser, signed in. A session
+  without a window is opened again with one if it has a `profile`. Tabs they
+  opened are marked `opened_by: "person"`. Tried with a real window on macOS
+  only.
 
 ### Changed
 
