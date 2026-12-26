@@ -23,6 +23,8 @@ import * as fs from "node:fs";
  * retried as the owner's is.
  */
 const pending = new Set<string>();
+/** For a folder that a child process writes to: what stops that process. */
+const writers = new Map<string, () => void>();
 let listeningForExit = false;
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
@@ -37,6 +39,7 @@ const REMOVE_OPTIONS: fs.RmOptions = { recursive: true, force: true, maxRetries:
 function deletePending(): void {
   for (const dir of pending) {
     try {
+      writers.get(dir)?.();
       fs.rmSync(dir, REMOVE_OPTIONS);
       pending.delete(dir);
     } catch {
@@ -79,9 +82,14 @@ function stopListeningForSignals(): void {
   for (const [signal, listener] of signalListeners) process.off(signal, listener);
 }
 
-/** Delete `dir` when the process ends, unless {@link keepAtExit} is called first. */
-export function deleteAtExit(dir: string): void {
+/**
+ * Delete `dir` when the process ends, unless {@link keepAtExit} is called
+ * first. `stopWriter` is called just before, to stop a child process that
+ * would go on writing into it.
+ */
+export function deleteAtExit(dir: string, stopWriter?: () => void): void {
   pending.add(dir);
+  if (stopWriter) writers.set(dir, stopWriter);
   startListeningForSignals();
   if (listeningForExit) return;
   listeningForExit = true;
@@ -91,6 +99,7 @@ export function deleteAtExit(dir: string): void {
 /** The owner has dealt with `dir` itself: leave it alone at exit. */
 export function keepAtExit(dir: string): void {
   pending.delete(dir);
+  writers.delete(dir);
   if (pending.size === 0) stopListeningForSignals();
 }
 

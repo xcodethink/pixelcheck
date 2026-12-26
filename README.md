@@ -436,8 +436,9 @@ them.
 
 The MCP tools self-heal the same way, but the download can take longer than
 a client lets one tool call run (Codex stops a call after 60 seconds unless
-`tool_timeout_sec` is raised). On a new machine, run `npx pixelcheck install`
-in a terminal before the first MCP call. If the browser is still missing and
+`tool_timeout_sec` is raised). While it installs, the
+server goes on answering calls that need no browser. On a new machine, run
+`npx pixelcheck install` in a terminal before the first MCP call. If the browser is still missing and
 the automatic install fails, the tool's reply says so on its first line and
 names the next step.
 

@@ -95,7 +95,7 @@ export async function identityOf(pid: number): Promise<ProcessIdentity> {
 }
 
 /** Whether any process has this pid now. */
-function pidInUse(pid: number): boolean {
+export function pidInUse(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

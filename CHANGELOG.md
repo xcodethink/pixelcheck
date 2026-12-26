@@ -125,6 +125,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a second, the network guard dropped a connection the local server had
   accepted, tried the machine's other address, and the page failed with a
   502.
+- **The MCP server answers while it installs the browser.** Unpacking the
+  download blocked the whole server until it was done. It now runs beside
+  other calls. It has 120 seconds: an archiver that takes longer is stopped,
+  the half-unpacked files are deleted, the lock is released and the reply
+  says what happened. Before, an archiver that hung kept the server and
+  every other install waiting for good. A process told to stop while it
+  unpacks stops the archiver too and leaves no half-unpacked folder, and the
+  next install deletes one that a killed process left behind. The error now
+  gives each archiver's own reason, such as a full disk.
+- With a network that never answers, installing ffmpeg gives up after 60
+  seconds instead of 90: a host that stayed silent is not asked twice.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 
