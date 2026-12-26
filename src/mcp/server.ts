@@ -61,6 +61,7 @@ import {
 import { getLogger, registerSecret } from "../core/logger.js";
 import { buildRedactPatterns } from "../core/secrets.js";
 import { withCostRun } from "../core/cost-guard.js";
+import { cancelledBrowsersClosed } from "../core/browser/close-on-cancel.js";
 import { runInCallScope } from "../core/call-scope.js";
 import { argNotice, argProblems, argRefusal } from "./arg-check.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
@@ -97,6 +98,7 @@ import { toMcpTool } from "./annotations.js";
 import { policyFromEnv } from "../core/net-guard/policy.js";
 import { blockedNotice, closeScope, failedNotice, runWithNetGuard } from "../core/net-guard/scope.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
+import { CLIENT_GONE_LIMIT_MS, exitServer, Shutdown, watchForClient } from "./shutdown.js";
 import { exitOnStopSignals } from "./signal-exit.js";
 import { exitWhenStdoutCloses } from "./stdout-close.js";
 import { makeDataNotice, modelToolNames } from "./data-notice.js";
@@ -323,8 +325,10 @@ export function makeCallToolHandler(
 
 export async function runMcpServer(): Promise<void> {
   installProcessGuards();
-  exitOnStopSignals();
-  exitWhenStdoutCloses();
+  const shutdown = new Shutdown();
+  exitOnStopSignals({ finish: () => shutdown.stop(), exit: exitServer });
+  exitWhenStdoutCloses({ exit: exitServer });
+  watchForClient({ onGone: (why) => shutdown.leave(why, 0, CLIENT_GONE_LIMIT_MS) });
   const version = getPackageVersion();
   // stderr, not the logger: this line is for a person, whatever LOG_LEVEL
   // says, and stdout belongs to the protocol.
@@ -339,6 +343,13 @@ export async function runMcpServer(): Promise<void> {
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
 
+  // Closing the connection cancels every call in flight and takes no new one.
+  // A call can end before the browser its cancel is closing.
+  shutdown.onStop(async () => {
+    await server.close();
+    await cancelledBrowsersClosed();
+  });
+
   const registry = buildDefaultRegistry();
 
   // List tools. Map down to the spec-compliant subset plus annotations
@@ -352,10 +363,8 @@ export async function runMcpServer(): Promise<void> {
 
   // Dispatch tool calls, each with its own context (cancel signal,
   // progress, client, request id, deadline).
-  server.setRequestHandler(
-    CallToolRequestSchema,
-    makeCallToolHandler(registry, () => server.getClientVersion(), dataNotice, installedVersionNotice),
-  );
+  const callTool = makeCallToolHandler(registry, () => server.getClientVersion(), dataNotice, installedVersionNotice);
+  server.setRequestHandler(CallToolRequestSchema, (req, extra) => shutdown.track(callTool(req, extra)));
 
   // Lazy prune of stale primitive artifact dirs.
   // At-most-once-per-24h via prune-stamp.json so we don't burn CPU on

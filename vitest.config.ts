@@ -99,6 +99,7 @@ export default defineConfig({
       "tests/integration/console-errors-once.test.ts",
       "tests/integration/capture-consistency.test.ts",
       "tests/integration/temp-dirs-after-kill.test.ts",
+      "tests/integration/mcp-client-gone.test.ts",
       "tests/integration/tool-screenshot-masking.test.ts",
       "tests/integration/dom-summary-shown.test.ts",
     ],

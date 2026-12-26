@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP server ends as soon as its client is gone.** When the client
+  closed the server's input during a call, the server went on until the
+  call had finished, up to several minutes. A client that was killed was
+  not noticed at all while another process still held the connection open.
+  The server now cancels the calls in flight, closes their browsers and
+  exits, normally in well under a second. It does so when its input is
+  closed, when the process that started it is gone (checked every two
+  seconds), and on SIGINT, SIGTERM and SIGHUP, where it takes at most 0.3
+  seconds. A script that writes a request and closes the input at once no
+  longer gets the reply to a call that is still running: keep the input open
+  until the reply has arrived.
+
 ### Fixed
 
 - **The spend ledger no longer loses an update when a process is killed

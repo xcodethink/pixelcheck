@@ -64,6 +64,15 @@ function isPlaywrightDir(dir: unknown): dir is string {
   return typeof dir === "string" && /^playwright[-_]/.test(path.basename(dir));
 }
 
+/** The folders Playwright made for the browsers this process launched. */
+const browserDirs = new Set<string>();
+
+/** The ones of them that are still there: a browser's that is open, or that was killed while it wrote. */
+export function browserTempDirs(): string[] {
+  for (const dir of browserDirs) if (!fs.existsSync(dir)) browserDirs.delete(dir);
+  return [...browserDirs];
+}
+
 /**
  * Record this process as the owner of the two temporary folders Playwright
  * made for a browser it just launched, or of the one it made for a browser
@@ -82,7 +91,11 @@ export function markBrowserTempDirs(launched: unknown): void {
     // A launch with a profile folder returns the context; its browser has the folders.
     const browser = (impl?._browser ?? impl) as typeof impl;
     const dirs = [browser?._userDataDirForTest, browser?.options?.artifactsDir].filter(isPlaywrightDir);
-    for (const dir of dirs) writeOwner(dir);
+    browserTempDirs();
+    for (const dir of dirs) {
+      browserDirs.add(dir);
+      writeOwner(dir);
+    }
     for (const parent of new Set(dirs.map((d) => path.dirname(d)))) sweepOnce(parent);
   } catch (err) {
     log.debug({ err: err instanceof Error ? err.message : String(err) }, "could not record the browser's folders");

@@ -28,8 +28,11 @@ let listeningForExit = false;
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 type StopSignal = (typeof SIGNALS)[number];
 
-/** The same retries as a unit's own clean-up (src/core/runner.ts). */
-const REMOVE_OPTIONS: fs.RmOptions = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 };
+/**
+ * About as long as a unit's own clean-up (src/core/runner.ts), with shorter
+ * waits at first: a process told to stop is soon killed if it does not end.
+ */
+const REMOVE_OPTIONS: fs.RmOptions = { recursive: true, force: true, maxRetries: 16, retryDelay: 20 };
 
 function deletePending(): void {
   for (const dir of pending) {
@@ -89,6 +92,24 @@ export function deleteAtExit(dir: string): void {
 export function keepAtExit(dir: string): void {
   pending.delete(dir);
   if (pending.size === 0) stopListeningForSignals();
+}
+
+/**
+ * Move the deletion behind every other "exit" listener there is now. Call it
+ * just before `process.exit()`: Playwright kills the browsers that are still
+ * open in an "exit" listener of its own, which it adds when it starts the
+ * first browser, after a unit's folder was registered here. In the order
+ * they were added, the folder would be deleted first and the browser would
+ * write into it again. `also` are more folders to delete then, such as the
+ * profile Playwright makes for each browser, which it deletes only once,
+ * while the browser it has just killed can still be writing.
+ */
+export function deleteLastAtExit(also: Iterable<string> = []): void {
+  for (const dir of also) pending.add(dir);
+  if (pending.size === 0) return;
+  listeningForExit = true;
+  process.off("exit", deletePending);
+  process.on("exit", deletePending);
 }
 
 /** The folders still to delete at exit. */
