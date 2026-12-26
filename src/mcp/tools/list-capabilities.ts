@@ -115,7 +115,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_HOSTS",
       description:
-        "Hosts the tools may open, and pages may reach, even when private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address needs an entry with the address itself. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked.",
+        "Private hosts the tools may open and pages may reach: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. One on this machine needs its port (`localhost:8080`), a link-local one the address itself. A name is allowed at any private address it resolves to, now or later: name only hosts you control. Cloud metadata endpoints stay blocked.",
       scope: "network",
       default: "",
       required: false,
@@ -123,7 +123,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_UPSTREAM_RESOLVES",
       description:
-        "1: the http:// proxy in HTTPS_PROXY or HTTP_PROXY looks names up itself, as a corporate proxy may have to. It then gets the name, not only the addresses the network guard checked, and must refuse private and local addresses itself.",
+        "1: the http:// proxy in HTTPS_PROXY or HTTP_PROXY looks names up itself. It then gets the name, not the addresses the network guard checked, and must refuse private and local addresses itself.",
       scope: "network",
       default: "",
       required: false,
