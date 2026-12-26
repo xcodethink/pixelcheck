@@ -124,6 +124,7 @@ async function add(name: string, opts: SecretAddOptions, io: SecretCommandIo): P
   await store(keychain, entry, values, !old);
   changeEntries((entries) => [...entries.filter((e) => e.name !== name), entry]);
   io.out("Saved. PixelCheck itself keeps only the name and the site.");
+  io.out(`An AI fills it in with an act step, in a session with a profile, and is not shown it: {"type": "fill_secret", "selector": "...", "secret": "${name}"}`);
   if (old) {
     await removeValues(old, entry).catch((err: unknown) => {
       if (!(err instanceof VaultError)) throw err;

@@ -23,6 +23,7 @@ import {
   modelToolNames,
   replyBilledModel,
 } from "../src/mcp/data-notice.js";
+import { _forgetKnownSecretsForTests, neverShow } from "../src/core/known-secrets.js";
 import { ALL_TOOLS, buildDefaultRegistry, finishReply } from "../src/mcp/server.js";
 import { errorResult, textResult, type ToolResult } from "../src/mcp/result.js";
 
@@ -223,6 +224,17 @@ describe("finishReply", () => {
   it("leaves a reply alone when there is nothing to add", () => {
     const original = free();
     expect(finishReply("see", original, () => null, () => null)).toBe(original);
+  });
+
+  it("lets no value of the user's password store through, in the result or in a notice, whatever tool it is", () => {
+    neverShow("correct-horse");
+    try {
+      const r = finishReply("doctor", textResult(JSON.stringify({ title: "correct-horse", n: 1 })), () => "sent correct%2Dhorse", () => null);
+      expect(r.content.map((c) => c.text)).toEqual([JSON.stringify({ title: "[REDACTED]", n: 1 }), "sent [REDACTED]"]);
+      expect(finishReply("doctor", errorResult("no correct-horse"), () => null, () => null)).toEqual(errorResult("no [REDACTED]"));
+    } finally {
+      _forgetKnownSecretsForTests();
+    }
   });
 
   it("passes the tool name and reply to the data notice", () => {

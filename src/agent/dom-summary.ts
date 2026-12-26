@@ -147,6 +147,9 @@ interface RawControl {
   editable?: boolean;
 }
 
+/** On a field that was filled from the user's password store: whatever its type and name become, what is in it is a secret. */
+export const SECRET_FIELD_MARKER = "data-pixelcheck-secret";
+
 /**
  * A field whose name, id, `autocomplete`, placeholder or label matches this
  * holds something that must not be shown: its value is masked in the page
@@ -310,6 +313,7 @@ export async function readDomSummary(
         brokenMax,
         altMax,
         sensitiveHint,
+        secretMarker,
         safeWords,
         scope,
       }) => {
@@ -913,7 +917,7 @@ export async function readDomSummary(
               break;
             }
           }
-          const isSensitiveField = type === "password" || type === "hidden" || namedSensitive;
+          const isSensitiveField = type === "password" || type === "hidden" || namedSensitive || el.hasAttribute(secretMarker);
           const isTickable = tag === "input" && (type === "checkbox" || type === "radio");
           const isMultiSelect = tag === "select" && (el as HTMLSelectElement).multiple;
           // An unticked checkbox with no `value` attribute still has the
@@ -1387,6 +1391,7 @@ export async function readDomSummary(
         brokenMax: BROKEN_IMAGES_MAX,
         altMax: ALT_TEXT_MAX,
         sensitiveHint: SENSITIVE_FIELD_HINT,
+        secretMarker: SECRET_FIELD_MARKER,
         safeWords: SAFE_FIELD_WORDS,
         minFontPx: MIN_FONT_PX,
         minContrast: MIN_CONTRAST,

@@ -74,6 +74,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Secret Service on Linux) for PixelCheck to use on that one site. It asks
   for it at the terminal. PixelCheck itself keeps only the name and the site.
   `secret list` and `secret remove` do the rest.
+- **`fill_secret`, a step of `act`, fills in such a password** without
+  showing it to the AI. It works in a `session` with a `profile`, only on the site the
+  password is for, down to protocol and port and also inside frames, and only
+  in a password, code or user name field. The value is taken out of every
+  reply, log and file from then on, also in encoded forms, and the field is
+  masked in screenshots. A test saved with `save_test` reads it from an
+  environment variable.
 - **The interactive report shows the picture next to each issue**, of the step
   it was seen at, and opens it at full size. A run with one unit is shown
   expanded. A report by the calling AI says so at the top, gives the reason
@@ -487,6 +494,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out of addresses, and at most 60 characters of a page's text are kept.
   Reload the extension from this version's folder, and look through
   scenarios you recorded with an earlier one before you share them.
+
+- **Password fields in closed shadow roots are masked in screenshots** in
+  Chromium. The masking worked through the page's DOM, which cannot get into
+  one; those fields are now found through the browser's developer protocol.
 
 ### Known limits
 

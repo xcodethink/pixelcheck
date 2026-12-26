@@ -23,6 +23,7 @@ vi.mock("../src/core/session/index.js", async (original) => ({
 
 import { runInCallScope } from "../src/core/call-scope.js";
 import { evidenceOf, forgetEvidence } from "../src/core/evidence/record.js";
+import { _forgetKnownSecretsForTests, neverShow } from "../src/core/known-secrets.js";
 import { act } from "../src/core/primitives/act.js";
 import { see } from "../src/core/primitives/see.js";
 import { SessionArgumentError, SessionError, type SessionUse } from "../src/core/session/index.js";
@@ -235,6 +236,37 @@ describe("a session that keeps its sign-ins", () => {
   });
 });
 
+describe("a password of the user's store in a session", () => {
+  const steps = [{ type: "fill_secret", selector: "#pw", secret: "shop" }];
+  /** The page of the session has a field that was filled with one. */
+  const holding = (marked: number) => ({ url: () => URL_A, frames: () => [{ locator: () => ({ count: async () => marked }) }] });
+
+  it("can be typed only when the session keeps its sign-in and is held to its sites", async () => {
+    await actTool.handler({ session: "shop", steps });
+    expect(acted()._fillSecret).toBeUndefined();
+    expect(acted().steps).toEqual([{ type: "fill_secret", selector: "#pw", secret: "shop", field: "password" }]);
+    lease.settings = { ...lease.settings, sites: ["shop.example"] };
+    await actTool.handler({ session: "shop", steps });
+    expect(vi.mocked(act).mock.lastCall![0]._fillSecret).toBeUndefined();
+
+    lease.settings = { ...lease.settings, profile: "shop-buyer" };
+    await actTool.handler({ session: "shop", steps });
+    expect(vi.mocked(act).mock.lastCall![0]._fillSecret).toBeTypeOf("function");
+  });
+
+  it("cannot be asked for with the selector a call waits for or cuts out", async () => {
+    lease.page = holding(1);
+    for (const args of [{ wait_for: 'input[value^="a"]' }, { zoom: { selector: '[value$="z"]' } }]) {
+      await expect(seeTool.handler({ session: "shop", ...args })).rejects.toThrow(/cannot ask for the value of a field/);
+    }
+    expect(see).not.toHaveBeenCalled();
+    await seeTool.handler({ session: "shop", wait_for: "#welcome" });
+    lease.page = holding(0);
+    await seeTool.handler({ session: "shop", wait_for: 'input[value^="a"]' });
+    expect(see).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("the evidence of a session", () => {
   const steps = [{ type: "fill", selector: "#password", value: "plain words 1" }];
   let context: EventEmitter;
@@ -264,6 +296,19 @@ describe("the evidence of a session", () => {
     expect(evidence.steps[0]!.asked).toEqual([URL_A]);
     // What was typed into a password field is known, to be taken out of the export.
     expect(evidence.mask()("Hello plain words 1")).not.toContain("plain words 1");
+  });
+
+  it("has no password of the user's store, wherever the page put it", async () => {
+    neverShow("correct-horse");
+    try {
+      vi.mocked(see).mockResolvedValue(result({ loaded_at: "", title: "Hi correct-horse", url_final: `${URL_A}correct%2Dhorse`, dom: { headings: ["correct-horse"], summary: "" } }) as never);
+      const reply = await seeTool.handler({ session: "shop" });
+      expect(JSON.parse(textOf(reply.content[0]))).toMatchObject({ title: expect.stringContaining(">>>Hi [REDACTED]<<<"), url_final: `${URL_A}[REDACTED]` });
+      expect(evidenceOf("shop")!.steps).toMatchObject([{ title: "Hi [REDACTED]", headings: ["[REDACTED]"] }]);
+      expect(JSON.stringify(evidenceOf("shop")!.steps)).not.toContain("horse");
+    } finally {
+      _forgetKnownSecretsForTests();
+    }
   });
 
   it("has no call that was cancelled or thrown out of, and none without a session", async () => {

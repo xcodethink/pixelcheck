@@ -965,7 +965,7 @@ const secret = program
   .command("secret")
   .description(
     "Passwords PixelCheck may type into the sign-in pages of one site each. They stay in the password store of this system " +
-      "(macOS keychain, Windows Credential Manager, Secret Service on Linux); no AI sees them.",
+      "(macOS keychain, Windows Credential Manager, Secret Service on Linux). PixelCheck shows them to no AI.",
   );
 
 secret

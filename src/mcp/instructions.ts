@@ -11,20 +11,20 @@
 /** Upper bound on the instructions, in characters. */
 export const INSTRUCTIONS_MAX = 4096;
 
-export const SERVER_INSTRUCTIONS = `PixelCheck: a real browser for looking at and using web pages. Screenshots, headings, controls, visible text, console errors, layout width; clicking, typing and form filling; visual review of a page. Works on live sites, deployed previews, local dev servers (localhost), multilingual pages, and pages behind a login.
+export const SERVER_INSTRUCTIONS = `PixelCheck: a real browser for looking at and using web pages. Screenshots, headings, controls, visible text, console errors, layout width; clicking, typing and form filling; visual review of a page. Works on live sites, deployed previews, local dev servers (localhost), multilingual pages, pages behind a login.
 
-When to use it instead of writing a Playwright script: to get a screenshot and a text summary of a page in one call, to run a short fixed sequence of steps (goto, click, fill and so on), or to review a page by rubric. For long flows with branching, write a Playwright test and run it with run_tests.
+When to use it instead of writing a Playwright script: to get a screenshot and a text summary of a page in one call, to run a short fixed sequence of steps (goto, click, fill…), or to review a page by rubric. For long flows with branching, write a Playwright test and run it with run_tests.
 
 Tools:
 - see: open a URL; returns a screenshot path, the page summary (dom.summary, dom.text_excerpt), console errors and layout.
-- act: open a URL and run steps on the page. Deterministic steps need no API key; "act" (natural-language) and "note" steps need ANTHROPIC_API_KEY.
+- act: open a URL and run steps on the page. Deterministic steps need no API key; "act" (natural-language) and "note" need ANTHROPIC_API_KEY. fill_secret types a saved password unseen.
 - session: list or close the browsers see and act keep open; delete saved sign-ins.
 - handoff, wait_for_human: have your user pass a CAPTCHA or sign in, in a session's window.
 - judge, compare, diagnose, extract: review one page, two pages, find what is wrong with a page, or pull data from it. No API key: you do the looking. The reply (status awaiting_judgement) says what to judge and how; tell your user, or call it again with judgement_id and answer to have it checked and saved. With ANTHROPIC_API_KEY a model does it.
-- run_tests: the project's own Playwright tests. If one fails, find out whether the page or the test is wrong; never weaken a test to make it pass.
-- audit_url, explore_url: audit a whole site, with a report. No API key: you walk it, as the reply (status awaiting_walkthrough) says. get_last_report reads the last summary.
+- run_tests: the project's own Playwright tests. If one fails, find out whether the page or the test is wrong; never weaken a test to pass.
+- audit_url, explore_url: audit a whole site, with a report. No API key: you walk it, as the reply (status awaiting_walkthrough) says. get_last_report: the last one.
 - list_personas, list_scenarios, calibrate_critic: audit configuration.
-- doctor: checks Node and the browser; fix: true downloads a missing one. Use it when no browser starts.
+- doctor: checks Node and the browser; fix: true downloads a missing one. Use it if none starts.
 - list_capabilities: API keys and environment variables.
 
 Limits:

@@ -51,7 +51,7 @@ describe.skipIf(process.env.PIXELCHECK_TEST_PASSWORD_STORE !== "1")("the passwor
   it.each([
     ["a plain value", "correct-horse-example"],
     ["quotes, backslashes and signs", PASSWORD],
-    ["spaces at both ends and other alphabets", " пароль 密码 \u{1F511} "],
+    ["spaces at both ends and other alphabets", " \u043f\u0430\u0440\u043e\u043b\u044c \u5bc6\u7801 \u{1F511} "],
     ["the longest value", "x".repeat(VALUE_MAX_BYTES)],
   ])("gives back what it was given, in the place of what was there: %s", async (_what, value) => {
     await keychain.set(item, value, LIMIT);

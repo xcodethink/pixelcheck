@@ -4,7 +4,7 @@
  */
 import type { BrowserContext, ElementHandle, Page } from "playwright";
 
-import { SAFE_FIELD_WORDS, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
+import { SAFE_FIELD_WORDS, SECRET_FIELD_MARKER, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
 import type { DialogReport } from "../dialogs.js";
 import { withinReadLimit } from "../page-read-limit.js";
 import type { ActStep } from "../primitives/act.js";
@@ -27,13 +27,13 @@ export interface ReadField {
 }
 
 /** What {@link readFieldInPage} is given. */
-export const FIELD_TERMS = { hint: SENSITIVE_FIELD_HINT, safeWords: SAFE_FIELD_WORDS };
+export const FIELD_TERMS = { hint: SENSITIVE_FIELD_HINT, safeWords: SAFE_FIELD_WORDS, secretMarker: SECRET_FIELD_MARKER };
 
 /**
  * Read a field, in the page. Null when it is not in the document `root`
  * belongs to: a field of another document says nothing about a step.
  */
-export function readFieldInPage(el: Element, arg: { hint: string; safeWords: string; root: unknown }): ReadField | null {
+export function readFieldInPage(el: Element, arg: { hint: string; safeWords: string; secretMarker: string; root: unknown }): ReadField | null {
   if (arg.root !== null && el.ownerDocument.documentElement !== arg.root) return null;
   const field = el as HTMLInputElement;
   const hasValue = typeof field.value === "string";
@@ -45,6 +45,7 @@ export function readFieldInPage(el: Element, arg: { hint: string; safeWords: str
   const attributes = ["name", "id", "autocomplete", "placeholder", "aria-label"].map((a) => el.getAttribute(a) ?? "");
   const sensitive =
     field.type === "password" ||
+    el.hasAttribute(arg.secretMarker) ||
     attributes.some((name) => {
       const split = name.replace(/([a-z])([A-Z])/g, "$1\n$2").replace(safe, "");
       return terms.test(split.replace(/\n/g, "_")) || terms.test(split.replace(/\n/g, ""));

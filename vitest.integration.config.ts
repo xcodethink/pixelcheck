@@ -111,6 +111,7 @@ export default defineConfig({
         "tests/integration/saved-login.test.ts",
         "tests/integration/handoff.test.ts",
         "tests/integration/evidence-export.test.ts",
+        "tests/integration/fill-secret.test.ts",
         "tests/integration/mocks.test.ts",
         "tests/integration/record.test.ts",
         "tests/integration/save-test.test.ts",

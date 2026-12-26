@@ -40,7 +40,10 @@ import {
   type SessionOptions,
   SiteScope,
 } from "../core/session/index.js";
+import { withoutKnownSecretsDeep } from "../core/known-secrets.js";
 import { redactUrl } from "../core/url-redaction.js";
+import { fillSecret } from "../core/vault/fill.js";
+import { refuseReadingOut } from "../core/vault/read-out.js";
 import { FULL_SPEED, lookUpPersona, personaArg, requireString } from "./helpers.js";
 import type { TextContent, ToolContent, ToolResult } from "./result.js";
 import { withNotice } from "./startup.js";
@@ -109,6 +112,7 @@ export interface CallPlace {
   includeConsole?: true;
   _settings?: ActOptions["_settings"];
   _typed?: ActOptions["_typed"];
+  _fillSecret?: ActOptions["_fillSecret"];
 }
 
 /** The parts of a `see` or `act` result that a session can change, or an audit records. */
@@ -272,6 +276,8 @@ async function runInSession<R extends CallResult>(call: SessionCall<R>): Promise
     const audit = auditId === undefined ? undefined : auditForStep(auditId);
     const { steps, zoom, mocks, offline } = args;
     const done: RecordedCall = { tool, url, steps, zoom, mocks, offline };
+    // Those of the steps are looked at one by one, when their page is there.
+    await refuseReadingOut(lease.page, [stringArg(args.wait_for), stringArg((zoom as { selector?: unknown } | undefined)?.selector)]);
     const evidence = recordEvidence(lease, done);
     const said = async (result: R): Promise<string[]> => {
       await evidence.end(result);
@@ -279,7 +285,9 @@ async function runInSession<R extends CallResult>(call: SessionCall<R>): Promise
     };
     let result: R;
     try {
-      result = await run({ ...placeIn(lease, url, fullSpeed), _typed: evidence._typed, ...(audit ? { includeConsole: true as const } : {}) });
+      const place = { ...placeIn(lease, url, fullSpeed), _typed: evidence._typed, _fillSecret: secretsIn(lease.settings), ...(audit ? { includeConsole: true as const } : {}) };
+      // What the page made of a password that was typed goes into no record of the call either.
+      result = withoutKnownSecretsDeep(await run(place));
     } catch (err) {
       evidence.stop();
       throw err;
@@ -294,6 +302,13 @@ async function runInSession<R extends CallResult>(call: SessionCall<R>): Promise
     await lease.addClosingNotices();
     return { result, notices: await said(result) };
   });
+}
+
+/** Only a session that keeps its sign-in, and is held to its sites, types passwords of the user's store. */
+function secretsIn({ profile, sites }: SessionLease["settings"]): ActOptions["_fillSecret"] {
+  if (profile === undefined || sites === undefined) return undefined;
+  const scope = new SiteScope(sites);
+  return (page, step, limitMs) => fillSecret(page, step, scope, limitMs);
 }
 
 function sessionPersona(hints: SeePersonaHints): NonNullable<SessionOptions["persona"]> {

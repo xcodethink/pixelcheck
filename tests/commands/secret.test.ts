@@ -70,6 +70,7 @@ describe("adding a secret", () => {
     expect(findSecret(PASSWORD, { said: said.join("\n"), errors: errors.join("\n") }, home)).toEqual([]);
     expect(findSecret(USER, { said: said.join("\n"), errors: errors.join("\n") }, home)).toEqual([]);
     expect(said.join("\n")).toContain(`typed only into pages of ${SITE}.`);
+    expect(said.at(-1)).toContain('{"type": "fill_secret", "selector": "...", "secret": "shop-test"}');
   });
 
   it("asks for the password twice, and without showing it", async () => {

@@ -14,9 +14,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   checkMocks,
   emulateSpeed,
+  hadMocks,
   isMocked,
   MAX_MOCK_BYTES,
   MockRuleError,
+  refuseMocks,
   setMocks,
   setOffline,
   simulationText,
@@ -223,6 +225,28 @@ describe("answers", () => {
     await setMocks(context, checkMocks([]));
     expect(routed()).toBe(false);
     expect(takeSimulation(context)).toEqual({});
+  });
+});
+
+describe("a browser that a password was typed in", () => {
+  const RULE: MockRule = { url: "**/a", status: 500 };
+
+  it("takes no rules any more, and says what to do", async () => {
+    const { context, answer } = await answering([]);
+    refuseMocks(context);
+
+    await expect(setMocks(context, checkMocks([RULE]))).rejects.toThrow(/takes no `mocks` any more.*\n.*same `profile`/);
+    expect(await answer("GET", "https://x.test/a")).toMatchObject({ passed: true });
+    await expect(setMocks(context, checkMocks([]))).resolves.toBeUndefined();
+  });
+
+  it("is known by the rules it had, also once they are taken away", async () => {
+    const { context } = await answering([]);
+    expect(hadMocks(context)).toBe(false);
+    await setMocks(context, checkMocks([RULE]));
+    await setMocks(context, checkMocks([]));
+    expect(hadMocks(context)).toBe(true);
+    expect(hadMocks((await answering([])).context)).toBe(false);
   });
 });
 

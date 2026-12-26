@@ -8,6 +8,8 @@
  * since a page can show what was typed into it, put it in an address, or
  * send it to the console.
  */
+import * as fs from "node:fs";
+import * as path from "node:path";
 
 /** A value shorter than this counts only where it stands alone, so the password `test` leaves `tests/e2e` readable. */
 const WHOLE_WORD_BELOW = 8;
@@ -86,13 +88,30 @@ export function withoutKnownSecrets(text: string): string {
   return pattern ? text.replace(pattern, "[REDACTED]") : text;
 }
 
+/** The name of a file that is there is no secret of a page, though `/home/test` has a password in it that is `test`. */
+const isFile = (text: string): boolean => path.isAbsolute(text) && fs.existsSync(text);
+
 /** `value` with {@link withoutKnownSecrets} applied to every text in it. */
 export function withoutKnownSecretsDeep<T>(value: T): T {
   if (!pattern) return value;
-  if (typeof value === "string") return withoutKnownSecrets(value) as T;
+  if (typeof value === "string") {
+    const left = withoutKnownSecrets(value);
+    return (left !== value && isFile(value) ? value : left) as T;
+  }
   if (Array.isArray(value)) return value.map((v) => withoutKnownSecretsDeep<unknown>(v)) as T;
   if (value === null || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return value;
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutKnownSecretsDeep<unknown>(v)])) as T;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [withoutKnownSecrets(k), withoutKnownSecretsDeep<unknown>(v)])) as T;
+}
+
+/** The text of a reply without them. In one that is JSON only its texts are changed, so that it can still be read. */
+export function replyWithoutKnownSecrets(text: string): string {
+  const left = withoutKnownSecrets(text);
+  if (left === text) return text;
+  try {
+    return JSON.stringify(withoutKnownSecretsDeep(JSON.parse(text) as unknown));
+  } catch {
+    return left;
+  }
 }
 
 /** For tests: forget them. */

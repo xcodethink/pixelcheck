@@ -60,6 +60,7 @@ export const stepShape = {
         "goto",
         "click",
         "fill",
+        "fill_secret",
         "press",
         "hover",
         "select",
@@ -80,12 +81,18 @@ export const stepShape = {
     selector: {
       type: "string",
       description:
-        "[click/fill/hover/select/upload/wait_for/scroll] CSS selector. [press] Optional — if absent, key is sent to the page-level keyboard.",
+        "[click/fill/fill_secret/hover/select/upload/wait_for/scroll] CSS selector. [press] Optional — if absent, key is sent to the page-level keyboard.",
     },
     value: {
       ...ONE_OR_SEVERAL("string"),
       description: "[fill] Value to type into the input. [select] The option's value attribute.",
     },
+    secret: {
+      type: "string",
+      description:
+        "[fill_secret] Name of a password the user added with `pixelcheck secret add`. PixelCheck types it, only on its own site, and does not show it to you. Needs a `session` with a `profile`.",
+    },
+    field: { type: "string", enum: ["password", "username"], description: "[fill_secret] Which part of it. Default password." },
     key: { type: "string", description: "[press] Key name, e.g. 'Enter' or 'Tab'." },
     ms: {
       type: "number",
@@ -144,7 +151,7 @@ export const stepShape = {
     timeout_ms: {
       type: "number",
       description:
-        "[goto/click/fill/press/hover/select/upload/drag/tab/back/wait_for/scroll] Per-action timeout. Default 30000.",
+        "[goto/click/fill/fill_secret/press/hover/select/upload/drag/tab/back/wait_for/scroll] Per-action timeout. Default 30000.",
     },
     wait_for: {
       type: "string",
@@ -335,6 +342,15 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
         type: "fill",
         selector: requireString(s.selector, `steps[${i}].selector`),
         value: requireString(s.value, `steps[${i}].value`),
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
+    case "fill_secret":
+      if (s.field !== undefined && s.field !== "password" && s.field !== "username") throw new Error(`steps[${i}].field must be "password" or "username"`);
+      return {
+        type: "fill_secret",
+        selector: requireString(s.selector, `steps[${i}].selector`),
+        secret: requireString(s.secret, `steps[${i}].secret`),
+        field: s.field ?? "password",
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "press":

@@ -174,10 +174,9 @@ Not masked: the screenshots the model works from while it operates the
 page itself, in a `computer_use` step, the computer-use fallback of an
 `act` step and an autonomous scenario. There a password field shows dots,
 as the browser draws it, and other fields show what they hold. Text on
-the page outside form fields is not masked anywhere. Nor is a field inside
-a closed shadow root: the masking works through the page's DOM, which a
-closed shadow root keeps out of reach, so masking those fields would need
-a different mechanism.
+the page outside form fields is not masked anywhere. A field inside a
+closed shadow root is masked in Chromium only, where the browser's
+developer protocol reaches it.
 
 To disable (e.g., a test fixture page where redaction would interfere
 with the audit), set `AUDIT_REDACT_INPUTS=0`, or for an audit run:
@@ -185,6 +184,18 @@ with the audit), set `AUDIT_REDACT_INPUTS=0`, or for an audit run:
 ```bash
 ai-audit run --no-redact-inputs
 ```
+
+### Passwords filled in for the calling AI (`fill_secret`)
+
+The step `fill_secret` of `act` fills in a password you added with
+`pixelcheck secret add`. PixelCheck fetches it from the password store of
+your system each time, types it into the page and keeps it in memory until
+the server stops, to take it out of everything it says and writes: replies,
+logs, reports, saved tests and exports, as it is and encoded for an address,
+in Base64, in JSON and in HTML. The calling AI gets neither the password nor
+its length. The field is masked in screenshots whatever its type and name,
+and PixelCheck does not type at all while `AUDIT_REDACT_INPUTS=0` is set.
+The site itself gets the password, as when you type it.
 
 ### While a person has the browser (`handoff`)
 

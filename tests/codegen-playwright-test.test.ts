@@ -81,6 +81,40 @@ test("sign in", async ({ page }) => {
   });
 });
 
+describe("a password of the user's store", () => {
+  const steps: ActStep[] = [
+    { type: "fill_secret", selector: "#user", secret: "shop-staging", field: "username" },
+    { type: "fill_secret", selector: "#pass", secret: "shop-staging", field: "password" },
+    { type: "click", selector: "#submit" },
+  ];
+  const typed = [{ field: { sensitive: true, names: ["user"] }, typed: "qa@example.com" }, { field: secretField, typed: "correct-horse" }];
+
+  it("is a variable, without the value or the name it has in the store", async () => {
+    const { code, env } = write(steps, {}, typed);
+    expect(await calls(steps, {}, typed)).toEqual([
+      'page.goto("http://localhost:3000/login")',
+      `page.locator("#user").fill("$${env[0]!.name}")`,
+      `page.locator("#pass").fill("$${env[1]!.name}")`,
+      'page.locator("#submit").click()',
+    ]);
+    const said = `${code}\n${JSON.stringify(env)}`;
+    for (const word of ["shop-staging", "qa@example.com", "correct-horse"]) expect(said).not.toContain(word);
+  });
+
+  it("is masked in the test's own screenshots", () => {
+    const { code } = write([...steps, { type: "screenshot" }], {}, typed);
+    expect(code).toContain('page.screenshot({ fullPage: true, mask: [page.locator("#user"), page.locator("#pass")] })');
+  });
+
+  it("is found where the page put it, and in a step before it, and the test is not written when no variable can stand for it", () => {
+    const { code } = write(steps, { end: { url: "http://localhost:3000/hello?u=correct-horse", headings: [{ name: "Hello qa@example.com" }] } }, typed);
+    expect(code).not.toMatch(/correct-horse|qa@example\.com/);
+    const early: ActStep = { type: "fill", selector: "#search", value: "correct-horse" };
+    expect(write([early, ...steps], {}, [{}, ...typed]).code).not.toContain("correct-horse");
+    expect(() => write([...steps, { type: "click", selector: "text=correct-horse" }], {}, typed)).toThrow(NotWritableError);
+  });
+});
+
 /** Every kind of step, and the call it becomes. */
 const STEPS: Array<[string, ActStep, string[], Partial<StepFacts>?]> = [
   ["goto", { type: "goto", url: "http://localhost:3000/a?b=c" }, ['page.goto("http://localhost:3000/a?b=c")']],

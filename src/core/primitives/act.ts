@@ -94,6 +94,10 @@ import { maskingSettled, screenshotMasked } from "../masked-screenshot.js";
 import { settleAfterStep } from "../page-settle.js";
 import { Tabs, type TabNews } from "../tabs.js";
 import { redactUrl } from "../url-redaction.js";
+import { VaultError } from "../vault/errors.js";
+import type { FilledSecret, SecretToFill } from "../vault/fill.js";
+import type { SecretField } from "../vault/keychain.js";
+import { refuseReadingOut } from "../vault/read-out.js";
 
 export { dialogWarning } from "../dialogs.js";
 export { strictViolationCount } from "../first-match.js";
@@ -111,6 +115,8 @@ type ActStepAction =
   | { type: "goto"; url: string; wait_for?: WaitFor; timeout_ms?: number }
   | { type: "click"; selector: string; timeout_ms?: number }
   | { type: "fill"; selector: string; value: string; timeout_ms?: number }
+  /** Type a password, or the user name with it, that the caller knows only by its name. */
+  | { type: "fill_secret"; selector: string; secret: string; field: SecretField; timeout_ms?: number }
   | { type: "press"; key: string; selector?: string; timeout_ms?: number }
   /** Put the pointer over an element, and give what that opens a moment. */
   | { type: "hover"; selector: string; timeout_ms?: number }
@@ -202,12 +208,16 @@ export interface ActOptions {
   _settings?: { locale: string; timezone: string; userAgent?: string };
   /** Told what a `fill` step typed and into which field, undefined when that could not be read: what is typed is a secret then. */
   _typed?: (value: string, field: FieldFacts | undefined) => void;
+  /** Carries out a `fill_secret` step. Only a browser session with a saved profile has it, and without it such a step is refused. */
+  _fillSecret?: FillSecret;
   // ── Test seams (same pattern as see / cost-guard) ────────────
   /** Replace the Stagehand open path. */
   _openStagehand?: StagehandOpenFn;
   /** Replace the vision call used by `note` steps. */
   _callVision?: typeof callVision;
 }
+
+export type FillSecret = (page: Page, step: SecretToFill, limitMs: number) => Promise<FilledSecret>;
 
 export type ActEngine = "playwright" | "stagehand";
 
@@ -405,6 +415,12 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   const engine: ActEngine = opts.engine ?? pickEngine(opts.steps);
   const mocks = opts.mocks && checkMocks(opts.mocks);
   if (opts.saveTest) checkSaveTest(opts.saveTest, opts.steps);
+  if (!opts._fillSecret && opts.steps.some((step) => step.type === "fill_secret")) {
+    throw new VaultError(
+      "A fill_secret step works only in a browser session that was opened with a `profile` and `sites`. Nothing was run.\n" +
+        "Pass a new `session` name with both. The sign-in is then saved, and the password is needed only once.",
+    );
+  }
 
   const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot();
   fs.mkdirSync(artifactsRoot, { recursive: true, mode: 0o700 });
@@ -515,6 +531,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
             refused = true;
           },
           typed: opts._typed,
+          fillSecret: opts._fillSecret,
         });
         if (result.status === "ok") {
           const settled = tabs.requests && changesPage(step) && isCapturedNext(opts.steps, i)
@@ -839,6 +856,7 @@ interface RunStepCtx {
    *  goto step finds that itself), which also left the page. */
   onGuardStop: () => void;
   typed: ActOptions["_typed"];
+  fillSecret: FillSecret | undefined;
 }
 
 /** A failed step as the whole call's error: which step, and its own error. */
@@ -851,7 +869,7 @@ function changesPage(step: ActStep): boolean {
   return step.type === "tab" ? step.do !== "list" : CHANGES_PAGE.has(step.type);
 }
 
-const CHANGES_PAGE: ReadonlySet<ActStepKind> = new Set(["click", "fill", "press", "select", "upload", "drag", "back", "offline", "act"]);
+const CHANGES_PAGE: ReadonlySet<ActStepKind> = new Set(["click", "fill", "fill_secret", "press", "select", "upload", "drag", "back", "offline", "act"]);
 
 /** How long a step with `on_dialog` waits for a dialog that has not opened when it is done. */
 const DIALOG_WAIT_MS = 1_000;
@@ -1059,6 +1077,13 @@ function answerLimitMs(step: { timeout_ms?: number }): number {
   return Math.min(step.timeout_ms ?? PAGE_READ_LIMIT_MS, PAGE_READ_LIMIT_MS);
 }
 
+/** Every selector a step gives. */
+function selectorsOf(step: ActStep): Array<string | undefined> {
+  if (step.type === "drag") return [step.from, step.to];
+  if (step.type === "goto") return [typeof step.wait_for === "object" ? step.wait_for.selector : undefined];
+  return ["selector" in step ? step.selector : undefined];
+}
+
 async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
   const t0 = Date.now();
   const base = {
@@ -1080,6 +1105,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
     // A screenshot whose masking ran past the limit may still mask and put
     // back the page's fields: nothing types, clicks or submits until it has.
     await maskingSettled(ctx.page);
+    await refuseReadingOut(ctx.page, selectorsOf(ctx.step));
     switch (ctx.step.type) {
       case "goto": {
         const wait = navigationWaitUntil(ctx.step.wait_for);
@@ -1137,6 +1163,16 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
           ctx.typed?.(value, field);
           await root?.handle.dispose().catch(() => undefined);
         }
+      }
+      case "fill_secret": {
+        const { value, field, matched, changed } = await ctx.fillSecret!(ctx.page, ctx.step, limitMs(ctx.step));
+        ctx.typed?.(value, field);
+        if (ctx.facts) Object.assign(ctx.facts, { matched: [matched], field, typed: value });
+        const warning = [
+          ...(matched > 1 ? [severalMatched(matched, "filled")] : []),
+          ...(changed ? ["The field holds a different value than the one filled: the page cut, rewrote or refused it."] : []),
+        ].join(" ");
+        return done(warning === "" ? undefined : { ...(matched > 1 ? { matched } : {}), warning });
       }
       case "press": {
         if (ctx.step.selector) {
