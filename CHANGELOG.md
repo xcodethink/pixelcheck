@@ -48,6 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The MCP server deletes the ones whose process is gone when it starts, and
   so does any run that makes such a folder. Folders of a running process,
   and folders without a record, are left alone.
+- **`--observe` no longer records secrets.** The event files in the run
+  folder, the live dashboard and the log now show `[REDACTED]` in place of
+  the run's known secrets (test credentials, environment values a scenario
+  used, `redact_patterns`), also where they appear URL-encoded, in Base64 or
+  JSON-escaped, and tokens in addresses are removed. The event files are
+  readable by their owner only.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 

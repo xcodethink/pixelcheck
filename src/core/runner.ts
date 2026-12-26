@@ -47,6 +47,7 @@ import {
 import { pageAbandoned } from "./abandoned-pages.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
+import { redactEvent } from "../observer/redact-event.js";
 import { SessionStore } from "../observer/session-store.js";
 import { SessionRegistry } from "../observer/session-registry.js";
 import { startScreencast, type ScreencastHandle } from "../observer/screencast.js";
@@ -212,14 +213,22 @@ async function runAuditInner(
       const unitBus = runEventBus
         ? new AgentEventBus(`${runId}__${personaId}__${scenario.id}`)
         : undefined;
-      // Forward unit events to run-level bus
+      const unitPersona = resolvePersonaSecrets(persona);
+      // Forward unit events to run-level bus, whose subscribers write them to
+      // files, stream them to the dashboard and log them: without secrets.
       if (unitBus && runEventBus) {
-        unitBus.on("*", (event) => runEventBus.emit("*", event));
+        const personaSecrets = personaSecretValues(unitPersona);
+        unitBus.on("*", (event) =>
+          runEventBus.emit(
+            "*",
+            redactEvent(event, withInterpolatedEnvValues([...redactPatterns, ...personaSecrets])),
+          ),
+        );
       }
       const { result, executionFailure } = await throttle.run(origin, () =>
         runOne({
           config: opts.config,
-          persona: resolvePersonaSecrets(persona),
+          persona: unitPersona,
           scenario,
           runDir,
           headless: opts.headless ?? true,
