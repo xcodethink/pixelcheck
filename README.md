@@ -347,7 +347,7 @@ default_locale: ja    # any audit run on this project defaults to ja
 
 What's translated: report skeleton — section titles, table headers, status / severity badges, disclaimer prose. What's NOT translated: PixelCheck's findings themselves (those come from the LLM in whatever language you asked Claude for) and numeric values / dates / run IDs. See [ADR-023](docs/decisions/ADR-023-report-localisation.md) for the full design.
 
-**Translations reviewed by**: machine-assisted draft pending native-speaker review. We track reviewer credits publicly — see [docs/translation-review-template.md](docs/translation-review-template.md) and the [translation-review issue template](.github/ISSUE_TEMPLATE/translation-review.yml). Confirmed reviewers will be listed below as the v1.x review pass completes.
+**Translations reviewed by**: AI models only so far; no native speaker has reviewed them yet. We track reviewer credits publicly — see [docs/translation-review-template.md](docs/translation-review-template.md) and the [translation-review issue template](.github/ISSUE_TEMPLATE/translation-review.yml). Confirmed reviewers will be listed below as the v1.x review pass completes.
 
 | Locale | Reviewer | Date | Corrections applied |
 |---|---|---|---|
@@ -366,7 +366,7 @@ A 4-section A4 portrait PDF aimed at the layer of decision-makers above engineer
 | Cover | Project + URL + run date + colour-coded overall score (green ≥ 8, amber 5–8, red < 5) + 7-counter summary card |
 | Top findings | Severity-sorted (critical → high → medium → low), capped at 5; each cites scenario × persona context + recommendation |
 | Scenario results | One block per (scenario × persona): status badge, score + cost, per-dimension table, all issues |
-| Methodology | How the audit works, persona list, scenario list, calibration disclaimer, run id for archival |
+| Methodology | How the pages were visited and who scored them, persona list, scenario list, what the scores can and cannot tell, run id for archival |
 
 Vector text (selectable / searchable / accessible) — not a screenshot of HTML. No screenshots embedded so the file stays under ~1 MB and emailable; for visual evidence, the recipient opens `audit-explorer.html` (cited in the methodology disclaimer).
 

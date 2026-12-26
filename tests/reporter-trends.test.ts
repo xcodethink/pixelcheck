@@ -562,24 +562,24 @@ describe("renderTrendsHtml — i18n integration", () => {
 
   it("renders titles + cards in zh-CN", () => {
     const html = renderTrendsHtml(buildHistory(), "demo-shop", "zh-CN");
-    expect(html).toContain("AI 浏览器审计 — 趋势");
+    expect(html).toContain("PixelCheck — 趋势");
     expect(html).toContain("最新评分");
     expect(html).toContain("近 7 次平均");
     expect(html).toContain("总评分"); // first chart title
-    expect(html).toContain("通过 / 警告 / 失败分布");
+    expect(html).toContain("通过 / 有问题 / 失败的分布");
     expect(html).toContain("各维度评分");
   });
 
   it("renders titles + cards in ja", () => {
     const html = renderTrendsHtml(buildHistory(), "demo-shop", "ja");
-    expect(html).toContain("AIブラウザ監査 — トレンド");
+    expect(html).toContain("PixelCheck — トレンド");
     expect(html).toContain("最新スコア");
     expect(html).toContain("総合スコア");
   });
 
   it("renders titles + cards in de", () => {
     const html = renderTrendsHtml(buildHistory(), "demo-shop", "de");
-    expect(html).toContain("KI-Browser-Audit — Trends");
+    expect(html).toContain("PixelCheck — Trends");
     expect(html).toContain("Gesamtpunktzahl");
   });
 

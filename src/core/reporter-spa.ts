@@ -22,9 +22,11 @@ import { escapeHtml, ESCAPE_HTML_BROWSER_SOURCE } from "./html-escape.js";
 import { renderRunWarnings } from "./reporter.js";
 import { networkGuardLines } from "./net-guard/run-guard.js";
 import { reportLink } from "./report-links.js";
+import { t } from "./i18n.js";
 import {
   SPA_I18N,
   SPA_DEFAULT_LOCALE,
+  SPA_LOCALES,
   type SpaLocale,
 } from "./reporter-spa-i18n.js";
 
@@ -57,6 +59,15 @@ function withLinks(audit: AuditRun, runDir: string): AuditRun {
   };
 }
 
+/** The badges' words come from the dictionary of the other reports. */
+const BADGES = ["critical", "high", "medium", "low", "pass", "pass_with_issues", "fail"] as const;
+
+function dictionaries(): Record<string, Record<string, string>> {
+  return Object.fromEntries(
+    SPA_LOCALES.map((l) => [l, { ...SPA_I18N[l], ...Object.fromEntries(BADGES.map((b) => [`value_${b}`, t(b, l)])) }]),
+  );
+}
+
 function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   // IMPORTANT: embed JSON using a script tag with type=application/json to
   // avoid HTML/JS escape hazards. The SPA reads from #__AUDIT_DATA__.
@@ -65,7 +76,7 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   const jsonSafe = JSON.stringify(audit)
     .replace(/</g, "\\u003C")
     .replace(/>/g, "\\u003E");
-  const i18nJson = JSON.stringify(SPA_I18N)
+  const i18nJson = JSON.stringify(dictionaries())
     .replace(/</g, "\\u003C")
     .replace(/>/g, "\\u003E");
   const defaultLocale: SpaLocale = SPA_DEFAULT_LOCALE;
@@ -89,7 +100,7 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   header h1 { margin: 0; font-size: 15px; font-weight: 600; }
   header .meta { color: var(--fg-dim); font-size: 12px; }
   .container { max-width: 1400px; margin: 0 auto; padding: 16px 24px; }
-  .summary { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 14px; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-bottom: 14px; }
   .summary .card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
   .summary .label { color: var(--fg-dim); font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 2px; }
   .summary .value { font-size: 20px; font-weight: 600; }
@@ -100,6 +111,7 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
     background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px;
     flex-wrap: wrap; align-items: center;
   }
+  .filter-bar .field { display: inline-flex; align-items: center; gap: 10px; }
   .filter-bar label { font-size: 11px; color: var(--fg-dim); text-transform: uppercase; letter-spacing: 0.5px; }
   .filter-bar select, .filter-bar input {
     background: var(--bg-el); border: 1px solid var(--border); color: var(--fg);
@@ -171,6 +183,15 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   .notes p { margin: 0 0 4px; }
   .notes .judge { color: var(--fg); }
 
+  @media (max-width: 600px) {
+    header, .unit-hdr { flex-wrap: wrap; }
+    .container { padding: 16px 12px; }
+    .unit-hdr h3 { flex-basis: 100%; }
+    .steps-table th:nth-child(5), .steps-table .bar-cell { display: none; }
+    .steps-table td { overflow-wrap: anywhere; }
+    .issue.pictured { flex-direction: column; }
+  }
+
   .empty { padding: 40px; text-align: center; color: var(--fg-dim); }
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
@@ -194,27 +215,37 @@ ${renderRunWarnings([...networkGuardLines(audit.network_guard), ...warnings])}
   <div class="summary" id="summary"></div>
 
   <div class="filter-bar">
-    <label for="fPersona" data-i18n="filter_persona">persona</label>
-    <select id="fPersona"><option value="" data-i18n="filter_all">all</option></select>
-    <label for="fScenario" data-i18n="filter_scenario">scenario</label>
-    <select id="fScenario"><option value="" data-i18n="filter_all">all</option></select>
-    <label for="fStatus" data-i18n="filter_status">status</label>
-    <select id="fStatus">
-      <option value="" data-i18n="filter_all">all</option>
-      <option value="pass">pass</option>
-      <option value="pass_with_issues">warn</option>
-      <option value="fail">fail</option>
-    </select>
-    <label for="fDimMax" data-i18n="filter_dim_max">dim ≤</label>
-    <input id="fDimMax" type="number" min="0" max="10" step="0.5" placeholder="10" />
-    <label for="fSeverity" data-i18n="filter_issue">issue</label>
-    <select id="fSeverity">
-      <option value="" data-i18n="filter_any">any</option>
-      <option value="critical">critical</option>
-      <option value="high">high</option>
-      <option value="medium">medium</option>
-      <option value="low">low</option>
-    </select>
+    <div class="field">
+      <label for="fPersona" data-i18n="filter_persona">persona</label>
+      <select id="fPersona"><option value="" data-i18n="filter_all">all</option></select>
+    </div>
+    <div class="field">
+      <label for="fScenario" data-i18n="filter_scenario">scenario</label>
+      <select id="fScenario"><option value="" data-i18n="filter_all">all</option></select>
+    </div>
+    <div class="field">
+      <label for="fStatus" data-i18n="filter_status">status</label>
+      <select id="fStatus">
+        <option value="" data-i18n="filter_all">all</option>
+        <option value="pass" data-i18n="value_pass">pass</option>
+        <option value="pass_with_issues" data-i18n="value_pass_with_issues">pass with issues</option>
+        <option value="fail" data-i18n="value_fail">fail</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="fDimMax" data-i18n="filter_dim_max">dim ≤</label>
+      <input id="fDimMax" type="number" min="0" max="10" step="0.5" placeholder="10" />
+    </div>
+    <div class="field">
+      <label for="fSeverity" data-i18n="filter_issue">issue</label>
+      <select id="fSeverity">
+        <option value="" data-i18n="filter_any">any</option>
+        <option value="critical" data-i18n="value_critical">critical</option>
+        <option value="high" data-i18n="value_high">high</option>
+        <option value="medium" data-i18n="value_medium">medium</option>
+        <option value="low" data-i18n="value_low">low</option>
+      </select>
+    </div>
     <button onclick="expandAll()" data-i18n="btn_expand_all">Expand all</button>
     <button onclick="collapseAll()" data-i18n="btn_collapse">Collapse</button>
     <span class="count" id="count">0 of 0</span>
@@ -262,6 +293,12 @@ function t(key, vars) {
     });
   }
   return s;
+}
+
+// A status or severity in words; one without a translation as it is.
+function word(value) {
+  const dict = I18N[LOCALE] || I18N[DEFAULT_LOCALE];
+  return dict['value_' + value] || String(value).replace(/_/g, ' ');
 }
 
 function applyStaticI18n() {
@@ -358,7 +395,7 @@ function renderUnit(r, globalMax) {
     const did = out.did.concat(out.url && !out.did.includes('open ' + out.url) ? out.url : []);
     return '<tr><td>' + (s.screenshot ? '<a href="' + esc(s.screenshot) + '" target="_blank" rel="noopener">' + esc(s.step_id) + '</a>' : esc(s.step_id)) + '</td>' +
       '<td>' + esc(s.step_type) + did.map(d => '<div class="did">' + esc(d) + '</div>').join('') + '</td>' +
-      '<td class="status-' + esc(s.status) + '">' + esc(s.status) + '</td>' +
+      '<td class="status-' + esc(s.status) + '">' + esc(word(s.status)) + '</td>' +
       '<td>' + (s.duration_ms || 0) + 'ms</td>' +
       '<td class="bar-cell"><div class="bar"><div class="bar-fill ' + esc(cls) + '" style="width:' + width + '%"></div></div></td>' +
       '<td>' + esc(s.execution_method || '') + '</td></tr>';
@@ -366,7 +403,7 @@ function renderUnit(r, globalMax) {
   const issues = r.issues.map(i =>
     '<div class="issue ' + esc(i.severity) + (i.screenshot ? ' pictured' : '') + '">' +
     (i.screenshot ? pictured(i.step_id || '', i.screenshot, i.step_id ? esc(t('step_picture', { id: i.step_id })) : '') : '') +
-    '<div class="text"><span class="sev">' + esc(i.severity) + '</span>' + esc(i.description) +
+    '<div class="text"><span class="sev">' + esc(word(i.severity)) + '</span>' + esc(i.description) +
     (i.recommendation ? '<div class="rec">→ ' + esc(i.recommendation) + '</div>' : '') + '</div></div>'
   ).join('');
 
@@ -382,7 +419,7 @@ function renderUnit(r, globalMax) {
     '<div class="unit-hdr">' +
       '<h3>' + esc(r.scenario_name) + ' × ' + esc(r.persona_display_name) + '</h3>' +
       '<span class="score-pill">' + ((r.scores || []).length > 0 ? r.overall_score.toFixed(1) + '/10' : esc(t('not_scored'))) + ' · $' + r.cost_usd.toFixed(3) + ' · ' + (r.duration_ms/1000).toFixed(1) + 's</span>' +
-      '<span class="status-badge status-' + esc(status) + '">' + esc(status.replace(/_/g, ' ')) + '</span>' +
+      '<span class="status-badge status-' + esc(status) + '">' + esc(word(status)) + '</span>' +
     '</div>' +
     '<div class="unit-body">' +
       (dims ? '<h4>' + esc(t('section_dimensions')) + '</h4><div class="dims">' + dims + '</div>' : '') +

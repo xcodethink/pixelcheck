@@ -167,6 +167,33 @@ describe.each(PAYLOADS)("a %s payload", (_label, payload) => {
   });
 });
 
+describe("audit-explorer.html in another language", () => {
+  it("names status and severity in it, and fits a phone", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "report-lang-"));
+    const audit = auditWith("run", dir);
+    const unit = audit.results[0]!;
+    unit.status = "pass_with_issues";
+    unit.steps[0]!.status = "fail";
+    unit.issues[0]!.severity = "critical";
+    unit.issues[1]!.severity = "low";
+    const file = writeSpaReport(audit, dir);
+    const page = await browser.newPage({ viewport: { width: 375, height: 800 } });
+    try {
+      await page.goto(`file://${file}?lang=de`);
+      expect(await page.locator(".status-badge").innerText()).toMatch(/^bestanden mit problemen$/i);
+      expect(await page.locator(".steps-table .status-fail").innerText()).toBe("nicht bestanden");
+      expect((await page.locator(".sev").allInnerTexts()).map((x) => x.toLowerCase())).toEqual(["kritisch", "niedrig"]);
+      expect(await page.locator("#fSeverity option").allInnerTexts()).toEqual(["beliebig", "kritisch", "hoch", "mittel", "niedrig"]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+
+      await page.goto(`file://${file}?lang=en`);
+      expect(await page.locator(".status-badge").innerText()).toMatch(/^pass with issues$/i);
+    } finally {
+      await page.close();
+    }
+  });
+});
+
 /**
  * The observer dashboard renders live event data into the page, so it belongs
  * to the same question as the reports above: can what it displays execute.

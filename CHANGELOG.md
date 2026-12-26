@@ -340,6 +340,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **PDF reports no longer claim an accuracy that was not measured.** The
+  "within ±1 point of human review" line is gone from every language; the page
+  now says what the scores are and what they cannot tell. The methodology page
+  also said that a Claude model had scored the audit when the calling AI had;
+  it now names who did.
+- **Report translations corrected** in Chinese, Japanese, Spanish and German:
+  one word for one thing across the PDF, trends, diff and interactive reports,
+  the old product name removed, and mistranslated labels replaced. AI models
+  reviewed them; no native speaker has yet.
+- **The interactive report translates its status and severity badges**, as
+  the other reports did, and fits a phone's screen.
 - **Installing from Git Bash on Windows gets the browser.** The install step
   unpacked the browser with the `unzip` or `tar` it found first, which in
   Git Bash is Git's own, and neither could. It now uses the `tar` that comes
