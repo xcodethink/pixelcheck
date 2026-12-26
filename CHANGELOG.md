@@ -267,6 +267,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gives each archiver's own reason, such as a full disk.
 - With a network that never answers, installing ffmpeg gives up after 60
   seconds instead of 90: a host that stayed silent is not asked twice.
+- **A page could hold up a call with one very long word.** Finding the
+  addresses in a page's text took time that grew with the square of its
+  length: 300,000 letters without a space, in a console message for
+  instance, kept a call busy for minutes. It now takes milliseconds.
 
 ### Security
 
@@ -280,9 +284,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   port and read the page's cookies. The component is now attached only to a
   run that uses it: a scenario with one of those three steps, an autonomous
   scenario, and `benchmark`. A scenario with a `custom` step still gets it
-  when it is installed, since the step's code may call `ctx.stagehand`. Every other scenario is
-  driven over a pipe only the audit itself can use, and gives the same
-  results.
+  when it is installed, since the step's code may call `ctx.stagehand`. Every
+  other scenario is driven over a pipe only the audit itself can use, and
+  gives the same results.
 
 ### Known limits
 

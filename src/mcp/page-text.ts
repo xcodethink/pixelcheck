@@ -98,7 +98,7 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
     candidates = location
       .split("\n")
       .filter((line) => /^\s+at\s/.test(line))
-      .flatMap((line) => /[a-z][a-z0-9+.-]*:\/\/[^\s()]+/i.exec(line)?.[0] ?? []);
+      .flatMap((line) => /[a-z][a-z0-9+.-]{0,30}:\/\/[^\s()]+/i.exec(line)?.[0] ?? []);
   } else if (type === "requestfailed" && typeof text === "string" && text.includes(" ")) {
     // `<error> <address>`, as the collector writes it.
     candidates = [text.slice(text.indexOf(" ") + 1)];
