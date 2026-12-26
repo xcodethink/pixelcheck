@@ -30,11 +30,6 @@ const inputSchema = {
         "Persona id from list_personas, e.g. 'us-english-free-mobile' or 'jp-japanese-pro-desktop'. " +
           "If omitted or not found, a default persona is used; for an id that was not found, the reply says which.",
     },
-    scenario: {
-      type: "string",
-      description:
-        "Path to a scenario YAML. Omit to use the default 'smoke' autonomous scenario.",
-    },
     budget_usd: {
       type: "number",
       description:

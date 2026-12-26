@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `${env.…}`, a persona's `test_credentials` or its `proxy_env`, no longer
   loads, so a copied scenario cannot send them to an address it chooses.
   If the site under test needs the same value, set it under another name.
+- **`audit_url` no longer lists a `scenario` argument.** It was never used:
+  every call ran the built-in audit. A call that passes it still runs, and
+  the reply says that the argument was ignored. `pixelcheck run` runs
+  scenario files.
 
 ### Fixed
 

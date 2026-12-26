@@ -8,11 +8,30 @@ breaking changes only land in major version bumps.
 
 ## Table of contents
 
+- [v4.x → v5.0.0](#v4x--v500)
 - [v3.x → v4.0.0](#v3x--v400)
 - [v2.x → v3.0.0](#v2x--v300)
 - [v1.x → v2.0.0](#v1x--v200)
 - [v0.3.x → v1.0.0](#v03x--v100)
 - [General upgrade tips](#general-upgrade-tips)
+
+---
+
+## v4.x → v5.0.0
+
+- **`audit_url` has no `scenario` argument.** It was listed and never
+  used: every call ran the built-in audit. A call that still passes it runs
+  as before, and the reply says that the argument was ignored. To run a
+  scenario file, use `pixelcheck run`.
+- **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
+  letters, digits, `-`, `_` and `.`, and does not start with `.`. A file
+  with another id does not load, and the error names the file. Change the
+  id there, and in the `applies_to` lists of the scenarios that name it.
+- **Scenarios and personas cannot read PixelCheck's own secrets.** A file
+  that names `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ADMIN_COOKIE`,
+  `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID`, in
+  `${env.…}`, `test_credentials` or `proxy_env`, does not load. If the site
+  under test needs the same value, set it under another name.
 
 ---
 
