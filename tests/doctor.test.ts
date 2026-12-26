@@ -32,7 +32,9 @@ beforeEach(() => {
   delete process.env.NODE_EXTRA_CA_CERTS;
   // Override AUDIT_HOME (legacy alias for PIXELCHECK_HOME, still
   // backward-compat-resolved) so we don't touch the user's real
-  // ~/.pixelcheck/ during tests.
+  // ~/.pixelcheck/ during tests. PIXELCHECK_HOME, which the shared setup
+  // sets, would win over it.
+  delete process.env.PIXELCHECK_HOME;
   process.env.AUDIT_HOME = path.join(tmpRoot, "audit-home");
 });
 

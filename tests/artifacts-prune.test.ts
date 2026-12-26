@@ -75,6 +75,8 @@ function makeEntry(
 beforeEach(() => {
   savedEnv = { ...process.env };
   tmpHome = makeTmpHome();
+  // The shared setup's home would win over the older name set here.
+  delete process.env.PIXELCHECK_HOME;
   process.env.AUDIT_HOME = tmpHome;
   for (const k of ARTIFACT_KINDS) {
     delete process.env[`AUDIT_${k.toUpperCase()}_DIR`];
