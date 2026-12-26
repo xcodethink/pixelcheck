@@ -110,6 +110,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   any model without a published price, a reply that leaves out its token
   counts is charged the most the call could have used, and a `null` left in
   today's entry is replaced by the cost of its tokens.
+- **An autonomous audit lists the critic's last issues once.** They were
+  added to the report twice, and counted twice in its totals. An issue the
+  critic repeats for the same step is also listed once, at its highest
+  severity.
+- A run that ended before it had a plan left the plan cache's file open,
+  so a server that stayed up held more files open with every such run.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 

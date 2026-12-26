@@ -84,6 +84,7 @@ export interface AutonomousRunOpts {
 export interface AutonomousRunResult {
   stepResults: StepResult[];
   criticResults: CriticResult[];
+  /** What the loop itself found wrong. The critic's issues are in `criticResults` only. */
   issues: Issue[];
   agent_summary: NonNullable<ScenarioRunResult["agent_summary"]>;
   /** Set when the loop crashed (start page did not open, planner call
@@ -609,7 +610,6 @@ export async function runAutonomousLoop(
       });
       criticResults.push(criticResult);
       cost.value += criticResult.costUsd;
-      issues.push(...criticResult.issues);
     } catch (err) {
       // Non-fatal — critic failure doesn't invalidate the run. An
       // unreadable reply was still paid for.
@@ -640,8 +640,9 @@ export async function runAutonomousLoop(
         planCache.recordOutcome(activeCacheKey, false);
       }
       // budget_exceeded / max_actions are not conclusive either way — don't record.
-      planCache.close();
     }
+    // The look-up opened the file, so it is closed also when there was no plan to key.
+    planCache?.close();
     if (memory) memory.close();
   }
 

@@ -45,6 +45,7 @@ import {
   STOPPED_WORK_WAIT_MS,
 } from "./call-scope.js";
 import { pageAbandoned } from "./abandoned-pages.js";
+import { uniqueIssues } from "./unique-issues.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
 import { redactEvent } from "../observer/redact-event.js";
@@ -799,8 +800,8 @@ async function runOne(
       arr.push(s.score);
       dimensionMap.set(s.dimension, arr);
     }
-    issues.push(...cr.issues);
   }
+  issues.push(...uniqueIssues(criticResults.flatMap((cr) => cr.issues)));
   const scores: DimensionScore[] = Array.from(dimensionMap.entries()).map(
     ([dimension, arr]) => ({
       dimension,
