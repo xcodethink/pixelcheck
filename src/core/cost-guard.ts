@@ -13,16 +13,25 @@
  *                  share the same wallet. Last-write-wins on the file
  *                  (acceptable for a single-developer local tool).
  *
- * Each LLM call site must do:
+ * Every model call goes through `chargedCall` or `withBudgetHeld` in
+ * charged-call.ts, which does:
  *
- *     const guard = getCostGuard();
- *     guard.checkBudget();                  // throws if already over
+ *     const hold = guard.checkBudget(planned);  // throws if a cap is reached
  *     const resp = await client.messages.create(...);
- *     guard.recordUsage(model, in, out);    // throws if this call put us over
+ *     guard.recordUsage(model, in, out);        // throws if this call crossed a cap
+ *     hold.release();
  *
- * recordUsage may also throw (post-call) when a single response straddles
- * the limit; that's intentional — downstream code should treat the response
- * as the last one allowed and stop the loop.
+ * `planned` is the most the call can cost. It is held until the call has
+ * ended, so calls running at the same time cannot pass a cap together. One
+ * call alone is held to the older rule: it is sent while any budget is
+ * left, so it can end past the cap by its own cost. Refusing it on its
+ * largest possible cost would stop work long before a cap is near. What is
+ * held is known to this process only; another process sees what is in the
+ * ledger.
+ *
+ * recordUsage throws after the usage is recorded. charged-call.ts does not
+ * pass that on: the call has been paid for, so its result is delivered, and
+ * the next call's check refuses.
  *
  * Disabling: set AUDIT_COST_GUARD_DISABLED=1 to make every method a no-op
  * (used by `npm test` so unit tests never touch the real ledger).
@@ -108,6 +117,15 @@ function kindEnv(kind: BudgetExceededKind): string {
   )[kind];
 }
 
+/** Why a call was not sent although no cap is reached yet. */
+function heldMessage(kind: BudgetExceededKind, taken: number, more: number, limit: number): string {
+  return (
+    `Cost guard held this call back: with the calls still running it could pass the ${kind} limit of ` +
+    `${formatValue(kind, limit)}. Retry when they have ended, or raise AUDIT_COST_MAX_${kindEnv(kind)}.\n` +
+    `Detail: ${formatValue(kind, taken)} is spent or held; this call can use up to ${formatValue(kind, more)}.`
+  );
+}
+
 export interface CostGuardLimits {
   maxRunUsd: number;
   maxRunTokens: number;
@@ -131,6 +149,25 @@ export interface RunSnapshot {
   inputTokens: number;
   outputTokens: number;
   usd: number;
+}
+
+/** The most one model call can use. */
+export interface PlannedCall {
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** Budget held for one call; `release` gives it back, once however often it is called. */
+export interface BudgetHold {
+  release(): void;
+}
+
+/** What calls that are still running hold together. */
+interface Held {
+  usd: number;
+  tokens: number;
+  calls: number;
 }
 
 export interface CostGuardSnapshot {
@@ -204,6 +241,13 @@ function addDays(a: DayEntry, b: DayEntry): DayEntry {
     output_tokens: a.output_tokens + b.output_tokens,
     usd: a.usd + b.usd,
   };
+}
+
+/** Change what is held. With no call left it is exactly nothing, whatever rounding the sums left behind. */
+function addHeld(held: Held, usd: number, tokens: number, calls: number): void {
+  held.calls += calls;
+  held.usd = held.calls === 0 ? 0 : held.usd + usd;
+  held.tokens = held.calls === 0 ? 0 : held.tokens + tokens;
 }
 
 function emptyRun(now: Date): RunSnapshot {
@@ -378,6 +422,9 @@ export class CostGuard {
   private unwritten: DayEntry & { date: string } = { date: "", ...emptyDay() };
   private warnedUnwritten = false;
   private warnedUnreadable = false;
+  /** Held by this process's running calls: all of them, and by run. */
+  private readonly heldToday: Held = { usd: 0, tokens: 0, calls: 0 };
+  private readonly heldByRun = new WeakMap<RunSnapshot, Held>();
 
   constructor(opts: CostGuardOptions = {}) {
     this.ledgerPath = opts.ledgerPath ?? defaultLedgerPath();
@@ -431,9 +478,15 @@ export class CostGuard {
    * already at or over the limit, or if the ledger file is there but cannot
    * be read (today's spend is then unknown). Cheap — no IO under the lock;
    * reads the ledger once but does not mutate.
+   *
+   * With `planned`, also throws when that call and the ones still running
+   * could pass a cap together, and otherwise holds its cost until the
+   * returned hold is released.
    */
-  checkBudget(): void {
-    if (this.disabled) return;
+  checkBudget(): void;
+  checkBudget(planned: PlannedCall): BudgetHold;
+  checkBudget(planned?: PlannedCall): BudgetHold | void {
+    if (this.disabled) return planned ? { release: () => undefined } : undefined;
     const runSnap = this.run;
     if (runSnap.usd >= this.limits.maxRunUsd) {
       throw new BudgetExceededError(
@@ -488,12 +541,41 @@ export class CostGuard {
         this.limits.maxDailyTokens,
       );
     }
+    if (planned) return this.hold(planned, runSnap, today);
+  }
+
+  /** Hold what `planned` can cost, or throw when the running calls leave too little for it. */
+  private hold(planned: PlannedCall, run: RunSnapshot, today: DayEntry): BudgetHold {
+    const usd = estimateCost(planned.model, planned.inputTokens, planned.outputTokens);
+    const tokens = planned.inputTokens + planned.outputTokens;
+    const byRun = this.heldByRun.get(run) ?? { usd: 0, tokens: 0, calls: 0 };
+    const refuseOver = (kind: BudgetExceededKind, spent: number, held: Held, more: number, limit: number): void => {
+      const taken = spent + (kind.endsWith("usd") ? held.usd : held.tokens);
+      if (held.calls === 0 || taken + more <= limit) return;
+      throw new BudgetExceededError(kind, taken, limit, heldMessage(kind, taken, more, limit));
+    };
+    refuseOver("run-usd", run.usd, byRun, usd, this.limits.maxRunUsd);
+    refuseOver("run-tokens", run.inputTokens + run.outputTokens, byRun, tokens, this.limits.maxRunTokens);
+    refuseOver("daily-usd", today.usd, this.heldToday, usd, this.limits.maxDailyUsd);
+    refuseOver("daily-tokens", today.input_tokens + today.output_tokens, this.heldToday, tokens, this.limits.maxDailyTokens);
+
+    this.heldByRun.set(run, byRun);
+    const both = [byRun, this.heldToday];
+    for (const held of both) addHeld(held, usd, tokens, 1);
+    let released = false;
+    return {
+      release: () => {
+        if (released) return;
+        released = true;
+        for (const held of both) addHeld(held, -usd, -tokens, -1);
+      },
+    };
   }
 
   /**
    * Record an LLM call's usage. Persists to the ledger and bumps in-memory
-   * run counters. Throws BudgetExceededError if this call put us at or over
-   * any cap (so the caller can stop downstream loops immediately).
+   * run counters. Throws BudgetExceededError if this call put us over any
+   * cap, after recording it (see `chargeCompleted` in charged-call.ts).
    */
   recordUsage(
     model: string,
@@ -577,9 +659,7 @@ export class CostGuard {
       "llm usage recorded",
     );
 
-    // Post-call enforcement: if THIS call straddled the limit, throw so the
-    // downstream loop stops here (the response itself is still returned to
-    // the caller; only the next iteration is blocked).
+    // If THIS call crossed a limit, say so. It is recorded by now.
     const runTokens = runSnap.inputTokens + runSnap.outputTokens;
     if (runSnap.usd > this.limits.maxRunUsd) {
       log.warn(
@@ -705,6 +785,12 @@ export class CostGuard {
       today: { date: dayKey, ...this.readToday().day },
       ledgerPath: this.ledgerPath,
     };
+  }
+
+  /** Test-only: what running calls hold, in this process and in the current run. */
+  _getHeldForTests(): Record<"day" | "run", { usd: number; tokens: number }> {
+    const { usd, tokens } = this.heldByRun.get(this.run) ?? { usd: 0, tokens: 0 };
+    return { day: { usd: this.heldToday.usd, tokens: this.heldToday.tokens }, run: { usd, tokens } };
   }
 
   /** Test-only: expose the resolved lockfile path. */

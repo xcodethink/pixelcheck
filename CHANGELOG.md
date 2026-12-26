@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Spending limits: a paid result is delivered, and calls running at the
+  same time cannot pass a limit together.** A model call that crossed a
+  limit was charged and its result thrown away. The result is now
+  delivered, and the next call is refused before it is sent; `extract` no
+  longer reports `error` for the call that crossed the limit. Each call
+  also holds the most it can cost while it runs, so several calls at once
+  no longer all pass the check and end far over. A call that would pass
+  the limit together with the ones still running is refused with a message
+  that says to retry when they have ended. This holds within one process:
+  another process sees what has been spent, not what is still running. The
+  ledger file and its format are unchanged.
 - **The accessibility table is complete for WCAG 2.1 A and AA and for the
   criteria 2.2 adds.** 3.2.3, 3.2.4, 3.3.3, 3.3.4, 2.4.12, 2.4.13 and 3.3.9
   were missing, so an issue under one of them was counted as unmapped.

@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { getCostGuard } from "./cost-guard.js";
 import { callScopedFetch } from "./call-scope.js";
+import { chargedCall } from "./charged-call.js";
 import { getLogger } from "./logger.js";
 
 let client: Anthropic | null = null;
@@ -117,30 +117,20 @@ export async function callVision(req: VisionRequest): Promise<VisionResponse> {
   }
   content.push({ type: "text", text: req.userPrompt });
 
-  const guard = getCostGuard();
-  guard.checkBudget();
-  const response = await c.messages.create({
-    model: req.model,
-    max_tokens: req.maxTokens ?? 2048,
-    system: req.systemPrompt,
-    messages: [{ role: "user", content }],
-  });
+  const { response, costUsd } = await chargedCall(
+    {
+      model: req.model,
+      max_tokens: req.maxTokens ?? 2048,
+      system: req.systemPrompt,
+      messages: [{ role: "user" as const, content }],
+    },
+    (request) => c.messages.create(request),
+  );
 
   const text = response.content
     .filter((b): b is Anthropic.Messages.TextBlock => b.type === "text")
     .map((b) => b.text)
     .join("\n");
-
-  guard.recordUsage(
-    req.model,
-    response.usage.input_tokens,
-    response.usage.output_tokens,
-  );
-  const costUsd = estimateCost(
-    req.model,
-    response.usage.input_tokens,
-    response.usage.output_tokens,
-  );
 
   return {
     text,

@@ -21,9 +21,10 @@
  *   const vis  = await provider.vision(imageB64, "describe this");
  */
 
-import { callVision, estimateCost, type VisionRequest, type VisionResponse } from "./llm.js";
+import { callVision, type VisionRequest, type VisionResponse } from "./llm.js";
 import { getAnthropicClient } from "./llm.js";
-import { BudgetExceededError, getCostGuard } from "./cost-guard.js";
+import { chargedCall } from "./charged-call.js";
+import { BudgetExceededError } from "./cost-guard.js";
 import { getLogger } from "./logger.js";
 import { CallCancelledError, callScopedFetch, throwIfCallCancelled } from "./call-scope.js";
 
@@ -121,35 +122,23 @@ export class AnthropicProvider implements LLMProvider {
         ? systemMessages.map((m) => m.content).join("\n")
         : undefined;
 
-    const guard = getCostGuard();
-    guard.checkBudget();
-
-    const response = await client.messages.create({
-      model,
-      max_tokens: maxTokens,
-      system: systemPrompt,
-      messages: nonSystemMessages.map((m) => ({
-        role: m.role as "user" | "assistant",
-        content: m.content,
-      })),
-    });
+    const { response, costUsd } = await chargedCall(
+      {
+        model,
+        max_tokens: maxTokens,
+        system: systemPrompt,
+        messages: nonSystemMessages.map((m) => ({
+          role: m.role as "user" | "assistant",
+          content: m.content,
+        })),
+      },
+      (request) => client.messages.create(request),
+    );
 
     const text = response.content
       .filter((b) => b.type === "text")
       .map((b) => (b as { type: "text"; text: string }).text)
       .join("\n");
-
-    guard.recordUsage(
-      model,
-      response.usage.input_tokens,
-      response.usage.output_tokens,
-    );
-
-    const costUsd = estimateCost(
-      model,
-      response.usage.input_tokens,
-      response.usage.output_tokens,
-    );
 
     return {
       text,

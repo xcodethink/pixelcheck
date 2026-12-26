@@ -19,8 +19,8 @@
  */
 
 import type { Page } from "playwright";
-import { getAnthropicClient, estimateCost } from "./llm.js";
-import { getCostGuard } from "./cost-guard.js";
+import { getAnthropicClient } from "./llm.js";
+import { chargedCall } from "./charged-call.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 
 /**
@@ -243,33 +243,24 @@ async function llmRewrite(
 ): Promise<MutationResult | null> {
   try {
     const client = getAnthropicClient();
-    const guard = getCostGuard();
-    guard.checkBudget();
-    const response = await client.messages.create({
-      model: "claude-haiku-4-5-20251001",
-      max_tokens: 256,
-      system:
-        "You are a browser automation expert. A Stagehand semantic action failed. " +
-        "Rewrite the instruction to be more specific and actionable. " +
-        "Return ONLY the rewritten instruction, nothing else. No quotes, no explanation.",
-      messages: [
-        {
-          role: "user",
-          content: `The action "${original}" failed on a page with these interactive elements:\n\n${domContext.slice(0, 1500)}\n\nRewrite the instruction to precisely target the correct element. Be very specific about which element to interact with.`,
-        },
-      ],
-    });
-
-    guard.recordUsage(
-      "claude-haiku-4-5-20251001",
-      response.usage.input_tokens,
-      response.usage.output_tokens,
+    const { response, costUsd } = await chargedCall(
+      {
+        model: "claude-haiku-4-5-20251001",
+        max_tokens: 256,
+        system:
+          "You are a browser automation expert. A Stagehand semantic action failed. " +
+          "Rewrite the instruction to be more specific and actionable. " +
+          "Return ONLY the rewritten instruction, nothing else. No quotes, no explanation.",
+        messages: [
+          {
+            role: "user" as const,
+            content: `The action "${original}" failed on a page with these interactive elements:\n\n${domContext.slice(0, 1500)}\n\nRewrite the instruction to precisely target the correct element. Be very specific about which element to interact with.`,
+          },
+        ],
+      },
+      (request) => client.messages.create(request),
     );
-    cost.value += estimateCost(
-      "claude-haiku-4-5-20251001",
-      response.usage.input_tokens,
-      response.usage.output_tokens,
-    );
+    cost.value += costUsd;
 
     const text = response.content
       .filter((b) => b.type === "text")
