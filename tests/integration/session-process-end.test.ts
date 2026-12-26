@@ -127,7 +127,15 @@ const records = (): SessionRecord[] => {
   return fs
     .readdirSync(dir)
     .filter((n) => n.endsWith(".json"))
-    .map((n) => JSON.parse(fs.readFileSync(path.join(dir, n), "utf-8")) as SessionRecord);
+    .flatMap((n) => {
+      try {
+        return [JSON.parse(fs.readFileSync(path.join(dir, n), "utf-8")) as SessionRecord];
+      } catch (err) {
+        // Deleted since the folder was listed, which is what these tests wait for.
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw err;
+      }
+    });
 };
 
 /** Whether any process of the group `pgid` is left. */
