@@ -29,6 +29,8 @@ export const SPA_DEFAULT_LOCALE: SpaLocale = "en";
 
 const en = {
   audit_explorer_title: "Audit Explorer",
+  before_sharing:
+    "This report holds screenshots and text from the pages, which can show personal data. Look through it before you pass it on.",
   btn_collapse: "Collapse",
   btn_expand_all: "Expand all",
   count_format: "{n} of {total}",
@@ -40,6 +42,7 @@ const en = {
   filter_persona: "persona",
   filter_scenario: "scenario",
   filter_status: "status",
+  judged_by_caller: "Judged by the AI that called PixelCheck; no model key was used.",
   not_scored: "Not scored",
   section_dimensions: "Dimensions",
   section_issues_n: "Issues ({n})",
@@ -50,6 +53,7 @@ const en = {
   step_col_timing: "timing",
   step_col_type: "type",
   step_col_via: "via",
+  step_picture: "Step {id}",
   summary_cost: "Cost",
   summary_fail: "Fail",
   summary_issues: "Issues",
@@ -60,6 +64,7 @@ const en = {
 
 const zhCN: Record<keyof typeof en, string> = {
   audit_explorer_title: "审计浏览器",
+  before_sharing: "报告里有页面的截图和文字，可能含个人信息。发给别人之前先看一遍。",
   btn_collapse: "全部折叠",
   btn_expand_all: "全部展开",
   count_format: "{n} / {total}",
@@ -71,6 +76,7 @@ const zhCN: Record<keyof typeof en, string> = {
   filter_persona: "用户画像",
   filter_scenario: "场景",
   filter_status: "状态",
+  judged_by_caller: "由调用 PixelCheck 的 AI 判断，没有使用模型 key。",
   not_scored: "未评分",
   section_dimensions: "维度评分",
   section_issues_n: "问题 ({n})",
@@ -81,6 +87,7 @@ const zhCN: Record<keyof typeof en, string> = {
   step_col_timing: "时序",
   step_col_type: "类型",
   step_col_via: "方式",
+  step_picture: "步骤 {id}",
   summary_cost: "成本",
   summary_fail: "失败",
   summary_issues: "问题数",
@@ -91,6 +98,7 @@ const zhCN: Record<keyof typeof en, string> = {
 
 const ja: Record<keyof typeof en, string> = {
   audit_explorer_title: "監査エクスプローラー",
+  before_sharing: "このレポートにはページのスクリーンショットとテキストが含まれ、個人情報が写っている場合があります。共有する前に確認してください。",
   btn_collapse: "すべて折りたたむ",
   btn_expand_all: "すべて展開",
   count_format: "{n} / {total}",
@@ -102,6 +110,7 @@ const ja: Record<keyof typeof en, string> = {
   filter_persona: "ペルソナ",
   filter_scenario: "シナリオ",
   filter_status: "ステータス",
+  judged_by_caller: "PixelCheck を呼び出した AI が判定しました。モデルのキーは使用していません。",
   not_scored: "未評価",
   section_dimensions: "ディメンション",
   section_issues_n: "問題 ({n})",
@@ -112,6 +121,7 @@ const ja: Record<keyof typeof en, string> = {
   step_col_timing: "タイミング",
   step_col_type: "種別",
   step_col_via: "経路",
+  step_picture: "ステップ {id}",
   summary_cost: "コスト",
   summary_fail: "失敗",
   summary_issues: "問題数",
@@ -122,6 +132,8 @@ const ja: Record<keyof typeof en, string> = {
 
 const es: Record<keyof typeof en, string> = {
   audit_explorer_title: "Explorador de auditoría",
+  before_sharing:
+    "Este informe contiene capturas y textos de las páginas, que pueden mostrar datos personales. Revíselo antes de compartirlo.",
   btn_collapse: "Contraer",
   btn_expand_all: "Expandir todo",
   count_format: "{n} de {total}",
@@ -133,6 +145,7 @@ const es: Record<keyof typeof en, string> = {
   filter_persona: "persona",
   filter_scenario: "escenario",
   filter_status: "estado",
+  judged_by_caller: "Evaluado por la IA que llamó a PixelCheck; no se usó ninguna clave de modelo.",
   not_scored: "Sin puntuación",
   section_dimensions: "Dimensiones",
   section_issues_n: "Incidencias ({n})",
@@ -143,6 +156,7 @@ const es: Record<keyof typeof en, string> = {
   step_col_timing: "tiempos",
   step_col_type: "tipo",
   step_col_via: "vía",
+  step_picture: "Paso {id}",
   summary_cost: "Coste",
   summary_fail: "Fallo",
   summary_issues: "Incidencias",
@@ -153,6 +167,8 @@ const es: Record<keyof typeof en, string> = {
 
 const de: Record<keyof typeof en, string> = {
   audit_explorer_title: "Audit-Explorer",
+  before_sharing:
+    "Dieser Bericht enthält Screenshots und Texte der Seiten, die personenbezogene Daten zeigen können. Sehen Sie ihn durch, bevor Sie ihn weitergeben.",
   btn_collapse: "Einklappen",
   btn_expand_all: "Alle ausklappen",
   count_format: "{n} von {total}",
@@ -164,6 +180,7 @@ const de: Record<keyof typeof en, string> = {
   filter_persona: "Persona",
   filter_scenario: "Szenario",
   filter_status: "Status",
+  judged_by_caller: "Beurteilt von der KI, die PixelCheck aufgerufen hat; es wurde kein Modellschlüssel verwendet.",
   not_scored: "Nicht bewertet",
   section_dimensions: "Dimensionen",
   section_issues_n: "Probleme ({n})",
@@ -174,6 +191,7 @@ const de: Record<keyof typeof en, string> = {
   step_col_timing: "Zeitablauf",
   step_col_type: "Typ",
   step_col_via: "Pfad",
+  step_picture: "Schritt {id}",
   summary_cost: "Kosten",
   summary_fail: "Fehlschlag",
   summary_issues: "Probleme",

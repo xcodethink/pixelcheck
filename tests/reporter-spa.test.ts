@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
+import { writeHtmlReport } from "../src/core/reporter.js";
 import { writeSpaReport } from "../src/core/reporter-spa.js";
 import type { AuditRun } from "../src/core/types.js";
 
@@ -265,5 +266,55 @@ describe("SPA i18n integration", () => {
     expect(html).toContain("URLSearchParams");
     expect(html).toContain("navigator.language");
     expect(html).toContain("DEFAULT_LOCALE");
+  });
+});
+
+describe("the pictures of a report", () => {
+  const embedded = (html: string): AuditRun =>
+    JSON.parse(/id="__AUDIT_DATA__">(.*?)<\/script>/s.exec(html)![1]!) as AuditRun;
+
+  function withPictures(): AuditRun {
+    const audit = mkAudit();
+    const [visit, act] = audit.results[0]!.steps;
+    visit!.screenshot = path.join(tmp, "steps", "s#1.png");
+    act!.screenshot = path.join(os.tmpdir(), "elsewhere", "shot.png");
+    audit.results[0]!.issues = [
+      { severity: "high", step_id: "s1-visit", description: "a", recommendation: "b" },
+      { severity: "low", step_id: "s1-act", description: "c", recommendation: "d" },
+      { severity: "low", description: "e", recommendation: "f", screenshot: path.join(tmp, "own.png") },
+    ];
+    return audit;
+  }
+
+  it("are links inside the report's folder, and an issue has the one of its step", () => {
+    const audit = withPictures();
+    const html = fs.readFileSync(writeSpaReport(audit, tmp), "utf8");
+    const [r] = embedded(html).results;
+    expect(r!.steps.map((s) => s.screenshot)).toEqual(["steps/s%231.png", undefined]);
+    expect(r!.issues.map((i) => i.screenshot)).toEqual(["steps/s%231.png", undefined, "own.png"]);
+    // Neither page names a folder of this machine for them.
+    expect(html).not.toContain(tmp);
+    // The caller's audit is not changed: its JSON report has the files.
+    expect(audit.results[0]!.steps[0]!.screenshot).toBe(path.join(tmp, "steps", "s#1.png"));
+  });
+
+  it("are encoded in audit.html too, and left out when they are elsewhere", () => {
+    const html = fs.readFileSync(writeHtmlReport(withPictures(), tmp), "utf8");
+    expect(html).toContain('<img src="steps/s%231.png"');
+    expect(html.match(/<img /g)).toHaveLength(1);
+  });
+});
+
+describe("the lines at the top of a report", () => {
+  it("say who judged when it was the calling AI, and only then", () => {
+    const line = '<p class="judge" data-i18n="judged_by_caller">Judged by the AI that called PixelCheck; no model key was used.</p>';
+    expect(fs.readFileSync(writeSpaReport(mkAudit({ judged_by: "caller" }), tmp), "utf8")).toContain(line);
+    expect(fs.readFileSync(writeSpaReport(mkAudit(), tmp), "utf8")).not.toContain(line);
+  });
+
+  it("ask to look through it before it is passed on, in both reports", () => {
+    for (const file of [writeSpaReport(mkAudit(), tmp), writeHtmlReport(mkAudit(), tmp)]) {
+      expect(fs.readFileSync(file, "utf8")).toContain("Look through it before you pass it on.");
+    }
   });
 });

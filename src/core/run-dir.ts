@@ -108,6 +108,22 @@ function isInside(dir: string, parent: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
+/**
+ * The tag of the runs the calling AI judged (caller-audit/). It is how the
+ * history, which has no column for it, knows them from a model's runs, so no
+ * other run may have it.
+ */
+export const CALLER_TAG = "caller";
+
+/** `tag` as a run's id writes it. Throws for the reserved one. */
+export function checkedTag(tag: string): string {
+  const written = tag.replace(/[^a-z0-9_-]/gi, "_").toLowerCase();
+  if (written === CALLER_TAG) {
+    throw new Error(`The tag "${CALLER_TAG}" is reserved for audits that the AI calling PixelCheck does itself. Choose another.`);
+  }
+  return written;
+}
+
 /** The start of a run's id: the local time, to the second. */
 export function runStamp(d: Date = new Date()): string {
   return (

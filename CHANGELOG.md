@@ -49,6 +49,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   walk did not show is listed instead of scored, and script errors are
   decided by what the browser recorded. The steps are kept in
   `~/.pixelcheck/audits` (`AUDIT_AUDITS_RETENTION_DAYS`).
+- **The interactive report shows the picture next to each issue**, of the step
+  it was seen at, and opens it at full size. A run with one unit is shown
+  expanded. A report by the calling AI says so at the top, gives the reason
+  for each score, and lists what was not scored. Both HTML reports ask you to
+  look through them before passing them on, since the screenshots and texts
+  can hold personal data. The report names the pictures by relative links, no
+  longer by their full path on your machine.
 - **`see` can show one part of a page larger.** `zoom` takes a `selector` or a
   `region` and puts a close-up of it in the reply, drawn at twice its size
   (`scale`, up to 4) and at most 1568 px a side, so that small text can be
@@ -138,6 +145,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The trends page draws runs judged by the calling AI apart from runs judged
+  by a model**, since their scores are not comparable. The history knows them
+  by the tag `caller`, so `pixelcheck run --tag caller` is refused. Nothing in
+  the history file changed.
 - **`pixelcheck run`, `explore` and `benchmark` have the network guard on.**
   A page cannot reach a private or local address that the config, the
   scenario or the command line does not name, by a redirect, a frame, an

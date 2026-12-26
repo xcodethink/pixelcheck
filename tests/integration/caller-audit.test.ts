@@ -8,8 +8,10 @@ import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { chromium } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const SERVER_ENTRY = path.resolve("dist/mcp/server.js");
@@ -30,6 +32,7 @@ let model: http.Server;
 let base: string;
 let workspace: string;
 let client: Client;
+let env: Record<string, string>;
 let modelRequests = 0;
 
 const listen = async (server: http.Server): Promise<string> => {
@@ -49,17 +52,22 @@ beforeAll(async () => {
     res.writeHead(400, { "content-type": "application/json" }).end("{}");
   });
   base = await listen(site);
-  const env: Record<string, string> = {
+  env = {
     ...(process.env as Record<string, string>),
     PIXELCHECK_HOME: path.join(workspace, "home"),
     ANTHROPIC_BASE_URL: await listen(model),
   };
   for (const name of ["ANTHROPIC_API_KEY", "PIXELCHECK_JUDGE_BY", "PIXELCHECK_INLINE_IMAGE"]) delete env[name];
-  client = new Client({ name: "caller-audit", version: "1.0.0" });
-  await client.connect(
-    new StdioClientTransport({ command: process.execPath, args: [SERVER_ENTRY], env, cwd: workspace, stderr: "ignore" }),
-  );
+  await startServer();
 }, 60_000);
+
+/** A server of its own process, with the folders of the one before. Returns its process id. */
+async function startServer(): Promise<number> {
+  const transport = new StdioClientTransport({ command: process.execPath, args: [SERVER_ENTRY], env, cwd: workspace, stderr: "ignore" });
+  client = new Client({ name: "caller-audit", version: "1.0.0" });
+  await client.connect(transport);
+  return transport.pid!;
+}
 
 afterAll(async () => {
   await client?.close().catch(() => {});
@@ -137,6 +145,24 @@ describe("an audit without a key", () => {
     // What was typed is nowhere in what was written.
     expect(fs.readFileSync(report.report_json as string, "utf8") + fs.readFileSync(report.report_html as string, "utf8")).not.toContain("hunter2-secret");
 
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(pathToFileURL(report.report_html as string).href);
+      const shown = page.locator(".issue", { hasText: "The form has no label" });
+      const image = shown.getByRole("img", { name: "Step s2" });
+      await image.scrollIntoViewIfNeeded();
+      await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(300);
+      expect(await shown.getByRole("link").getAttribute("href")).toBe("steps/s2.png");
+      const text = await page.locator("body").innerText();
+      expect(text).toContain("Judged by the AI that called PixelCheck; no model key was used.");
+      expect(text).toContain("Look through it before you pass it on.");
+      expect(text).toContain("Nothing was bought.");
+      expect(text).toContain("fill #mail");
+    } finally {
+      await browser.close();
+    }
+
     // Its browser is closed, a second verdict changes nothing, and it is the latest report.
     expect(textOf(await call("session", { action: "list" }))).not.toContain(session);
     const again = await call("audit_url", { audit_id, verdict: { scores: scoresFor(brief, 1), issues: [] } });
@@ -184,6 +210,23 @@ describe("an audit without a key", () => {
     expect(reportsMade("mcp-explore")).toHaveLength(1);
     expect(modelRequests).toBe(0);
   }, 60_000);
+
+  it("goes on in a new server when the one before was killed", async () => {
+    await client.close();
+    const pid = await startServer();
+    const brief = json(await call("audit_url", { url: `${base}/`, persona: "jp-japanese-pro-desktop" }));
+    const { session, audit_id } = brief as { session: string; audit_id: string };
+    await step("s1", "see", { session, url: `${base}/` });
+    process.kill(pid, "SIGKILL");
+    await client.close().catch(() => {});
+    await startServer();
+    expect(json(await call("audit_url", { audit_id })).steps).toHaveLength(1);
+    await step("s2", "see", { session, url: `${base}/plans` });
+    const report = json(await call("audit_url", { audit_id, verdict: { scores: scoresFor(brief, 9), issues: [] } }));
+    expect(report.warnings).toEqual([expect.stringMatching(/^Before s2: /)]);
+    const run = JSON.parse(fs.readFileSync(report.report_json as string, "utf8")) as Json;
+    expect((run.results[0].steps as Json[]).map((s) => s.step_id)).toEqual(["s1", "s2"]);
+  }, 90_000);
 
   it("goes on after its browser was closed, and the report says so", async () => {
     const brief = json(await call("audit_url", { url: `${base}/`, persona: "jp-japanese-pro-desktop" }));

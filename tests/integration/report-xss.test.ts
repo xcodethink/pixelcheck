@@ -45,8 +45,10 @@ const PAYLOADS: Array<[string, string]> = [
   ["script close", `</script><img src=x onerror="window.__XSS=(window.__XSS||0)+1">`],
 ];
 
-function auditWith(payload: string): AuditRun {
+function auditWith(payload: string, dir: string): AuditRun {
+  const screenshot = path.join(dir, payload, "shot.png");
   return {
+    judged_by: "caller",
     run_id: payload,
     project_name: payload,
     base_url: "https://example.test/",
@@ -73,12 +75,16 @@ function auditWith(payload: string): AuditRun {
             retries_used: 0,
             error: payload,
             execution_method: payload,
+            screenshot,
+            output: { did: [payload], url: payload },
           },
         ],
         scores: [{ dimension: payload, score: 5, justification: payload }],
+        not_scored: [{ dimension: payload, reason: payload }],
         overall_score: 5,
         issues: [
-          { severity: payload, description: payload, recommendation: payload },
+          { severity: payload, step_id: payload, description: payload, recommendation: payload },
+          { severity: payload, screenshot, description: payload, recommendation: payload },
         ],
         artifacts: {},
         cost_usd: 0,
@@ -137,8 +143,8 @@ describe.each(PAYLOADS)("a %s payload", (_label, payload) => {
 
   beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "report-xss-"));
-    writeHtmlReport(auditWith(payload) as never, dir);
-    writeSpaReport(auditWith(payload) as never, dir);
+    writeHtmlReport(auditWith(payload, dir) as never, dir);
+    writeSpaReport(auditWith(payload, dir) as never, dir);
   });
 
   it("does not execute in audit.html", async () => {

@@ -23,12 +23,12 @@ import {
   type AuditTool,
   type CallerAudit,
 } from "../core/caller-audit/store.js";
-import { auditRunOf, CALLER_TAG, checkVerdict, copyEvidence } from "../core/caller-audit/verdict.js";
+import { auditRunOf, checkVerdict, copyEvidence } from "../core/caller-audit/verdict.js";
 import { throwIfCallCancelled } from "../core/call-scope.js";
 import { getLogger } from "../core/logger.js";
 import { ensureReportsGitignore } from "../core/report-dir.js";
 import { AuditBriefSchema } from "../core/result-schema.js";
-import { claimRunDir, runStamp } from "../core/run-dir.js";
+import { CALLER_TAG, claimRunDir, runStamp } from "../core/run-dir.js";
 import { browserSessions } from "../core/session/index.js";
 import type { AuditRun } from "../core/types.js";
 import { saveMcpAuditToHistory } from "./history-save.js";

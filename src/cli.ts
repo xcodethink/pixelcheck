@@ -5,13 +5,14 @@
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 import chalk from "chalk";
 import { loadProjectConfig, validateEnv } from "./core/config.js";
 import { ScenarioSchema, type NetworkGuardSummary } from "./core/types.js";
 import { loadPersonas } from "./core/persona.js";
 import { loadScenarios, buildExecutionMatrix, fillMatrixStartUrls } from "./core/scenario.js";
 import { runAudit } from "./core/runner.js";
+import { checkedTag } from "./core/run-dir.js";
 import {
   writeJsonReport,
   writeHtmlReport,
@@ -223,7 +224,7 @@ program
     parseFloatOpt,
   )
   .option("--headed", "Visible browser (debug)", false)
-  .option("--tag <tag>", "Tag for this run", "manual")
+  .option("--tag <tag>", "Tag for this run", runTagOpt, "manual")
   .option("--baseline <dir>", "Visual regression baseline directory", "baselines")
   .option("--no-baseline", "Disable visual regression diff")
   .option("--trace", "Record Playwright trace for each unit", false)
@@ -2072,6 +2073,16 @@ function collect(value: string, prev: string[]): string[] {
 
 function parseIntOpt(value: string): number {
   return parseInt(value, 10);
+}
+
+/** Refused here, before anything runs, as `runAudit` would later. */
+function runTagOpt(value: string): string {
+  try {
+    checkedTag(value);
+  } catch (err) {
+    throw new InvalidArgumentError((err as Error).message);
+  }
+  return value;
 }
 
 function parseFloatOpt(value: string): number {

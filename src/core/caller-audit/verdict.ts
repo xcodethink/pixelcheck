@@ -22,9 +22,6 @@ import { redactUrl } from "../url-redaction.js";
 import { MIN_STEPS, PAGE_LOADS, verdictFormat } from "./brief.js";
 import { auditDir, type AuditTool, type CallerAudit } from "./store.js";
 
-/** The tag of the runs the calling AI judged. Their scores are not comparable with a model's. */
-export const CALLER_TAG = "caller";
-
 export interface CheckedVerdict {
   scores: DimensionScore[];
   not_scored: DimensionNotScored[];

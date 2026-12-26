@@ -50,7 +50,7 @@ import {
 } from "./call-scope.js";
 import { pageAbandoned } from "./abandoned-pages.js";
 import { uniqueIssues } from "./unique-issues.js";
-import { claimRunDir, runStamp } from "./run-dir.js";
+import { checkedTag, claimRunDir, runStamp } from "./run-dir.js";
 import { overallScore, runSummary, unitStatus } from "./unit-result.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
@@ -160,10 +160,11 @@ async function runAuditInner(
   const throttle = new OriginThrottle();
   const budget = opts.budgetUsd ?? opts.config.budget_usd;
 
+  const tag = checkedTag(opts.tag ?? opts.config.project_name);
   const { runId, runDir } = claimRunDir(
     opts.outputRoot,
     runStamp(),
-    (opts.tag ?? opts.config.project_name).replace(/[^a-z0-9_-]/gi, "_").toLowerCase(),
+    tag,
   );
   // Reports land in the user's project by default; keep them out of git.
   ensureReportsGitignore(opts.outputRoot);

@@ -13,7 +13,9 @@
  *   5. Per-dimension score trends (multi-line)
  *
  * Plus summary cards (latest score, 7-day mean, vs-first-run delta) and
- * a recent-runs table for navigation.
+ * a recent-runs table for navigation. Runs the calling AI judged and runs
+ * a model judged are summed and drawn apart: the two do not score alike, and
+ * one line through both would show changes no page made.
  *
  * Output: <out>/trends.html (default <reportsDir>/trends.html). Light
  * theme — matches the PDF report's stakeholder aesthetic; readable
@@ -26,6 +28,7 @@ import type { HistoryEntry } from "./history.js";
 import { loadHistory } from "./history.js";
 import { DEFAULT_LOCALE, formatRunsCount, t, type Locale } from "./i18n.js";
 import { escapeHtml } from "./html-escape.js";
+import { CALLER_TAG } from "./run-dir.js";
 import { isRunScored } from "./unit-score.js";
 
 // Re-exported because this module used to own the definition.
@@ -96,10 +99,27 @@ export function renderTrendsHtml(
     `<style>${stylesheet()}</style>`,
     HTML_HEAD_CLOSE,
     headerSection(projectLabel, ordered.length, summary, locale),
-    summaryCards(summary, ordered.some(hasScore), locale),
-    chartsSection(ordered, locale),
+    judgedApart(ordered, locale),
     tableSection(entries.slice(0, 25), locale),
     HTML_FOOTER,
+  ].join("\n");
+}
+
+/** The cards and charts of `ordered`: once, or, when both a model and the calling AI judged runs in it, once for each. */
+function judgedApart(ordered: HistoryEntry[], locale: Locale): string {
+  const both = (runs: HistoryEntry[]): string =>
+    [summaryCards(computeSummary(runs), runs.some(hasScore), locale), chartsSection(runs, locale)].join("\n");
+  const byCaller = ordered.filter((run) => run.tag === CALLER_TAG);
+  const byModel = ordered.filter((run) => run.tag !== CALLER_TAG);
+  const heading = (key: "trends_judged_by_model" | "trends_judged_by_caller"): string => `<h2 class="judge">${escapeHtml(t(key, locale))}</h2>`;
+  if (byCaller.length === 0) return both(byModel);
+  if (byModel.length === 0) return [heading("trends_judged_by_caller"), both(byCaller)].join("\n");
+  return [
+    `<p class="hint">${escapeHtml(t("trends_judged_hint", locale))}</p>`,
+    heading("trends_judged_by_model"),
+    both(byModel),
+    heading("trends_judged_by_caller"),
+    both(byCaller),
   ].join("\n");
 }
 
@@ -479,6 +499,8 @@ function stylesheet(): string {
     .delta.up { color: #15803d; }
     .delta.down { color: #b91c1c; }
     .delta.flat { color: #666; }
+    h2.judge { font-size: 16px; margin: 28px 0 0; color: #1e3a8a; }
+    .container > .hint { font-size: 12px; color: #666; margin: 14px 0 0; }
     .charts { display: grid; gap: 18px; }
     .chart-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 6px; padding: 16px 18px; }
     .chart-card h2 { font-size: 14px; margin: 0 0 8px; color: #111; }

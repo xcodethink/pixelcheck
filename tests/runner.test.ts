@@ -128,6 +128,7 @@ vi.mock("../src/core/email.js", async () => {
 // ─────────────────────────────────────────────────────────────
 
 import { runAudit, claimRunDir } from "../src/core/runner.js";
+import { checkedTag } from "../src/core/run-dir.js";
 import { pendingAtExit } from "../src/core/delete-at-exit.js";
 import { saveAuditToHistory, loadHistory } from "../src/core/history.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
@@ -1794,6 +1795,17 @@ describe("runAudit — runs that start in the same second", () => {
     const saved = loadHistory(tmp, { limit: 10 });
     expect(saved).toHaveLength(3);
     expect(saved.map((h) => h.tag)).toEqual(["mcp", "mcp", "mcp"]);
+  });
+});
+
+describe("checkedTag", () => {
+  it("writes a tag as a run's id has it", () => {
+    expect(checkedTag("Nightly build #3")).toBe("nightly_build__3");
+    expect(checkedTag("caller-service")).toBe("caller-service");
+  });
+
+  it.each(["caller", "Caller", "CALLER"])("refuses %s, by which the history knows the runs the calling AI judged", (tag) => {
+    expect(() => checkedTag(tag)).toThrow('The tag "caller" is reserved');
   });
 });
 
