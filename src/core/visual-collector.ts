@@ -214,6 +214,8 @@ export function buildVisualScoring(args: {
     raw?: VisionResponse;
   };
   criteria: JudgeCriterionSpec[];
+  /** How many of `criteria` the judge said it could not decide; they do not count in the overall score. */
+  notScored?: number;
   rubrics: JudgeRubricKind[];
   model: string;
   durationMs: number;
@@ -238,7 +240,8 @@ export function buildVisualScoring(args: {
   }
 
   return {
-    scored: true,
+    // Nothing was scored when no verdict could be used, whatever was paid for.
+    ...(verdicts.length > 0 ? { scored: true } : { scored: false, skip_reason: "vision_error" as const }),
     rubrics: args.rubrics,
     verdicts,
     findings: args.raw.findings.map((f) => ({
@@ -248,7 +251,7 @@ export function buildVisualScoring(args: {
       location: f.location,
       recommendation: f.recommendation,
     })),
-    overall_score: computeOverallScore(args.raw.verdicts, args.criteria.length),
+    overall_score: computeOverallScore(args.raw.verdicts, args.criteria.length - (args.notScored ?? 0)),
     summary: args.raw.summary,
     model: args.model,
     cost_usd: args.raw.costUsd,

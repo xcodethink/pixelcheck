@@ -898,6 +898,9 @@ export const SeeResultSchema = z.object({
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
   note: z.string().nullable(),
+  /** Added in 3.0.0. In an MCP reply to a call with a goal that no model
+   *  answered: the question, for the AI that made the call to answer. */
+  goal_for_caller: z.string().optional(),
   /** Added in 2.1.0. Set only when `see` was given a goal and the vision
    *  model's answer named one of the five states. */
   visual_state: VisualStateSchema.optional(),
@@ -1135,6 +1138,13 @@ export const JudgeFindingSchema = z.object({
   recommendation: z.string(),
 });
 
+/** A criterion that got no score because the AI judging could not tell, and
+ *  its reason. Only when the caller judged (see `JudgementRequestSchema`). */
+export const NotScoredSchema = z.object({
+  criterion_id: z.string().min(1),
+  reason: z.string(),
+});
+
 export const JudgeResultSchema = z.object({
   schema_version: SchemaVersionField,
   url_input: z.string(),
@@ -1148,6 +1158,9 @@ export const JudgeResultSchema = z.object({
   criteria: z.array(JudgeCriterionSpecSchema),
   verdicts: z.array(JudgeVerdictSchema),
   findings: z.array(JudgeFindingSchema),
+  /** Added in 3.0.0. The criteria that could not be judged. They have no
+   *  verdict and do not count in `overall_score`. */
+  not_scored: z.array(NotScoredSchema).optional(),
   /** Mean of verdict scores. Convenience field; consumers may recompute. */
   overall_score: z.number().min(0).max(10).nullable(),
   /** Free-form summary (≤ 2 sentences) of the dominant issue. */
@@ -1170,6 +1183,69 @@ export const JudgeResultSchema = z.object({
    *  by default — judge does not capture a live page in the way see /
    *  act / extract do (it operates on a screenshot only). */
   diagnostics: DiagnosticsSchema.optional(),
+});
+
+// ─────────────────────────────────────────────────────────────
+// JudgementRequest: a review that waits for the calling AI's answer
+//
+// Without an API key, or with `judge_by: "caller"`, `judge`, `compare`,
+// `diagnose` and `extract` return this instead of their result: the page,
+// what to judge it by and the format of the answer. The AI that called the
+// tool looks at the images and calls the tool again with `judgement_id` and
+// `answer`, and gets the tool's usual result, with `model: "caller"`.
+// ─────────────────────────────────────────────────────────────
+
+/** One image to look at: a JPEG on disk that shows rows `y` to `y + height`
+ *  of the page's screenshot. `part` numbers the images of the request;
+ *  `page` says which page it shows when there are two. */
+export const JudgementImageSchema = z.object({
+  part: z.number().int().positive(),
+  of: z.number().int().positive(),
+  page: z.enum(["first", "second"]).optional(),
+  path: z.string(),
+  y: z.number().int().nonnegative(),
+  height: z.number().int().positive(),
+});
+
+/** Added in 3.0.0. */
+export const JudgementRequestSchema = z.object({
+  schema_version: SchemaVersionField,
+  schema: z.literal("JudgementRequest"),
+  status: z.literal("awaiting_judgement"),
+  /** Names this judgement in the second call. */
+  judgement_id: z.string().regex(/^[0-9a-f]{16}$/),
+  /** The tool to send the answer to. */
+  kind: z.enum(["judge", "compare", "diagnose", "extract"]),
+  how_to_answer: z.string(),
+  /** Empty for `extract`. */
+  criteria: z.array(
+    z.object({
+      id: z.string().min(1),
+      label: z.string().min(1),
+      description: z.string().min(1),
+      /** Whether the answer may say `cannot_tell` instead of giving a score. */
+      may_answer_cannot_tell: z.boolean(),
+    }),
+  ),
+  images: z.array(JudgementImageSchema),
+  /** JSON Schema of `answer`. */
+  answer_format: z.record(z.string(), z.unknown()),
+  /** The judgement can be answered until then. */
+  expires_at: z.string(),
+  /** Absent for `compare`, which does not say which page is which. */
+  url_final: z.string().optional(),
+  title: z.string().optional(),
+  /** What `extract` is asked to find. */
+  instruction: z.string().optional(),
+  /** The page's visible text, for `extract`: the start of it when it is
+   *  long, and then `page_text_file` holds all of it. */
+  page_text: z.string().optional(),
+  page_text_file: z.string().optional(),
+  /** What `diagnose` measured, as lines an answer can cite. */
+  measurements: z.string().optional(),
+  may_still_be_loading: MayStillBeLoadingField,
+  artifacts_dir: z.string(),
+  cost_usd: z.number().nonnegative(),
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -1694,6 +1770,8 @@ export type JudgeCriterionSpec = z.infer<typeof JudgeCriterionSpecSchema>;
 export type JudgeVerdict = z.infer<typeof JudgeVerdictSchema>;
 export type JudgeFinding = z.infer<typeof JudgeFindingSchema>;
 export type JudgeResultShape = z.infer<typeof JudgeResultSchema>;
+export type NotScored = z.infer<typeof NotScoredSchema>;
+export type JudgementRequest = z.infer<typeof JudgementRequestSchema>;
 export type CompareMode = z.infer<typeof CompareModeSchema>;
 export type CompareWinner = z.infer<typeof CompareWinnerSchema>;
 export type CompareCriterionVerdict = z.infer<typeof CompareCriterionVerdictSchema>;

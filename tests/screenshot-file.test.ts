@@ -32,6 +32,20 @@ function solid() {
   return sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 1, g: 2, b: 3 } } });
 }
 
+/** What every refused path is told. Which check a file failed would tell the caller what is on the machine. */
+const refusal = (p: string) => `Cannot use ${p} as a screenshot: it must be a readable PNG, JPEG or WebP file of at most 64 MiB.`;
+
+/** The reason for refusing `p`, which stays on this side of the reply. */
+function reasonFor(p: string): string {
+  try {
+    readScreenshotFile(p);
+  } catch (err) {
+    expect((err as Error).message).toBe(refusal(p));
+    return ((err as Error).cause as Error).message;
+  }
+  throw new Error(`${p} was read`);
+}
+
 describe("readScreenshotFile", () => {
   it("returns the bytes of a PNG, a JPEG and a WebP image unchanged", async () => {
     for (const [name, bytes] of [
@@ -46,33 +60,43 @@ describe("readScreenshotFile", () => {
   });
 
   it("refuses a directory", () => {
-    expect(() => readScreenshotFile(workspace)).toThrow(/is a directory, not a regular file/);
+    expect(reasonFor(workspace)).toMatch(/is a directory, not a regular file/);
   });
 
-  it("says when the file does not exist", () => {
-    expect(() => readScreenshotFile(path.join(workspace, "missing.png"))).toThrow(/no such file/);
+  it("refuses a file that does not exist", () => {
+    expect(reasonFor(path.join(workspace, "missing.png"))).toMatch(/no such file/);
+  });
+
+  it("answers a missing file and a private one in the same words", () => {
+    const p = path.join(workspace, "file");
+    const message = () => {
+      try {
+        readScreenshotFile(p);
+      } catch (err) {
+        return (err as Error).message;
+      }
+      return "read";
+    };
+    const missing = message();
+    fs.writeFileSync(p, "private notes");
+    expect(message()).toBe(missing);
   });
 
   it("refuses an empty file and a file that only starts like an image", () => {
     const empty = path.join(workspace, "empty.png");
     fs.writeFileSync(empty, "");
-    expect(() => readScreenshotFile(empty)).toThrow(/not a PNG, JPEG or WebP image/);
+    expect(reasonFor(empty)).toMatch(/not a PNG, JPEG or WebP image/);
     const riff = path.join(workspace, "audio.webp");
     fs.writeFileSync(riff, Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVEfmt ")]));
-    expect(() => readScreenshotFile(riff)).toThrow(/not a PNG, JPEG or WebP image/);
+    expect(reasonFor(riff)).toMatch(/not a PNG, JPEG or WebP image/);
   });
 
   it("does not repeat a refused file's text", () => {
     const p = path.join(workspace, "notes.txt");
     fs.writeFileSync(p, "private notes: first line\nsecond line\n");
-    let message = "";
-    try {
-      readScreenshotFile(p);
-    } catch (err) {
-      message = (err as Error).message;
-    }
-    expect(message).toMatch(/not a PNG, JPEG or WebP image/);
-    expect(message).not.toMatch(/private notes|second line/);
+    const reason = reasonFor(p);
+    expect(reason).toMatch(/not a PNG, JPEG or WebP image/);
+    expect(refusal(p) + reason).not.toMatch(/private notes|second line/);
   });
 
   it("states the size limit it uses", () => {
@@ -80,7 +104,7 @@ describe("readScreenshotFile", () => {
   });
 
   it.skipIf(!POSIX)("refuses a character device such as /dev/zero without reading it", () => {
-    expect(() => readScreenshotFile("/dev/zero")).toThrow(/character device, not a regular file/);
+    expect(reasonFor("/dev/zero")).toMatch(/character device, not a regular file/);
   });
 });
 
