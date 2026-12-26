@@ -71,6 +71,7 @@ export default defineConfig({
       "tests/integration/act-dialogs.test.ts",
       "tests/integration/act-waits-after-step.test.ts",
       "tests/integration/act-step-timeouts.test.ts",
+      "tests/integration/goto-after-error-page.test.ts",
       "tests/integration/sensitive-field-names.test.ts",
       "tests/integration/har-scrub.test.ts",
       "tests/integration/screenshot-size.test.ts",

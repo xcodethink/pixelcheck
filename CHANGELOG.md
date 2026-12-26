@@ -74,6 +74,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `timeout_ms` the call or the step gave, and the tool dropped a `press`
   step's own `timeout_ms`. Both now follow the step's `timeout_ms`, or the
   call's when the step has none.
+- **A page opens right after another address failed.** In `act`, a `goto`
+  to a good address straight after a `goto` that failed was reported as
+  "interrupted by another navigation to chrome-error://chromewebdata/", every
+  time: the browser's error page for the first address was still arriving. A
+  failed `goto` now ends once that page is there, and an address it still
+  gets in the way of is opened once more.
 
 ### Known limits
 
