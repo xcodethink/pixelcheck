@@ -21,6 +21,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the test files have fewer assertions than at the last run. It has no way to
   change a test or a baseline image. It runs the project's own code, to which
   the network guard does not apply.
+- **`see` and `act` can open a page in Firefox**, with `browser: "firefox"`,
+  to find what differs there. The result has the same fields, and names a
+  page's problems in the same words, as in Chromium, which stays the default.
+  `pixelcheck install firefox` installs it once, `pixelcheck install --all`
+  every browser; a call never downloads one, and the reply says at once what
+  to run. `pixelcheck doctor` lists the browsers. The network guard covers
+  Firefox too. Natural-language steps, a persona's network speed, and
+  `profile` and `sites` of a session work only in Chromium, and are refused
+  with the reason. Not tried on Windows yet.
+- **Long calls no longer get lost when the client stops waiting.** `run_tests`,
+  and `audit_url`, `explore_url` and `diagnose` with a model, reply after 45
+  seconds with a `job_id` if they are not done, and go on. The new tool
+  `job_status` says how far the call is, with what it has found so far, and
+  has the reply at the end; `job_cancel` stops it, closes its browsers and
+  makes no more model calls. A job whose server ended is `interrupted` and
+  keeps what it had found; it is never run again by itself. A call that is
+  done in time replies as before, and `wait: true` waits to the end. Records
+  are kept in `~/.pixelcheck/jobs` (`AUDIT_JOBS_RETENTION_DAYS`).
 - **`see` and `act` can simulate the network.** `mocks` takes rules such as
   `{"url": "**/api/orders", "status": 500}`: PixelCheck answers the page's
   requests that match, and the server does not get them. A rule can also
@@ -94,6 +112,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read. It works in a `session` too, and the page does not notice. The result
   says in `zoom` what is shown. An element that is not there and one that is
   not visible are told apart.
+- **`see` can number the controls of a page.** With `refs: true` in a
+  `session`, `refs.list` has one line for each button, link and field a person
+  could see and use, such as `[e8] button "Pay" (disabled)`, those in frames
+  and open shadow roots included. A field is `empty` or `filled`, never with
+  what is in it. `*` marks what is new since the last list, and controls of
+  the same name are told apart by what is next to them.
 - **A CAPTCHA is no longer reviewed as if it were the page.** When a site
   answers with a CAPTCHA, a check of the browser or a refusal, `see`, `act`,
   `extract`, `judge`, `compare` and `diagnose` say so at the end of the
@@ -198,9 +222,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a window is opened again with one if it has a `profile`. Tabs they
   opened are marked `opened_by: "person"`. Tried with a real window on macOS
   only.
+- **The network guard forwards through `socks5://` proxies.** `HTTPS_PROXY`,
+  `HTTP_PROXY`, `ALL_PROXY` and a persona's proxy can name one, with a user
+  name and password in its address. Before, pages elsewhere failed in tool
+  calls, and a run on the command line went on without the guard. The proxy
+  gets the address the guard checked, not the name, so what is refused stays
+  refused. A failure says what the proxy answered and what to do about it. A
+  proxy that does not accept a connection or does not answer is named after 4
+  seconds, for `http://` proxies as well, instead of 30.
+- **`PIXELCHECK_USE_SYSTEM_PROXY=1` uses the proxy of the macOS or Windows
+  network settings** in tool calls and guarded runs when no proxy variable is
+  set, and reaches directly the hosts those settings except. A proxy chosen
+  by a PAC file is not supported, and the error says so. Without the switch,
+  nothing changes. Not tried on a Windows machine with a proxy yet.
 
 ### Changed
 
+- **`audit_url`, `explore_url` and `diagnose` with an API key can reply before
+  they are done**, after 45 seconds, with `status: "running"` and a `job_id`.
+  A script that calls them must ask `job_status` for the result, or pass
+  `wait: true`.
+- **`list_capabilities` no longer says `required: false`.** A variable without
+  `required` is optional. All of them are.
 - **The trends page draws runs judged by the calling AI apart from runs judged
   by a model**, since their scores are not comparable. The history knows them
   by the tag `caller`, so `pixelcheck run --tag caller` is refused. Nothing in
@@ -270,8 +313,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `diagnostics: "full"` or set `PIXELCHECK_DIAGNOSTICS=full` in the server's
   environment. If the file cannot be written, the reply holds everything and
   says so. The library's results are unchanged.
-- **Replies are JSON without indentation**, for every tool. The content is
-  the same.
+- **Replies leave out what the calling AI has no use for or has been told
+  already**: the version of the result format, the folder of the call, times
+  of day, the size and checksum of a screenshot, the address you gave when
+  the page is at that address, the default persona, headings that the page
+  summary lists, and copies of a result's own scores and findings. A `see`
+  reply for an ordinary page went from 2,243 to 1,603 characters. Errors,
+  warnings, notices and file paths are never left out.
+  `PIXELCHECK_REPLY=v4` in the server's environment brings all of it back,
+  with full page diagnostics; it goes away in 6.0. The library's results and
+  report files are unchanged. [MIGRATION.md](MIGRATION.md) names every field.
+- **Replies are JSON without indentation**, for every tool.
 - **A cookie path such as `/` or `/app` is no longer fenced** as page text
   in a reply. Longer paths, and paths with other characters, still are.
 - The result contract is now 3.0.0; the published schemas gained optional
@@ -331,6 +383,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A key that closes the tab it was sent to counts as done, as a click did.
+  The step failed with "The browser closed during the call".
+- **PDF reports no longer claim an accuracy that was not measured.** The
+  "within ±1 point of human review" line is gone from every language; the page
+  now says what the scores are and what they cannot tell. The methodology page
+  also said that a Claude model had scored the audit when the calling AI had;
+  it now names who did.
+- **Report translations corrected** in Chinese, Japanese, Spanish and German:
+  one word for one thing across the PDF, trends, diff and interactive reports,
+  the old product name removed, and mistranslated labels replaced. AI models
+  reviewed them; no native speaker has yet.
+- **The interactive report translates its status and severity badges**, as
+  the other reports did, and fits a phone's screen.
 - **Installing from Git Bash on Windows gets the browser.** The install step
   unpacked the browser with the `unzip` or `tar` it found first, which in
   Git Bash is Git's own, and neither could. It now uses the `tar` that comes

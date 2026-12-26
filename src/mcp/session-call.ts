@@ -17,6 +17,7 @@
  * What every session did and saw is recorded in memory, for the `export` of
  * the tool `session` (core/evidence).
  */
+import { BROWSER_NAMES, checkBrowser, type BrowserName } from "../core/browser/browser-name.js";
 import { recordStep, type RecordedCall, type RecordedResult } from "../core/caller-audit/recorder.js";
 import { auditForStep, auditIdOf, CallerAuditError, type CallerAudit } from "../core/caller-audit/store.js";
 import { isCallCancelled } from "../core/call-scope.js";
@@ -55,19 +56,24 @@ export const SESSION_ARGS = {
   session: {
     type: "string",
     description:
-      "Name of a browser that stays open for later calls (a-z, 0-9, - and _). The first call opens it; the next one that names it finds the page, cookies and sign-ins as they were left. profile, sites, persona, locale, timezone and headless stay as the first call set them. Closed after 30 minutes unused.",
+      "Name (a-z, 0-9, - and _) of a browser that stays open between calls, with its page, cookies and sign-ins. The first call opens it and fixes browser, profile, sites, persona, locale, timezone and headless. Closed after 30 minutes unused.",
+  },
+  browser: {
+    type: "string",
+    enum: BROWSER_NAMES,
+    description: "Default chromium. The user installs the others.",
   },
   profile: {
     type: "string",
     description:
-      "With `session`: save its cookies and localStorage under this name, so that a later session with the same profile is still signed in. Test accounts only. Needs `sites`.",
+      "With `session` and `sites`: save its cookies and localStorage under this name, so a later session with it is still signed in. Test accounts only.",
   },
   sites: {
     type: "array",
     items: { type: "string" },
     maxItems: MAX_SITES,
     description:
-      "With `session`: the only sites its pages may go to: shop.example.com, localhost:3000, or *.example.com for subdomains too. Include the site it signs in on. Images and scripts from other sites still load.",
+      "With `session`: the only sites its pages may go to, such as localhost:3000 or *.example.com (subdomains too), with the one it signs in on. Images and scripts from others still load.",
   },
   locale: {
     type: "string",
@@ -75,7 +81,7 @@ export const SESSION_ARGS = {
   },
   timezone: {
     type: "string",
-    description: "Such as Asia/Ho_Chi_Minh. Overrides the persona's.",
+    description: "Such as Asia/Tokyo. Overrides the persona's.",
   },
 } as const;
 
@@ -105,6 +111,7 @@ export interface CallPlace {
   url: string;
   persona?: SeePersonaHints;
   headless?: boolean;
+  browser?: BrowserName;
   viewport?: { width: number; height: number };
   /** Set in a session. */
   _open?: (cfg: OpenPageConfig) => Promise<OpenedPage>;
@@ -193,6 +200,7 @@ export async function runInPlace<R extends CallResult>(
   run: (place: CallPlace) => Promise<R>,
 ): Promise<PlacedCall<R>> {
   const session = sessionArg(args);
+  const browser = checkBrowser(args.browser);
   const headless = typeof args.headless === "boolean" ? args.headless : undefined;
   const viewport = viewportArg(args);
   const locale = stringArg(args.locale);
@@ -205,6 +213,7 @@ export async function runInPlace<R extends CallResult>(
   const auditId = session === undefined ? undefined : auditIdOf(session);
   if (auditId !== undefined) {
     const audit = auditForStep(auditId);
+    if (browser !== undefined && browser !== "chromium") throw new CallerAuditError("This session is an audit, and audits use Chromium. Leave out `browser`.");
     const options: SessionOptions = { ...saved, ...(headless !== undefined ? { headless } : {}), ...auditOptions(audit, args, saved.sites) };
     return runInSession({ tool, args, url, name: session!, options, viewport, auditId, run });
   }
@@ -212,7 +221,7 @@ export async function runInPlace<R extends CallResult>(
 
   if (session === undefined) {
     const persona = hints || Object.keys(own).length > 0 ? { ...hints, ...own } : undefined;
-    const result = await run({ url: requireString(url, "url"), persona, headless, ...(viewport ? { viewport } : {}) });
+    const result = await run({ url: requireString(url, "url"), persona, headless, browser, ...(viewport ? { viewport } : {}) });
     return { result, notices: [] };
   }
 
@@ -223,6 +232,7 @@ export async function runInPlace<R extends CallResult>(
     ...own,
     ...saved,
     ...(headless !== undefined ? { headless } : {}),
+    ...(browser !== undefined ? { browser } : {}),
     ...(hints ? { persona: sessionPersona(hints) } : {}),
   };
   return runInSession({ tool, args, url, name: session, options, viewport, run });
@@ -323,11 +333,12 @@ function sessionPersona(hints: SeePersonaHints): NonNullable<SessionOptions["per
 }
 
 function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolean): CallPlace {
-  const { persona, networkProfile, locale, timezone, userAgent } = lease.settings;
+  const { browser, persona, networkProfile, locale, timezone, userAgent } = lease.settings;
   const stay = url === undefined;
   return {
     // The page chose the address it is at; credentials in it are the user's.
     url: url ?? redactUrl(lease.page.url()),
+    browser,
     persona: {
       ...(persona !== undefined ? { id: persona } : {}),
       ...(networkProfile !== undefined && !fullSpeed ? { network_profile: networkProfile } : {}),

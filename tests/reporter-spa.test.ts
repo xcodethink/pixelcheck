@@ -255,7 +255,7 @@ describe("SPA i18n integration", () => {
     const html = fs.readFileSync(writeSpaReport(mkAudit(), tmp), "utf8");
     // A few high-confidence native phrases that must appear in the
     // inlined JSON (sanity check that translations didn't get truncated).
-    expect(html).toContain("审计浏览器"); // zh-CN audit_explorer_title
+    expect(html).toContain("审计报告查看器"); // zh-CN audit_explorer_title
     expect(html).toContain("監査エクスプローラー"); // ja
     expect(html).toContain("Explorador de auditoría"); // es
     expect(html).toContain("Audit-Explorer"); // de

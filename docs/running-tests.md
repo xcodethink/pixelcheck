@@ -76,6 +76,8 @@ PixelCheck counts the assertions (`expect(...)`) and the `skip` and `fixme` mark
 
 The MCP tool `run_tests` runs the same tests with the same rules, in the folder the MCP server was started in. It takes `files`, `grep`, `workers`, `retries` and `timeout_ms`, and it has no way to update baseline images. Its reply has at most ten failures and 6,000 characters; what Playwright said is marked as text that may come from a page, and passwords, tokens and card numbers from the environment and the project's `.env` files are taken out.
 
+A run that takes longer than 45 seconds replies with a `job_id` and goes on. The tool `job_status` then says how many tests have finished and which failed, and has the reply at the end; `job_cancel` stops the run. The tests stop when the MCP server ends. See [the README](../README.md#long-calls-job_status-and-job_cancel).
+
 An agent that is asked to make tests pass can also make them check less. The tool's description tells it not to, and its reply has the number of assertions and a note when there are fewer. Neither can stop an agent that edits the test files itself, so read the changes to your tests.
 
 ## Recording a test

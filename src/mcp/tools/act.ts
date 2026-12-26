@@ -233,7 +233,7 @@ const inputSchema = {
     headless: {
       type: "boolean",
       description:
-        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+        "Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
     },
     stop_on_error: {
       type: "boolean",
@@ -243,8 +243,7 @@ const inputSchema = {
     engine: {
       type: "string",
       enum: ["playwright", "stagehand"],
-      description:
-        "Force the engine. Default: auto — 'stagehand' if any step.type='act', else 'playwright'.",
+      description: "Force the engine. By default the steps decide.",
     },
   },
   required: ["steps"],

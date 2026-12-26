@@ -235,14 +235,14 @@ describe("a sign-in with a password of the user's store", () => {
     expect(code).toMatch(/locator\("#user"\)\.fill\(process\.env\.\w+ \?\? "",.*\n.*locator\("#pw"\)\.fill\(process\.env\.\w+ \?\? "",/);
     expect(code).not.toContain(NAME);
 
-    for (const more of [{}, { diagnostics: "brief" }, { zoom: { selector: "#hello" } }]) await call("see", { session: "shop", ...more });
+    for (const more of [{}, { diagnostics: "brief" }, { zoom: { selector: "#hello" } }, { refs: true }]) await call("see", { session: "shop", ...more });
     await call("session", { action: "export", session: "shop" });
     await call("session", { action: "list" });
     // The site itself keeps the password in its storage, and its address is in the browser's history: both are the browser's files.
     const written = filesIn(workspace).filter((file) => !file.startsWith(path.join(home, "profiles")));
     const names = written.map((file) => path.basename(file));
     expect(names).toEqual(expect.arrayContaining(["server.log", "secrets.json", "diagnostics.json", "login.spec.ts", "evidence.json"]));
-    expect(Object.keys(replies)).toHaveLength(6);
+    expect(Object.keys(replies)).toHaveLength(7);
     const texts = { ...replies, ...Object.fromEntries(written.map((file) => [file, fs.readFileSync(file, "utf8")])) };
     for (const secret of [PASSWORD, USER]) expect(findSecret(secret, texts, project)).toEqual([]);
   }, 90_000);
@@ -350,6 +350,9 @@ describe("what a password goes into", () => {
     expect(masked.length).toBeGreaterThanOrEqual(2);
     expect(new Set(masked)).toEqual(new Set(["pw=********"]));
     expect((await call("see", { session: "shop", wait_for: `[value^="${PASSWORD[0]}"]` })).text).toContain("A selector cannot ask for the value of a field");
+    const listed = await call("see", { session: "shop", refs: true });
+    expect(listed.json.refs.list).toMatch(/\] textbox .*\(filled\)/);
+    expect(findSecret(PASSWORD, { reply: listed.text }, project)).toEqual([]);
   }, 60_000);
 });
 

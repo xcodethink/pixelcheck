@@ -314,7 +314,8 @@ no longer reported.
   browser is missing, download Chromium over HTTPS. The headless browser
   comes from `cdn.playwright.dev`, Google's Chrome for Testing bucket or
   Playwright's Microsoft mirror; a redirect to any other host is refused, and
-  the archive's size is checked. The full Chromium for `--headed` runs is
+  the archive's size is checked. The full Chromium for `--headed` runs, and
+  Firefox for `pixelcheck install firefox`, are
   fetched by Playwright's own installer. Neither Playwright nor Chrome for Testing
   publishes a checksum per file, so the download is not checked against one:
   its integrity rests on HTTPS and these hosts, as Playwright's own installer
@@ -367,13 +368,14 @@ goes by the same rule at each redirect.
 - To open what is refused, name it in `PIXELCHECK_ALLOW_HOSTS` with its port.
 - Cloud metadata endpoints are never opened, also when a scenario names one.
 
-**When it cannot be used.** The guard forwards only through an `http://`
-proxy. When a persona or a proxy variable names a `socks5://` or `https://`
-proxy, or this machine's network settings name a proxy (which the browser
-would no longer use), the pages open without the guard, and the terminal and
-the report say so. `--guard` stops the run instead. Behind a proxy in the
-network settings, `--guard` connects directly; set `HTTPS_PROXY` and
-`HTTP_PROXY` to have both.
+**When it cannot be used.** The guard forwards through an `http://` or a
+`socks5://` proxy. When a persona or a proxy variable names another kind,
+or this machine's network settings name a proxy (which the browser would no
+longer use), the pages open without the guard, and the terminal and the
+report say so. `--guard` stops the run instead. Behind a proxy in the network
+settings, `--guard` connects directly. To have both, set
+`PIXELCHECK_USE_SYSTEM_PROXY=1` (macOS and Windows; not with a PAC file), or
+`HTTPS_PROXY` and `HTTP_PROXY`.
 
 **What it does not cover.** The code of a `custom` step, and a program of
 yours that opens connections itself. With `--no-guard`, and in the library
@@ -382,6 +384,15 @@ network, and show it to the model or put it in a report. A visit the model
 writes is then still checked by its address and by the page the browser is
 on when the navigation ends, and nothing after that. To let an AI browse
 sites you do not trust, use the MCP server or leave the guard on.
+
+**Firefox** (`browser: "firefox"` in `see` and `act`). The guard is the same
+proxy, and Firefox sends every request of a page through it, those of service
+workers and workers included. Behind the guard its WebRTC and WebTransport
+are switched off, because their UDP goes past any proxy. When the guard has
+refused the page itself, every later request to that address is refused as
+well: Firefox asks a site it could not open for its icon, and says nothing
+about where that request came from. A session in Firefox takes neither
+`sites` nor `profile`.
 
 **The project's own tests.** `pixelcheck test` runs the project's own
 Playwright tests. So does the MCP tool `run_tests`, the one tool whose

@@ -1,11 +1,12 @@
 /**
  * describeError on the messages Playwright really produces (captured from
- * Chromium, colour codes included): the first line says what happened,
+ * Chromium and Firefox, colour codes included): the first line says what happened,
  * whether retrying can help and what to do next, in at most 200
  * characters, and the call log and install banner are gone.
  */
 import { describe, it, expect } from "vitest";
 
+import { notInstalled } from "../src/core/browser/other-browsers.js";
 import { clipFirstLine, describeError, ERROR_LINE_MAX } from "../src/core/error-text.js";
 import { APIError } from "@anthropic-ai/sdk";
 
@@ -151,6 +152,32 @@ describe("describeError: opening a page", () => {
     },
   );
 
+  it.each([
+    ["NS_ERROR_UNKNOWN_HOST", /the host name does not resolve\. Retrying will not help/],
+    ["NS_ERROR_CONNECTION_REFUSED", /nothing accepted the connection\. Start the server or check the port/],
+    ["NS_ERROR_PORT_ACCESS_NOT_ALLOWED", /refuses to open that port/],
+    ["NS_ERROR_NET_TIMEOUT", /the connection timed out/],
+    ["SSL_ERROR_UNKNOWN", /certificate is not trusted/],
+    ["SEC_ERROR_UNKNOWN_ISSUER", /certificate is not trusted/],
+    ["MOZILLA_PKIX_ERROR_SELF_SIGNED_CERT", /certificate is not trusted/],
+    ["NS_ERROR_OFFLINE", /network is not reachable/],
+    ["NS_ERROR_REDIRECT_LOOP", /redirects in a loop/],
+    ["NS_BINDING_ABORTED; maybe frame was detached?", /started another navigation or a download/],
+    ["NS_ERROR_NET_PARTIAL_TRANSFER", /closed the connection in the middle of the page/],
+    ["NS_ERROR_NET_RESET", /closed the connection without a page/],
+    ["NS_ERROR_NET_EMPTY_RESPONSE", /closed the connection without a page/],
+    ["NS_ERROR_CORRUPTED_CONTENT", /could not load it \(NS_ERROR_CORRUPTED_CONTENT\)\. Retry once/],
+  ])("says the same for Firefox's name of it: %s", (code, expected) => {
+    const url = "https://shop.example/";
+    const first = expectWellFormed(describeError(pw(`page.goto: ${code}`), { url }));
+    expect(first.startsWith(`Could not open ${url}: `)).toBe(true);
+    expect(first).toMatch(expected);
+  });
+
+  it("does not take such a name inside another message for a page that did not open", () => {
+    expect(describeError(new Error("page.evaluate: TypeError: got NS_ERROR_FAILURE"))).toBe("page.evaluate: TypeError: got NS_ERROR_FAILURE");
+  });
+
   it("says a navigation timeout can be retried with more time", () => {
     const raw = pw("page.goto: Timeout 1500ms exceeded.", '  - navigating to "http://127.0.0.1:57227/", waiting until "load"');
     const first = expectWellFormed(describeError(raw));
@@ -191,7 +218,20 @@ describe("describeError: a page screenshot that timed out", () => {
   });
 });
 
+describe("describeError: a page too long for one screenshot", () => {
+  it("says what to ask for instead", () => {
+    const raw = pw("page.screenshot: Protocol error (Page.screenshot): Cannot take screenshot larger than 32767");
+    const first = expectWellFormed(describeError(raw));
+    expect(first).toMatch(/too long.*Firefox.*full_page: false.*zoom.*leave out `browser`/);
+  });
+});
+
 describe("describeError: a missing browser", () => {
+  it("keeps what the launcher says of one that is not installed", () => {
+    expect(describeError(new Error(notInstalled("firefox")))).toBe(notInstalled("firefox"));
+  });
+
+
   it("headless shell: call doctor with fix", () => {
     const raw = new Error(
       `browserType.launch: Executable doesn't exist at /b/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell\n${BANNER}`,
@@ -210,6 +250,20 @@ describe("describeError: a missing browser", () => {
 });
 
 describe("describeError: a browser that did not start", () => {
+  it("says which command adds the libraries a Linux system lacks", () => {
+    const raw = [
+      "browserType.launch: ",
+      "╔══════════════════════════════════════════════════════╗",
+      "║ Host system is missing dependencies to run browsers. ║",
+      "║ Please install them with the following command:      ║",
+      "║     sudo npx playwright install-deps                 ║",
+      "╚══════════════════════════════════════════════════════╝",
+    ].join("\n");
+    const [first = ""] = describeError(new Error(raw)).split("\n");
+    expect(first).toMatch(/system lacks libraries.*`npx playwright install-deps`/);
+    expect(first.length).toBeLessThanOrEqual(ERROR_LINE_MAX);
+  });
+
   const shell = "/b/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell";
 
   it("says a launch that hung is the browser not starting, not a selector to check", () => {

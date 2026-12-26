@@ -239,6 +239,22 @@ describe("see — schema field plumbing", () => {
   });
 });
 
+describe("see — which browser", () => {
+  it("opens the page in the one asked for, and names it unless it is Chromium", async () => {
+    const asked: unknown[] = [];
+    const open: OpenFn = async (cfg) => {
+      asked.push(cfg.browser);
+      return fakeOpen({})(cfg);
+    };
+    const run = (browser?: SeeOptions["browser"]) =>
+      see({ url: "https://target.example/", artifactsRoot: workspace, _open: open, ...(browser ? { browser } : {}) });
+    expect((await run("firefox")).browser).toBe("firefox");
+    expect(await run("chromium")).not.toHaveProperty("browser");
+    expect(await run()).not.toHaveProperty("browser");
+    expect(asked).toEqual(["firefox", "chromium", undefined]);
+  });
+});
+
 describe("see — error path", () => {
   it("captures navigation failures into status='error' without throwing", async () => {
     const r = await see({

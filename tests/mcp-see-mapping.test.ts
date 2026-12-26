@@ -46,10 +46,9 @@ describe("MCP see — arg mapping + persona resolution", () => {
     expect(o.persona).toBeUndefined();
   });
 
-  it("returns a stamped (schema_version) JSON ToolResult", async () => {
+  it("returns a JSON ToolResult", async () => {
     const res = await seeTool.handler({ url: "https://example.com" });
     const body = JSON.parse(textOf(res.content[0]));
-    expect(body.schema_version).toBeDefined();
     expect(body.ok).toBe(true);
   });
 
@@ -87,6 +86,13 @@ describe("MCP see — arg mapping + persona resolution", () => {
     // The stand-in has no screenshot, so the reply says why there is no image.
     expect(await texts({ zoom: { selector: ".price" } })).toBe(plain + 1);
     expect(await texts({ zoom: { selector: ".price" }, inline_image: false })).toBe(plain);
+  });
+
+  it("numbers the controls only in a session, and says so before it opens the page", async () => {
+    await expect(seeTool.handler({ url: "https://example.com", refs: true })).rejects.toThrow(/^Invalid arguments: `refs` needs a `session`/);
+    expect(mockSee).not.toHaveBeenCalled();
+    await seeTool.handler({ url: "https://example.com", refs: false });
+    expect(lastOpts()).not.toHaveProperty("refs");
   });
 
   it.each([

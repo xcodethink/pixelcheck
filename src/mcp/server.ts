@@ -31,6 +31,8 @@
  *   - list_capabilities (meta)      — self-describe the MCP server
  *   - calibrate_critic  (meta)      — run the critic calibration gate
  *   - get_last_report   (meta)      — read the most recent audit summary
+ *   - job_status        (meta)      — a long call that replied before it was done, and its result
+ *   - job_cancel        (meta)      — stop one
  *   - doctor            (meta)      — diagnose / self-heal the environment
  *   - run_tests         (preset)    — run the project's Playwright tests
  *
@@ -65,9 +67,11 @@ import {
 import { getLogger, registerSecret } from "../core/logger.js";
 import { buildRedactPatterns } from "../core/secrets.js";
 import { withCostRun } from "../core/cost-guard.js";
+import { BrowserArgumentError } from "../core/browser/browser-name.js";
 import { cancelledBrowsersClosed } from "../core/browser/close-on-cancel.js";
 import { runInCallScope } from "../core/call-scope.js";
 import { argNotice, argProblems, argRefusal } from "./arg-check.js";
+import { browserRefusal } from "./browser-arg.js";
 import { simulationRefusal } from "./simulation.js";
 import { boundArgs, boundsNotice } from "./bounded-args.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
@@ -82,17 +86,22 @@ import { markQuotes, newPageTextMarker } from "./page-text.js";
  * characters; detail lines follow. The parts that quote the page or a
  * model's reply are fenced as page text from `url`. What a browser session
  * refuses is said whole, with its code: it ends with what to do next. So is
- * what an audit by the calling AI refuses.
+ * what an audit by the calling AI refuses, and what is wrong with a job's id.
  */
 export function thrownToolError(name: string, err: unknown, url?: unknown): ToolResult {
   if (err instanceof SessionError) return errorResult(`${name} failed: ${err.code}: ${err.message}`);
-  if (err instanceof SessionArgumentError || err instanceof CallerAuditError) return errorResult(`${name} failed: ${err.message}`);
+  if (err instanceof SessionArgumentError || err instanceof BrowserArgumentError || err instanceof CallerAuditError || err instanceof JobError) {
+    return errorResult(`${name} failed: ${err.message}`);
+  }
   const text = `${name} failed: ${describeError(err)}`;
   const marker = newPageTextMarker();
   const fenced = markQuotes(text, (quoted) => marker.wrap(quoted, typeof url === "string" ? url : ""), { fitFirstLine: true });
   return errorResult(fenced === text ? clipFirstLine(text) : fenced);
 }
 import { CallerAuditError } from "../core/caller-audit/store.js";
+import { reportStarted } from "../core/jobs/progress.js";
+import { processJobs } from "../core/jobs/runner.js";
+import { JobError } from "../core/jobs/store.js";
 import { getPackageVersion, PACKAGE_JSON_PATH } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
 import { SessionArgumentError, SessionError, stopBrowserSessions, sweepAbandonedSessions } from "../core/session/index.js";
@@ -115,6 +124,8 @@ import { doctorTool } from "./tools/doctor.js";
 import { sessionTool } from "./tools/session.js";
 import { handoffTool, waitForHumanTool } from "./tools/handoff.js";
 import { runTestsTool } from "./tools/run-tests.js";
+import { jobCancelTool, jobStatusTool } from "./tools/job.js";
+import { answerInTime, mayBecomeJob, type JobOptions } from "./job-calls.js";
 import { toMcpTool } from "./annotations.js";
 import { policyFromEnv } from "../core/net-guard/policy.js";
 import { blockedNotice, closeScope, failedNotice, runWithNetGuard } from "../core/net-guard/scope.js";
@@ -129,6 +140,7 @@ import {
   makeInstalledVersionCheck,
   parseServerArgs,
   serverHelp,
+  settingProblems,
   startupLines,
   withNotice,
 } from "./startup.js";
@@ -164,6 +176,8 @@ export const ALL_TOOLS: readonly ToolDefinition<ToolContent>[] = [
   getLastReportTool,
   doctorTool,
   runTestsTool,
+  jobStatusTool,
+  jobCancelTool,
 ];
 
 /** Build a fresh registry containing every shipped tool. */
@@ -303,6 +317,10 @@ function withoutSecrets<C extends ToolContent>(result: ToolResult<C>): ToolResul
  * limit passes, and a stopped or cancelled call is waited for only briefly
  * (call-time-limit.ts).
  *
+ * A call that may take minutes replies after 45 s at the latest and goes on
+ * as a job (job-calls.ts). All of the above holds for its work, whether the
+ * reply has been sent or not.
+ *
  * The SDK's ServerResult union also covers task and progress shapes that
  * a tool reply never takes, hence the cast on the way out.
  */
@@ -311,12 +329,12 @@ export function makeCallToolHandler(
   clientInfo: () => Implementation | undefined,
   dataNotice: (name: string, result: ToolResult<ToolContent>) => string | null,
   installedVersionNotice: () => string | null,
+  jobOptions: JobOptions = {},
 ): (req: CallToolRequest, extra: CallExtra) => Promise<ServerResult> {
   const pageCalls = new PageCallQueue();
-  return (req, extra) => {
+  return async (req, extra) => {
     const { name, arguments: given = {} } = req.params;
-    const ctx = toolCallContext(extra, clientInfo());
-    return withCostRun(async () => {
+    const work = (ctx: ToolCallContext): Promise<ToolResult<ToolContent>> => withCostRun(async () => {
       let result: ToolResult<ToolContent>;
       let problems: string[] = [];
       let bounds: string[] = [];
@@ -326,7 +344,7 @@ export function makeCallToolHandler(
         const tool = registry.get(name);
         const { args, notes } = tool ? boundArgs(tool, given) : { args: given, notes: [] };
         bounds = notes;
-        const refusal = tool ? (tool.strictArgs ? argRefusal(tool, args) : simulationRefusal(tool, args)) : null;
+        const refusal = tool ? (tool.strictArgs ? argRefusal(tool, args) : (simulationRefusal(tool, args) ?? browserRefusal(tool, args))) : null;
         if (tool && !tool.strictArgs) problems = argProblems(tool, args);
         if (refusal) return errorResult(refusal);
         // The call scope carries the cancel signal to the browser launcher,
@@ -338,10 +356,12 @@ export function makeCallToolHandler(
           ? await pageCalls.run(
               tool,
               ctx.signal,
-              () =>
-                runWithinCallLimit(callTimeLimit(tool, args), ctx, (callCtx) =>
+              () => {
+                reportStarted();
+                return runWithinCallLimit(callTimeLimit(tool, args), ctx, (callCtx) =>
                   runInCallScope(callCtx.signal, () => tool.handler(args, callCtx)),
-                ),
+                );
+              },
               args,
             )
           : errorResult(`unknown tool: ${name}`);
@@ -360,12 +380,16 @@ export function makeCallToolHandler(
       const refused = withNotice(checked, blockedNotice(guard.scope.blocked, guard.scope.policy.invalidHosts) ?? null);
       // What the upstream proxy could not carry, naming the proxy, not the page.
       const guarded = withNotice(refused, failedNotice(guard.scope.failed) ?? null);
-      return finishReply(name, guarded, dataNotice, installedVersionNotice) as unknown as ServerResult;
+      return finishReply(name, guarded, dataNotice, () => null);
     });
+    const ctx = toolCallContext(extra, clientInfo());
+    const reply = mayBecomeJob(name, given) ? await answerInTime(name, ctx, work, jobOptions) : await work(ctx);
+    // Said about the server as it is when the reply is sent, not when the work ended.
+    return withNotice(reply, installedVersionNotice()) as unknown as ServerResult;
   };
 }
 
-export async function runMcpServer(): Promise<void> {
+export async function runMcpServer(jobOptions: JobOptions = {}): Promise<void> {
   installProcessGuards();
   const shutdown = new Shutdown();
   exitOnStopSignals({ finish: () => shutdown.stop(), exit: exitServer });
@@ -374,7 +398,7 @@ export async function runMcpServer(): Promise<void> {
   const version = getPackageVersion();
   // stderr, not the logger: this line is for a person, whatever LOG_LEVEL
   // says, and stdout belongs to the protocol.
-  for (const line of startupLines(version, Boolean(process.stdin.isTTY))) {
+  for (const line of [...startupLines(version, Boolean(process.stdin.isTTY)), ...settingProblems()]) {
     process.stderr.write(`${line}\n`);
   }
   const installedVersionNotice = makeInstalledVersionCheck(PACKAGE_JSON_PATH, version);
@@ -386,9 +410,12 @@ export async function runMcpServer(): Promise<void> {
   );
 
   // Closing the connection cancels every call in flight and takes no new one.
-  // A call can end before the browser its cancel is closing.
+  // A job goes on when its call has replied, so it is stopped by itself. A
+  // call can end before the browser its cancel is closing.
   shutdown.onStop(async () => {
+    const jobsStopped = processJobs().stopAll();
     await server.close();
+    await jobsStopped;
     await cancelledBrowsersClosed();
   });
   shutdown.onStop(() => stopBrowserSessions(SESSION_CLOSE_GRACE_MS));
@@ -406,7 +433,7 @@ export async function runMcpServer(): Promise<void> {
 
   // Dispatch tool calls, each with its own context (cancel signal,
   // progress, client, request id, deadline).
-  const callTool = makeCallToolHandler(registry, () => server.getClientVersion(), dataNotice, installedVersionNotice);
+  const callTool = makeCallToolHandler(registry, () => server.getClientVersion(), dataNotice, installedVersionNotice, jobOptions);
   server.setRequestHandler(CallToolRequestSchema, (req, extra) => shutdown.track(callTool(req, extra)));
 
   // Lazy prune of stale primitive artifact dirs.

@@ -48,6 +48,7 @@ import {
   savedAs,
   withoutPage,
 } from "../judgement-reply.js";
+import { WAIT_ARG } from "../job-calls.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
@@ -127,6 +128,7 @@ const inputSchema = {
       description:
         "Per-call cache TTL override (ms). Default: AUDIT_RESULT_CACHE_TTL_MS env or 24h.",
     },
+    ...WAIT_ARG,
   },
 };
 

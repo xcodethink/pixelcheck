@@ -46,25 +46,17 @@
  */
 import type { Frame, Page, Request, Response } from "playwright";
 
+import { errorPageOf } from "../browser/browser-name.js";
 import { DroppedPageError, gotoUnlessDropped } from "../goto-dropped.js";
 import {
   CLASS_TEXT,
   NO_ANSWER_HEADER,
-  FETCHED_BY_NAME_FIX,
-  fetchedByName,
-  REFUSED_BY_NAME_FIX,
-  refusedByName,
-  refusedTunnel,
-  UNREADABLE_UPSTREAM,
-  UNREADABLE_UPSTREAM_FIX,
   UNRESOLVED_HEADER,
-  UNRESOLVED_HERE,
-  UNRESOLVED_HERE_FIX,
   UNSUPPORTED_UPSTREAM,
-  UPSTREAM_RESOLVES_HINT,
   type BlockedRequest,
   type FailedRequest,
 } from "./proxy.js";
+import { upstreamFix, whereSet } from "./upstream-fix.js";
 import {
   clipTarget,
   guardRecordLatest,
@@ -77,7 +69,13 @@ import type { SiteScope } from "../session/site-scope.js";
 import { currentNetGuard, type NetGuardScope } from "./scope.js";
 
 /** How a refused or failed tunnel shows up in the browser: the guard answered 403 or 502, or closed it. */
-const REFUSED_TUNNEL = /net::ERR_(TUNNEL_CONNECTION_FAILED|EMPTY_RESPONSE|CONNECTION_CLOSED|CONNECTION_RESET|SSL_PROTOCOL_ERROR)\b/;
+const REFUSED_TUNNEL = new RegExp(
+  [
+    "net::ERR_(TUNNEL_CONNECTION_FAILED|EMPTY_RESPONSE|CONNECTION_CLOSED|CONNECTION_RESET|SSL_PROTOCOL_ERROR)\\b",
+    // Firefox
+    "\\bNS_ERROR_(PROXY_FORBIDDEN|PROXY_BAD_GATEWAY|NET_RESET)\\b",
+  ].join("|"),
+);
 
 const MAX_PLACE_CHARS = 60;
 const MAX_URL_CHARS = 80;
@@ -147,7 +145,7 @@ export function isGuardStop(err: unknown): boolean {
 type WatchedPage = Pick<Page, "goto" | "on" | "mainFrame" | "close">;
 
 /** What `gotoPastErrorPage` uses: a page that has only `goto` is opened as it is. */
-type OpenablePage = Pick<Page, "goto"> & Partial<Pick<Page, "on" | "off" | "mainFrame" | "waitForURL">>;
+type OpenablePage = Pick<Page, "goto"> & Partial<Pick<Page, "on" | "off" | "mainFrame" | "waitForURL" | "url" | "evaluate" | "context">>;
 
 /** The page was to go to a site its session does not open. `left` is there when it did go: it settles once the tab has left it. */
 interface SiteStop {
@@ -274,21 +272,11 @@ function pushedOut(url: string, target: string, detail: string): GuardRefusedPag
 
 function proxyFailure(url: string, entry: FailedRequest, detail: string): UpstreamProxyError {
   const head = `Could not open ${clip(url, MAX_URL_CHARS)}: the proxy ${entry.via} ${entry.reason}.`;
-  const setBy = entry.from === "persona" ? "the persona's proxy" : "HTTPS_PROXY, HTTP_PROXY or ALL_PROXY";
+  const setBy = whereSet(entry, "HTTPS_PROXY, HTTP_PROXY or ALL_PROXY");
   const fix =
     entry.reason === UNSUPPORTED_UPSTREAM
-      ? `Set ${setBy} to an http:// proxy${entry.from === "persona" ? ", or none" : ", or name the host in NO_PROXY"}.`
-      : entry.reason === UNREADABLE_UPSTREAM
-        ? UNREADABLE_UPSTREAM_FIX
-        : entry.reason === UNRESOLVED_HERE
-        ? UNRESOLVED_HERE_FIX
-        : fetchedByName(entry.reason)
-        ? FETCHED_BY_NAME_FIX
-        : refusedByName(entry.reason)
-        ? REFUSED_BY_NAME_FIX
-        : refusedTunnel(entry.reason)
-          ? `The network guard opens a tunnel to the address it checked, and this proxy may allow tunnels only to names or to port 443. ${UPSTREAM_RESOLVES_HINT}`
-          : `Check that the proxy (${setBy}) is running and reachable from this machine, then retry.`;
+      ? `Set ${setBy} to an http:// or socks5:// proxy${entry.from === "persona" ? ", or none" : ", or name the host in NO_PROXY"}.`
+      : (upstreamFix(entry) ?? `Check that the proxy (${setBy}) is running and reachable from this machine, then retry.`);
   return new UpstreamProxyError(`${head}\nDetail: ${fix} ${detail}`.trimEnd());
 }
 
@@ -547,8 +535,11 @@ export function followPage(page: WatchedPage & Pick<Page, "url">, newTab = false
 /** Playwright's error for a navigation that Chromium's error page for an earlier address replaced. */
 const ERROR_PAGE_IN_THE_WAY = /is interrupted by another navigation to "chrome-error:/;
 
-/** A failure Chromium shows an error page for; an aborted navigation (a download, a 204) has none. */
-const SHOWS_ERROR_PAGE = /net::ERR_(?!ABORTED\b)/;
+/** A failure the browser shows an error page for, as Chromium and Firefox name it; an aborted navigation (a download, a 204) has none. */
+const SHOWS_ERROR_PAGE = /net::ERR_(?!ABORTED\b)|\b(NS|SSL|SEC|MOZILLA_PKIX)_ERROR_/;
+
+/** Playwright's error for a port that Firefox does not open: it shows its error page at the address asked for, at once. */
+const INTERRUPTED_BY_ITSELF = /: Navigation to "(.+)" is interrupted by another navigation to "\1"$/;
 
 /** How long the browser gets to show its error page, or to finish the navigation that page interrupted. */
 const ERROR_PAGE_WAIT_MS = 2_000;
@@ -606,7 +597,11 @@ async function gotoPastErrorPage(
       return await gotoUnlessDropped(page, url, limited ? { ...options, timeout: left() } : options);
     }
   } catch (err) {
-    if (SHOWS_ERROR_PAGE.test(messageOf(err)) && !(err instanceof DroppedPageError)) await errorPageShown(page, ERROR_PAGE_WAIT_MS);
+    const message = messageOf(err);
+    if (SHOWS_ERROR_PAGE.test(message) && !(err instanceof DroppedPageError)) await errorPageShown(page, ERROR_PAGE_WAIT_MS);
+    if (INTERRUPTED_BY_ITSELF.test(message) && /\be=deniedPortAccess\b/.test((await errorPageOf(page)) ?? "")) {
+      throw new Error(`page.goto: NS_ERROR_PORT_ACCESS_NOT_ALLOWED at ${url}`, { cause: err });
+    }
     throw err;
   }
 }

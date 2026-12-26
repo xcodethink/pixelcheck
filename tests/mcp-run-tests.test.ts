@@ -85,7 +85,7 @@ describe("the reply", () => {
     expect(isError).toBe(false);
     expect(RunTestsResultSchema.safeParse(json).success).toBe(true);
     expect(json).toMatchObject({
-      schema_version: "3.0.0", status: "failed", error: null, passed: 1, failed: 1, flaky: 0, skipped: 1, did_not_run: 0,
+      status: "failed", error: null, passed: 1, failed: 1, flaky: 0, skipped: 1, did_not_run: 0,
       assertions: 2, playwright: { version: "9.9.9", from: "project" }, notes: [],
     });
     expect(json.report).toMatch(/^reports\/tests\/.+\/report\/index\.html$/);

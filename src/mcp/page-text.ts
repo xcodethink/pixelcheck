@@ -32,6 +32,7 @@
 import { randomBytes } from "node:crypto";
 
 import { clipFirstLine, clipText, ERROR_LINE_MAX } from "../core/error-text.js";
+import { repliesAsV4 } from "./reply-shape.js";
 
 /** One reply's fence: a fresh random token. */
 export interface PageTextMarker {
@@ -114,7 +115,7 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
  * console entry's with that of the address it names, see
  * `consoleEntrySource`):
  *   - what the page wrote: `title`, `dom.headings`, `dom.summary`,
- *     `dom.text_excerpt`, each console message's text and location, the
+ *     `dom.text_excerpt`, the list of `refs`, each console message's text and location, the
  *     value a `fill` step read back from its field, the address a step of
  *     `act` led to (`navigated_to`), what its steps tell of dialogs, tabs,
  *     options and downloads (a tab's with its own origin), the title and text of every popup, each cookie's name (and its path, unless that is short
@@ -164,7 +165,7 @@ function markValue(value: unknown, marker: PageTextMarker): unknown {
 /**
  * A cookie path that is left bare: nearly every cookie's is `/`, and a fence
  * around it is 60 characters that say nothing. Without white space, and this
- * short, it holds no instruction.
+ * short, it holds no instruction. 4.0 fenced it too.
  */
 const PLAIN_PATH = /^\/[A-Za-z0-9/_-]{0,32}$/;
 
@@ -186,6 +187,15 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
     if (Array.isArray(dom.headings)) dom.headings = dom.headings.map((h) => wrap(h));
     dom.summary = wrap(dom.summary);
     if ("text_excerpt" in dom) dom.text_excerpt = wrap(dom.text_excerpt);
+  }
+
+  // The numbered controls: their names are the page's, and other sites' whose
+  // frames hold some of them.
+  const refs = capture.refs;
+  if (isObject(refs)) {
+    const frames = Array.isArray(refs.frames) ? refs.frames.filter((f): f is string => typeof f === "string") : [];
+    refs.list = wrap(refs.list, [source, ...frames]);
+    if (typeof refs.error === "string") refs.error = quotes(refs.error);
   }
 
   const consoleBlock = capture.console;
@@ -278,11 +288,12 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   }
 
   if (Array.isArray(diagnostics.cookies)) {
+    const fenceAll = repliesAsV4();
     for (const cookie of diagnostics.cookies) {
       if (!isObject(cookie)) continue;
       if (typeof cookie.name === "string") cookie.name = wrap(cookie.name);
       // A page sets its cookies' paths, and a path can hold a sentence.
-      if (typeof cookie.path === "string" && !PLAIN_PATH.test(cookie.path)) cookie.path = wrap(cookie.path);
+      if (typeof cookie.path === "string" && (fenceAll || !PLAIN_PATH.test(cookie.path))) cookie.path = wrap(cookie.path);
     }
   }
 

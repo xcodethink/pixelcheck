@@ -247,6 +247,8 @@ export interface DomReadOptions {
   lineMax?: number;
   /** Read only what is inside this element. */
   within?: ElementHandle<Element> | null;
+  /** Leave the list of controls out of the outline. */
+  withoutControls?: boolean;
 }
 
 /** Most links and other controls `readPageText` lists. */
@@ -281,7 +283,7 @@ export async function readDomSummary(
   page: Page,
   maxElements = 50,
   maxTextLength = 500,
-  { lineMax = LINE_MAX, within = null }: DomReadOptions = {},
+  { lineMax = LINE_MAX, within = null, withoutControls = false }: DomReadOptions = {},
 ): Promise<DomSummary> {
   const url = page.url();
 
@@ -1349,8 +1351,9 @@ export async function readDomSummary(
           }
           // Text a ::before or ::after shows: a quoted string with a letter
           // or a digit in it, or a counter. An icon font's character (private
-          // use) and an escape such as "\A" for a line break are neither.
-          for (const pseudo of ["::before", "::after"]) {
+          // use) and an escape such as "\A" for a line break are neither. An
+          // image shows none; Firefox gives the alt text of a broken one here.
+          for (const pseudo of tag === "IMG" ? [] : ["::before", "::after"]) {
             const ps = getComputedStyle(el, pseudo);
             if (ps.content === "none" || ps.content === "normal" || ps.display === "none") continue;
             const quoted = ps.content.match(/"(?:[^"\\]|\\.)*"/g) ?? [];
@@ -1465,7 +1468,7 @@ export async function readDomSummary(
   }
   const textContent = textLines.join("\n");
 
-  const outline = [headingSection, interactiveSection, notRead].filter(Boolean).join("\n\n");
+  const outline = [headingSection, withoutControls ? "" : interactiveSection, notRead].filter(Boolean).join("\n\n");
   const elements = [outline, textContent && `[Visible Text]\n${textContent}`].filter(Boolean).join("\n\n");
 
   return {

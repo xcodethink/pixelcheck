@@ -32,6 +32,8 @@ export default defineConfig({
     // workflow installs chromium once on Ubuntu before invoking this config.
     include: [
       "tests/integration/file-lock-race.test.ts",
+      "tests/integration/jobs-killed-writer.test.ts",
+      "tests/integration/jobs.test.ts",
       "tests/integration/agent-loop-e2e.test.ts",
       "tests/integration/signals-e2e.test.ts",
       "tests/integration/whitebox-collector.test.ts",
@@ -54,6 +56,7 @@ export default defineConfig({
         "tests/integration/act-fill-readback.test.ts",
         "tests/integration/act-operations.test.ts",
         "tests/integration/see-zoom.test.ts",
+        "tests/integration/see-refs.test.ts",
         "tests/integration/block-page.test.ts",
         "tests/integration/act-dialogs.test.ts",
         "tests/integration/act-waits-after-step.test.ts",
@@ -75,6 +78,7 @@ export default defineConfig({
         "tests/integration/audit-without-ffmpeg.test.ts",
         "tests/integration/mcp-stdio-see.test.ts",
         "tests/integration/net-guard.test.ts",
+        "tests/integration/other-browsers.test.ts",
         "tests/integration/net-guard-loopback.test.ts",
         "tests/integration/net-guard-flood.test.ts",
         "tests/integration/net-guard-command-line.test.ts",

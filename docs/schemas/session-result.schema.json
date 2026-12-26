@@ -133,6 +133,12 @@
               "headless": {
                 "type": "boolean"
               },
+              "browser": {
+                "type": "string",
+                "enum": [
+                  "firefox"
+                ]
+              },
               "profile": {
                 "type": "string"
               },

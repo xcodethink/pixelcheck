@@ -38,6 +38,12 @@
         "error_code": {
           "type": "string"
         },
+        "browser": {
+          "type": "string",
+          "enum": [
+            "firefox"
+          ]
+        },
         "dom": {
           "anyOf": [
             {
@@ -63,7 +69,6 @@
               },
               "required": [
                 "interactive_count",
-                "headings",
                 "summary"
               ],
               "additionalProperties": false
@@ -154,8 +159,7 @@
                 }
               },
               "required": [
-                "path",
-                "sha256"
+                "path"
               ],
               "additionalProperties": false
             },
@@ -251,6 +255,36 @@
           ],
           "additionalProperties": false
         },
+        "refs": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "list": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            },
+            "frames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "total",
+            "list"
+          ],
+          "additionalProperties": false
+        },
         "layout": {
           "type": "object",
           "properties": {
@@ -296,8 +330,7 @@
                 }
               },
               "required": [
-                "path",
-                "sha256"
+                "path"
               ],
               "additionalProperties": false
             }
@@ -1175,17 +1208,13 @@
         }
       },
       "required": [
-        "url_input",
         "url_final",
         "title",
-        "loaded_at",
         "status",
         "dom",
         "console",
         "screenshot",
         "note",
-        "persona_id",
-        "artifacts_dir",
         "cost_usd",
         "duration_ms"
       ],

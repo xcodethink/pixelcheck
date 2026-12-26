@@ -89,6 +89,11 @@ const inputSchema = {
       type: "boolean",
       description: "Include DOM summary in the result. Default true; false with zoom.",
     },
+    refs: {
+      type: "boolean",
+      description:
+        'In a `session`: number the visible controls, frames and shadow DOM included: `[e8] button "Pay"`. `*` marks those new since the last list. Numbers hold until the next list or page.',
+    },
     include_console: {
       type: "boolean",
       description: `Include captured console errors: the first ${CONSOLE_ERRORS_KEPT} distinct ones, with errors_count counting all of them. Default true.`,
@@ -103,7 +108,7 @@ const inputSchema = {
     headless: {
       type: "boolean",
       description:
-        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+        "Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
     },
     cache: {
       type: "boolean",
@@ -157,12 +162,18 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
   const simulated = simulationArgs(args);
   const goal = typeof args.goal === "string" && args.goal.length > 0 ? args.goal : undefined;
   const zoom = parseZoom(args.zoom);
+  if (args.refs === true && args.session === undefined) {
+    throw new Error(
+      "Invalid arguments: `refs` needs a `session`. A call without one closes its browser, and the numbers would stand for nothing. Fix the call; sending it again unchanged fails the same way.",
+    );
+  }
 
   const opts: Omit<SeeOptions, "url"> = {
     goal,
     waitFor: parseWaitFor(args.wait_for),
     fullPage: typeof args.full_page === "boolean" ? args.full_page : undefined,
     ...(zoom ? { zoom } : {}),
+    ...(args.refs === true ? { refs: true } : {}),
     includeDom: typeof args.include_dom === "boolean" ? args.include_dom : undefined,
     includeConsole:
       typeof args.include_console === "boolean" ? args.include_console : undefined,

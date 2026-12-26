@@ -542,6 +542,20 @@ const minimalCompare = {
   duration_ms: 5000,
 };
 
+const minimalJob = {
+  schema_version: "3.0.0",
+  status: "running",
+  job_id: "j-9f2c4a1be07d",
+  tool: "run_tests",
+  done: 12,
+  total: 40,
+  started_at: "2026-12-26T10:00:00.000Z",
+  updated_at: "2026-12-26T10:00:45.000Z",
+  cost_usd: 0,
+  partial: { passed: 11, failed: 1 },
+  message: "Not done yet.",
+};
+
 const minimalDiagnose = {
   schema_version: SV,
   url_input: "https://target.example/",
@@ -825,6 +839,11 @@ const SAMPLES: SamplePair[] = [
     slug: "handoff-result",
     valid: { schema_version: "3.0.0", session: "shop", status: "with_person", seconds_left: 840, message: "Still waiting." },
     invalid: { schema_version: "3.0.0", session: "shop", status: "solved", message: "x" },
+  },
+  {
+    slug: "job-result",
+    valid: minimalJob,
+    invalid: { ...minimalJob, status: "done" },
   },
   {
     slug: "scenario-run-result",

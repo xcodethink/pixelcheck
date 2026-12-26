@@ -30,6 +30,7 @@
  */
 
 import { z } from "zod";
+import { OTHER_BROWSERS, type OtherBrowser } from "./browser/browser-name.js";
 import { ProjectConfigSchema } from "./types.js";
 import { getLogger } from "./logger.js";
 
@@ -108,7 +109,13 @@ import { getLogger } from "./logger.js";
  *           `network_guard` on AuditRun and BenchmarkReport, and
  *           `judged_by` and `not_scored` on audits. `audit_url` and
  *           `explore_url` reply with the new AuditBrief when the calling AI
- *           does the audit.
+ *           does the audit, and a long call replies with the new JobResult
+ *           when it is not done in time. `EnvVarDoc.required` and
+ *           `default` are optional.
+ *           MCP replies also leave out what the AI that called does not need
+ *           or would read twice, among them `schema_version`, `artifacts_dir`
+ *           and `url_input` when it is `url_final`; those fields are optional
+ *           in the schemas now, and `PIXELCHECK_REPLY=v4` brings them back.
  */
 export const RESULT_SCHEMA_VERSION = "3.0.0";
 
@@ -943,7 +950,7 @@ export const CalibrateCriticResultSchema = z.object({
 
 export const SeeDomSchema = z.object({
   interactive_count: z.number().int().nonnegative(),
-  headings: z.array(z.string()),
+  headings: z.array(z.string()).optional(),
   summary: z.string(),
   text_excerpt: z.string().optional(),
 });
@@ -955,7 +962,7 @@ export const SeeConsoleSchema = z.object({
 
 export const SeeScreenshotSchema = z.object({
   path: z.string(),
-  sha256: z.string(),
+  sha256: z.string().optional(),
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
   bytes: z.number().int().positive().optional(),
@@ -1083,22 +1090,42 @@ export const MocksReportSchema = z.object({
 /** Added in 3.0.0. Set when the browser had no network connection at the end of the call. */
 const OfflineField = z.literal(true).optional();
 
+/** Added in 3.0.0. The page's controls by number, asked for with `refs`. */
+export const SeeRefsSchema = z.object({
+  /** Visible, usable controls found, in frames and open shadow roots too. */
+  total: z.number().int().nonnegative(),
+  /** One per line: `[e3] textbox "Email" (empty)`, `*` before a new one's
+   *  number. Past 200, the first 160 and the last 40. Never a field's value. */
+  list: z.string(),
+  /** All of them, when `list` leaves some out. */
+  file: z.string().optional(),
+  /** Origins of other sites whose frames hold some of them. */
+  frames: z.array(z.string()).optional(),
+  /** Why there is no list. */
+  error: z.string().optional(),
+});
+
+/** Added in 3.0.0. The browser the page was opened in. Absent for Chromium. */
+const BrowserField = z.enum(OTHER_BROWSERS as [OtherBrowser, ...OtherBrowser[]]).optional();
+
 export const SeeResultSchema = z.object({
   schema_version: SchemaVersionField,
-  url_input: z.string(),
+  url_input: z.string().optional(),
   url_final: z.string(),
   title: z.string(),
-  loaded_at: z.string(),
+  loaded_at: z.string().optional(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
   error_code: ErrorCodeField,
+  browser: BrowserField,
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
   /** Added in 3.0.0. In an MCP reply that holds the screenshot as an image. */
   inline_image: InlineImageSchema.optional(),
-  /** Added in 5.0.0. What the screenshot shows, when `see` was asked for a close-up. */
+  /** Added in 3.0.0. What the screenshot shows, when `see` was asked for a close-up. */
   zoom: ZoomSchema.optional(),
+  refs: SeeRefsSchema.optional(),
   layout: PageLayoutSchema.optional(),
   mocks: MocksReportSchema.optional(),
   offline: OfflineField,
@@ -1114,8 +1141,8 @@ export const SeeResultSchema = z.object({
   /** Added in 2.1.0. Set only when `see` was given a goal and the vision
    *  model named at least one well-formed element. */
   key_elements: z.array(KeyElementSchema).min(1).max(KEY_ELEMENTS_MAX).optional(),
-  persona_id: z.string(),
-  artifacts_dir: z.string(),
+  persona_id: z.string().optional(),
+  artifacts_dir: z.string().optional(),
   cost_usd: z.number().nonnegative(),
   duration_ms: z.number().nonnegative(),
   /** Result-cache annotation. Absent when caching is not applicable. */
@@ -1280,7 +1307,7 @@ export const ActStepResultSchema = z.object({
    *  when that address changed during the step. */
   navigated_to: z.string().optional(),
   output: z.unknown().optional(),
-  cost_usd: z.number().nonnegative(),
+  cost_usd: z.number().nonnegative().optional(),
 });
 
 /** What became of `save_test`: a Playwright test of the steps, or why there is none. Added in 3.0.0. */
@@ -1299,14 +1326,15 @@ export const SavedTestSchema = z.object({
 
 export const ActResultSchema = z.object({
   schema_version: SchemaVersionField,
-  url_input: z.string(),
+  url_input: z.string().optional(),
   url_final: z.string(),
   title: z.string(),
-  started_at: z.string(),
-  finished_at: z.string(),
+  started_at: z.string().optional(),
+  finished_at: z.string().optional(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
   error_code: ErrorCodeField,
+  browser: BrowserField,
   engine: z.enum(["playwright", "stagehand"]),
   steps: z.array(ActStepResultSchema),
   dom: SeeDomSchema.nullable(),
@@ -1320,8 +1348,8 @@ export const ActResultSchema = z.object({
   may_still_be_loading: MayStillBeLoadingField,
   page_problem: PageProblemField,
   saved_test: SavedTestSchema.optional(),
-  persona_id: z.string(),
-  artifacts_dir: z.string(),
+  persona_id: z.string().optional(),
+  artifacts_dir: z.string().optional(),
   cost_usd: z.number().nonnegative(),
   duration_ms: z.number().nonnegative(),
   /**
@@ -1353,10 +1381,10 @@ export const ActResultSchema = z.object({
 
 export const ExtractResultSchema = z.object({
   schema_version: SchemaVersionField,
-  url_input: z.string(),
+  url_input: z.string().optional(),
   url_final: z.string(),
   title: z.string(),
-  loaded_at: z.string(),
+  loaded_at: z.string().optional(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
   /** `caller` was added in 3.0.0: the AI that called the tool found the data. */
@@ -1371,8 +1399,8 @@ export const ExtractResultSchema = z.object({
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
   page_problem: PageProblemField,
-  persona_id: z.string(),
-  artifacts_dir: z.string(),
+  persona_id: z.string().optional(),
+  artifacts_dir: z.string().optional(),
   cost_usd: z.number().nonnegative(),
   duration_ms: z.number().nonnegative(),
   /** Result-cache annotation. Absent when caching is not applicable. */
@@ -1431,10 +1459,10 @@ export const JudgeFindingSchema = z.object({
 
 export const JudgeResultSchema = z.object({
   schema_version: SchemaVersionField,
-  url_input: z.string(),
+  url_input: z.string().optional(),
   url_final: z.string(),
   title: z.string(),
-  loaded_at: z.string(),
+  loaded_at: z.string().optional(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
   /** Which rubric(s) were applied. Order-preserving for trace fidelity. */
@@ -1453,8 +1481,8 @@ export const JudgeResultSchema = z.object({
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
   page_problem: PageProblemField,
-  persona_id: z.string(),
-  artifacts_dir: z.string(),
+  persona_id: z.string().optional(),
+  artifacts_dir: z.string().optional(),
   model: z.string(),
   cost_usd: z.number().nonnegative(),
   duration_ms: z.number().nonnegative(),
@@ -1530,7 +1558,7 @@ export const JudgementRequestSchema = z.object({
   measurements: z.string().optional(),
   may_still_be_loading: MayStillBeLoadingField,
   page_problem: PageProblemField,
-  artifacts_dir: z.string(),
+  artifacts_dir: z.string().optional(),
   cost_usd: z.number().nonnegative(),
 });
 
@@ -1567,14 +1595,15 @@ export const CompareCriterionVerdictSchema = z.object({
 });
 
 export const CompareSideSchema = z.object({
-  url_input: z.string(),
+  url_input: z.string().optional(),
   url_final: z.string(),
   title: z.string(),
-  /** Embedded judge result for this side. `null` when caller pre-supplied a capture and judge was skipped. */
-  judge: JudgeResultSchema.nullable(),
+  /** Embedded judge result for this side. `null` when caller pre-supplied a capture and judge was skipped.
+   *  An MCP reply leaves out what the side or the comparison says already. */
+  judge: JudgeResultSchema.partial({ url_final: true, title: true, screenshot: true, rubrics: true, criteria: true, model: true }).nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
   page_problem: PageProblemField,
-  artifacts_dir: z.string(),
+  artifacts_dir: z.string().optional(),
 });
 
 export const CompareResultSchema = z.object({
@@ -1583,8 +1612,8 @@ export const CompareResultSchema = z.object({
   mode: CompareModeSchema,
   rubrics: z.array(JudgeRubricKindSchema),
   criteria: z.array(JudgeCriterionSpecSchema),
-  started_at: z.string(),
-  finished_at: z.string(),
+  started_at: z.string().optional(),
+  finished_at: z.string().optional(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
   side_a: CompareSideSchema,
@@ -1601,7 +1630,7 @@ export const CompareResultSchema = z.object({
   overall_winner: CompareWinnerSchema,
   /** Free-form summary (≤ 3 sentences) of the dominant difference. */
   summary: z.string().nullable(),
-  artifacts_dir: z.string(),
+  artifacts_dir: z.string().optional(),
   model: z.string(),
   cost_usd: z.number().nonnegative(),
   duration_ms: z.number().nonnegative(),
@@ -1735,10 +1764,10 @@ export const DiagnoseDimensionScoreSchema = z.object({
 
 export const DiagnoseResultSchema = z.object({
   schema_version: SchemaVersionField,
-  url_input: z.string(),
+  url_input: z.string().optional(),
   url_final: z.string(),
   title: z.string(),
-  loaded_at: z.string(),
+  loaded_at: z.string().optional(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
   /** PM/CTO-readable summary (≤ 3 sentences). */
@@ -1756,7 +1785,7 @@ export const DiagnoseResultSchema = z.object({
   findings: z.array(DiagnoseFindingSchema),
   /** Convenience index: dimension → array of finding ids. Saves
    *  consumers from scanning findings[] when grouping for a UI. */
-  findings_by_dimension: z.partialRecord(DiagnoseDimensionSchema, z.array(z.string())),
+  findings_by_dimension: z.partialRecord(DiagnoseDimensionSchema, z.array(z.string())).optional(),
   /** Added in 3.0.0. The findings that were left out, and why: they cited
    *  nothing that was measured, or named a dimension that was not checked. */
   dropped_findings: z.array(z.object({ title: z.string(), reason: z.string() })).optional(),
@@ -1766,8 +1795,8 @@ export const DiagnoseResultSchema = z.object({
   may_still_be_loading: MayStillBeLoadingField,
   page_problem: PageProblemField,
   /** Persona id used for the upstream capture. */
-  persona_id: z.string(),
-  artifacts_dir: z.string(),
+  persona_id: z.string().optional(),
+  artifacts_dir: z.string().optional(),
   /** Vision model id used for the diagnosis call. */
   model: z.string(),
   cost_usd: z.number().nonnegative(),
@@ -1843,6 +1872,7 @@ export const SessionResultSchema = z.object({
       url: z.string().nullable(),
       tabs: z.number().int().nonnegative(),
       headless: z.boolean(),
+      browser: BrowserField,
       /** Where its cookies and localStorage are saved. Absent when they go with the session. */
       profile: z.string().optional(),
       /** Seconds until what has changed in them is saved. Absent when it is. */
@@ -1879,6 +1909,39 @@ export const HandoffResultSchema = z.object({
   message: z.string(),
 });
 export type HandoffResult = z.infer<typeof HandoffResultSchema>;
+
+// ─────────────────────────────────────────────────────────────
+// Long calls that reply before they are done (`job_status`, `job_cancel`)
+// ─────────────────────────────────────────────────────────────
+
+export const JobResultSchema = z.object({
+  schema_version: SchemaVersionField,
+  /**
+   * `queued` and `running`: ask again later. The other four are final and
+   * never change. `completed` and `failed`: the call has ended, and its own
+   * reply is in the blocks after this one. `cancelled` and `interrupted`:
+   * there is no such reply; `partial` has what there was by then.
+   */
+  status: z.enum(["queued", "running", "completed", "failed", "cancelled", "interrupted"]),
+  job_id: z.string(),
+  /** The tool whose call it is. */
+  tool: z.string(),
+  /** Parts done: tests, actions of an audit, loads and reviews of a page. */
+  done: z.number().int().nonnegative(),
+  /** How many there are, or at most can be. Null when that is not known. */
+  total: z.number().int().nonnegative().nullable(),
+  doing: z.string().optional(),
+  started_at: z.string(),
+  /** When the job last reported anything. */
+  updated_at: z.string(),
+  /** The model calls that have ended. */
+  cost_usd: z.number().nonnegative(),
+  /** What there is so far. Its fields depend on the tool. */
+  partial: z.record(z.string(), z.unknown()).optional(),
+  /** What the status means, and what to do next. */
+  message: z.string(),
+});
+export type JobResult = z.infer<typeof JobResultSchema>;
 
 // ─────────────────────────────────────────────────────────────
 // `list_capabilities` self-describe tool (ADR-016)
@@ -1992,15 +2055,15 @@ export const ToolCapabilitySchema = z.object({
 /**
  * One env var entry in the capabilities envelope. `default` is shown
  * as a string to keep the contract stable across number / path /
- * boolean defaults; an empty string means "no built-in default — the
- * tool falls back to its own internal value".
+ * boolean defaults; without it there is no built-in default. Before
+ * 3.0.0 an empty string said that.
  *
  * `scope` indicates which subsystem reads the variable so callers can
  * filter (e.g. "show me only the cache knobs").
  *
  * Secret names appear here (`ANTHROPIC_API_KEY`) but their values
  * never do; `required: true` simply marks the variable as a
- * dependency, not a presence probe.
+ * dependency, not a presence probe. A row without it is optional.
  */
 export const EnvVarDocSchema = z.object({
   name: z.string().min(1),
@@ -2018,8 +2081,8 @@ export const EnvVarDocSchema = z.object({
     /** Browser installation and launch. */
     "browser",
   ]),
-  default: z.string(),
-  required: z.boolean(),
+  default: z.string().optional(),
+  required: z.boolean().optional(),
 });
 
 /** Live state of the result cache. Path is exposed (paths are not secrets); secrets never are. */
@@ -2040,6 +2103,8 @@ export const ListCapabilitiesResultSchema = z.object({
   server: ServerInfoSchema,
   /** Same RESULT_SCHEMA_VERSION above; surfaced so callers can plan for migrations without parsing schema_version. */
   result_schema_version: z.string(),
+  /** Added in 3.0.0. Settings in the server's environment that it cannot use as they are. */
+  warnings: z.array(z.string()).optional(),
   /** Stable insertion-ordered list of every shipped tool. */
   tools: z.array(ToolCapabilitySchema),
   /** Public env vars that influence behaviour. Secrets named, never valued. */
@@ -2186,6 +2251,16 @@ export function attachSchemaVersion<T>(value: T): T {
 // Inferred types (for downstream library consumers)
 // ─────────────────────────────────────────────────────────────
 
+/** Fields a result of the library always has. They are optional in the
+ *  schemas because an MCP reply can leave them out (src/mcp/reply-shape.ts). */
+interface ReturnedPage {
+  url_input: string;
+  loaded_at: string;
+  screenshot: (z.infer<typeof SeeScreenshotSchema> & { sha256: string }) | null;
+  persona_id: string;
+  artifacts_dir: string;
+}
+
 export type AuditRunSchemaShape = z.infer<typeof AuditRunSchema>;
 export type ScenarioRunResultSchemaShape = z.infer<typeof ScenarioRunResultSchema>;
 export type StepResultSchemaShape = z.infer<typeof StepResultSchema>;
@@ -2209,14 +2284,16 @@ export type JudgeRubricKind = z.infer<typeof JudgeRubricKindSchema>;
 export type JudgeCriterionSpec = z.infer<typeof JudgeCriterionSpecSchema>;
 export type JudgeVerdict = z.infer<typeof JudgeVerdictSchema>;
 export type JudgeFinding = z.infer<typeof JudgeFindingSchema>;
-export type JudgeResultShape = z.infer<typeof JudgeResultSchema>;
+export type JudgeResultShape = z.infer<typeof JudgeResultSchema> & ReturnedPage & { dom: (z.infer<typeof SeeDomSchema> & { headings: string[] }) | null };
 export type NotScored = z.infer<typeof NotScoredSchema>;
-export type JudgementRequest = z.infer<typeof JudgementRequestSchema>;
+export type JudgementRequest = z.infer<typeof JudgementRequestSchema> & Pick<ReturnedPage, "artifacts_dir">;
 export type CompareMode = z.infer<typeof CompareModeSchema>;
 export type CompareWinner = z.infer<typeof CompareWinnerSchema>;
 export type CompareCriterionVerdict = z.infer<typeof CompareCriterionVerdictSchema>;
-export type CompareSide = z.infer<typeof CompareSideSchema>;
-export type CompareResultShape = z.infer<typeof CompareResultSchema>;
+export type CompareSide = Omit<z.infer<typeof CompareSideSchema>, "judge"> &
+  Pick<ReturnedPage, "url_input" | "artifacts_dir" | "screenshot"> & { judge: JudgeResultShape | null };
+export type CompareResultShape = Omit<z.infer<typeof CompareResultSchema>, "side_a" | "side_b"> &
+  Pick<ReturnedPage, "artifacts_dir"> & { started_at: string; finished_at: string; side_a: CompareSide; side_b: CompareSide };
 export type ResultCacheMeta = z.infer<typeof ResultCacheMetaSchema>;
 export type VisualVerdict = z.infer<typeof VisualVerdictSchema>;
 export type VisualFinding = z.infer<typeof VisualFindingSchema>;
@@ -2227,4 +2304,6 @@ export type StandardsReference = z.infer<typeof StandardsReferenceSchema>;
 export type EvidenceRef = z.infer<typeof EvidenceRefSchema>;
 export type DiagnoseFinding = z.infer<typeof DiagnoseFindingSchema>;
 export type DiagnoseDimensionScore = z.infer<typeof DiagnoseDimensionScoreSchema>;
-export type DiagnoseResultShape = z.infer<typeof DiagnoseResultSchema>;
+export type DiagnoseResultShape = z.infer<typeof DiagnoseResultSchema> &
+  ReturnedPage &
+  Required<Pick<z.infer<typeof DiagnoseResultSchema>, "findings_by_dimension">>;

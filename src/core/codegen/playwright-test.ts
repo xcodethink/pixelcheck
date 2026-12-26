@@ -70,6 +70,8 @@ export interface RecordedRun {
   settings?: { viewport?: { width: number; height: number }; locale?: string; timezoneId?: string; userAgent?: string };
   /** The name of the slow network the pages were loaded on. */
   networkProfile?: string;
+  /** The browser it ran in, when that was not Chromium. */
+  browser?: string;
   /** The project folder: files are named from there, as a test run finds them. */
   project: string;
   projectSecrets: readonly string[];
@@ -177,7 +179,7 @@ class TestWriter {
   }
 
   private settings(): string[] {
-    const { settings = {}, rules, networkProfile } = this.run;
+    const { settings = {}, rules, networkProfile, browser } = this.run;
     const { viewport, ...texts } = settings;
     const use: Entries = [
       ...(viewport ? [["viewport", `{ width: ${viewport.width}, height: ${viewport.height} }`] as const] : []),
@@ -186,6 +188,7 @@ class TestWriter {
       ...(rules.length > 0 ? [["serviceWorkers", '"block"'] as const] : []),
     ];
     if (networkProfile !== undefined) this.notes.push(`The pages were loaded at the speed of ${networkProfile}; the test loads them at full speed.`);
+    if (browser !== undefined) this.notes.push(`The steps ran in ${browser}; the test runs in the browsers of the project's Playwright config.`);
     return use.length > 0 ? ["test.use({", ...use.map(([name, code]) => `  ${name}: ${code},`), "});", ""] : [];
   }
 

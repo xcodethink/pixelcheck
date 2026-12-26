@@ -41,9 +41,7 @@
       "required": [
         "name",
         "description",
-        "scope",
-        "default",
-        "required"
+        "scope"
       ],
       "additionalProperties": false
     }

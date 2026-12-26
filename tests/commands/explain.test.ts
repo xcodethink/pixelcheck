@@ -514,7 +514,7 @@ describe("renderExplainText", () => {
     const text = lines.join("\n");
 
     // Japanese locale should use translated labels
-    expect(text).toContain("\u30C7\u30A3\u30E1\u30F3\u30B7\u30E7\u30F3"); // "dimension" in ja
+    expect(text).toContain("\u8A55\u4FA1\u9805\u76EE"); // "dimension" in ja
   });
 
   it("shows tip with valid index range when query misses", () => {

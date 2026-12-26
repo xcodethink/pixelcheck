@@ -84,11 +84,11 @@ describe("tools that share a session", () => {
     });
     expect(signIn.json).toMatchObject({ status: "ok", url_final: `${origin}/home` });
     const typed = await server.call("act", { session: "shop", steps: [{ type: "fill", selector: "#note", value: "two boxes" }] });
-    expect(typed.json).toMatchObject({ status: "ok", url_input: `${origin}/home` });
+    expect(typed.json).toMatchObject({ status: "ok", url_final: `${origin}/home` });
 
     // The page as it is, not opened again.
     const look = await server.call("see", { session: "shop" });
-    expect(look.json).toMatchObject({ status: "ok", url_input: `${origin}/home`, url_final: `${origin}/home` });
+    expect(look.json).toMatchObject({ status: "ok", url_final: `${origin}/home` });
     expect(title(look.json)).toBe("Home of ana: two boxes");
     // Opened again, and still signed in.
     expect(title((await server.call("see", { session: "shop", url: `${origin}/home` })).json)).toBe("Home of ana");

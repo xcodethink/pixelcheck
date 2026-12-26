@@ -114,10 +114,14 @@ describe("sweepAbandonedTempDirs", () => {
     expect(fs.existsSync(path.join(target, "Default", "Cookies"))).toBe(true);
   });
 
-  it.skipIf(!POSIX)("leaves a browser profile a running process still names, and says so", async () => {
+  it.skipIf(!POSIX).each([
+    "pixelcheck-profile-",
+    "playwright_firefoxdev_profile-",
+    "pixelcheck-home-",
+  ])("leaves a browser's own folder that a running process still names, and says so: %s", async (prefix) => {
     // A browser outlives its killed owner for a moment, and would write its
     // profile again after it was deleted.
-    const dir = abandoned("pixelcheck-profile-");
+    const dir = abandoned(prefix);
     const browser = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", `user-data-dir=${dir}`], {
       stdio: "ignore",
     });

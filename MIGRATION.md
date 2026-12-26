@@ -83,8 +83,37 @@ breaking changes only land in major version bumps.
   reply, pass `diagnostics: "full"` on the call, or set
   `PIXELCHECK_DIAGNOSTICS=full` in the MCP server's environment. The result
   contract is 3.0.0. The library and the command line are not affected.
+- **Long MCP calls reply after 45 seconds, before they are done.**
+  `audit_url`, `explore_url` and `diagnose` with an API key then reply with
+  `status: "running"` and a `job_id`, and `job_status` has the result later.
+  The replies tell an AI agent what to do. A script that calls these tools
+  must do the same, or pass `wait: true` to get one reply at the end, as
+  before.
 - **MCP replies are JSON without indentation.** Code that parses them needs
   no change.
+- **MCP replies leave out fields that an AI does not use.** If a script of
+  yours reads one of these, set `PIXELCHECK_REPLY=v4` in the MCP server's
+  environment: replies then have all of them, and the full page diagnostics.
+  The setting goes away in 6.0. The library, the command line and report
+  files are not affected.
+  - In every reply: `schema_version`. `list_capabilities` has
+    `result_schema_version`.
+  - In `see`, `act`, `extract`, `judge`, `compare` and `diagnose`:
+    `artifacts_dir`, `loaded_at`, `started_at`, `finished_at`; `url_input`
+    unless the page is at another address; `persona_id` unless the call
+    named a persona; `sha256`, `bytes`, `width` and `height` of every
+    screenshot; `dom.headings` unless `dom.summary` was cut before the last
+    of them.
+  - In `act`: `steps[].cost_usd` when the call cost nothing.
+  - In `extract`: `schema_used`, `instruction_used`, `selector_used`.
+  - In `judge`: `diagnostics.visual`, and `diagnostics` when nothing else is
+    in it.
+  - In `compare`: from `judge` in `side_a` and `side_b`, `schema_version`,
+    `diagnostics.visual`, and `url_input`, `url_final`, `title`,
+    `screenshot`, `page_problem`, `rubrics`, `criteria` and `model` where the
+    side or the comparison says the same.
+  - In `diagnose`: `findings_by_dimension`.
+  - In `list_capabilities`: `default` of a variable that has none.
 - **`timeout_ms: 0` no longer means "no limit".** The page tools keep
   `timeout_ms` between 100 ms and 10 minutes, an `act` `wait` step between 0
   and 60 seconds, and each side of the viewport between 200 and 4,000

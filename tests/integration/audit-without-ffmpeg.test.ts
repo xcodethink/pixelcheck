@@ -7,7 +7,8 @@
  * needs ffmpeg, so the audit used to die on its first page with
  * "Executable doesn't exist at .../ffmpeg-<rev>/ffmpeg-...". Now it records
  * without video, carries a warning, and gets as far as the next real
- * problem: here, that no API key is set (so nothing is spent).
+ * problem: here, that a model is asked to judge and no API key is set (so
+ * nothing is spent).
  *
  * The real `pixelcheck-mcp` (dist/, so `npm run build` first) runs with
  * PLAYWRIGHT_BROWSERS_PATH pointing at a directory that links only the
@@ -76,10 +77,15 @@ describe("audit_url without ffmpeg", () => {
     const client = new Client({ name: "audit-without-ffmpeg", version: "1.0.0" });
     await client.connect(transport);
     try {
-      const res = (await client.callTool({
-        name: "audit_url",
-        arguments: { url: `${fixture.url}/index.html` },
-      })) as { isError?: boolean; content: Array<{ type: string; text: string }> };
+      type Reply = { isError?: boolean; content: Array<{ type: string; text: string }> };
+      const url = `${fixture.url}/index.html`;
+      // Without a key the calling AI does the judging, and nothing stops it.
+      const byCaller = (await client.callTool({ name: "audit_url", arguments: { url } })) as Reply;
+      const brief = byCaller.content.map((c) => c.text).join("\n");
+      expect(byCaller.isError, brief).toBeFalsy();
+      expect(brief).not.toMatch(/Executable doesn't exist/);
+
+      const res = (await client.callTool({ name: "audit_url", arguments: { url, judge_by: "model" } })) as Reply;
       const text = res.content.map((c) => c.text).join("\n");
 
       expect(text).not.toMatch(/Executable doesn't exist/);
@@ -88,8 +94,7 @@ describe("audit_url without ffmpeg", () => {
       expect(text).toMatch(/ANTHROPIC_API_KEY/);
       expect(text).toContain(NO_VIDEO_WARNING);
 
-      const reports = fs.readdirSync(path.join(workspace, "reports", "mcp")).filter((d) => !d.startsWith("."));
-      const html = fs.readFileSync(path.join(workspace, "reports", "mcp", reports[0]!, "audit-explorer.html"), "utf8");
+      const html = fs.readFileSync((JSON.parse(res.content[0]!.text) as { report_html: string }).report_html, "utf8");
       expect(html).toContain("ffmpeg is missing");
       expect(fs.readdirSync(browsers).some((d) => d.startsWith("ffmpeg-"))).toBe(false);
     } finally {

@@ -22,6 +22,8 @@ export interface NumberRange {
 export const TIMEOUT_MS: NumberRange = { min: 100, max: 600_000 };
 /** How long a `wait` step sleeps: up to a minute. */
 export const WAIT_MS: NumberRange = { min: 0, max: 60_000 };
+/** How long `job_status` waits for a job to end: less than any client waits for a reply. */
+export const JOB_WAIT_MS: NumberRange = { min: 0, max: 45_000 };
 /** One side of the browser window, in CSS pixels. */
 export const SCREEN_PX: NumberRange = { min: 200, max: 4_000 };
 
@@ -29,6 +31,7 @@ export const SCREEN_PX: NumberRange = { min: 200, max: 4_000 };
 const RANGES = new Map<string, NumberRange>([
   ["timeout_ms", TIMEOUT_MS],
   ["ms", WAIT_MS],
+  ["wait_ms", JOB_WAIT_MS],
   ["viewport_width", SCREEN_PX],
   ["viewport_height", SCREEN_PX],
 ]);

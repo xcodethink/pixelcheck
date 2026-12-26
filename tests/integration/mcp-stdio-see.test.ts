@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import sharp from "sharp";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -71,8 +72,8 @@ describe("see over stdio against a real browser", () => {
       status: string;
       title: string;
       url_final: string;
-      dom: { headings: string[]; text_excerpt?: string } | null;
-      screenshot: { path: string; width?: number; height?: number } | null;
+      dom: { summary: string; text_excerpt?: string } | null;
+      screenshot: { path: string } | null;
       diagnostics?: { summary?: string; file?: string };
       cost_usd: number;
     };
@@ -84,10 +85,10 @@ describe("see over stdio against a real browser", () => {
     expect(fence![2]).toBe(origin);
     expect(fence![3]).toBe("AV Fixture — Home");
     expect(result.url_final).toBe(`${fixture.url}/index.html`);
-    expect(result.dom?.headings.join("\n")).toContain("AV Fixture Site");
+    expect(result.dom?.summary).toContain("AV Fixture Site");
     expect(result.screenshot).not.toBeNull();
     expect(fs.existsSync(result.screenshot!.path)).toBe(true);
-    expect(result.screenshot!.width).toBeGreaterThan(0);
+    expect((await sharp(result.screenshot!.path).metadata()).width).toBeGreaterThan(0);
     // The reply counts the requests; the file it names lists them.
     expect(result.diagnostics?.summary).toMatch(/^network \d+ request/);
     const full = JSON.parse(fs.readFileSync(result.diagnostics!.file!, "utf8")) as { network?: unknown };

@@ -9,6 +9,7 @@ import type { BrowserContext, Page } from "playwright";
 
 import { PerformanceSignalCollector } from "../src/agent/signals/performance.js";
 import { listenForConsoleErrors } from "../src/core/console-errors.js";
+import { PROXY_CHALLENGE } from "../src/core/net-guard/challenge.js";
 import type { ConsoleError } from "../src/core/types.js";
 import { WhiteboxCollector } from "../src/core/whitebox-collector.js";
 
@@ -16,6 +17,22 @@ import { WhiteboxCollector } from "../src/core/whitebox-collector.js";
 function listeners(target: EventEmitter): number {
   return target.eventNames().reduce((n, event) => n + target.listenerCount(event), 0);
 }
+
+it("the white-box collector leaves out the request that only fetched the network guard's question for a login", async () => {
+  const context = Object.assign(new EventEmitter(), { cookies: async () => [], pages: () => [] });
+  const page = Object.assign(new EventEmitter(), { evaluate: async () => ({}), url: () => "https://shop.example/", isClosed: () => false });
+  const collector = new WhiteboxCollector(context as unknown as BrowserContext, page as unknown as Page);
+  collector.attach();
+  const answered = (status: number, headers: Record<string, string>): void => {
+    const request = { url: () => "http://shop.example/", method: () => "GET", resourceType: () => "document", failure: () => null };
+    page.emit("request", request);
+    page.emit("response", { request: () => request, status: () => status, headers: () => headers });
+  };
+  answered(407, { "proxy-authenticate": PROXY_CHALLENGE });
+  answered(200, {});
+  const { network } = await collector.collect();
+  expect(network).toMatchObject({ request_count: 1, requests: [{ status: 200 }] });
+});
 
 describe("listeners of a call", () => {
   it("the white-box collector takes its own off the page and the context, and leaves others", () => {
@@ -62,7 +79,7 @@ describe("listeners of a call", () => {
   it("the console listener takes all of its own off", () => {
     const page = new EventEmitter();
     const seen: ConsoleError[] = [];
-    const stop = listenForConsoleErrors(page as unknown as Page, (entry) => seen.push(entry));
+    const stop = listenForConsoleErrors(page as unknown as Page, (entry) => void seen.push(entry));
     expect(listeners(page)).toBeGreaterThan(2);
     page.emit("pageerror", new Error("first"));
     stop();

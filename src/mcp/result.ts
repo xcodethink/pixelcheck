@@ -6,8 +6,9 @@
  * full server lifecycle.
  *
  * The `stampedTextResult` path is the canonical exit for any tool whose
- * payload has a stable result schema: it stamps `schema_version`
- * and runs the payload through `validateResult` (warn-not-throw).
+ * payload has a stable result schema: it runs the payload through
+ * `validateResult` (warn-not-throw) and leaves out what is of no use to
+ * the AI that called (reply-shape.ts).
  *
  * It is also where an execution failure becomes `isError: true`. A tool
  * that could not do its job (the page did not open, the vision call
@@ -18,6 +19,7 @@
 
 import type { z } from "zod";
 import { attachSchemaVersion, validateResult } from "../core/result-schema.js";
+import { shapeReply } from "./reply-shape.js";
 
 /** A text block in a tool reply. */
 export interface TextContent {
@@ -288,11 +290,10 @@ export function formatFailureReply<T>(schema: z.ZodType<T>, stamped: Json): stri
 }
 
 /**
- * Build a ToolResult whose JSON body carries `schema_version` and has been
- * passed through `validateResult`.
- *
- * - Objects: schema_version is stamped at the top via `attachSchemaVersion`.
- * - Arrays / scalars: returned unchanged (no envelope wrapping).
+ * Build a ToolResult whose JSON body has been passed through `validateResult`,
+ * whole and stamped with `schema_version`, and then through `shapeReply`,
+ * which leaves out that stamp and other fields unless `PIXELCHECK_REPLY=v4`.
+ * Arrays and scalars are returned unchanged (no envelope wrapping).
  *
  * Validation runs in safeParse mode; mismatches log a warn line via
  * the result-schema logger and the original payload still flows through.
@@ -307,10 +308,11 @@ export function formatFailureReply<T>(schema: z.ZodType<T>, stamped: Json): stri
 export function stampedTextResult<T>(resultName: string, schema: z.ZodType<T>, value: T): ToolResult {
   const stamped = attachSchemaVersion(value);
   validateResult(resultName, schema, stamped);
-  if (isExecutionFailure(resultName, stamped)) {
-    return errorResult(formatFailureReply(schema, stamped as Json));
+  const shown = shapeReply(resultName, stamped);
+  if (isExecutionFailure(resultName, shown)) {
+    return errorResult(formatFailureReply(schema, shown as Json));
   }
-  return textResult(JSON.stringify(cacheHitFirst(stamped)));
+  return textResult(JSON.stringify(cacheHitFirst(shown)));
 }
 
 /**

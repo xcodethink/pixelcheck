@@ -223,6 +223,8 @@ describe("a run's guard, told of the browser's requests", () => {
     expect(await get(callback(api).url, page)).toBe(403);
     guard.seen!.note({ method: "GET", url: authorize, referer, earlier: [], page: "tab" });
     expect(await get(authorize, { ...page, referer })).toBe(200);
+    // Now there is a page of that address, whose own requests go through.
+    expect(await get(`http://127.0.0.1:${api}/own`, { ...image, "sec-fetch-site": "same-origin" })).toBe(200);
     guard.seen!.note(callback(api));
     expect(await get(callback(api).url, page)).toBe(200);
     const other = await serve("other");
