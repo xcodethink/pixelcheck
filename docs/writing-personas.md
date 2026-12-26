@@ -22,6 +22,8 @@ ua_class: macbook                            # optional: macbook | windows | ipa
 viewport:                                    # optional, override fingerprint default
   width: 1440
   height: 900
+network_profile: broadband                   # optional: broadband (not slowed, the default) | 4g | 3g | slow-3g
+                                             #   the MCP page tools load the page at this speed; audits do not
 payment_tier: pro                            # required: free | pro | max | power
 proxy_env: PROXY_JP                          # optional, name of env var holding proxy URL
 mental_model: |                              # required, multi-line; fed to the vision critic

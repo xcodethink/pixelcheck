@@ -6,9 +6,9 @@
  * stamped JSON `ToolResult` (envelope).
  *
  * Persona resolution (`loadPersonaHints`): when `persona` is given, its
- * viewport, locale and timezone come from the personas bundled with the
- * package. An unknown id, or a persona folder that cannot be read, runs with
- * see's defaults, and the reply says which were used.
+ * viewport, locale, timezone and network speed come from the personas
+ * bundled with the package. An unknown id, or a persona folder that cannot
+ * be read, runs with see's defaults, and the reply says which were used.
  *
  * Cost-guard: vision calls inside `see` flow through `callVision`, which
  * is already wired to the cost ledger and the per-run AsyncLocalStorage
@@ -26,7 +26,7 @@ import { stampedTextResult, type ToolResult } from "../result.js";
 import { pageStatusNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
-import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
+import { requireString, loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
@@ -42,20 +42,21 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone. If omitted, see uses 1280x800 / en-US / UTC.",
+        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed. Default: 1280x800 / en-US / UTC.",
     },
     wait_for: {
       type: "string",
       description:
         "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
     },
+    network_profile: NETWORK_PROFILE_PARAM,
     viewport_width: {
       type: "number",
-      description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport.",
+      description: "Pixels; needs viewport_height. Overrides the persona's.",
     },
     viewport_height: {
       type: "number",
-      description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport.",
+      description: "Pixels; needs viewport_width. Overrides the persona's.",
     },
     full_page: {
       type: "boolean",
@@ -114,7 +115,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const goal = typeof args.goal === "string" && args.goal.length > 0 ? args.goal : undefined;
   const personaId =
     typeof args.persona === "string" && args.persona.length > 0 ? args.persona : undefined;
-  const { hints: persona } = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId, args.network_profile);
 
   const opts: SeeOptions = {
     url,

@@ -30,7 +30,7 @@ import {
 } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { markPageText } from "../page-text.js";
-import { loadPersonaHints, withPersonaNotice } from "../helpers.js";
+import { loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
@@ -81,10 +81,11 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for the upstream `see` capture. If omitted, judge uses 1280x800 / en-US / UTC.",
+        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed for the upstream `see` capture. Default: 1280x800 / en-US / UTC.",
     },
-    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
-    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
+    network_profile: NETWORK_PROFILE_PARAM,
+    viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
+    viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
     full_page: { type: "boolean", description: "Full-page screenshot vs viewport-only. Default true." },
     include_dom: { type: "boolean", description: "Include DOM summary in the result. Default true." },
     include_console: { type: "boolean", description: "Include console errors. Default true." },
@@ -198,7 +199,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   }
 
   const personaId = asString(args.persona);
-  const { hints: persona } = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId, args.network_profile);
 
   const opts: JudgeOptions = {
     url,

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A persona's network speed now takes effect, so some calls are slower.**
+  Every bundled persona names a connection (`broadband`, `4g` or `3g`), but
+  the field was dropped when the persona was read, and every page opened at
+  full speed. The 4.0.1 notes said that `act` and `extract` use it; they did
+  not, and neither did `see`. Now `see`, `act`, `extract`, `judge`,
+  `compare` and `diagnose` load the page at the persona's speed: 4 Mbps for
+  `4g`, 1.6 Mbps with 300 ms latency for `3g`. A 1 MB page takes about 5
+  seconds as a `3g` persona, and a heavy page can reach the 30-second
+  timeout. To keep the persona and load at full speed, pass
+  `network_profile: "none"`; to give a page more time, raise `timeout_ms`.
+  Calls without a persona, and `broadband` personas, are as fast as before.
+  Audits still run at full speed.
 - **Replies of `see` and `act` are shorter: page diagnostics are a summary
   and a file.** Every reply carried each request, cookie, storage key and
   timing of the page. `diagnostics` now holds one line of counts

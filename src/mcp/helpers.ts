@@ -107,6 +107,16 @@ function loadErrorOnOneLine(message: string, max = 400): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
+/** The `network_profile` value that opens a page at full speed whatever the persona. */
+const FULL_SPEED = "none";
+
+/** The `network_profile` parameter of the page tools. */
+export const NETWORK_PROFILE_PARAM = {
+  type: "string",
+  enum: [FULL_SPEED],
+  description: "none: ignore the persona's network speed.",
+};
+
 /**
  * Look up the persona a page tool (`see`, `act`, `extract`, `judge`,
  * `compare`, `diagnose`) was given, in the bundled persona folder.
@@ -115,8 +125,14 @@ function loadErrorOnOneLine(message: string, max = 400): string {
  * it always has, and `notice` says so and lists the ids that exist. No hints
  * are returned then, not even the id: the result names the persona it was
  * given, and would name one that was not applied.
+ *
+ * `networkProfile` is the call's own `network_profile` argument: "none"
+ * leaves the persona's network speed out of the hints.
  */
-export async function loadPersonaHints(id: string | undefined): Promise<PersonaHintsResult> {
+export async function loadPersonaHints(
+  id: string | undefined,
+  networkProfile?: unknown,
+): Promise<PersonaHintsResult> {
   if (!id) return {};
   const dir = resolvePersonasDir();
   if (!fs.existsSync(dir)) {
@@ -145,7 +161,7 @@ export async function loadPersonaHints(id: string | undefined): Promise<PersonaH
       viewport: p.viewport,
       locale: p.locale,
       timezone: p.timezone,
-      network_profile: (p as Record<string, unknown>).network_profile as string | undefined,
+      network_profile: networkProfile === FULL_SPEED ? undefined : p.network_profile,
     },
   };
 }

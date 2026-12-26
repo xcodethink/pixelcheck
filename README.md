@@ -777,6 +777,8 @@ The lightest tool in the kit. Call it when you want to ask "what's on this page 
 
 In every page tool, `timeout_ms` is kept between 100 ms and 10 minutes, an `act` step's `wait` between 0 and 60 seconds, and each side of the viewport between 200 and 4,000 pixels. A number outside its range is replaced by the nearest accepted one, and the reply says so. There is no value for "no limit".
 
+Every page tool also takes `persona`, an id from `list_personas`. It sets the viewport, locale, timezone and network speed: a page opened as a `3g` persona loads at 1.6 Mbps, so a 1 MB page takes about 5 seconds. Pass `network_profile: "none"` to keep the persona and load at full speed.
+
 Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (post-redirect), `title`, `dom` (interactive count + headings + summary), `console.errors`, `screenshot` (path, sha256, width and height), `diagnostics`, and `note` (the goal answer when set). Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
 
 In a `see` or `act` reply, `diagnostics` is short:
@@ -883,7 +885,7 @@ Score one URL against a rubric — aesthetic polish, dark-pattern risk, or any c
   "custom_criteria": [                                // optional one-off rubric
     { "id": "pricing_clarity", "label": "Pricing clarity", "description": "Is total cost visible without scrolling?" }
   ],
-  "persona": "uk-english-power-desktop",               // optional — an id from list_personas; sets viewport and locale
+  "persona": "uk-english-power-desktop",               // optional — an id from list_personas; sets viewport, locale and network speed
   "wait_for": "networkidle"
 }
 ```

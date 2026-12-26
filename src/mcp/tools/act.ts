@@ -6,8 +6,9 @@
  * returns a stamped JSON ToolResult (envelope).
  *
  * Persona resolution: identical to the `see` MCP wrapper
- * (`loadPersonaHints`): the bundled personas supply viewport, locale and
- * timezone, and an unknown id runs with act's defaults and says so.
+ * (`loadPersonaHints`): the bundled personas supply viewport, locale,
+ * timezone and network speed, and an unknown id runs with act's defaults
+ * and says so.
  *
  * Cost-guard: vision spend (note steps and Stagehand-internal LLM calls)
  * inherits from the dispatcher's withCostRun scope. The persistent ledger
@@ -25,7 +26,7 @@ import { stampedTextResult, type ToolResult } from "../result.js";
 import { pageStatusNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
-import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
+import { requireString, loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
@@ -134,10 +135,11 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone. If omitted, act uses 1280x800 / en-US / UTC.",
+        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed. Default: 1280x800 / en-US / UTC.",
     },
-    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
-    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
+    network_profile: NETWORK_PROFILE_PARAM,
+    viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
+    viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
     full_page: {
       type: "boolean",
       description: "Final-screenshot full-page vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true, `layout.horizontal_scrollable` says whether a visitor can scroll to the rest, and `layout.viewport_screenshot` shows just the viewport.",
@@ -294,7 +296,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   }
   const personaId =
     typeof args.persona === "string" && args.persona.length > 0 ? args.persona : undefined;
-  const { hints: persona } = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId, args.network_profile);
 
   const opts: ActOptions = {
     url,

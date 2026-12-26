@@ -34,6 +34,10 @@ breaking changes only land in major version bumps.
   pixels. A number outside its range is replaced by the nearest accepted
   one, and the reply says so. For a longer pause, use several `wait` steps
   or wait for an element with `wait_for`.
+- **A page opened as a `4g` or `3g` persona loads at that speed.** The
+  persona's `network_profile` was ignored before. Pass
+  `network_profile: "none"` on the call to load at full speed, or raise
+  `timeout_ms` for a heavy page.
 
 ---
 

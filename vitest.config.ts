@@ -73,6 +73,7 @@ export default defineConfig({
       "tests/integration/act-step-timeouts.test.ts",
       "tests/integration/goto-after-error-page.test.ts",
       "tests/integration/sensitive-field-names.test.ts",
+      "tests/integration/persona-network-speed.test.ts",
       "tests/integration/har-scrub.test.ts",
       "tests/integration/screenshot-size.test.ts",
       "tests/integration/error-replies.test.ts",
