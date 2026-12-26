@@ -1082,6 +1082,18 @@ The tool `session` lists the open ones, closes them, deletes a saved profile, an
 - `see` and `act` record no video and no copy of the network traffic, in any session.
 - On Windows it has not been tried with a real browser yet.
 
+**Passwords your agent does not see.** You add a password once, in a terminal of your own. It goes into the password store of your system, and PixelCheck keeps only its name and the site it is for:
+
+```bash
+pixelcheck secret add shop-test --site https://test.example.com
+```
+
+- **It asks for the user name and the password**, and shows nothing of the password while you type. It takes none as an option or from a pipe, since your agent, your shell's history and other programs could read it there.
+- **Where it is kept**: in the macOS keychain, in the Windows Credential Manager, or on a Linux desktop in the Secret Service (GNOME Keyring, KWallet), which needs `secret-tool` (package `libsecret-tools`). When that store cannot be used, the command fails; the password is not kept anywhere else instead. On macOS, `--keychain <file>` keeps it in a keychain file other than your own.
+- **`--site`** is one address: protocol, name and port. `http://` works only for this machine.
+- `pixelcheck secret list` shows names and sites. `pixelcheck secret remove <name>` deletes the password from the store too. `--replace` puts a new one in the place of the old.
+- **What it does not protect from**: a program that runs as you can ask the store for the password, as PixelCheck does. That includes an agent with a shell. Use test accounts.
+
 **Export what was seen, to write a document from.** After your agent has walked through a site in a session, the action `export` writes the evidence to a folder. PixelCheck gives the evidence only; your agent writes the document.
 
 ```jsonc
