@@ -25,6 +25,9 @@
  * the whole run (core/test-runner/run.ts), which can then still reply with
  * the results so far. Other tools have no limit.
  *
+ * A long call replies before this limit and goes on as a job (job-calls.ts).
+ * That is about the reply only: the limit still stops the work.
+ *
  * A call in a browser session gets `TURN_WAIT_MS` more, to wait for the
  * session's earlier calls. When it is stopped, the browser stays open.
  *

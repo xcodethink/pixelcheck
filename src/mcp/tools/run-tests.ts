@@ -16,8 +16,11 @@ import * as path from "node:path";
 
 import { clipText } from "../../core/error-text.js";
 import { RunTestsResultSchema, type RunTestsResult } from "../../core/result-schema.js";
+import { hasProgressListener, reportProgress, type Progress } from "../../core/jobs/progress.js";
+import type { TestProgress } from "../../core/test-runner/progress.js";
 import { ARTIFACTS_FOLDER, DEFAULT_TIME_LIMIT_MS, MAX_TIME_LIMIT_MS, runTests, type TestRun } from "../../core/test-runner/run.js";
 import { secretMask, secretValues } from "../../core/test-runner/secret-values.js";
+import { WAIT_ARG } from "../job-calls.js";
 import { newPageTextMarker } from "../page-text.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import type { ToolCallContext, ToolDefinition } from "../registry.js";
@@ -101,10 +104,31 @@ export function runTestsReply(run: TestRun, mask: (text: string) => string): Rep
   return withFailures(0, ERROR_MIN_CHARS);
 }
 
+/** What a job has of a run that is not over: the counts, and what failed so far, without secrets and fenced. */
+export function progressReport(progress: TestProgress, mask: (text: string) => string): Progress {
+  const { total, failures, ...counts } = progress;
+  const marker = newPageTextMarker();
+  return {
+    done: counts.passed + counts.failed + counts.flaky + counts.skipped,
+    total: total ?? undefined,
+    doing: "running the tests",
+    partial: {
+      ...counts,
+      failures: failures.map(({ file, line, title, error }) => ({
+        file,
+        line,
+        title: clipText(mask(title), TITLE_MAX_CHARS),
+        error: marker.wrap(clipText(mask(error), ERROR_TIGHT_CHARS), FROM_TESTS),
+      })),
+    },
+  };
+}
+
 const DID_NOT_RUN: ReadonlySet<TestRun["status"]> = new Set(["error", "no_tests", "timed_out"]);
 
 async function handler(args: Record<string, unknown>, ctx?: ToolCallContext): Promise<ToolResult> {
   const projectDir = process.cwd();
+  const maskSoFar = hasProgressListener() ? secretMask(secretValues(projectDir)) : null;
   const run = await runTests({
     projectDir,
     files: Array.isArray(args.files) ? args.files.map(String) : undefined,
@@ -115,6 +139,7 @@ async function handler(args: Record<string, unknown>, ctx?: ToolCallContext): Pr
     signal: ctx?.signal,
     // Standard output is the connection to the client.
     output: "file",
+    ...(maskSoFar ? { onProgress: (progress) => reportProgress(progressReport(progress, maskSoFar)) } : {}),
   });
   const reply = runTestsReply(run, secretMask(secretValues(projectDir)));
   const result = stampedTextResult("RunTestsResult", RunTestsResultSchema, reply as RunTestsResult);
@@ -138,6 +163,7 @@ const inputSchema = {
       maximum: MAX_TIME_LIMIT_MS,
       description: `For the whole run. Default ${DEFAULT_TIME_LIMIT_MS}.`,
     },
+    ...WAIT_ARG,
   },
 };
 

@@ -236,10 +236,12 @@ describe("listCapabilitiesTool — envelope completeness", () => {
     };
     const declared = server.packages.flatMap((p) => p.environmentVariables ?? []);
     expect(declared.length).toBeGreaterThan(0);
-    const out = buildCapabilities(ALL_TOOLS) as { env: Array<{ name: string; required: boolean }> };
+    const out = buildCapabilities(ALL_TOOLS) as { env: Array<{ name: string; required?: boolean }> };
     for (const v of declared) {
       const row = out.env.find((e) => e.name === v.name);
-      expect({ name: v.name, required: row?.required }).toEqual({ name: v.name, required: v.isRequired ?? false });
+      expect(row, v.name).toBeDefined();
+      // Both leave the field out for a variable that is not required.
+      expect({ name: v.name, required: row!.required ?? false }).toEqual({ name: v.name, required: v.isRequired ?? false });
     }
   });
 

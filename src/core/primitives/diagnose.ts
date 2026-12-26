@@ -89,6 +89,7 @@ import { buildVisualScoring } from "../visual-collector.js";
 import { resolveCriteria } from "./judge.js";
 import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import { throwIfCallCancelled } from "../call-scope.js";
+import { reportProgress } from "../jobs/progress.js";
 import {
   lcpBreakdown,
   middleLoad,
@@ -517,6 +518,7 @@ async function captureForDiagnosis(
   visual: Partial<SeeOptions>,
 ): Promise<{ screenshot: Buffer; costUsd: number }> {
   let timings: LoadTimings | undefined;
+  reportProgress({ done: 0, total: loadCount(opts) + 1, doing: "loading the page and scoring how it looks" });
   const captured: SeeResult = await (opts._see ?? see)({
     url: opts.url,
     persona: opts.persona,
@@ -548,11 +550,25 @@ async function captureForDiagnosis(
     throw new CaptureError("diagnose: see returned no screenshot", captured.cost_usd);
   }
   const performance = captured.diagnostics?.performance;
+  reportLoads(subject, opts, performance ? [performance] : []);
   // A page that keeps visitors out is not loaded again to be timed.
   if (timings && performance && !captured.page_problem) {
     subject.diagnostics = { ...captured.diagnostics!, performance: await timedPerformance(subject, opts, { timings, performance }) };
   }
   return { screenshot: fs.readFileSync(captured.screenshot.path), costUsd: captured.cost_usd };
+}
+
+/** Tell the job this diagnosis belongs to which loads are done. The last part is judging what they showed. */
+function reportLoads(subject: DiagnoseSubject, opts: DiagnoseOptions, loads: readonly PerformanceSignal[]): void {
+  reportProgress({
+    done: Math.max(1, loads.length),
+    total: loadCount(opts) + 1,
+    doing: "loading the page again, to time it",
+    partial: {
+      screenshot: subject.screenshot?.path,
+      loads: loads.map(({ lcp_ms, fcp_ms, ttfb_ms, load_ms }) => ({ lcp_ms, fcp_ms, ttfb_ms, load_ms })),
+    },
+  });
 }
 
 interface TimedLoad {
@@ -567,14 +583,14 @@ interface TimedLoad {
  * that of `first`, the load that was looked at from top to bottom.
  */
 async function timedPerformance(subject: DiagnoseSubject, opts: DiagnoseOptions, first: TimedLoad): Promise<PerformanceSignal> {
-  const loads = [first, ...(await loadAgain(subject, opts, first.timings, loadCount(opts) - 1))];
+  const loads = [first, ...(await loadAgain(subject, opts, first, loadCount(opts) - 1))];
   const timings = loads.map((load) => load.timings);
   const { lcp_ms, fcp_ms, ttfb_ms, dom_content_loaded_ms, load_ms } = loads[middleLoad(timings)]!.performance;
   return { ...first.performance, lcp_ms, fcp_ms, ttfb_ms, dom_content_loaded_ms, load_ms, lcp_breakdown: lcpBreakdown(timings) };
 }
 
 /** Up to `times` more loads of the page, in a new browser each, while they fit in the time for them. One that fails is left out and ends them. */
-async function loadAgain(subject: DiagnoseSubject, opts: DiagnoseOptions, first: LoadTimings, times: number): Promise<TimedLoad[]> {
+async function loadAgain(subject: DiagnoseSubject, opts: DiagnoseOptions, first: TimedLoad, times: number): Promise<TimedLoad[]> {
   const loads: TimedLoad[] = [];
   const dir = path.join(subject.artifacts_dir, "loads");
   const started = Date.now();
@@ -598,11 +614,12 @@ async function loadAgain(subject: DiagnoseSubject, opts: DiagnoseOptions, first:
         headless: opts.headless,
         artifactsRoot: dir,
         _read: async (page) => {
-          timings = await readLoadTimings(page, first);
+          timings = await readLoadTimings(page, first.timings);
         },
       });
       if (status !== "ok" || !timings || !diagnostics?.performance) break;
       loads.push({ timings, performance: diagnostics.performance });
+      reportLoads(subject, opts, [first, ...loads].map((load) => load.performance));
       longest = Math.max(longest, Date.now() - begun);
     }
   } finally {
@@ -710,6 +727,7 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
       : baseUserPrompt;
 
     const callVisionImpl = opts._callVision ?? callVision;
+    reportProgress({ done: loadCount(opts), doing: "judging what the page showed" });
     const resp = await callVisionImpl({
       model,
       systemPrompt,

@@ -37,6 +37,7 @@ import {
   ListPersonasResultSchema,
   ListScenariosResultSchema,
   HandoffResultSchema,
+  JobResultSchema,
   SessionResultSchema,
   HistoryEntrySchema,
   RunTestsResultSchema,
@@ -241,6 +242,13 @@ const ENTRIES: SchemaEntry[] = [
     title: "HandoffResult",
     description: "MCP tool envelope returned by `handoff` and `wait_for_human`: whether a person has a session's browser, or how that ended.",
     schema: HandoffResultSchema,
+  },
+  {
+    slug: "job-result",
+    title: "JobResult",
+    description:
+      "MCP tool envelope returned by a long call that is not done in time (`run_tests`; `audit_url`, `explore_url` and `diagnose` with a model), and by `job_status` and `job_cancel`: how far the call is, and how it ended.",
+    schema: JobResultSchema,
   },
   {
     slug: "history-entry",

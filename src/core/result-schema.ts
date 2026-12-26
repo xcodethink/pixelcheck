@@ -108,7 +108,8 @@ import { getLogger } from "./logger.js";
  *           `network_guard` on AuditRun and BenchmarkReport, and
  *           `judged_by` and `not_scored` on audits. `audit_url` and
  *           `explore_url` reply with the new AuditBrief when the calling AI
- *           does the audit.
+ *           does the audit, and a long call replies with the new JobResult
+ *           when it is not done in time. `EnvVarDoc.required` is optional.
  */
 export const RESULT_SCHEMA_VERSION = "3.0.0";
 
@@ -1850,6 +1851,39 @@ export const HandoffResultSchema = z.object({
 export type HandoffResult = z.infer<typeof HandoffResultSchema>;
 
 // ─────────────────────────────────────────────────────────────
+// Long calls that reply before they are done (`job_status`, `job_cancel`)
+// ─────────────────────────────────────────────────────────────
+
+export const JobResultSchema = z.object({
+  schema_version: SchemaVersionField,
+  /**
+   * `queued` and `running`: ask again later. The other four are final and
+   * never change. `completed` and `failed`: the call has ended, and its own
+   * reply is in the blocks after this one. `cancelled` and `interrupted`:
+   * there is no such reply; `partial` has what there was by then.
+   */
+  status: z.enum(["queued", "running", "completed", "failed", "cancelled", "interrupted"]),
+  job_id: z.string(),
+  /** The tool whose call it is. */
+  tool: z.string(),
+  /** Parts done: tests, actions of an audit, loads and reviews of a page. */
+  done: z.number().int().nonnegative(),
+  /** How many there are, or at most can be. Null when that is not known. */
+  total: z.number().int().nonnegative().nullable(),
+  doing: z.string().optional(),
+  started_at: z.string(),
+  /** When the job last reported anything. */
+  updated_at: z.string(),
+  /** The model calls that have ended. */
+  cost_usd: z.number().nonnegative(),
+  /** What there is so far. Its fields depend on the tool. */
+  partial: z.record(z.string(), z.unknown()).optional(),
+  /** What the status means, and what to do next. */
+  message: z.string(),
+});
+export type JobResult = z.infer<typeof JobResultSchema>;
+
+// ─────────────────────────────────────────────────────────────
 // `list_capabilities` self-describe tool (ADR-016)
 // ─────────────────────────────────────────────────────────────
 
@@ -1969,7 +2003,7 @@ export const ToolCapabilitySchema = z.object({
  *
  * Secret names appear here (`ANTHROPIC_API_KEY`) but their values
  * never do; `required: true` simply marks the variable as a
- * dependency, not a presence probe.
+ * dependency, not a presence probe. A row without it is optional.
  */
 export const EnvVarDocSchema = z.object({
   name: z.string().min(1),
@@ -1988,7 +2022,7 @@ export const EnvVarDocSchema = z.object({
     "browser",
   ]),
   default: z.string(),
-  required: z.boolean(),
+  required: z.boolean().optional(),
 });
 
 /** Live state of the result cache. Path is exposed (paths are not secrets); secrets never are. */

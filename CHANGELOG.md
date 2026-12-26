@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the test files have fewer assertions than at the last run. It has no way to
   change a test or a baseline image. It runs the project's own code, to which
   the network guard does not apply.
+- **Long calls no longer get lost when the client stops waiting.** `run_tests`,
+  and `audit_url`, `explore_url` and `diagnose` with a model, reply after 45
+  seconds with a `job_id` if they are not done, and go on. The new tool
+  `job_status` says how far the call is, with what it has found so far, and
+  has the reply at the end; `job_cancel` stops it, closes its browsers and
+  makes no more model calls. A job whose server ended is `interrupted` and
+  keeps what it had found; it is never run again by itself. A call that is
+  done in time replies as before, and `wait: true` waits to the end. Records
+  are kept in `~/.pixelcheck/jobs` (`AUDIT_JOBS_RETENTION_DAYS`).
 - **`see` and `act` can simulate the network.** `mocks` takes rules such as
   `{"url": "**/api/orders", "status": 500}`: PixelCheck answers the page's
   requests that match, and the server does not get them. A rule can also
@@ -182,6 +191,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`audit_url`, `explore_url` and `diagnose` with an API key can reply before
+  they are done**, after 45 seconds, with `status: "running"` and a `job_id`.
+  A script that calls them must ask `job_status` for the result, or pass
+  `wait: true`.
+- **`list_capabilities` no longer says `required: false`.** A variable without
+  `required` is optional. All of them are.
 - **The trends page draws runs judged by the calling AI apart from runs judged
   by a model**, since their scores are not comparable. The history knows them
   by the tag `caller`, so `pixelcheck run --tag caller` is refused. Nothing in
