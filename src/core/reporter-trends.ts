@@ -69,6 +69,8 @@ function hasScore(entry: HistoryEntry): boolean {
 export interface TrendsDashboardOptions {
   /** Filter by project name. */
   project?: string;
+  /** Only this persona's scores, without what is counted for whole runs. */
+  persona?: string;
   /** Cap on history rows. Default 100 (about 3 months of daily runs). */
   limit?: number;
   /** Output path. Default <reportsDir>/trends.html. */
@@ -88,9 +90,11 @@ export function renderTrendsHtml(
   entries: HistoryEntry[],
   project?: string,
   locale: Locale = DEFAULT_LOCALE,
+  persona?: string,
 ): string {
   const ordered = [...entries].reverse(); // chronological for charts
-  const projectLabel = project ?? (entries[0]?.projectName ?? "all projects");
+  const projectName = project ?? (entries[0]?.projectName ?? "all projects");
+  const projectLabel = persona === undefined ? projectName : `${projectName} · ${persona}`;
   const summary = computeSummary(ordered);
 
   return [
@@ -99,16 +103,17 @@ export function renderTrendsHtml(
     `<style>${stylesheet()}</style>`,
     HTML_HEAD_CLOSE,
     headerSection(projectLabel, ordered.length, summary, locale),
-    judgedApart(ordered, locale),
-    tableSection(entries.slice(0, 25), locale),
+    ...(persona === undefined || entries.length === 0 ? [] : [`<p class="hint">${escapeHtml(t("trends_persona_hint", locale))}</p>`]),
+    judgedApart(ordered, locale, persona !== undefined),
+    tableSection(entries.slice(0, 25), locale, persona !== undefined),
     HTML_FOOTER,
   ].join("\n");
 }
 
 /** The cards and charts of `ordered`: once, or, when both a model and the calling AI judged runs in it, once for each. */
-function judgedApart(ordered: HistoryEntry[], locale: Locale): string {
+function judgedApart(ordered: HistoryEntry[], locale: Locale, scoresOnly: boolean): string {
   const both = (runs: HistoryEntry[]): string =>
-    [summaryCards(computeSummary(runs), runs.some(hasScore), locale), chartsSection(runs, locale)].join("\n");
+    [summaryCards(computeSummary(runs), runs.some(hasScore), locale, scoresOnly), chartsSection(runs, locale, scoresOnly)].join("\n");
   const byCaller = ordered.filter((run) => run.tag === CALLER_TAG);
   const byModel = ordered.filter((run) => run.tag !== CALLER_TAG);
   const heading = (key: "trends_judged_by_model" | "trends_judged_by_caller"): string => `<h2 class="judge">${escapeHtml(t(key, locale))}</h2>`;
@@ -132,9 +137,9 @@ export function writeTrendsDashboard(
   opts: TrendsDashboardOptions = {},
 ): string {
   const limit = opts.limit ?? 100;
-  const entries = loadHistory(reportsDir, { limit, project: opts.project });
+  const entries = loadHistory(reportsDir, { limit, project: opts.project, persona: opts.persona });
   const outPath = opts.outPath ?? path.join(reportsDir, "trends.html");
-  const html = renderTrendsHtml(entries, opts.project, opts.locale);
+  const html = renderTrendsHtml(entries, opts.project, opts.locale, opts.persona);
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, html);
   return outPath;
@@ -536,7 +541,7 @@ function headerSection(
 </header>`;
 }
 
-function summaryCards(s: TrendsSummary, anyScored: boolean, locale: Locale): string {
+function summaryCards(s: TrendsSummary, anyScored: boolean, locale: Locale, scoresOnly: boolean): string {
   if (s.totalRuns === 0) {
     const msg = t("trends_empty_state", locale).replace(
       /`pixelcheck run`/g,
@@ -558,13 +563,17 @@ function summaryCards(s: TrendsSummary, anyScored: boolean, locale: Locale): str
   <div class="card"><div class="label">${escapeHtml(t("latest_score", locale))}</div><div class="value">${anyScored ? `${s.latestScore.toFixed(1)} <span class="delta ${dCls}">${dStr}</span>` : escapeHtml(t("not_scored", locale))}</div></div>
   <div class="card"><div class="label">${escapeHtml(t("mean_last_7", locale))}</div><div class="value">${m7}</div></div>
   <div class="card"><div class="label">${escapeHtml(t("mean_last_30", locale))}</div><div class="value">${m30}</div></div>
-  <div class="card"><div class="label">${escapeHtml(t("total_cost", locale))}</div><div class="value">$${numberText(s.totalCostUsd, 2)}</div></div>
+${
+  scoresOnly
+    ? ""
+    : `  <div class="card"><div class="label">${escapeHtml(t("total_cost", locale))}</div><div class="value">$${numberText(s.totalCostUsd, 2)}</div></div>
   <div class="card"><div class="label">${escapeHtml(t("total_issues", locale))}</div><div class="value">${numberText(s.totalIssues)}</div></div>
   <div class="card"><div class="label">${escapeHtml(t("critical_issues", locale))}</div><div class="value">${numberText(s.totalCriticalIssues)}</div></div>
-</div>`;
+`
+}</div>`;
 }
 
-function chartsSection(orderedAsc: HistoryEntry[], locale: Locale): string {
+function chartsSection(orderedAsc: HistoryEntry[], locale: Locale, scoresOnly: boolean): string {
   if (orderedAsc.length === 0) return "";
 
   // A run with no scored unit has no point on the score line.
@@ -576,18 +585,6 @@ function chartsSection(orderedAsc: HistoryEntry[], locale: Locale): string {
     orderedAsc
       .map((r, i) => ({ x: i, y: value(r) }))
       .filter((p): p is LinePoint => isNumber(p.y));
-  const issuePts = pointsOf((r) => r.totalIssues);
-  const critPts = pointsOf((r) => r.criticalIssues);
-  const costPts = pointsOf((r) => r.totalCostUsd);
-
-  // Pass / Warn / Fail stacked bars
-  const stackBars: StackBar[] = orderedAsc.map((r) => ({
-    segments: [
-      { value: r.passCount, color: "#15803d", label: t("pass", locale) },
-      { value: r.warnCount, color: "#a16207", label: t("pass_with_issues", locale) },
-      { value: r.failCount, color: "#b91c1c", label: t("fail", locale) },
-    ],
-  }));
 
   // Per-dimension multi-line
   const dimNames = collectDimensions(orderedAsc);
@@ -605,7 +602,35 @@ function chartsSection(orderedAsc: HistoryEntry[], locale: Locale): string {
     ${lineChartSvg(scorePts, { yMin: 0, yMax: 10, color: "#1e3a8a" })}
   </div>
 
-  <div class="chart-card">
+${scoresOnly ? "" : runCharts(orderedAsc, pointsOf, locale)}  <div class="chart-card">
+    <h2>${escapeHtml(t("trends_chart_dim_title", locale))}</h2>
+    <p class="hint">${escapeHtml(t("trends_chart_dim_hint", locale))}</p>
+    ${multiLineChartSvg(dimSeries, { yMin: 0, yMax: 10 })}
+  </div>
+
+</div>`;
+}
+
+/** The charts of what is counted for whole runs: how they ended, their issues and their cost. */
+function runCharts(
+  orderedAsc: HistoryEntry[],
+  pointsOf: (value: (r: HistoryEntry) => unknown) => LinePoint[],
+  locale: Locale,
+): string {
+  const issuePts = pointsOf((r) => r.totalIssues);
+  const critPts = pointsOf((r) => r.criticalIssues);
+  const costPts = pointsOf((r) => r.totalCostUsd);
+
+  // Pass / Warn / Fail stacked bars
+  const stackBars: StackBar[] = orderedAsc.map((r) => ({
+    segments: [
+      { value: r.passCount, color: "#15803d", label: t("pass", locale) },
+      { value: r.warnCount, color: "#a16207", label: t("pass_with_issues", locale) },
+      { value: r.failCount, color: "#b91c1c", label: t("fail", locale) },
+    ],
+  }));
+
+  return `  <div class="chart-card">
     <h2>${escapeHtml(t("trends_chart_pwf_title", locale))}</h2>
     <p class="hint">${escapeHtml(t("trends_chart_pwf_hint", locale))}</p>
     ${stackedBarsSvg(stackBars)}
@@ -634,39 +659,38 @@ function chartsSection(orderedAsc: HistoryEntry[], locale: Locale): string {
     ${lineChartSvg(costPts, { yMin: 0, color: "#0f766e", yLabel: t("cost_unit_usd", locale) })}
   </div>
 
-  <div class="chart-card">
-    <h2>${escapeHtml(t("trends_chart_dim_title", locale))}</h2>
-    <p class="hint">${escapeHtml(t("trends_chart_dim_hint", locale))}</p>
-    ${multiLineChartSvg(dimSeries, { yMin: 0, yMax: 10 })}
-  </div>
-
-</div>`;
+`;
 }
 
-function tableSection(recent: HistoryEntry[], locale: Locale): string {
+function tableSection(recent: HistoryEntry[], locale: Locale, scoresOnly: boolean): string {
   if (recent.length === 0) return "</div>"; // close .container
   const rows = recent
     .map((r) => {
       const date = formatDate(r.startedAt);
       const score = isRunScored(r) ? numberText(r.overallScore, 1) : t("not_scored", locale);
       const cost = isNumber(r.totalCostUsd) ? `$${r.totalCostUsd.toFixed(3)}` : NO_VALUE;
-      return `<tr>
-      <td>${escapeHtml(date)}</td>
-      <td>${escapeHtml(r.id)}</td>
-      <td>${escapeHtml(score)}</td>
-      <td>${numberText(r.passCount)}</td>
+      const ofRun = scoresOnly
+        ? ""
+        : `<td>${numberText(r.passCount)}</td>
       <td>${numberText(r.warnCount)}</td>
       <td>${numberText(r.failCount)}</td>
       <td>${numberText(r.totalIssues)}</td>
       <td>${numberText(r.criticalIssues)}</td>
       <td>${escapeHtml(cost)}</td>
-      <td>${escapeHtml(r.tag ?? "—")}</td>
+      `;
+      return `<tr>
+      <td>${escapeHtml(date)}</td>
+      <td>${escapeHtml(r.id)}</td>
+      <td>${escapeHtml(score)}</td>
+      ${ofRun}<td>${escapeHtml(r.tag ?? "—")}</td>
     </tr>`;
     })
     .join("\n");
+  const ofRun = scoresOnly ? [] : (["pass", "pass_with_issues", "fail", "issues", "critical", "cost"] as const);
+  const headings = (["date_label", "run_label", "score", ...ofRun, "tag"] as const).map((key) => `<th>${escapeHtml(t(key, locale))}</th>`);
   return `<table class="runs">
   <thead>
-    <tr><th>${escapeHtml(t("date_label", locale))}</th><th>${escapeHtml(t("run_label", locale))}</th><th>${escapeHtml(t("score", locale))}</th><th>${escapeHtml(t("pass", locale))}</th><th>${escapeHtml(t("pass_with_issues", locale))}</th><th>${escapeHtml(t("fail", locale))}</th><th>${escapeHtml(t("issues", locale))}</th><th>${escapeHtml(t("critical", locale))}</th><th>${escapeHtml(t("cost", locale))}</th><th>${escapeHtml(t("tag", locale))}</th></tr>
+    <tr>${headings.join("")}</tr>
   </thead>
   <tbody>${rows}</tbody>
 </table>

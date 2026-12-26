@@ -39,11 +39,13 @@ import {
   saveAuditToHistory,
   loadHistory,
   diffRuns,
+  listHistoryPersonas,
   listHistoryProjects,
   HistoryFileError,
 } from "./core/history.js";
 import { terminalErrorReason } from "./core/retry.js";
 import { writeTrendsDashboard } from "./core/reporter-trends.js";
+import { EXPORT_FORMATS, exportTrends } from "./core/trends-export.js";
 import {
   averageUnitScore,
   isRunScored,
@@ -507,12 +509,15 @@ program
 program
   .command("trends")
   .description(
-    "Generate a long-running quality trends dashboard (HTML) from history.db",
+    "Generate a long-running quality trends dashboard (HTML) from history.db, or export the history as CSV or JSON",
   )
   .option("-o, --out <dir>", "Reports directory containing history.db", "reports")
   .option("--dashboard <path>", "Output path for the HTML file (default: <reports>/trends.html)")
-  .option("-n, --limit <n>", "Cap on history rows used for charts", parseIntOpt)
+  .option("-f, --format <format>", "html, or csv or json for one row per run (default: html)")
+  .option("--output <path>", "Write to this file (default: <reports>/trends.html for html, standard output for csv and json)")
+  .option("-n, --limit <n>", "Only the latest <n> runs (default: 100 for html, all for csv and json)", parseIntOpt)
   .option("--project <nameOrDir>", "Filter by project name, or a project directory")
+  .option("--persona <id>", "Only the scores of this persona")
   .option(
     "--locale <code>",
     "Dashboard language: en | zh-CN | ja | es | de (default: en)",
@@ -521,23 +526,56 @@ program
     exitOnHistoryFileError((trendsOpts: {
       out: string;
       dashboard?: string;
+      format?: string;
+      output?: string;
       limit?: number;
       project?: string;
+      persona?: string;
       locale?: string;
     }) => {
       const reportsDir = path.resolve(trendsOpts.out);
       const project = resolveProjectFilter(trendsOpts.project);
+      const { persona, format = "html" } = trendsOpts;
+      const refuse = (why: string): never => {
+        console.error(chalk.red(why));
+        process.exit(1);
+      };
+      const exported = EXPORT_FORMATS.find((f) => f === format);
+      if (!exported && format !== "html") refuse(`trends: --format is html, csv or json, not "${format}".`);
+      if (exported && trendsOpts.dashboard) refuse(`trends: --dashboard is for the HTML page. Use --output <path> with --format ${exported}.`);
+      if (persona !== undefined) {
+        const known = listHistoryPersonas(reportsDir, project);
+        if (known.length > 0 && !known.includes(persona)) {
+          refuse(`trends: no run scored a persona "${persona}". Personas with scores: ${known.join(", ")}.`);
+        }
+      }
+      if (exported) {
+        const entries = loadHistory(reportsDir, { limit: trendsOpts.limit ?? -1, project, persona });
+        // On the error output, so that a file or a program that takes the
+        // rows gets only rows.
+        if (entries.length === 0) console.error(chalk.yellow(`No audit history found in ${reportsDir}${project ? ` for project "${project}"` : ""}.`));
+        const text = exportTrends(entries, exported, persona);
+        if (!trendsOpts.output) {
+          process.stdout.write(text);
+          return;
+        }
+        const file = path.resolve(trendsOpts.output);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+        console.log(chalk.cyan(`\n[pixelcheck] ${entries.length} run${entries.length === 1 ? "" : "s"} written to:\n  ${file}\n`));
+        return;
+      }
       // A dashboard reporting "0 runs" looks like a finished artefact, so say
       // so on the way out rather than letting the file be the only signal.
       if (loadHistory(reportsDir, { limit: 1, project }).length === 0) {
         reportNoHistory(reportsDir, project);
       }
+      const page = trendsOpts.output ?? trendsOpts.dashboard;
       const outPath = writeTrendsDashboard(reportsDir, {
-        outPath: trendsOpts.dashboard
-          ? path.resolve(trendsOpts.dashboard)
-          : undefined,
+        outPath: page ? path.resolve(page) : undefined,
         limit: trendsOpts.limit,
         project,
+        persona,
         locale: trendsOpts.locale ? normaliseLocale(trendsOpts.locale) : undefined,
       });
       console.log(

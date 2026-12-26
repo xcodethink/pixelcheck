@@ -279,10 +279,14 @@ function storedNumber(value: unknown): number {
 
 /**
  * Load the N most recent audit runs for a project (or all projects).
+ *
+ * With `persona`, the runs that scored that persona, with its scores in
+ * place of the averages over all personas. The other numbers stay those of
+ * the whole run: they were not kept for each persona.
  */
 export function loadHistory(
   reportsDir: string,
-  opts?: { limit?: number; project?: string },
+  opts?: { limit?: number; project?: string; persona?: string },
 ): HistoryEntry[] {
   const dbPath = path.join(reportsDir, "history.db");
   if (!fs.existsSync(dbPath)) return [];
@@ -291,28 +295,34 @@ export function loadHistory(
   try {
     const limit = opts?.limit ?? 20;
     const project = opts?.project;
+    const persona = opts?.persona;
 
-    const rows = project
-      ? db
-          .prepare(
-            `SELECT * FROM audit_runs WHERE project_name = ? ORDER BY started_at DESC LIMIT ?`,
-          )
-          .all(project, limit) as any[]
-      : db
-          .prepare(
-            `SELECT * FROM audit_runs ORDER BY started_at DESC LIMIT ?`,
-          )
-          .all(limit) as any[];
+    const only = [
+      ...(project ? ["project_name = @project"] : []),
+      ...(persona ? ["id IN (SELECT run_id FROM dimension_scores WHERE persona_id = @persona)"] : []),
+    ];
+    const rows = db
+      .prepare(
+        `SELECT * FROM audit_runs ${only.length > 0 ? `WHERE ${only.join(" AND ")}` : ""} ORDER BY started_at DESC LIMIT @limit`,
+      )
+      .all({ limit, ...(project ? { project } : {}), ...(persona ? { persona } : {}) }) as any[];
 
     const scoreSql = db.prepare(`
       SELECT dimension, AVG(score) as avg_score
       FROM dimension_scores
-      WHERE run_id = ?
+      WHERE run_id = @run ${persona ? "AND persona_id = @persona" : ""}
       GROUP BY dimension
     `);
+    // As a unit's score is the mean of its dimensions, and a run's the mean of its units.
+    const personaScoreSql = db.prepare(`
+      SELECT AVG(unit) FROM (
+        SELECT AVG(score) AS unit FROM dimension_scores
+        WHERE run_id = ? AND persona_id = ? GROUP BY scenario_id
+      )
+    `).pluck();
 
     return rows.map((row) => {
-      const dimRows = scoreSql.all(row.id) as Array<{
+      const dimRows = scoreSql.all({ run: row.id, ...(persona ? { persona } : {}) }) as Array<{
         dimension: string;
         avg_score: number;
       }>;
@@ -334,7 +344,7 @@ export function loadHistory(
         failCount: storedNumber(row.fail_count),
         totalIssues: storedNumber(row.total_issues),
         criticalIssues: storedNumber(row.critical_issues),
-        overallScore: storedNumber(row.overall_score),
+        overallScore: storedNumber(persona ? personaScoreSql.get(row.id, persona) : row.overall_score),
         dimensionAverages,
         schemaVersion: row.schema_version ?? undefined,
       };
@@ -381,6 +391,27 @@ export function listHistoryProjects(reportsDir: string): string[] {
       )
       .all() as Array<{ project_name: string }>;
     return rows.map((r) => r.project_name);
+  } catch (err) {
+    throw fileError(dbPath, err);
+  } finally {
+    db.close();
+  }
+}
+
+/** The ids of the personas that runs in the history scored, of one project or all. */
+export function listHistoryPersonas(reportsDir: string, project?: string): string[] {
+  const dbPath = path.join(reportsDir, "history.db");
+  if (!fs.existsSync(dbPath)) return [];
+  const db = openDb(dbPath);
+  try {
+    return db
+      .prepare(
+        `SELECT DISTINCT persona_id FROM dimension_scores
+         ${project ? "WHERE run_id IN (SELECT id FROM audit_runs WHERE project_name = @project)" : ""}
+         ORDER BY persona_id`,
+      )
+      .pluck()
+      .all(project ? { project } : {}) as string[];
   } catch (err) {
     throw fileError(dbPath, err);
   } finally {
