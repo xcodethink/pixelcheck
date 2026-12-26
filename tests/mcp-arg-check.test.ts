@@ -47,7 +47,7 @@ const SEE_RESULT = {
 };
 
 describe("argProblems on the real tools", () => {
-  it("finds nothing in valid calls to each of the 15 tools", () => {
+  it("finds nothing in valid calls to each of the 16 tools", () => {
     const valid: Record<string, Record<string, unknown>> = {
       audit_url: { url: "https://example.com", persona: "x", budget_usd: 1, cost_mode: "economy" },
       explore_url: { url: "https://example.com", goal: "find pricing", success_criteria: ["sees a price"], max_actions: 5 },
@@ -82,6 +82,7 @@ describe("argProblems on the real tools", () => {
         engine: "playwright",
         stop_on_error: false,
       },
+      session: { action: "close", session: "shop" },
       extract: { url: "https://example.com", schema: { type: "object", anything: true }, instruction: "x", selector: "main" },
       judge: { capture: SEE_RESULT, rubrics: ["aesthetic", "custom"], custom_criteria: [{ id: "a", label: "A", description: "d" }] },
       compare: { a: { url: "https://example.com", viewport_width: 390, viewport_height: 844 }, b: { capture: SEE_RESULT }, mode: "fast" },
@@ -151,15 +152,15 @@ describe("argProblems on the real tools", () => {
   it("offers no argument that the tool does not read", () => {
     // audit_url offered `scenario`, a path to a scenario file, and ignored it.
     const read = (file: string) => fs.readFileSync(new URL(`../src/mcp/${file}`, import.meta.url), "utf-8");
-    // The tools that take a judgement share the code that reads its arguments.
-    const shared = read("judgement-reply.ts");
+    // Code that reads arguments for several tools: a judgement's, and those that say where see and act work.
+    const shared = ["judgement-reply", "session-call"];
+    // `args.url`, `const { url } = args` or `urlArg(args)`.
+    const reads = (arg: string): RegExp => new RegExp(`\\bargs\\.${arg}\\b|\\{[^{}]*\\b${arg}\\b[^{}]*\\} = args\\b|\\b${arg}Arg\\(args\\)`);
     for (const tool of ALL_TOOLS) {
       const own = read(`tools/${tool.name.replaceAll("_", "-")}.ts`);
-      const source = own.includes("judgement-reply.js") ? own + shared : own;
+      const source = own + shared.filter((file) => own.includes(`${file}.js`)).map((file) => read(`${file}.ts`)).join("");
       const offered = Object.keys((tool.inputSchema.properties ?? {}) as Record<string, unknown>);
-      expect({ [tool.name]: offered.filter((arg) => !new RegExp(`\\bargs\\.${arg}\\b`).test(source)) }).toEqual({
-        [tool.name]: [],
-      });
+      expect({ [tool.name]: offered.filter((arg) => !reads(arg).test(source)) }).toEqual({ [tool.name]: [] });
     }
   });
 

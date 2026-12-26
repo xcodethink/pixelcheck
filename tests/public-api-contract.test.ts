@@ -110,12 +110,12 @@ describe("docs/schemas/index.json — registry integrity", () => {
     expect(new Set(files).size).toBe(files.length);
   });
 
-  it("ships exactly 33 schemas at v3.0.0 (review checkpoint — bump this when a new schema lands)", () => {
+  it("ships exactly 34 schemas at v3.0.0 (review checkpoint — bump this when a new schema lands)", () => {
     // This is intentional friction: adding/removing a schema MUST also
     // update this assertion + the SemVer bump per ADR-007.
     const idx = loadIndex();
-    expect(idx.schemas).toHaveLength(33);
-    expect(listSchemaFiles()).toHaveLength(33);
+    expect(idx.schemas).toHaveLength(34);
+    expect(listSchemaFiles()).toHaveLength(34);
   });
 
   it("each entry has non-empty slug, title, description, and file", () => {

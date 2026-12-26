@@ -32,7 +32,8 @@ import type { TextContent, ToolContent, ToolResult } from "./result.js";
  * `primitive`: a single capability building block (`see`, `act`,
  *           `extract`, `compare` — populated by N-1~N-4).
  * `meta`: introspection / discovery (list_personas, list_scenarios,
- *         get_last_report, list_capabilities).
+ *         get_last_report, list_capabilities), and what looks after the
+ *         server itself (session, doctor).
  */
 export type ToolKind = "preset" | "primitive" | "meta";
 

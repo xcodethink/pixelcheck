@@ -49,6 +49,9 @@ Environment:
   PIXELCHECK_UPSTREAM_RESOLVES=1
                                lets an http:// upstream proxy look names up itself
   PIXELCHECK_STEALTH=1         makes audits hide that the browser is automated
+  PIXELCHECK_MAX_SESSIONS      browsers it keeps open for named sessions (default 3)
+  PIXELCHECK_SESSION_IDLE_MINUTES
+                               minutes after which an unused one is closed (default 30)
 `;
 }
 

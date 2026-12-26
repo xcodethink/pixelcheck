@@ -781,6 +781,16 @@ const SAMPLES: SamplePair[] = [
     invalid: [{ id: "smoke" }], // schema is array of string, not object
   },
   {
+    slug: "session-result",
+    valid: {
+      schema_version: "3.0.0",
+      closed: ["shop"],
+      not_closed: [{ name: "mail", error: "Session mail is busy.", error_code: "session_busy" }],
+      sessions: [{ name: "mail", url: null, tabs: 1, headless: true, busy_with: "act" }],
+    },
+    invalid: { schema_version: "3.0.0", sessions: [{ name: "mail", url: null, tabs: -1, headless: true }] },
+  },
+  {
     slug: "scenario-run-result",
     valid: scenarioRunResult,
     invalid: { ...scenarioRunResult, status: "exploded" }, // bad enum

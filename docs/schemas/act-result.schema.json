@@ -38,6 +38,9 @@
         "error": {
           "type": "string"
         },
+        "error_code": {
+          "type": "string"
+        },
         "engine": {
           "type": "string",
           "enum": [
@@ -83,6 +86,9 @@
                 "minimum": 0
               },
               "error": {
+                "type": "string"
+              },
+              "error_code": {
                 "type": "string"
               },
               "screenshot": {

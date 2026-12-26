@@ -109,6 +109,7 @@ export default defineConfig({
       "tests/integration/mcp-client-gone.test.ts",
       "tests/integration/browser-sessions.test.ts",
       "tests/integration/session-process-end.test.ts",
+      "tests/integration/mcp-sessions.test.ts",
       "tests/integration/tool-screenshot-masking.test.ts",
       "tests/integration/dom-summary-shown.test.ts",
       "tests/integration/scripted-without-agent.test.ts",
