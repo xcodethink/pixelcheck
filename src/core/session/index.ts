@@ -5,12 +5,14 @@
  * behind it. Nothing is started, and no file is written, until a session is
  * opened.
  */
+import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
 import { policyFromEnv } from "../net-guard/policy.js";
 import { launchSessionBrowser } from "./launch.js";
+import { isUsableName } from "./options.js";
 import { SessionRecords } from "./records.js";
 import { BrowserSessionRegistry } from "./registry.js";
 import { TURN_WAIT_MS } from "./turns.js";
@@ -18,6 +20,7 @@ import { TURN_WAIT_MS } from "./turns.js";
 export { SessionArgumentError, SessionError, type SessionErrorCode, type SessionNotice } from "./errors.js";
 export { noPage, type SessionLease } from "./browser-session.js";
 export { checkLocale, checkTimezone } from "./options.js";
+export { checkSites, MAX_SITES, SiteScope } from "./site-scope.js";
 export type { SessionOptions, SessionPersona, SessionSettings, Viewport } from "./options.js";
 export type { BrowserSessionRegistry, SessionInfo, SessionUse } from "./registry.js";
 
@@ -60,6 +63,23 @@ export function sessionLimits(env: SessionEnv = sessionEnv()): { maxSessions: nu
   return { maxSessions, maxOnMachine: Math.max(MAX_ON_MACHINE, maxSessions), idleMs };
 }
 
+function profilesDir(): string {
+  return path.join(pixelcheckHome(), "profiles");
+}
+
+/** The names of the saved profiles, in alphabetical order. */
+export function savedProfiles(): string[] {
+  try {
+    return fs
+      .readdirSync(profilesDir(), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && isUsableName(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
 function sessionRecords(): SessionRecords {
   return new SessionRecords(path.join(pixelcheckHome(), "run"));
 }
@@ -74,7 +94,7 @@ export function browserSessions(): BrowserSessionRegistry {
       launch: launchSessionBrowser,
       records: sessionRecords(),
       policy: policyFromEnv,
-      profileDir: (profile) => path.join(pixelcheckHome(), "profiles", profile),
+      profileDir: (profile) => path.join(profilesDir(), profile),
       turnWaitMs: TURN_WAIT_MS,
     });
     // Playwright kills a browser that is still open when the process ends.

@@ -1600,6 +1600,8 @@ export const SessionResultSchema = z.object({
   schema_version: SchemaVersionField,
   /** Names of the sessions this call closed. Only after a `close`. */
   closed: z.array(z.string()).optional(),
+  /** The saved profile this call deleted. Only after a `forget`. */
+  forgotten: z.string().optional(),
   /** Sessions this call did not close, and why. `error_code` is set when one is still open. */
   not_closed: z.array(z.object({ name: z.string(), error: z.string(), error_code: z.string().optional() })).optional(),
   /** The open sessions of this server, oldest first; after a `close`, those that are left. */
@@ -1610,12 +1612,20 @@ export const SessionResultSchema = z.object({
       url: z.string().nullable(),
       tabs: z.number().int().nonnegative(),
       headless: z.boolean(),
+      /** Where its cookies and localStorage are saved. Absent when they go with the session. */
+      profile: z.string().optional(),
+      /** Seconds until what has changed in them is saved. Absent when it is. */
+      saved_in_seconds: z.number().int().positive().optional(),
+      /** The only sites its pages may go to. Absent when they may go anywhere. */
+      sites: z.array(z.string()).optional(),
       /** The tool whose call is using it now. */
       busy_with: z.string().optional(),
       /** Seconds since its last call ended. Absent while it is in use. */
       unused_seconds: z.number().int().nonnegative().optional(),
     }),
   ),
+  /** The names of the saved profiles on this machine, open or not. */
+  saved_profiles: z.array(z.string()),
 });
 export type SessionResult = z.infer<typeof SessionResultSchema>;
 

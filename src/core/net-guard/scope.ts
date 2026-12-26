@@ -16,6 +16,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import type { SiteScope } from "../session/site-scope.js";
 import { loopbackBlocked, NAME_FOLLOWS_DNS, reachesThisMachine } from "../url-guard.js";
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
 import {
@@ -58,6 +59,8 @@ export interface NetGuardScope {
   publicNames: Set<string>;
   /** The call's name lookups, shared by the check of a tool's URL and every guard proxy (lookups.ts). */
   lookups: HostLookups;
+  /** The only sites its pages may go to: a browser session's `sites`. */
+  sites?: SiteScope;
   /** The call that is using a lasting scope's browser now: it gets every record too. */
   alsoIn?: NetGuardScope;
 }

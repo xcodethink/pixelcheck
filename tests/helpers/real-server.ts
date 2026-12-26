@@ -33,6 +33,8 @@ export interface RealServer {
   /** The records of its sessions, which name their browsers. */
   records: () => SessionRecord[];
   close: () => Promise<void>;
+  /** End it with SIGKILL, as a crash or the system would. */
+  kill: () => void;
 }
 
 function parsed(text: string | undefined): unknown {
@@ -75,6 +77,7 @@ export async function startRealServer(home: string, env: Record<string, string> 
         .filter((r) => r.owner.pid === pid);
     },
     close: async () => void (await client.close().catch(() => undefined)),
+    kill: () => void process.kill(pid, "SIGKILL"),
   };
 }
 

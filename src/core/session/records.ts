@@ -69,6 +69,29 @@ export async function endRecordedBrowser(browser: ProcessIdentity): Promise<bool
   }
 }
 
+/** How long a browser whose owner is gone gets to end by itself. It takes about 150 ms. */
+const ENDS_BY_ITSELF_MS = 500;
+/** How long a killed browser gets to be gone, before its profile counts as in use. */
+const KILLED_LIMIT_MS = 2_000;
+
+async function hasGone(browser: ProcessIdentity, withinMs: number): Promise<boolean> {
+  for (const until = performance.now() + withinMs; ; ) {
+    if ((await stillRunning(browser)) === "no") return true;
+    if (performance.now() > until) return false;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+/**
+ * End a browser that no process owns any more. One with a saved profile gets
+ * a moment to end by itself: as it does, it writes the cookies that were not
+ * on disk yet.
+ */
+async function endLeftOver({ profile, browser }: SessionRecord): Promise<boolean> {
+  if (profile !== null && (await hasGone(browser!, ENDS_BY_ITSELF_MS))) return true;
+  return endRecordedBrowser(browser!);
+}
+
 export class SessionRecords {
   constructor(
     private readonly dir: string,
@@ -88,10 +111,7 @@ export class SessionRecords {
   ): Promise<void> {
     await this.locked(async () => {
       const live = await this.live();
-      if (session.profile !== undefined) {
-        const holder = live.find((r) => r.profile === session.profile);
-        if (holder) throw profileBusy(session.profile, holder);
-      }
+      if (session.profile !== undefined) await this.freeProfile(session.profile, live);
       if (live.length >= limit && !(await this.evictOne(live))) throw machineFull(live, this.now());
       this.write({
         id: session.id,
@@ -104,6 +124,14 @@ export class SessionRecords {
         lastUsed: this.now(),
         idleMs: session.idleMs,
       });
+    });
+  }
+
+  /** Run `work`, which deletes a saved profile, while no session uses it and none can start to. Fails with `profile_busy` like {@link reserve}. */
+  async withFreeProfile<T>(profile: string, work: () => Promise<T>): Promise<T> {
+    return this.locked(async () => {
+      await this.freeProfile(profile, await this.live(), "Close that session first, then forget the profile.");
+      return work();
     });
   }
 
@@ -142,7 +170,7 @@ export class SessionRecords {
     for (const record of this.all()) {
       if ((await stillRunning(record.owner)) !== "no") continue;
       if (record.browser && (await stillRunning(record.browser)) === "yes") {
-        if (!(await endRecordedBrowser(record.browser))) continue;
+        if (!(await endLeftOver(record))) continue;
         ended++;
         log.info({ pid: record.browser.pid }, "ended a browser left by a process that is gone");
       }
@@ -154,6 +182,22 @@ export class SessionRecords {
   private locked<T>(fn: () => Promise<T> | T): Promise<T> {
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     return withFileLock(path.join(this.dir, "sessions.lock"), fn);
+  }
+
+  /**
+   * See that nothing uses a profile: no session in `live`, and no browser
+   * whose owner was killed. Two browsers in one profile folder break it, and
+   * Chromium's own answer to a second one is to wait 20 seconds and kill the
+   * first.
+   */
+  private async freeProfile(profile: string, live: SessionRecord[], next = TWO_BROWSERS): Promise<void> {
+    const holder = live.find((r) => r.profile === profile);
+    if (holder) throw profileBusy(profile, holder, next);
+    for (const record of this.all()) {
+      if (record.profile !== profile || !record.browser) continue;
+      if ((await stillRunning(record.browser)) !== "yes") continue;
+      if (!(await endLeftOver(record)) || !(await hasGone(record.browser, KILLED_LIMIT_MS))) throw profileBusy(profile, record, next);
+    }
   }
 
   private file(id: string): string {
@@ -224,16 +268,15 @@ function describe(r: SessionRecord): string {
   return r.owner.pid === process.pid ? r.name : `${r.name} (process ${r.owner.pid})`;
 }
 
-function profileBusy(profile: string, holder: SessionRecord): SessionError {
+const TWO_BROWSERS =
+  "Two browsers cannot share a profile: close that session, wait until it has closed, or use another profile.";
+
+function profileBusy(profile: string, holder: SessionRecord, next: string): SessionError {
   const who =
     holder.owner.pid === process.pid
       ? `session ${holder.name}`
       : `session ${holder.name} of another PixelCheck process (${holder.owner.pid})`;
-  return new SessionError(
-    "profile_busy",
-    `The saved profile ${profile} is in use by ${who}, and two browsers cannot share one. ` +
-      "Close that session, wait until it has closed, or use another profile.",
-  );
+  return new SessionError("profile_busy", `The saved profile ${profile} is in use by ${who}. ${next}`);
 }
 
 function machineFull(live: SessionRecord[], now: number): SessionError {

@@ -2,7 +2,7 @@
  * The real browser of a session. The rest of the session code sees only
  * {@link SessionBrowser}, so its tests run without one.
  */
-import { chromium, type BrowserContext } from "playwright";
+import { chromium, type BrowserContext, type Page } from "playwright";
 
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
 import { killProcessGroup, markerOf } from "../browser/close-on-cancel.js";
@@ -10,6 +10,8 @@ import { settlesWithin } from "../call-scope.js";
 import { getLogger } from "../logger.js";
 import { identityOf, killTree, type ProcessIdentity } from "../process-identity.js";
 import type { SessionSettings } from "./options.js";
+import { watchStorage, type StorageChange } from "./saved-login.js";
+import { keepToSites, type SiteScope } from "./site-scope.js";
 
 const log = getLogger("session.launch");
 
@@ -22,8 +24,14 @@ export interface SessionBrowser {
   readonly process: ProcessIdentity | null;
   /** Resolves when the browser answers. A hung one never does. */
   ping(): Promise<void>;
-  /** Close it; kill it when it has not closed within `graceMs`. Never throws. */
-  close(graceMs: number): Promise<void>;
+  /** Call `changed` for each change `page` makes to its localStorage. */
+  watchStorage(page: Page, changed: (change: StorageChange) => void): Promise<void>;
+  /**
+   * Close it; kill it when it has not closed within `graceMs`. Returns
+   * whether it closed by itself, and so has written its cookies and storage
+   * to the profile. Never throws.
+   */
+  close(graceMs: number): Promise<boolean>;
   /** Call `listener` once the browser has gone, however it went. */
   onGone(listener: () => void): void;
 }
@@ -31,6 +39,8 @@ export interface SessionBrowser {
 export interface SessionLaunch extends SessionSettings {
   /** The browser's profile folder. */
   userDataDir: string;
+  /** Where its tabs may go; anywhere without it. */
+  siteScope?: SiteScope;
   /** The session's network guard, for Playwright's `proxy` option. */
   proxy: { server: string; username: string; password: string; bypass: string };
 }
@@ -75,6 +85,12 @@ export const launchSessionBrowser: SessionLauncher = async (opts) => {
       }),
     { headless: opts.headless },
   );
+  try {
+    if (opts.siteScope) await keepToSites(context, opts.siteScope);
+  } catch (err) {
+    await context.close().catch(() => undefined);
+    throw new Error("The browser could not be told which sites it may open, so it was closed.", { cause: err });
+  }
   const pid = await browserPid(context);
   const identity = pid === null ? null : await identityOf(pid);
   const gone = new Promise<void>((resolve) => context.once("close", () => resolve()));
@@ -85,8 +101,9 @@ export const launchSessionBrowser: SessionLauncher = async (opts) => {
     ping: async () => {
       await context.cookies("http://pixelcheck.invalid/");
     },
+    watchStorage: (page, changed) => watchStorage(context, page, changed),
     close: async (graceMs) => {
-      if (await settlesWithin(context.close(), graceMs)) return;
+      if (await settlesWithin(context.close(), graceMs)) return true;
       try {
         const marker = markerOf(context);
         if (pid !== null) await killTree(pid);
@@ -96,6 +113,7 @@ export const launchSessionBrowser: SessionLauncher = async (opts) => {
         log.warn({ pid, err: err instanceof Error ? err.message : String(err) }, "could not kill a session's browser");
       }
       await settlesWithin(gone, KILLED_LIMIT_MS);
+      return false;
     },
     onGone: (listener) => void gone.then(listener),
   };

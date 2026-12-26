@@ -786,9 +786,14 @@ const SAMPLES: SamplePair[] = [
       schema_version: "3.0.0",
       closed: ["shop"],
       not_closed: [{ name: "mail", error: "Session mail is busy.", error_code: "session_busy" }],
-      sessions: [{ name: "mail", url: null, tabs: 1, headless: true, busy_with: "act" }],
+      sessions: [
+        { name: "mail", url: null, tabs: 1, headless: true, busy_with: "act" },
+        { name: "news", url: null, tabs: 1, headless: true, profile: "news-test", sites: ["news.example"], saved_in_seconds: 9, unused_seconds: 0 },
+      ],
+      forgotten: "shop-test",
+      saved_profiles: ["news-test"],
     },
-    invalid: { schema_version: "3.0.0", sessions: [{ name: "mail", url: null, tabs: -1, headless: true }] },
+    invalid: { schema_version: "3.0.0", sessions: [{ name: "mail", url: null, tabs: -1, headless: true }], saved_profiles: [] },
   },
   {
     slug: "scenario-run-result",

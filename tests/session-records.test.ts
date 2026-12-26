@@ -189,6 +189,49 @@ describe("making room, when a browser's number is another program's by now", () 
   });
 });
 
+describe("a saved profile", () => {
+  it("belongs to one process at a time", async () => {
+    const owner = await standIn();
+    write("ba0", { owner: owner.identity, profile: "work" });
+    const second = reserve("bb0", 6, "work");
+    await expect(second).rejects.toMatchObject({ code: "profile_busy" });
+    await expect(second).rejects.toThrow(
+      `The saved profile work is in use by session name-ba0 of another PixelCheck process (${owner.child.pid}). Two browsers cannot share a profile`,
+    );
+    const deleting = records.withFreeProfile("work", async () => "deleted");
+    await expect(deleting).rejects.toMatchObject({ code: "profile_busy" });
+    await expect(deleting).rejects.toThrow("Close that session first, then forget the profile.");
+    await reserve("bc0", 6, "home");
+    await killTree(owner.child.pid!);
+    await owner.gone;
+    expect(await records.withFreeProfile("work", async () => "deleted")).toBe("deleted");
+    await reserve("bb0", 6, "work");
+  });
+
+  it("waits for the browser a killed process left in it, and ends one that stays", async () => {
+    const browser = await standIn();
+    if (POSIX) process.kill(-browser.child.pid!, "SIGSTOP");
+    write("bd0", { owner: await deadOwner(), browser: browser.identity, profile: "work" });
+    await reserve("be0", 6, "work");
+    expect(alive(browser.child.pid!)).toBe(false);
+  });
+
+  it("gives that browser a moment to end by itself, in which it saves its cookies", async () => {
+    const saved = path.join(path.dirname(dir), "saved");
+    const browser = spawn(
+      process.execPath,
+      ["-e", `process.stdout.write("x"); process.stdin.on("end", () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(saved)}, ""); process.exit(); }, 150)).resume();`],
+      { detached: true, stdio: ["pipe", "pipe", "ignore"] },
+    );
+    started.push(browser);
+    await once(browser.stdout!, "data");
+    write("bf0", { owner: await deadOwner(), browser: await identityOf(browser.pid!), profile: "work" });
+    browser.stdin!.end();
+    expect(await records.sweep()).toEqual({ ended: 1 });
+    expect(fs.existsSync(saved)).toBe(true);
+  });
+});
+
 describe("the browser a killed process left", () => {
   it("is ended with its whole group, also when it is stopped, within two seconds", async () => {
     const browser = await standIn();
