@@ -139,10 +139,12 @@ function groupAlive(pgid: number): boolean {
   }
 }
 
-async function waitUntil(ms: number, done: () => boolean, what: string): Promise<number> {
+async function waitUntil(ms: number, done: () => boolean, what: string, state?: () => unknown): Promise<number> {
   const start = Date.now();
   while (!done()) {
-    if (Date.now() - start > ms) throw new Error(`${what}: not within ${ms} ms`);
+    if (Date.now() - start > ms) {
+      throw new Error(`${what}: not within ${ms} ms${state ? `, but: ${JSON.stringify(state(), null, 1)}` : ""}`);
+    }
     await new Promise((r) => setTimeout(r, 5));
   }
   return Date.now() - start;
@@ -160,6 +162,12 @@ async function withSession(options?: object): Promise<{ server: Server; browser:
 }
 
 const leftOver = () => ({ records: records().length, folders: fs.readdirSync(path.join(home, "tmp")) });
+
+/** What is left in detail, for the message of a test that fails on it. */
+const leftOverInDetail = () => ({
+  records: records(),
+  files: (fs.readdirSync(path.join(home, "tmp"), { recursive: true }) as string[]).slice(0, 60),
+});
 
 describe.skipIf(!POSIX)("a server with an open session", () => {
   it("ends soon after its idle client closes the connection, with nothing left", async () => {
@@ -257,7 +265,8 @@ describe.skipIf(!POSIX)("a server that is killed", () => {
     expect(killed.filter(groupAlive)).toEqual([]);
     // What it could not delete itself, the next server does.
     await startServer();
-    await waitUntil(3_000 * SLOW, () => leftOver().records === 0 && leftOver().folders.length === 0, "the files to be deleted");
+    const nothingLeft = () => leftOver().records === 0 && leftOver().folders.length === 0;
+    await waitUntil(3_000 * SLOW, nothingLeft, "the files to be deleted", leftOverInDetail);
   }, 180_000);
 
   it("leaves a browser that hangs to the next server, which ends it within two seconds of its start", async () => {
