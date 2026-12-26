@@ -1,0 +1,1829 @@
+{
+ "see": {
+  "result": {
+   "cache": {
+    "hit": true,
+    "age_ms": 5200,
+    "key": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "cost_saved_usd": 0.02
+   },
+   "schema_version": "2.1.0",
+   "url_input": "http://shop.example/",
+   "url_final": "https://shop.example/dashboard",
+   "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+   "loaded_at": "2026-12-26T10:00:00.000Z",
+   "status": "ok",
+   "dom": {
+    "interactive_count": 4,
+    "headings": [
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h1: Dashboard<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Revenue<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Orders<<<END:TOKEN>>>"
+    ],
+    "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>[Headings]\nh1: Dashboard\nh2: Revenue\nh2: Orders\n\n[Interactive Elements] (4)\n<a href=\"https://shop.example/orders\">\"Orders\"\n<input#q type=\"search\" placeholder=\"Search orders\">\n<button#export type=\"button\">\"Export CSV\"\n<select#range type=\"select-one\">\"Last 30 days\" options: 4<<<END:TOKEN>>>",
+    "text_excerpt": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Total revenue this month | $48,210\nOrders | 1,204\nRefunds | 12<<<END:TOKEN>>>"
+   },
+   "console": {
+    "errors_count": 2,
+    "errors": [
+     {
+      "type": "console",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Failed to load the logo<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.000Z",
+      "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>https://shop.example/app.js:12<<<END:TOKEN>>>"
+     },
+     {
+      "type": "pageerror",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>total is not defined<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.200Z"
+     }
+    ]
+   },
+   "screenshot": {
+    "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/screenshot.png",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": 48213,
+    "width": 1280,
+    "height": 1420
+   },
+   "layout": {
+    "viewport_width": 1280,
+    "scroll_width": 1600,
+    "horizontal_overflow": true,
+    "horizontal_scrollable": true,
+    "viewport_screenshot": {
+     "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/viewport.png",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "bytes": 48213,
+     "width": 1280,
+     "height": 800
+    }
+   },
+   "may_still_be_loading": true,
+   "note": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The dashboard shows revenue and orders.<<<END:TOKEN>>>",
+   "visual_state": "ready",
+   "key_elements": [
+    {
+     "label": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Export CSV<<<END:TOKEN>>>",
+     "type": "<<<UNTRUSTED:TOKEN from https://shop.example>>>button<<<END:TOKEN>>>",
+     "region": "top-right"
+    }
+   ],
+   "persona_id": "see-default-desktop",
+   "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123",
+   "cost_usd": 0.01,
+   "duration_ms": 2538,
+   "diagnostics": {
+    "collected_at": "always",
+    "popups": [
+     {
+      "index": 0,
+      "url": "https://pay.example/",
+      "title": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Pay<<<END:TOKEN>>>",
+      "body_text": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Choose a card<<<END:TOKEN>>>",
+      "closed": false
+     }
+    ],
+    "network": {
+     "request_count": 3,
+     "failure_count": 1,
+     "requests": [
+      {
+       "url": "https://shop.example/dashboard",
+       "method": "GET",
+       "resource_type": "document",
+       "status": 200,
+       "duration_ms": 31,
+       "size_bytes": 5120,
+       "from_cache": false
+      },
+      {
+       "url": "https://shop.example/api/orders",
+       "method": "GET",
+       "resource_type": "fetch",
+       "status": 500,
+       "duration_ms": 12,
+       "size_bytes": 40,
+       "from_cache": false
+      }
+     ],
+     "failures": [
+      {
+       "url": "https://tracker.example/pixel",
+       "method": "GET",
+       "resource_type": "image",
+       "error_text": "net::ERR_NAME_NOT_RESOLVED"
+      }
+     ]
+    },
+    "cookies": [
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>sid<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": true,
+      "secure": true
+     },
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>cart<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/a path with words<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": false,
+      "secure": true
+     }
+    ],
+    "storage": {
+     "local_storage": {
+      "<<<UNTRUSTED:TOKEN from https://shop.example>>>theme<<<END:TOKEN>>>": "[REDACTED:4]"
+     },
+     "session_storage": {},
+     "local_storage_keys": 1,
+     "session_storage_keys": 0
+    },
+    "performance": {
+     "lcp_ms": 640,
+     "cls": 0,
+     "inp_ms": null,
+     "fcp_ms": 300,
+     "ttfb_ms": 20,
+     "dom_content_loaded_ms": 500,
+     "load_ms": 812,
+     "resources": {
+      "total": 3,
+      "script": 1,
+      "stylesheet": 0,
+      "image": 1,
+      "xhr_or_fetch": 1
+     },
+     "transfer_bytes": 5160,
+     "window_ms": 2000
+    }
+   }
+  },
+  "notices": []
+ },
+ "see_as_a_persona": {
+  "result": {
+   "schema_version": "2.1.0",
+   "url_input": "https://shop.example/dashboard",
+   "url_final": "https://shop.example/dashboard",
+   "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+   "loaded_at": "2026-12-26T10:00:00.000Z",
+   "status": "ok",
+   "dom": {
+    "interactive_count": 4,
+    "headings": [
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h1: Dashboard<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Revenue<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Orders<<<END:TOKEN>>>"
+    ],
+    "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>[Headings]\nh1: Dashboard\nh2: Revenue\nh2: Orders\n\n[Interactive Elements] (4)\n<a href=\"https://shop.example/orders\">\"Orders\"\n<input#q type=\"search\" placeholder=\"Search orders\">\n<button#export type=\"button\">\"Export CSV\"\n<select#range type=\"select-one\">\"Last 30 days\" options: 4<<<END:TOKEN>>>",
+    "text_excerpt": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Total revenue this month | $48,210\nOrders | 1,204\nRefunds | 12<<<END:TOKEN>>>"
+   },
+   "console": {
+    "errors_count": 0,
+    "errors": []
+   },
+   "screenshot": {
+    "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/screenshot.png",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": 48213,
+    "width": 1280,
+    "height": 1420
+   },
+   "layout": {
+    "viewport_width": 1280,
+    "scroll_width": 1280,
+    "horizontal_overflow": false
+   },
+   "note": null,
+   "persona_id": "jp-japanese-pro-desktop",
+   "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123",
+   "cost_usd": 0,
+   "duration_ms": 1200,
+   "diagnostics": {
+    "collected_at": "always",
+    "popups": [
+     {
+      "index": 0,
+      "url": "https://pay.example/",
+      "title": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Pay<<<END:TOKEN>>>",
+      "body_text": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Choose a card<<<END:TOKEN>>>",
+      "closed": false
+     }
+    ],
+    "network": {
+     "request_count": 3,
+     "failure_count": 1,
+     "requests": [
+      {
+       "url": "https://shop.example/dashboard",
+       "method": "GET",
+       "resource_type": "document",
+       "status": 200,
+       "duration_ms": 31,
+       "size_bytes": 5120,
+       "from_cache": false
+      },
+      {
+       "url": "https://shop.example/api/orders",
+       "method": "GET",
+       "resource_type": "fetch",
+       "status": 500,
+       "duration_ms": 12,
+       "size_bytes": 40,
+       "from_cache": false
+      }
+     ],
+     "failures": [
+      {
+       "url": "https://tracker.example/pixel",
+       "method": "GET",
+       "resource_type": "image",
+       "error_text": "net::ERR_NAME_NOT_RESOLVED"
+      }
+     ]
+    },
+    "cookies": [
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>sid<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": true,
+      "secure": true
+     },
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>cart<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/a path with words<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": false,
+      "secure": true
+     }
+    ],
+    "storage": {
+     "local_storage": {
+      "<<<UNTRUSTED:TOKEN from https://shop.example>>>theme<<<END:TOKEN>>>": "[REDACTED:4]"
+     },
+     "session_storage": {},
+     "local_storage_keys": 1,
+     "session_storage_keys": 0
+    },
+    "performance": {
+     "lcp_ms": 640,
+     "cls": 0,
+     "inp_ms": null,
+     "fcp_ms": 300,
+     "ttfb_ms": 20,
+     "dom_content_loaded_ms": 500,
+     "load_ms": 812,
+     "resources": {
+      "total": 3,
+      "script": 1,
+      "stylesheet": 0,
+      "image": 1,
+      "xhr_or_fetch": 1
+     },
+     "transfer_bytes": 5160,
+     "window_ms": 2000
+    }
+   }
+  },
+  "notices": []
+ },
+ "see_failed": {
+  "isError": true,
+  "result": {
+   "error": "https://down.example/ refused the connection.\nCheck that the server is running.",
+   "url_input": "https://down.example/",
+   "screenshot": {
+    "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/error.png",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "status": "error",
+   "url_final": "https://down.example/",
+   "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123",
+   "schema_version": "2.1.0",
+   "title": "",
+   "loaded_at": "2026-12-26T10:00:00.000Z",
+   "dom": null,
+   "console": {
+    "errors_count": 0,
+    "errors": []
+   },
+   "note": null,
+   "persona_id": "see-default-desktop",
+   "cost_usd": 0,
+   "duration_ms": 90,
+   "diagnostics": {
+    "collected_at": "always",
+    "popups": [
+     {
+      "index": 0,
+      "url": "https://pay.example/",
+      "title": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Pay<<<END:TOKEN>>>",
+      "body_text": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Choose a card<<<END:TOKEN>>>",
+      "closed": false
+     }
+    ],
+    "network": {
+     "request_count": 3,
+     "failure_count": 1,
+     "requests": [
+      {
+       "url": "https://shop.example/dashboard",
+       "method": "GET",
+       "resource_type": "document",
+       "status": 200,
+       "duration_ms": 31,
+       "size_bytes": 5120,
+       "from_cache": false
+      },
+      {
+       "url": "https://shop.example/api/orders",
+       "method": "GET",
+       "resource_type": "fetch",
+       "status": 500,
+       "duration_ms": 12,
+       "size_bytes": 40,
+       "from_cache": false
+      }
+     ],
+     "failures": [
+      {
+       "url": "https://tracker.example/pixel",
+       "method": "GET",
+       "resource_type": "image",
+       "error_text": "net::ERR_NAME_NOT_RESOLVED"
+      }
+     ]
+    },
+    "cookies": [
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://down.example>>>sid<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://down.example>>>/<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": true,
+      "secure": true
+     },
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://down.example>>>cart<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://down.example>>>/a path with words<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": false,
+      "secure": true
+     }
+    ],
+    "storage": {
+     "local_storage": {
+      "<<<UNTRUSTED:TOKEN from https://down.example>>>theme<<<END:TOKEN>>>": "[REDACTED:4]"
+     },
+     "session_storage": {},
+     "local_storage_keys": 1,
+     "session_storage_keys": 0
+    },
+    "performance": {
+     "lcp_ms": 640,
+     "cls": 0,
+     "inp_ms": null,
+     "fcp_ms": 300,
+     "ttfb_ms": 20,
+     "dom_content_loaded_ms": 500,
+     "load_ms": 812,
+     "resources": {
+      "total": 3,
+      "script": 1,
+      "stylesheet": 0,
+      "image": 1,
+      "xhr_or_fetch": 1
+     },
+     "transfer_bytes": 5160,
+     "window_ms": 2000
+    }
+   }
+  },
+  "notices": []
+ },
+ "act": {
+  "result": {
+   "schema_version": "2.1.0",
+   "url_input": "http://shop.example/",
+   "url_final": "https://shop.example/dashboard",
+   "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+   "started_at": "2026-12-26T10:00:00.000Z",
+   "finished_at": "2026-12-26T10:00:03.000Z",
+   "status": "ok",
+   "engine": "stagehand",
+   "steps": [
+    {
+     "index": 0,
+     "type": "fill",
+     "status": "ok",
+     "duration_ms": 20,
+     "output": {
+      "value": "<<<UNTRUSTED:TOKEN from https://shop.example>>>jeans<<<END:TOKEN>>>"
+     },
+     "cost_usd": 0
+    },
+    {
+     "index": 1,
+     "type": "click",
+     "status": "ok",
+     "duration_ms": 30,
+     "cost_usd": 0
+    },
+    {
+     "index": 2,
+     "type": "screenshot",
+     "status": "ok",
+     "duration_ms": 80,
+     "screenshot": {
+      "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/step-2.png",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bytes": 48213,
+      "width": 1280,
+      "height": 1420
+     },
+     "cost_usd": 0
+    },
+    {
+     "index": 3,
+     "type": "act",
+     "status": "ok",
+     "duration_ms": 900,
+     "output": {
+      "success": true,
+      "message": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Clicked<<<END:TOKEN>>>",
+      "actionDescription": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Click the button<<<END:TOKEN>>>"
+     },
+     "cost_usd": 0.004
+    },
+    {
+     "index": 4,
+     "type": "note",
+     "status": "ok",
+     "duration_ms": 700,
+     "note": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Two orders are late.<<<END:TOKEN>>>",
+     "cost_usd": 0.005
+    }
+   ],
+   "dom": {
+    "interactive_count": 4,
+    "headings": [
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h1: Dashboard<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Revenue<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Orders<<<END:TOKEN>>>"
+    ],
+    "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>[Headings]\nh1: Dashboard\nh2: Revenue\nh2: Orders\n\n[Interactive Elements] (4)\n<a href=\"https://shop.example/orders\">\"Orders\"\n<input#q type=\"search\" placeholder=\"Search orders\">\n<button#export type=\"button\">\"Export CSV\"\n<select#range type=\"select-one\">\"Last 30 days\" options: 4<<<END:TOKEN>>>",
+    "text_excerpt": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Total revenue this month | $48,210\nOrders | 1,204\nRefunds | 12<<<END:TOKEN>>>"
+   },
+   "console": {
+    "errors_count": 2,
+    "errors": [
+     {
+      "type": "console",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Failed to load the logo<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.000Z",
+      "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>https://shop.example/app.js:12<<<END:TOKEN>>>"
+     },
+     {
+      "type": "pageerror",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>total is not defined<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.200Z"
+     }
+    ]
+   },
+   "screenshot": {
+    "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/screenshot.png",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": 48213,
+    "width": 1280,
+    "height": 1420
+   },
+   "layout": {
+    "viewport_width": 1280,
+    "scroll_width": 1600,
+    "horizontal_overflow": true,
+    "horizontal_scrollable": true,
+    "viewport_screenshot": {
+     "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/viewport.png",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "bytes": 48213,
+     "width": 1280,
+     "height": 800
+    }
+   },
+   "may_still_be_loading": true,
+   "persona_id": "act-default-desktop",
+   "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123",
+   "cost_usd": 0.009,
+   "duration_ms": 3000,
+   "cache": {
+    "hit": false,
+    "age_ms": 0,
+    "key": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+   },
+   "diagnostics": {
+    "collected_at": "always",
+    "popups": [
+     {
+      "index": 0,
+      "url": "https://pay.example/",
+      "title": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Pay<<<END:TOKEN>>>",
+      "body_text": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Choose a card<<<END:TOKEN>>>",
+      "closed": false
+     }
+    ],
+    "network": {
+     "request_count": 3,
+     "failure_count": 1,
+     "requests": [
+      {
+       "url": "https://shop.example/dashboard",
+       "method": "GET",
+       "resource_type": "document",
+       "status": 200,
+       "duration_ms": 31,
+       "size_bytes": 5120,
+       "from_cache": false
+      },
+      {
+       "url": "https://shop.example/api/orders",
+       "method": "GET",
+       "resource_type": "fetch",
+       "status": 500,
+       "duration_ms": 12,
+       "size_bytes": 40,
+       "from_cache": false
+      }
+     ],
+     "failures": [
+      {
+       "url": "https://tracker.example/pixel",
+       "method": "GET",
+       "resource_type": "image",
+       "error_text": "net::ERR_NAME_NOT_RESOLVED"
+      }
+     ]
+    },
+    "cookies": [
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>sid<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": true,
+      "secure": true
+     },
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>cart<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/a path with words<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": false,
+      "secure": true
+     }
+    ],
+    "storage": {
+     "local_storage": {
+      "<<<UNTRUSTED:TOKEN from https://shop.example>>>theme<<<END:TOKEN>>>": "[REDACTED:4]"
+     },
+     "session_storage": {},
+     "local_storage_keys": 1,
+     "session_storage_keys": 0
+    },
+    "performance": {
+     "lcp_ms": 640,
+     "cls": 0,
+     "inp_ms": null,
+     "fcp_ms": 300,
+     "ttfb_ms": 20,
+     "dom_content_loaded_ms": 500,
+     "load_ms": 812,
+     "resources": {
+      "total": 3,
+      "script": 1,
+      "stylesheet": 0,
+      "image": 1,
+      "xhr_or_fetch": 1
+     },
+     "transfer_bytes": 5160,
+     "window_ms": 2000
+    }
+   }
+  },
+  "notices": []
+ },
+ "act_failed": {
+  "isError": true,
+  "result": {
+   "error": "Click on #go did not happen: an element named in the step's error is covering it.",
+   "url_input": "https://shop.example/dashboard",
+   "screenshot": {
+    "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/screenshot.png",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "status": "error",
+   "url_final": "https://shop.example/dashboard",
+   "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123",
+   "schema_version": "2.1.0",
+   "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+   "started_at": "2026-12-26T10:00:00.000Z",
+   "finished_at": "2026-12-26T10:00:03.000Z",
+   "engine": "playwright",
+   "steps": [
+    {
+     "index": 0,
+     "type": "fill",
+     "status": "ok",
+     "duration_ms": 20,
+     "cost_usd": 0
+    },
+    {
+     "index": 1,
+     "type": "click",
+     "status": "error",
+     "duration_ms": 30000,
+     "error": "Click on #go did not happen: <<<UNTRUSTED:TOKEN from https://shop.example>>><div class=\"overlay\">Sale</div><<<END:TOKEN>>> is covering it.\nScroll to it, or close what covers it.",
+     "screenshot": {
+      "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/step-1-error.png",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bytes": 48213,
+      "width": 1280,
+      "height": 1420
+     },
+     "cost_usd": 0
+    },
+    {
+     "index": 2,
+     "type": "press",
+     "status": "skipped",
+     "duration_ms": 0,
+     "cost_usd": 0
+    }
+   ],
+   "dom": {
+    "interactive_count": 4,
+    "headings": [
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h1: Dashboard<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Revenue<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Orders<<<END:TOKEN>>>"
+    ],
+    "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>[Headings]\nh1: Dashboard\nh2: Revenue\nh2: Orders\n\n[Interactive Elements] (4)\n<a href=\"https://shop.example/orders\">\"Orders\"\n<input#q type=\"search\" placeholder=\"Search orders\">\n<button#export type=\"button\">\"Export CSV\"\n<select#range type=\"select-one\">\"Last 30 days\" options: 4<<<END:TOKEN>>>",
+    "text_excerpt": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Total revenue this month | $48,210\nOrders | 1,204\nRefunds | 12<<<END:TOKEN>>>"
+   },
+   "console": {
+    "errors_count": 2,
+    "errors": [
+     {
+      "type": "console",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Failed to load the logo<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.000Z",
+      "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>https://shop.example/app.js:12<<<END:TOKEN>>>"
+     },
+     {
+      "type": "pageerror",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>total is not defined<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.200Z"
+     }
+    ]
+   },
+   "layout": {
+    "viewport_width": 1280,
+    "scroll_width": 1600,
+    "horizontal_overflow": true,
+    "horizontal_scrollable": true,
+    "viewport_screenshot": {
+     "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/viewport.png",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "bytes": 48213,
+     "width": 1280,
+     "height": 800
+    }
+   },
+   "may_still_be_loading": true,
+   "persona_id": "act-default-desktop",
+   "cost_usd": 0,
+   "duration_ms": 3000,
+   "diagnostics": {
+    "collected_at": "always",
+    "popups": [
+     {
+      "index": 0,
+      "url": "https://pay.example/",
+      "title": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Pay<<<END:TOKEN>>>",
+      "body_text": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Choose a card<<<END:TOKEN>>>",
+      "closed": false
+     }
+    ],
+    "network": {
+     "request_count": 3,
+     "failure_count": 1,
+     "requests": [
+      {
+       "url": "https://shop.example/dashboard",
+       "method": "GET",
+       "resource_type": "document",
+       "status": 200,
+       "duration_ms": 31,
+       "size_bytes": 5120,
+       "from_cache": false
+      },
+      {
+       "url": "https://shop.example/api/orders",
+       "method": "GET",
+       "resource_type": "fetch",
+       "status": 500,
+       "duration_ms": 12,
+       "size_bytes": 40,
+       "from_cache": false
+      }
+     ],
+     "failures": [
+      {
+       "url": "https://tracker.example/pixel",
+       "method": "GET",
+       "resource_type": "image",
+       "error_text": "net::ERR_NAME_NOT_RESOLVED"
+      }
+     ]
+    },
+    "cookies": [
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>sid<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": true,
+      "secure": true
+     },
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>cart<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/a path with words<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": false,
+      "secure": true
+     }
+    ],
+    "storage": {
+     "local_storage": {
+      "<<<UNTRUSTED:TOKEN from https://shop.example>>>theme<<<END:TOKEN>>>": "[REDACTED:4]"
+     },
+     "session_storage": {},
+     "local_storage_keys": 1,
+     "session_storage_keys": 0
+    },
+    "performance": {
+     "lcp_ms": 640,
+     "cls": 0,
+     "inp_ms": null,
+     "fcp_ms": 300,
+     "ttfb_ms": 20,
+     "dom_content_loaded_ms": 500,
+     "load_ms": 812,
+     "resources": {
+      "total": 3,
+      "script": 1,
+      "stylesheet": 0,
+      "image": 1,
+      "xhr_or_fetch": 1
+     },
+     "transfer_bytes": 5160,
+     "window_ms": 2000
+    }
+   }
+  },
+  "notices": []
+ },
+ "judge": {
+  "result": {
+   "cache": {
+    "hit": true,
+    "age_ms": 5200,
+    "key": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "cost_saved_usd": 0.02
+   },
+   "schema_version": "2.1.0",
+   "url_input": "http://shop.example/",
+   "url_final": "https://shop.example/dashboard",
+   "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+   "loaded_at": "2026-12-26T10:00:00.000Z",
+   "status": "ok",
+   "rubrics": [
+    "aesthetic"
+   ],
+   "criteria": [
+    {
+     "id": "visual_hierarchy",
+     "label": "Visual hierarchy",
+     "description": "Whether size, weight and position lead the eye to what matters first.",
+     "kind": "aesthetic"
+    },
+    {
+     "id": "contrast",
+     "label": "Contrast",
+     "description": "Whether text and controls stand out enough from what is behind them.",
+     "kind": "aesthetic"
+    }
+   ],
+   "verdicts": [
+    {
+     "criterion_id": "visual_hierarchy",
+     "score": 8,
+     "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The headline leads.<<<END:TOKEN>>>",
+     "evidence": [
+      "<<<UNTRUSTED:TOKEN from https://shop.example>>>large headline<<<END:TOKEN>>>"
+     ]
+    },
+    {
+     "criterion_id": "contrast",
+     "score": 7,
+     "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The footer is pale.<<<END:TOKEN>>>",
+     "evidence": []
+    }
+   ],
+   "findings": [
+    {
+     "severity": "medium",
+     "criterion_id": "contrast",
+     "description": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Pale footer text.<<<END:TOKEN>>>",
+     "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>footer<<<END:TOKEN>>>",
+     "recommendation": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Darken it.<<<END:TOKEN>>>"
+    }
+   ],
+   "overall_score": 7.5,
+   "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Clear, with a pale footer.<<<END:TOKEN>>>",
+   "dom": {
+    "interactive_count": 4,
+    "headings": [
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h1: Dashboard<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Revenue<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Orders<<<END:TOKEN>>>"
+    ],
+    "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>[Headings]\nh1: Dashboard\nh2: Revenue\nh2: Orders\n\n[Interactive Elements] (4)\n<a href=\"https://shop.example/orders\">\"Orders\"\n<input#q type=\"search\" placeholder=\"Search orders\">\n<button#export type=\"button\">\"Export CSV\"\n<select#range type=\"select-one\">\"Last 30 days\" options: 4<<<END:TOKEN>>>",
+    "text_excerpt": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Total revenue this month | $48,210\nOrders | 1,204\nRefunds | 12<<<END:TOKEN>>>"
+   },
+   "console": {
+    "errors_count": 2,
+    "errors": [
+     {
+      "type": "console",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Failed to load the logo<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.000Z",
+      "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>https://shop.example/app.js:12<<<END:TOKEN>>>"
+     },
+     {
+      "type": "pageerror",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>total is not defined<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.200Z"
+     }
+    ]
+   },
+   "screenshot": {
+    "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/screenshot.png",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": 48213,
+    "width": 1280,
+    "height": 1420
+   },
+   "persona_id": "judge-default-desktop",
+   "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123",
+   "model": "claude-sonnet-4-6",
+   "cost_usd": 0.02,
+   "duration_ms": 5200,
+   "diagnostics": {
+    "collected_at": "always",
+    "visual": {
+     "scored": true,
+     "rubrics": [
+      "aesthetic"
+     ],
+     "verdicts": [
+      {
+       "criterion_id": "visual_hierarchy",
+       "label": "Visual hierarchy",
+       "kind": "aesthetic",
+       "score": 8,
+       "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The headline leads.<<<END:TOKEN>>>",
+       "evidence": [
+        "<<<UNTRUSTED:TOKEN from https://shop.example>>>large headline<<<END:TOKEN>>>"
+       ]
+      },
+      {
+       "criterion_id": "contrast",
+       "label": "Contrast",
+       "kind": "aesthetic",
+       "score": 7,
+       "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The footer is pale.<<<END:TOKEN>>>",
+       "evidence": []
+      }
+     ],
+     "findings": [
+      {
+       "severity": "medium",
+       "criterion_id": "contrast",
+       "description": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Pale footer text.<<<END:TOKEN>>>",
+       "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>footer<<<END:TOKEN>>>",
+       "recommendation": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Darken it.<<<END:TOKEN>>>"
+      }
+     ],
+     "overall_score": 7.5,
+     "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Clear, with a pale footer.<<<END:TOKEN>>>",
+     "model": "claude-sonnet-4-6",
+     "cost_usd": 0.01,
+     "duration_ms": 4100
+    }
+   }
+  },
+  "notices": []
+ },
+ "judge_failed": {
+  "isError": true,
+  "result": {
+   "error": "The model did not answer in time.",
+   "url_input": "https://shop.example/dashboard",
+   "screenshot": {
+    "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/screenshot.png",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   "status": "error",
+   "url_final": "https://shop.example/dashboard",
+   "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123",
+   "schema_version": "2.1.0",
+   "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+   "loaded_at": "2026-12-26T10:00:00.000Z",
+   "rubrics": [
+    "aesthetic"
+   ],
+   "criteria": [],
+   "verdicts": [],
+   "findings": [],
+   "overall_score": null,
+   "summary": null,
+   "dom": {
+    "interactive_count": 4,
+    "headings": [
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h1: Dashboard<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Revenue<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Orders<<<END:TOKEN>>>"
+    ],
+    "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>[Headings]\nh1: Dashboard\nh2: Revenue\nh2: Orders\n\n[Interactive Elements] (4)\n<a href=\"https://shop.example/orders\">\"Orders\"\n<input#q type=\"search\" placeholder=\"Search orders\">\n<button#export type=\"button\">\"Export CSV\"\n<select#range type=\"select-one\">\"Last 30 days\" options: 4<<<END:TOKEN>>>",
+    "text_excerpt": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Total revenue this month | $48,210\nOrders | 1,204\nRefunds | 12<<<END:TOKEN>>>"
+   },
+   "console": {
+    "errors_count": 2,
+    "errors": [
+     {
+      "type": "console",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Failed to load the logo<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.000Z",
+      "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>https://shop.example/app.js:12<<<END:TOKEN>>>"
+     },
+     {
+      "type": "pageerror",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>total is not defined<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.200Z"
+     }
+    ]
+   },
+   "persona_id": "judge-default-desktop",
+   "model": "claude-sonnet-4-6",
+   "cost_usd": 0,
+   "duration_ms": 5200,
+   "diagnostics": {
+    "collected_at": "always",
+    "visual": {
+     "scored": false,
+     "rubrics": [
+      "aesthetic"
+     ],
+     "verdicts": [],
+     "findings": [],
+     "overall_score": null,
+     "summary": null,
+     "model": "claude-sonnet-4-6",
+     "cost_usd": 0,
+     "duration_ms": 4100,
+     "skip_reason": "vision_error"
+    }
+   }
+  },
+  "notices": []
+ },
+ "compare": {
+  "result": {
+   "schema_version": "2.1.0",
+   "mode": "double_blind",
+   "rubrics": [
+    "aesthetic"
+   ],
+   "criteria": [
+    {
+     "id": "visual_hierarchy",
+     "label": "Visual hierarchy",
+     "description": "Whether size, weight and position lead the eye to what matters first.",
+     "kind": "aesthetic"
+    },
+    {
+     "id": "contrast",
+     "label": "Contrast",
+     "description": "Whether text and controls stand out enough from what is behind them.",
+     "kind": "aesthetic"
+    }
+   ],
+   "started_at": "2026-12-26T10:00:00.000Z",
+   "finished_at": "2026-12-26T10:00:21.000Z",
+   "status": "ok",
+   "side_a": {
+    "url_input": "http://shop.example/",
+    "url_final": "https://shop.example/dashboard",
+    "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+    "judge": {
+     "schema_version": "2.1.0",
+     "url_input": "http://shop.example/",
+     "url_final": "https://shop.example/dashboard",
+     "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+     "loaded_at": "2026-12-26T10:00:00.000Z",
+     "status": "ok",
+     "rubrics": [
+      "aesthetic"
+     ],
+     "criteria": [
+      {
+       "id": "visual_hierarchy",
+       "label": "Visual hierarchy",
+       "description": "Whether size, weight and position lead the eye to what matters first.",
+       "kind": "aesthetic"
+      },
+      {
+       "id": "contrast",
+       "label": "Contrast",
+       "description": "Whether text and controls stand out enough from what is behind them.",
+       "kind": "aesthetic"
+      }
+     ],
+     "verdicts": [
+      {
+       "criterion_id": "visual_hierarchy",
+       "score": 8,
+       "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The headline leads.<<<END:TOKEN>>>",
+       "evidence": [
+        "<<<UNTRUSTED:TOKEN from https://shop.example>>>large headline<<<END:TOKEN>>>"
+       ]
+      },
+      {
+       "criterion_id": "contrast",
+       "score": 7,
+       "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The footer is pale.<<<END:TOKEN>>>",
+       "evidence": []
+      }
+     ],
+     "findings": [
+      {
+       "severity": "medium",
+       "criterion_id": "contrast",
+       "description": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Pale footer text.<<<END:TOKEN>>>",
+       "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>footer<<<END:TOKEN>>>",
+       "recommendation": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Darken it.<<<END:TOKEN>>>"
+      }
+     ],
+     "overall_score": 7.5,
+     "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Clear, with a pale footer.<<<END:TOKEN>>>",
+     "dom": {
+      "interactive_count": 4,
+      "headings": [
+       "<<<UNTRUSTED:TOKEN from https://shop.example>>>h1: Dashboard<<<END:TOKEN>>>",
+       "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Revenue<<<END:TOKEN>>>",
+       "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Orders<<<END:TOKEN>>>"
+      ],
+      "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>[Headings]\nh1: Dashboard\nh2: Revenue\nh2: Orders\n\n[Interactive Elements] (4)\n<a href=\"https://shop.example/orders\">\"Orders\"\n<input#q type=\"search\" placeholder=\"Search orders\">\n<button#export type=\"button\">\"Export CSV\"\n<select#range type=\"select-one\">\"Last 30 days\" options: 4<<<END:TOKEN>>>",
+      "text_excerpt": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Total revenue this month | $48,210\nOrders | 1,204\nRefunds | 12<<<END:TOKEN>>>"
+     },
+     "console": {
+      "errors_count": 2,
+      "errors": [
+       {
+        "type": "console",
+        "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Failed to load the logo<<<END:TOKEN>>>",
+        "timestamp": "2026-12-26T10:00:01.000Z",
+        "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>https://shop.example/app.js:12<<<END:TOKEN>>>"
+       },
+       {
+        "type": "pageerror",
+        "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>total is not defined<<<END:TOKEN>>>",
+        "timestamp": "2026-12-26T10:00:01.200Z"
+       }
+      ]
+     },
+     "screenshot": {
+      "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/a/screenshot.png",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bytes": 48213,
+      "width": 1280,
+      "height": 1420
+     },
+     "persona_id": "judge-default-desktop",
+     "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/a",
+     "model": "claude-sonnet-4-6",
+     "cost_usd": 0.02,
+     "duration_ms": 5200,
+     "diagnostics": {
+      "collected_at": "always",
+      "visual": {
+       "scored": true,
+       "rubrics": [
+        "aesthetic"
+       ],
+       "verdicts": [
+        {
+         "criterion_id": "visual_hierarchy",
+         "label": "Visual hierarchy",
+         "kind": "aesthetic",
+         "score": 8,
+         "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The headline leads.<<<END:TOKEN>>>",
+         "evidence": [
+          "<<<UNTRUSTED:TOKEN from https://shop.example>>>large headline<<<END:TOKEN>>>"
+         ]
+        },
+        {
+         "criterion_id": "contrast",
+         "label": "Contrast",
+         "kind": "aesthetic",
+         "score": 7,
+         "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The footer is pale.<<<END:TOKEN>>>",
+         "evidence": []
+        }
+       ],
+       "findings": [
+        {
+         "severity": "medium",
+         "criterion_id": "contrast",
+         "description": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Pale footer text.<<<END:TOKEN>>>",
+         "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>footer<<<END:TOKEN>>>",
+         "recommendation": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Darken it.<<<END:TOKEN>>>"
+        }
+       ],
+       "overall_score": 7.5,
+       "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Clear, with a pale footer.<<<END:TOKEN>>>",
+       "model": "claude-sonnet-4-6",
+       "cost_usd": 0.01,
+       "duration_ms": 4100
+      }
+     }
+    },
+    "screenshot": {
+     "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/a/screenshot.png",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "bytes": 48213,
+     "width": 1280,
+     "height": 1420
+    },
+    "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/a"
+   },
+   "side_b": {
+    "url_input": "http://shop.example/",
+    "url_final": "https://shop.example/dashboard",
+    "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+    "judge": {
+     "schema_version": "2.1.0",
+     "url_input": "http://shop.example/",
+     "url_final": "https://shop.example/dashboard",
+     "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+     "loaded_at": "2026-12-26T10:00:00.000Z",
+     "status": "ok",
+     "rubrics": [
+      "aesthetic"
+     ],
+     "criteria": [
+      {
+       "id": "visual_hierarchy",
+       "label": "Visual hierarchy",
+       "description": "Whether size, weight and position lead the eye to what matters first.",
+       "kind": "aesthetic"
+      },
+      {
+       "id": "contrast",
+       "label": "Contrast",
+       "description": "Whether text and controls stand out enough from what is behind them.",
+       "kind": "aesthetic"
+      }
+     ],
+     "verdicts": [
+      {
+       "criterion_id": "visual_hierarchy",
+       "score": 8,
+       "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The headline leads.<<<END:TOKEN>>>",
+       "evidence": [
+        "<<<UNTRUSTED:TOKEN from https://shop.example>>>large headline<<<END:TOKEN>>>"
+       ]
+      },
+      {
+       "criterion_id": "contrast",
+       "score": 7,
+       "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The footer is pale.<<<END:TOKEN>>>",
+       "evidence": []
+      }
+     ],
+     "findings": [
+      {
+       "severity": "medium",
+       "criterion_id": "contrast",
+       "description": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Pale footer text.<<<END:TOKEN>>>",
+       "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>footer<<<END:TOKEN>>>",
+       "recommendation": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Darken it.<<<END:TOKEN>>>"
+      }
+     ],
+     "overall_score": 7.5,
+     "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Clear, with a pale footer.<<<END:TOKEN>>>",
+     "dom": {
+      "interactive_count": 4,
+      "headings": [
+       "<<<UNTRUSTED:TOKEN from https://shop.example>>>h1: Dashboard<<<END:TOKEN>>>",
+       "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Revenue<<<END:TOKEN>>>",
+       "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Orders<<<END:TOKEN>>>"
+      ],
+      "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>[Headings]\nh1: Dashboard\nh2: Revenue\nh2: Orders\n\n[Interactive Elements] (4)\n<a href=\"https://shop.example/orders\">\"Orders\"\n<input#q type=\"search\" placeholder=\"Search orders\">\n<button#export type=\"button\">\"Export CSV\"\n<select#range type=\"select-one\">\"Last 30 days\" options: 4<<<END:TOKEN>>>",
+      "text_excerpt": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Total revenue this month | $48,210\nOrders | 1,204\nRefunds | 12<<<END:TOKEN>>>"
+     },
+     "console": {
+      "errors_count": 2,
+      "errors": [
+       {
+        "type": "console",
+        "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Failed to load the logo<<<END:TOKEN>>>",
+        "timestamp": "2026-12-26T10:00:01.000Z",
+        "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>https://shop.example/app.js:12<<<END:TOKEN>>>"
+       },
+       {
+        "type": "pageerror",
+        "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>total is not defined<<<END:TOKEN>>>",
+        "timestamp": "2026-12-26T10:00:01.200Z"
+       }
+      ]
+     },
+     "screenshot": {
+      "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/b/screenshot.png",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bytes": 48213,
+      "width": 1280,
+      "height": 1420
+     },
+     "persona_id": "judge-default-desktop",
+     "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/b",
+     "model": "claude-sonnet-4-6",
+     "cost_usd": 0.02,
+     "duration_ms": 5200,
+     "diagnostics": {
+      "collected_at": "always",
+      "visual": {
+       "scored": true,
+       "rubrics": [
+        "aesthetic"
+       ],
+       "verdicts": [
+        {
+         "criterion_id": "visual_hierarchy",
+         "label": "Visual hierarchy",
+         "kind": "aesthetic",
+         "score": 8,
+         "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The headline leads.<<<END:TOKEN>>>",
+         "evidence": [
+          "<<<UNTRUSTED:TOKEN from https://shop.example>>>large headline<<<END:TOKEN>>>"
+         ]
+        },
+        {
+         "criterion_id": "contrast",
+         "label": "Contrast",
+         "kind": "aesthetic",
+         "score": 7,
+         "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The footer is pale.<<<END:TOKEN>>>",
+         "evidence": []
+        }
+       ],
+       "findings": [
+        {
+         "severity": "medium",
+         "criterion_id": "contrast",
+         "description": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Pale footer text.<<<END:TOKEN>>>",
+         "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>footer<<<END:TOKEN>>>",
+         "recommendation": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Darken it.<<<END:TOKEN>>>"
+        }
+       ],
+       "overall_score": 7.5,
+       "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Clear, with a pale footer.<<<END:TOKEN>>>",
+       "model": "claude-sonnet-4-6",
+       "cost_usd": 0.01,
+       "duration_ms": 4100
+      }
+     }
+    },
+    "screenshot": {
+     "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/b/screenshot.png",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "bytes": 48213,
+     "width": 1280,
+     "height": 1420
+    },
+    "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/b"
+   },
+   "per_criterion": [
+    {
+     "criterion_id": "visual_hierarchy",
+     "score_a": 8,
+     "score_b": 8,
+     "winner": "tie",
+     "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Both lead with the headline.<<<END:TOKEN>>>"
+    },
+    {
+     "criterion_id": "contrast",
+     "score_a": 7,
+     "score_b": 6,
+     "winner": "a",
+     "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The first footer is darker.<<<END:TOKEN>>>"
+    }
+   ],
+   "overall_winner": "a",
+   "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The first page is easier to read.<<<END:TOKEN>>>",
+   "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123",
+   "model": "claude-sonnet-4-6",
+   "cost_usd": 0.06,
+   "duration_ms": 21000
+  },
+  "notices": []
+ },
+ "compare_failed": {
+  "isError": true,
+  "result": {
+   "error": "The model did not answer in time.",
+   "status": "error",
+   "side_a": {
+    "url_input": "http://shop.example/",
+    "screenshot": {
+     "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/a/screenshot.png",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "url_final": "https://shop.example/dashboard",
+    "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+    "judge": null,
+    "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/a"
+   },
+   "side_b": {
+    "url_input": "http://shop.example/",
+    "screenshot": {
+     "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/b/screenshot.png",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "url_final": "https://shop.example/dashboard",
+    "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+    "judge": null,
+    "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/b"
+   },
+   "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123",
+   "schema_version": "2.1.0",
+   "mode": "double_blind",
+   "rubrics": [
+    "aesthetic"
+   ],
+   "criteria": [],
+   "started_at": "2026-12-26T10:00:00.000Z",
+   "finished_at": "2026-12-26T10:00:21.000Z",
+   "per_criterion": [],
+   "overall_winner": "tie",
+   "summary": null,
+   "model": "claude-sonnet-4-6",
+   "cost_usd": 0.06,
+   "duration_ms": 21000
+  },
+  "notices": []
+ },
+ "extract": {
+  "result": {
+   "cache": {
+    "hit": true,
+    "age_ms": 5200,
+    "key": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "cost_saved_usd": 0.02
+   },
+   "schema_version": "2.1.0",
+   "url_input": "http://shop.example/",
+   "url_final": "https://shop.example/dashboard",
+   "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+   "loaded_at": "2026-12-26T10:00:00.000Z",
+   "status": "ok",
+   "engine": "stagehand",
+   "data": {
+    "revenue": "$48,210",
+    "orders": 1204
+   },
+   "schema_used": {
+    "type": "object",
+    "properties": {
+     "revenue": {
+      "type": "string"
+     },
+     "orders": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "revenue"
+    ]
+   },
+   "instruction_used": "Find the revenue and the number of orders of this month.",
+   "selector_used": "main",
+   "dom": {
+    "interactive_count": 4,
+    "headings": [
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h1: Dashboard<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Revenue<<<END:TOKEN>>>",
+     "<<<UNTRUSTED:TOKEN from https://shop.example>>>h2: Orders<<<END:TOKEN>>>"
+    ],
+    "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>[Headings]\nh1: Dashboard\nh2: Revenue\nh2: Orders\n\n[Interactive Elements] (4)\n<a href=\"https://shop.example/orders\">\"Orders\"\n<input#q type=\"search\" placeholder=\"Search orders\">\n<button#export type=\"button\">\"Export CSV\"\n<select#range type=\"select-one\">\"Last 30 days\" options: 4<<<END:TOKEN>>>",
+    "text_excerpt": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Total revenue this month | $48,210\nOrders | 1,204\nRefunds | 12<<<END:TOKEN>>>"
+   },
+   "console": {
+    "errors_count": 2,
+    "errors": [
+     {
+      "type": "console",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Failed to load the logo<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.000Z",
+      "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>https://shop.example/app.js:12<<<END:TOKEN>>>"
+     },
+     {
+      "type": "pageerror",
+      "text": "<<<UNTRUSTED:TOKEN from https://shop.example>>>total is not defined<<<END:TOKEN>>>",
+      "timestamp": "2026-12-26T10:00:01.200Z"
+     }
+    ]
+   },
+   "screenshot": {
+    "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/screenshot.png",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": 48213,
+    "width": 1280,
+    "height": 1420
+   },
+   "layout": {
+    "viewport_width": 1280,
+    "scroll_width": 1600,
+    "horizontal_overflow": true,
+    "horizontal_scrollable": true,
+    "viewport_screenshot": {
+     "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/viewport.png",
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "bytes": 48213,
+     "width": 1280,
+     "height": 800
+    }
+   },
+   "may_still_be_loading": true,
+   "persona_id": "extract-default-desktop",
+   "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123",
+   "cost_usd": 0.02,
+   "duration_ms": 6100,
+   "diagnostics": {
+    "collected_at": "always",
+    "popups": [
+     {
+      "index": 0,
+      "url": "https://pay.example/",
+      "title": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Pay<<<END:TOKEN>>>",
+      "body_text": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Choose a card<<<END:TOKEN>>>",
+      "closed": false
+     }
+    ],
+    "network": {
+     "request_count": 3,
+     "failure_count": 1,
+     "requests": [
+      {
+       "url": "https://shop.example/dashboard",
+       "method": "GET",
+       "resource_type": "document",
+       "status": 200,
+       "duration_ms": 31,
+       "size_bytes": 5120,
+       "from_cache": false
+      },
+      {
+       "url": "https://shop.example/api/orders",
+       "method": "GET",
+       "resource_type": "fetch",
+       "status": 500,
+       "duration_ms": 12,
+       "size_bytes": 40,
+       "from_cache": false
+      }
+     ],
+     "failures": [
+      {
+       "url": "https://tracker.example/pixel",
+       "method": "GET",
+       "resource_type": "image",
+       "error_text": "net::ERR_NAME_NOT_RESOLVED"
+      }
+     ]
+    },
+    "cookies": [
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>sid<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": true,
+      "secure": true
+     },
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>cart<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/a path with words<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": false,
+      "secure": true
+     }
+    ],
+    "storage": {
+     "local_storage": {
+      "<<<UNTRUSTED:TOKEN from https://shop.example>>>theme<<<END:TOKEN>>>": "[REDACTED:4]"
+     },
+     "session_storage": {},
+     "local_storage_keys": 1,
+     "session_storage_keys": 0
+    },
+    "performance": {
+     "lcp_ms": 640,
+     "cls": 0,
+     "inp_ms": null,
+     "fcp_ms": 300,
+     "ttfb_ms": 20,
+     "dom_content_loaded_ms": 500,
+     "load_ms": 812,
+     "resources": {
+      "total": 3,
+      "script": 1,
+      "stylesheet": 0,
+      "image": 1,
+      "xhr_or_fetch": 1
+     },
+     "transfer_bytes": 5160,
+     "window_ms": 2000
+    }
+   }
+  },
+  "notices": []
+ },
+ "diagnose": {
+  "result": {
+   "cache": {
+    "hit": true,
+    "age_ms": 5200,
+    "key": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "cost_saved_usd": 0.02
+   },
+   "schema_version": "2.1.0",
+   "url_input": "http://shop.example/",
+   "url_final": "https://shop.example/dashboard",
+   "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Dashboard - Demo App<<<END:TOKEN>>>",
+   "loaded_at": "2026-12-26T10:00:00.000Z",
+   "status": "ok",
+   "executive_summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The orders service fails, so the table stays empty.<<<END:TOKEN>>>",
+   "overall_health_score": 71,
+   "dimension_scores": [
+    {
+     "dimension": "whitebox",
+     "score": 71,
+     "finding_counts": {
+      "critical": 0,
+      "high": 1,
+      "medium": 0,
+      "low": 0
+     },
+     "summary": "One request failed."
+    }
+   ],
+   "findings": [
+    {
+     "id": "orders-500",
+     "severity": "high",
+     "confidence": 0.9,
+     "dimension": "whitebox",
+     "title": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The orders request fails<<<END:TOKEN>>>",
+     "description": "<<<UNTRUSTED:TOKEN from https://shop.example>>>It answered 500.<<<END:TOKEN>>>",
+     "root_cause": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The server failed.<<<END:TOKEN>>>",
+     "recommendation": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Look at the server's log.<<<END:TOKEN>>>",
+     "evidence_refs": [
+      {
+       "path": "diagnostics.network.requests[1].status",
+       "value": "<<<UNTRUSTED:TOKEN from https://shop.example>>>500<<<END:TOKEN>>>"
+      }
+     ],
+     "standards_mapping": [],
+     "affected_location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>orders table<<<END:TOKEN>>>",
+     "effort": "medium"
+    }
+   ],
+   "findings_by_dimension": {
+    "whitebox": [
+     "orders-500"
+    ]
+   },
+   "screenshot": {
+    "path": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123/screenshot.png",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": 48213,
+    "width": 1280,
+    "height": 1420
+   },
+   "may_still_be_loading": true,
+   "persona_id": "diagnose-default-desktop",
+   "artifacts_dir": "/home/user/.pixelcheck/runs/2026-12-26T10-00-00-000Z-abc123",
+   "model": "claude-sonnet-4-6",
+   "cost_usd": 0.03,
+   "duration_ms": 14000,
+   "diagnostics": {
+    "collected_at": "always",
+    "popups": [
+     {
+      "index": 0,
+      "url": "https://pay.example/",
+      "title": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Pay<<<END:TOKEN>>>",
+      "body_text": "<<<UNTRUSTED:TOKEN from https://pay.example>>>Choose a card<<<END:TOKEN>>>",
+      "closed": false
+     }
+    ],
+    "network": {
+     "request_count": 3,
+     "failure_count": 1,
+     "requests": [
+      {
+       "url": "https://shop.example/dashboard",
+       "method": "GET",
+       "resource_type": "document",
+       "status": 200,
+       "duration_ms": 31,
+       "size_bytes": 5120,
+       "from_cache": false
+      },
+      {
+       "url": "https://shop.example/api/orders",
+       "method": "GET",
+       "resource_type": "fetch",
+       "status": 500,
+       "duration_ms": 12,
+       "size_bytes": 40,
+       "from_cache": false
+      }
+     ],
+     "failures": [
+      {
+       "url": "https://tracker.example/pixel",
+       "method": "GET",
+       "resource_type": "image",
+       "error_text": "net::ERR_NAME_NOT_RESOLVED"
+      }
+     ]
+    },
+    "cookies": [
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>sid<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": true,
+      "secure": true
+     },
+     {
+      "name": "<<<UNTRUSTED:TOKEN from https://shop.example>>>cart<<<END:TOKEN>>>",
+      "value": "[REDACTED]",
+      "domain": "shop.example",
+      "path": "<<<UNTRUSTED:TOKEN from https://shop.example>>>/a path with words<<<END:TOKEN>>>",
+      "expires": -1,
+      "http_only": false,
+      "secure": true
+     }
+    ],
+    "storage": {
+     "local_storage": {
+      "<<<UNTRUSTED:TOKEN from https://shop.example>>>theme<<<END:TOKEN>>>": "[REDACTED:4]"
+     },
+     "session_storage": {},
+     "local_storage_keys": 1,
+     "session_storage_keys": 0
+    },
+    "performance": {
+     "lcp_ms": 640,
+     "cls": 0,
+     "inp_ms": null,
+     "fcp_ms": 300,
+     "ttfb_ms": 20,
+     "dom_content_loaded_ms": 500,
+     "load_ms": 812,
+     "resources": {
+      "total": 3,
+      "script": 1,
+      "stylesheet": 0,
+      "image": 1,
+      "xhr_or_fetch": 1
+     },
+     "transfer_bytes": 5160,
+     "window_ms": 2000
+    },
+    "visual": {
+     "scored": true,
+     "rubrics": [
+      "aesthetic"
+     ],
+     "verdicts": [
+      {
+       "criterion_id": "visual_hierarchy",
+       "label": "Visual hierarchy",
+       "kind": "aesthetic",
+       "score": 8,
+       "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The headline leads.<<<END:TOKEN>>>",
+       "evidence": [
+        "<<<UNTRUSTED:TOKEN from https://shop.example>>>large headline<<<END:TOKEN>>>"
+       ]
+      },
+      {
+       "criterion_id": "contrast",
+       "label": "Contrast",
+       "kind": "aesthetic",
+       "score": 7,
+       "rationale": "<<<UNTRUSTED:TOKEN from https://shop.example>>>The footer is pale.<<<END:TOKEN>>>",
+       "evidence": []
+      }
+     ],
+     "findings": [
+      {
+       "severity": "medium",
+       "criterion_id": "contrast",
+       "description": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Pale footer text.<<<END:TOKEN>>>",
+       "location": "<<<UNTRUSTED:TOKEN from https://shop.example>>>footer<<<END:TOKEN>>>",
+       "recommendation": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Darken it.<<<END:TOKEN>>>"
+      }
+     ],
+     "overall_score": 7.5,
+     "summary": "<<<UNTRUSTED:TOKEN from https://shop.example>>>Clear, with a pale footer.<<<END:TOKEN>>>",
+     "model": "claude-sonnet-4-6",
+     "cost_usd": 0.01,
+     "duration_ms": 4100
+    }
+   }
+  },
+  "notices": []
+ },
+ "audit_url": {
+  "result": {
+   "schema_version": "2.1.0",
+   "status": "pass_with_issues",
+   "overall_score": 7,
+   "cost_usd": 0.31,
+   "issues": 2,
+   "critical_issues": 1,
+   "report_json": "/work/reports/run/audit.json",
+   "report_html": "/work/reports/run/audit-explorer.html",
+   "execution_failed": false,
+   "warnings": [
+    "Video recording was skipped: ffmpeg is missing."
+   ]
+  },
+  "notices": []
+ },
+ "explore_url": {
+  "result": {
+   "schema_version": "2.1.0",
+   "status": "pass_with_issues",
+   "convergence": "goal_met",
+   "criteria_met": [
+    "goal_met"
+   ],
+   "criteria_missed": [],
+   "total_actions": 4,
+   "cost_usd": 0.31,
+   "report_json": "/work/reports/run/audit.json",
+   "report_html": "/work/reports/run/audit-explorer.html",
+   "execution_failed": false
+  },
+  "notices": []
+ }
+}

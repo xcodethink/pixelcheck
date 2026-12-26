@@ -310,8 +310,7 @@
                 }
               },
               "required": [
-                "path",
-                "sha256"
+                "path"
               ],
               "additionalProperties": false
             },
@@ -1077,19 +1076,14 @@
         }
       },
       "required": [
-        "url_input",
         "url_final",
         "title",
-        "loaded_at",
         "status",
         "executive_summary",
         "overall_health_score",
         "dimension_scores",
         "findings",
-        "findings_by_dimension",
         "screenshot",
-        "persona_id",
-        "artifacts_dir",
         "model",
         "cost_usd",
         "duration_ms"

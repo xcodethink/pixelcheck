@@ -307,7 +307,6 @@
                           },
                           "required": [
                             "interactive_count",
-                            "headings",
                             "summary"
                           ],
                           "additionalProperties": false
@@ -398,8 +397,7 @@
                             }
                           },
                           "required": [
-                            "path",
-                            "sha256"
+                            "path"
                           ],
                           "additionalProperties": false
                         },
@@ -1162,23 +1160,13 @@
                     }
                   },
                   "required": [
-                    "url_input",
-                    "url_final",
-                    "title",
-                    "loaded_at",
                     "status",
-                    "rubrics",
-                    "criteria",
                     "verdicts",
                     "findings",
                     "overall_score",
                     "summary",
                     "dom",
                     "console",
-                    "screenshot",
-                    "persona_id",
-                    "artifacts_dir",
-                    "model",
                     "cost_usd",
                     "duration_ms"
                   ],
@@ -1217,8 +1205,7 @@
                     }
                   },
                   "required": [
-                    "path",
-                    "sha256"
+                    "path"
                   ],
                   "additionalProperties": false
                 },
@@ -1259,12 +1246,10 @@
             }
           },
           "required": [
-            "url_input",
             "url_final",
             "title",
             "judge",
-            "screenshot",
-            "artifacts_dir"
+            "screenshot"
           ],
           "additionalProperties": false
         },
@@ -1492,7 +1477,6 @@
                           },
                           "required": [
                             "interactive_count",
-                            "headings",
                             "summary"
                           ],
                           "additionalProperties": false
@@ -1583,8 +1567,7 @@
                             }
                           },
                           "required": [
-                            "path",
-                            "sha256"
+                            "path"
                           ],
                           "additionalProperties": false
                         },
@@ -2347,23 +2330,13 @@
                     }
                   },
                   "required": [
-                    "url_input",
-                    "url_final",
-                    "title",
-                    "loaded_at",
                     "status",
-                    "rubrics",
-                    "criteria",
                     "verdicts",
                     "findings",
                     "overall_score",
                     "summary",
                     "dom",
                     "console",
-                    "screenshot",
-                    "persona_id",
-                    "artifacts_dir",
-                    "model",
                     "cost_usd",
                     "duration_ms"
                   ],
@@ -2402,8 +2375,7 @@
                     }
                   },
                   "required": [
-                    "path",
-                    "sha256"
+                    "path"
                   ],
                   "additionalProperties": false
                 },
@@ -2444,12 +2416,10 @@
             }
           },
           "required": [
-            "url_input",
             "url_final",
             "title",
             "judge",
-            "screenshot",
-            "artifacts_dir"
+            "screenshot"
           ],
           "additionalProperties": false
         },
@@ -3276,15 +3246,12 @@
         "mode",
         "rubrics",
         "criteria",
-        "started_at",
-        "finished_at",
         "status",
         "side_a",
         "side_b",
         "per_criterion",
         "overall_winner",
         "summary",
-        "artifacts_dir",
         "model",
         "cost_usd",
         "duration_ms"

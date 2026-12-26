@@ -139,6 +139,7 @@ import {
   makeInstalledVersionCheck,
   parseServerArgs,
   serverHelp,
+  settingProblems,
   startupLines,
   withNotice,
 } from "./startup.js";
@@ -387,7 +388,7 @@ export async function runMcpServer(jobOptions: JobOptions = {}): Promise<void> {
   const version = getPackageVersion();
   // stderr, not the logger: this line is for a person, whatever LOG_LEVEL
   // says, and stdout belongs to the protocol.
-  for (const line of startupLines(version, Boolean(process.stdin.isTTY))) {
+  for (const line of [...startupLines(version, Boolean(process.stdin.isTTY)), ...settingProblems()]) {
     process.stderr.write(`${line}\n`);
   }
   const installedVersionNotice = makeInstalledVersionCheck(PACKAGE_JSON_PATH, version);

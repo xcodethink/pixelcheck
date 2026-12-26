@@ -298,7 +298,7 @@ reports/2026-04-11_post-deploy/
       |-- video/*.webm              # Session recording
 ```
 
-`audit.json` and every MCP tool response carries a top-level `schema_version` field (SemVer). The contract is documented in [docs/contracts/RESULT_SCHEMA.md](./docs/contracts/RESULT_SCHEMA.md); machine-readable JSON Schemas live in [docs/schemas/](./docs/schemas/) and can be regenerated with `npm run schemas`.
+`audit.json` carries a top-level `schema_version` field (SemVer), and `list_capabilities` gives the version for MCP replies as `result_schema_version`. The contract is documented in [docs/contracts/RESULT_SCHEMA.md](./docs/contracts/RESULT_SCHEMA.md); machine-readable JSON Schemas live in [docs/schemas/](./docs/schemas/) and can be regenerated with `npm run schemas`.
 
 ### WCAG compliance reporting
 
@@ -904,7 +904,7 @@ In every page tool, `timeout_ms` is kept between 100 ms and 10 minutes, an `act`
 
 Every page tool also takes `persona`, an id from `list_personas`. It sets the viewport, locale, timezone and network speed: a page opened as a `3g` persona loads at 1.6 Mbps, so a 1 MB page takes about 5 seconds. Pass `network_profile: "none"` to keep the persona and load at full speed.
 
-Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (post-redirect), `title`, `dom` (interactive count + headings + summary), `console.errors`, `screenshot` (path, sha256, width and height), `diagnostics`, and `note` (the goal answer when set). Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
+Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (and `url_input` when the page is at another address than the one you gave), `title`, `dom` (interactive count + summary with the headings + visible text), `console.errors`, `screenshot` (its path), `diagnostics`, and `note` (the goal answer when set). Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
 
 With `inline_image: true`, a `see` or `act` reply also holds the screenshot as a JPEG of at most 1 MB, for a client whose model can look at images. A page taller than about 1,700 px is cut into parts of 1,400 px at full size, because text on a long page scaled down to one image cannot be read. The reply holds part 1, or the one `image_part` names, and gives the files of all the parts. A window wider than 1,568 px is scaled down, and the reply says so. For `act` it is the screenshot taken after the last step. Set `PIXELCHECK_INLINE_IMAGE=1` to make it the default. An error reply holds no image; it names the file.
 
@@ -1370,8 +1370,7 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
 
 ```jsonc
 {
-  "schema_version": "3.0.0",
-  "server": { "name": "pixelcheck", "version": "3.0.0" },
+  "server": { "name": "pixelcheck", "version": "5.0.0" },
   "result_schema_version": "3.0.0",
   "tools": [
     {
@@ -1384,8 +1383,8 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
     /* …one row per tool */
   ],
   "env": [
-    { "name": "ANTHROPIC_API_KEY", "description": "...", "scope": "auth", "default": "" }
-    /* …29 more across auth / network / browser / artifacts / cache / cost_guard / reports / memory / logging */
+    { "name": "ANTHROPIC_API_KEY", "description": "...", "scope": "auth" }
+    /* …37 more across auth / network / browser / artifacts / cache / cost_guard / reports / memory / logging */
   ],
   "cache": { "enabled": true, "ttl_ms_default": 86400000, "path": "~/.pixelcheck/result-cache.db" }
 }
@@ -1393,7 +1392,7 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
 
 **Pure introspection.** No LLM, no browser, no probe of secret presence. Secret env vars are *named* (so you know what to set) but values are never returned. The cache file path *is* exposed because paths are not secrets — agents writing diagnostic / cleanup scripts genuinely need them. See [ADR-016](./docs/decisions/ADR-016-mcp-self-describe.md) for design rationale, including why `tools/list` keeps the strict-spec subset and why runtime secret-presence is deliberately not probed.
 
-Every tool response carries a top-level `schema_version` field per [docs/contracts/RESULT_SCHEMA.md](./docs/contracts/RESULT_SCHEMA.md). Two parallel tool calls in one server process see independent run-USD cost caps (per [ADR-009](./docs/decisions/ADR-009-concurrency-safety.md)) but share the persistent daily ledger.
+Replies leave out what an AI has no use for or has been told already, such as the folder of the call or an address that did not change; [What an MCP reply leaves out](./docs/contracts/RESULT_SCHEMA.md#what-an-mcp-reply-leaves-out) lists every field, and `PIXELCHECK_REPLY=v4` brings them back. Two parallel tool calls in one server process see independent run-USD cost caps (per [ADR-009](./docs/decisions/ADR-009-concurrency-safety.md)) but share the persistent daily ledger.
 
 Adding a new tool: drop a file under `src/mcp/tools/<name>.ts` exporting a `ToolDefinition`, then push it into `ALL_TOOLS` in `src/mcp/server.ts`. See [ADR-010](./docs/decisions/ADR-010-mcp-tool-registry.md) for the registry rationale.
 
@@ -1440,6 +1439,7 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 | `PIXELCHECK_JUDGE_BY` | unset | Who does those five: `caller`, the AI that calls the tool, at no cost, or `model`. Unset, it is a model when `ANTHROPIC_API_KEY` is set and the caller when it is not. A call's `judge_by` argument wins over it. |
 | `PIXELCHECK_HOME` | `~/.pixelcheck` | Folder for PixelCheck's own files: caches, the cost ledger, per-call artifacts and notices. |
 | `PIXELCHECK_DIAGNOSTICS` | `summary` | `full` puts all page diagnostics in the replies of `see` and `act`, in place of a one-line summary and the path of a file. A call's `diagnostics` argument wins over it. |
+| `PIXELCHECK_REPLY` | unset | `v4` makes MCP replies have every field they had in 4.0, page diagnostics included, for scripts that read them. It goes away in 6.0. |
 | `PIXELCHECK_INLINE_IMAGE` | unset | `1` puts the screenshot in the replies of `see` and `act` as an image. A call's `inline_image` argument wins over it. |
 | `PIXELCHECK_MAX_SESSIONS` | `3` | How many browser sessions one MCP server keeps open at once. All servers on the machine together keep at most 6, or this number when it is higher. |
 | `PIXELCHECK_SESSION_IDLE_MINUTES` | `30` | Minutes without a call after which a session is closed. |

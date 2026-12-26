@@ -40,17 +40,27 @@ type OnlyIn<A, B> = Exclude<keyof A, keyof B>;
 // Every result schema marks `schema_version` optional so that results written
 // before the field existed still parse. The code always sets it.
 
+/**
+ * Fields the code always sets, and an MCP reply may leave out
+ * (src/mcp/reply-shape.ts), so the schemas do not require them: these, and
+ * inside `screenshot`, `layout` and `dom` a picture's checksum and the headings.
+ */
+type LeftOutOfReplies = "url_input" | "persona_id" | "artifacts_dir" | "screenshot" | "layout" | "dom";
+
 describe("hand-written result types match their zod schemas", () => {
   it("SeeResult and SeeResultSchema", () => {
     expectTypeOf<Misfits<SeeResult, SeeResultShape>>().toEqualTypeOf<never>();
-    expectTypeOf<Misfits<SeeResultShape, SeeResult>>().toEqualTypeOf<"schema_version">();
+    expectTypeOf<Misfits<SeeResultShape, SeeResult>>().toEqualTypeOf<"schema_version" | "loaded_at" | LeftOutOfReplies>();
     expectTypeOf<OnlyIn<SeeResult, SeeResultShape>>().toEqualTypeOf<never>();
     expectTypeOf<OnlyIn<SeeResultShape, SeeResult>>().toEqualTypeOf<never>();
   });
 
   it("ActResult and ActResultSchema", () => {
     expectTypeOf<Misfits<ActResult, ActResultShape>>().toEqualTypeOf<never>();
-    expectTypeOf<Misfits<ActResultShape, ActResult>>().toEqualTypeOf<"schema_version">();
+    // `steps` for what the next test names.
+    expectTypeOf<Misfits<ActResultShape, ActResult>>().toEqualTypeOf<
+      "schema_version" | "started_at" | "finished_at" | "steps" | LeftOutOfReplies
+    >();
     expectTypeOf<OnlyIn<ActResult, ActResultShape>>().toEqualTypeOf<never>();
     // The schema keeps the optional cache annotation every primitive result
     // has; `act` is never cached, so its interface leaves it out.
@@ -59,7 +69,7 @@ describe("hand-written result types match their zod schemas", () => {
 
   it("ActStepResult and ActStepResultSchema", () => {
     expectTypeOf<Misfits<ActStepResult, ActStepResultShape>>().toEqualTypeOf<never>();
-    expectTypeOf<Misfits<ActStepResultShape, ActStepResult>>().toEqualTypeOf<never>();
+    expectTypeOf<Misfits<ActStepResultShape, ActStepResult>>().toEqualTypeOf<"cost_usd" | "screenshot">();
     expectTypeOf<OnlyIn<ActStepResult, ActStepResultShape>>().toEqualTypeOf<never>();
     expectTypeOf<OnlyIn<ActStepResultShape, ActStepResult>>().toEqualTypeOf<never>();
   });
@@ -69,7 +79,7 @@ describe("hand-written result types match their zod schemas", () => {
     // The schema echoes the caller's JSON Schema back as any value; the
     // interface types it as the subset `extract` accepts.
     expectTypeOf<Misfits<ExtractResultShape, ExtractResult>>().toEqualTypeOf<
-      "schema_version" | "schema_used"
+      "schema_version" | "schema_used" | "loaded_at" | LeftOutOfReplies
     >();
     expectTypeOf<OnlyIn<ExtractResult, ExtractResultShape>>().toEqualTypeOf<never>();
     expectTypeOf<OnlyIn<ExtractResultShape, ExtractResult>>().toEqualTypeOf<never>();

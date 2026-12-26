@@ -89,7 +89,7 @@ const look = async (page?: string): Promise<{ refs: Refs; lines: string[]; text:
   expect(json).toMatchObject({ status: "ok", refs: { list: expect.stringMatching(/^<<<UNTRUSTED:/) } });
   const refs = json.refs as Refs;
   const lines = /^<<<[^>]*>>>([^]*)<<<END:/.exec(refs.list)![1]!.split("\n");
-  return { refs, lines, text: JSON.stringify(json), dir: json.artifacts_dir as string };
+  return { refs, lines, text: JSON.stringify(json), dir: path.dirname((json.screenshot as { path: string }).path) };
 };
 /** The lines without their numbers, which are the browser's to choose. */
 const unnumbered = (lines: string[]): string[] => lines.map((l) => l.replace(/\[f?\d*e\d+\]/, "[]"));

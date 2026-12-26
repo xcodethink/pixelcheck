@@ -69,7 +69,6 @@
               },
               "required": [
                 "interactive_count",
-                "headings",
                 "summary"
               ],
               "additionalProperties": false
@@ -160,8 +159,7 @@
                 }
               },
               "required": [
-                "path",
-                "sha256"
+                "path"
               ],
               "additionalProperties": false
             },
@@ -332,8 +330,7 @@
                 }
               },
               "required": [
-                "path",
-                "sha256"
+                "path"
               ],
               "additionalProperties": false
             }
@@ -1211,17 +1208,13 @@
         }
       },
       "required": [
-        "url_input",
         "url_final",
         "title",
-        "loaded_at",
         "status",
         "dom",
         "console",
         "screenshot",
         "note",
-        "persona_id",
-        "artifacts_dir",
         "cost_usd",
         "duration_ms"
       ],

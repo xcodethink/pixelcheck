@@ -46,10 +46,9 @@ describe("MCP see — arg mapping + persona resolution", () => {
     expect(o.persona).toBeUndefined();
   });
 
-  it("returns a stamped (schema_version) JSON ToolResult", async () => {
+  it("returns a JSON ToolResult", async () => {
     const res = await seeTool.handler({ url: "https://example.com" });
     const body = JSON.parse(textOf(res.content[0]));
-    expect(body.schema_version).toBeDefined();
     expect(body.ok).toBe(true);
   });
 
