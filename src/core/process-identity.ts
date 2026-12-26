@@ -1,0 +1,162 @@
+/**
+ * Which process wrote a record, in a form another process can check later.
+ *
+ * Folders and files left behind by a process that was killed are cleaned up
+ * by the next one, which must be sure the owner is gone. A pid does not say
+ * so: the system reuses the numbers. An identity is the pid and when the
+ * process started, so a new process under an old number is not taken for
+ * the old one. When it cannot be told, the answer is "unknown", and nothing
+ * is cleaned up on an unknown.
+ */
+import { execFile } from "node:child_process";
+import * as fs from "node:fs";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+export interface ProcessIdentity {
+  pid: number;
+  /**
+   * When the process started, comparable only by {@link stillRunning}; null
+   * where it cannot be read (Windows).
+   *
+   * Linux: `linux/<boot id>/<pid namespace>/<clock ticks since boot>`. The
+   * boot tells a restarted machine apart, the namespace another container
+   * that shares the folder and has its own pid numbers.
+   * macOS and the rest: `epoch/<milliseconds>`.
+   */
+  start: string | null;
+}
+
+/** `ps` prints whole seconds, and Node reads its own start a moment after the system does. */
+const START_TOLERANCE_MS = 3_000;
+
+/** Fields of `/proc/<pid>/stat` after the command, which is in brackets and may hold spaces. */
+function linuxStartTicks(pid: number | "self"): string | null {
+  const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf-8");
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  const ticks = fields[19];
+  return ticks !== undefined && /^\d+$/.test(ticks) ? ticks : null;
+}
+
+let linuxPlace: string | null | undefined;
+
+/** This machine's boot and this process's pid namespace. */
+function ownLinuxPlace(): string | null {
+  if (linuxPlace !== undefined) return linuxPlace;
+  try {
+    const boot = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf-8").trim();
+    const namespace = fs.readlinkSync("/proc/self/ns/pid").replace(/\D/g, "");
+    linuxPlace = boot && namespace ? `linux/${boot}/${namespace}` : null;
+  } catch {
+    linuxPlace = null;
+  }
+  return linuxPlace;
+}
+
+function linuxStart(pid: number | "self"): string | null {
+  const place = ownLinuxPlace();
+  if (!place) return null;
+  try {
+    const ticks = linuxStartTicks(pid);
+    return ticks ? `${place}/${ticks}` : null;
+  } catch {
+    return null;
+  }
+}
+
+let own: ProcessIdentity | undefined;
+
+/** The identity of this process. Starts nothing, so it can be written at once. */
+export function ownIdentity(): ProcessIdentity {
+  if (!own) {
+    let start: string | null = null;
+    if (process.platform === "linux") start = linuxStart("self");
+    else if (process.platform !== "win32") start = `epoch/${Math.round(performance.timeOrigin)}`;
+    own = { pid: process.pid, start };
+  }
+  return { ...own };
+}
+
+/** The identity of a running process; `start` is null when it cannot be read. */
+export async function identityOf(pid: number): Promise<ProcessIdentity> {
+  if (process.platform === "linux") return { pid, start: linuxStart(pid) };
+  if (process.platform === "win32") return { pid, start: null };
+  try {
+    // The date is printed in the user's language and time zone unless told otherwise.
+    const { stdout } = await execFileAsync("ps", ["-o", "lstart=", "-p", String(pid)], {
+      env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+    });
+    const at = Date.parse(`${stdout.trim()} UTC`);
+    return { pid, start: Number.isFinite(at) ? `epoch/${at}` : null };
+  } catch {
+    return { pid, start: null };
+  }
+}
+
+/** Whether any process has this pid now. */
+function pidInUse(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM: it exists and belongs to another user.
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Whether two starts are of one process; null when that cannot be told. */
+function sameStart(recorded: string, current: string): boolean | null {
+  const a = recorded.split("/");
+  const b = current.split("/");
+  if (a[0] !== b[0] || a.length !== b.length) return null;
+  if (a[0] === "linux") return a[3] === b[3];
+  if (a[0] !== "epoch") return null;
+  const apart = Math.abs(Number(a[1]) - Number(b[1]));
+  return Number.isFinite(apart) ? apart <= START_TOLERANCE_MS : null;
+}
+
+/**
+ * Whether the process with this identity is still running. "unknown" when
+ * the pid is in use and it cannot be told by whom, or when the record is
+ * from another container.
+ */
+export async function stillRunning(identity: ProcessIdentity): Promise<"yes" | "no" | "unknown"> {
+  const { pid, start } = identity;
+  if (!Number.isInteger(pid) || pid <= 0) return "unknown";
+  if (process.platform === "linux") {
+    // Without the boot and the namespace the pid may be another container's.
+    const [, boot, namespace] = start?.split("/") ?? [];
+    const [, ownBoot, ownNamespace] = ownLinuxPlace()?.split("/") ?? [];
+    if (!boot || !namespace || !ownBoot) return "unknown";
+    if (boot !== ownBoot) return "no";
+    if (namespace !== ownNamespace) return "unknown";
+  }
+  if (!pidInUse(pid)) return "no";
+  if (start === null) return "unknown";
+  const current = pid === process.pid ? ownIdentity() : await identityOf(pid);
+  if (current.start === null) return "unknown";
+  const same = sameStart(start, current.start);
+  return same === null ? "unknown" : same ? "yes" : "no";
+}
+
+/** The command lines of all running processes, or null where they cannot be listed. */
+export async function commandLines(): Promise<string[] | null> {
+  if (process.platform === "win32") return null;
+  try {
+    if (process.platform === "linux") {
+      // Read from /proc: a slim container has no `ps`.
+      const lines: string[] = [];
+      for (const name of await fs.promises.readdir("/proc")) {
+        if (!/^\d+$/.test(name)) continue;
+        const raw = await fs.promises.readFile(`/proc/${name}/cmdline`, "utf-8").catch(() => "");
+        if (raw) lines.push(raw.split("\0").join(" ").trim());
+      }
+      return lines;
+    }
+    const { stdout } = await execFileAsync("ps", ["-A", "-ww", "-o", "args="], { maxBuffer: 32 * 1024 * 1024 });
+    return stdout.split("\n");
+  } catch {
+    return null;
+  }
+}

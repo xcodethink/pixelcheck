@@ -77,6 +77,7 @@ export function thrownToolError(name: string, err: unknown): ToolResult {
 }
 import { getPackageVersion, PACKAGE_JSON_PATH } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
+import { sweepAtStart } from "../core/temp-dir.js";
 import { ToolRegistry, type ToolCallContext, type ToolDefinition } from "./registry.js";
 import { auditUrlTool } from "./tools/audit-url.js";
 import { exploreUrlTool } from "./tools/explore-url.js";
@@ -392,6 +393,8 @@ export async function runMcpServer(): Promise<void> {
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
+
+  sweepAtStart();
 }
 
 // ─────────────────────────────────────────────────────────────

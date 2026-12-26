@@ -6,7 +6,6 @@
  * capture the ending state and hand it to the evaluator for pass/fail judgment.
  */
 
-import * as path from "node:path";
 import * as fs from "node:fs";
 import type { BenchmarkTask } from "./task.js";
 import type { TaskExecution } from "./runner.js";
@@ -18,6 +17,7 @@ import { AgentEventBus } from "../agent/events.js";
 import { runAutonomousLoop } from "../agent/agent-loop.js";
 import { resolvePersonaSecrets } from "../core/persona.js";
 import { getStripeSecrets } from "../core/secrets.js";
+import { createOwnedTempDir } from "../core/temp-dir.js";
 
 /**
  * The default executor invoked by the `benchmark` CLI command. Exported
@@ -31,7 +31,7 @@ export async function executeBenchmarkTask(
   const start = Date.now();
   const scenario = taskToScenario(task);
 
-  const tmpOut = fs.mkdtempSync(path.join(process.cwd(), ".benchmark-tmp-"));
+  const tmpOut = createOwnedTempDir(".benchmark-tmp-", process.cwd());
   const resolvedPersona = resolvePersonaSecrets(persona);
   const eventBus = new AgentEventBus(`bench_${task.task_id}`);
   const stripeSecrets = getStripeSecrets();

@@ -30,6 +30,7 @@ import { createRequire } from "node:module";
 import { URL } from "node:url";
 import { getLogger } from "./logger.js";
 import { withFileLock } from "./file-lock.js";
+import { createOwnedTempDir, markBrowserTempDirs } from "./temp-dir.js";
 import { CallCancelledError, callSignal, throwIfCallCancelled } from "./call-scope.js";
 import { closeOnCallCancel, killProcessGroup, launchMarkerArg } from "./browser/close-on-cancel.js";
 import { guardLaunchArgs } from "./net-guard/launch-args.js";
@@ -546,7 +547,7 @@ export async function ensureHeadlessShell(opts: {
  * between the download and the extraction.
  */
 function privateDownloadDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "pixelcheck-download-"));
+  return createOwnedTempDir("pixelcheck-download-");
 }
 
 /**
@@ -958,6 +959,7 @@ export async function launchWithBrowserAutoInstall<T>(
     starting = false;
     signal?.removeEventListener("abort", killWhileStarting);
   }
+  markBrowserTempDirs(launched);
   return closeOnCallCancel(launched, marker);
 }
 

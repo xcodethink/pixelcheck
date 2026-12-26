@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   half written. Only one process at a time can now take a lock away. A lock
   file that cannot be read for a moment, as happens on Windows, is waited
   for instead of being treated as abandoned.
+- **Temporary folders of a killed process are deleted.** A PixelCheck
+  process that was killed left its temporary folders behind for good: a
+  browser profile holding the cookies of the sites an audit visited, a
+  browser download, a benchmark's output, and the two folders Playwright
+  makes for each browser. They now record which process they belong to.
+  The MCP server deletes the ones whose process is gone when it starts, and
+  so does any run that makes such a folder. Folders of a running process,
+  and folders without a record, are left alone.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 

@@ -98,6 +98,7 @@ export default defineConfig({
       "tests/integration/whitebox-storage-bounds.test.ts",
       "tests/integration/console-errors-once.test.ts",
       "tests/integration/capture-consistency.test.ts",
+      "tests/integration/temp-dirs-after-kill.test.ts",
       "tests/integration/tool-screenshot-masking.test.ts",
       "tests/integration/dom-summary-shown.test.ts",
     ],

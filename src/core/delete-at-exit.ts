@@ -16,7 +16,8 @@ import * as fs from "node:fs";
  * and if nothing else listens, deletes the folders, stops listening and
  * sends the signal again, so the process ends as the signal would have
  * ended it. With no folder pending it does not listen. A process killed
- * outright (SIGKILL) runs nothing.
+ * outright (SIGKILL) runs nothing; its folder is deleted by the next start
+ * (temp-dir.ts).
  *
  * Chromium can hold files for a moment after it exits, so each deletion is
  * retried as the owner's is.
