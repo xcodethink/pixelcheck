@@ -408,6 +408,33 @@
                         }
                       ]
                     },
+                    "page_problem": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "captcha",
+                            "bot_check",
+                            "blocked",
+                            "captcha_in_form",
+                            "blank"
+                          ]
+                        },
+                        "evidence": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "evidence"
+                      ],
+                      "additionalProperties": false
+                    },
                     "persona_id": {
                       "type": "string"
                     },
@@ -1092,6 +1119,33 @@
                   "type": "null"
                 }
               ]
+            },
+            "page_problem": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "captcha",
+                    "bot_check",
+                    "blocked",
+                    "captcha_in_form",
+                    "blank"
+                  ]
+                },
+                "evidence": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "evidence"
+              ],
+              "additionalProperties": false
             },
             "artifacts_dir": {
               "type": "string"
@@ -1432,6 +1486,33 @@
                         }
                       ]
                     },
+                    "page_problem": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "captcha",
+                            "bot_check",
+                            "blocked",
+                            "captcha_in_form",
+                            "blank"
+                          ]
+                        },
+                        "evidence": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "evidence"
+                      ],
+                      "additionalProperties": false
+                    },
                     "persona_id": {
                       "type": "string"
                     },
@@ -2116,6 +2197,33 @@
                   "type": "null"
                 }
               ]
+            },
+            "page_problem": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "captcha",
+                    "bot_check",
+                    "blocked",
+                    "captcha_in_form",
+                    "blank"
+                  ]
+                },
+                "evidence": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "evidence"
+              ],
+              "additionalProperties": false
             },
             "artifacts_dir": {
               "type": "string"

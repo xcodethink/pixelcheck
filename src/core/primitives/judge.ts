@@ -28,6 +28,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 
 import { getLogger } from "../logger.js";
+import type { PageProblem } from "../block-page.js";
 import { callVision, extractJson, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti } from "../image.js";
 import { readScreenshotFile } from "../screenshot-file.js";
@@ -386,6 +387,7 @@ export interface JudgeSubject {
   dom: JudgeResult["dom"];
   console: JudgeResult["console"];
   screenshot: JudgeResult["screenshot"];
+  page_problem?: PageProblem;
   persona_id: string;
   artifacts_dir: string;
 }
@@ -468,6 +470,7 @@ export async function captureSubject(
     throw new Error("judge: no screenshot available — capture failed or path missing");
   }
   subject.screenshot = captured.screenshot;
+  subject.page_problem = captured.page_problem;
   return {
     screenshot: fs.readFileSync(captured.screenshot.path),
     // see's own per-call cost (typically 0 here since no goal is set).
@@ -545,6 +548,7 @@ export function judgeResult(subject: JudgeSubject, outcome: JudgeOutcome): Judge
     dom: subject.dom,
     console: subject.console,
     screenshot: subject.screenshot,
+    ...(subject.page_problem ? { page_problem: subject.page_problem } : {}),
     persona_id: subject.persona_id,
     artifacts_dir: runDir,
     model,
@@ -652,6 +656,7 @@ export async function requestJudge(opts: JudgeOptions): Promise<JudgementRequest
       url_final: subject.url_final,
       title: subject.title,
       ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
+      ...(subject.page_problem ? { page_problem: subject.page_problem } : {}),
       artifacts_dir: subject.artifacts_dir,
     });
   } catch (err) {

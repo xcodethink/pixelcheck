@@ -24,7 +24,7 @@ import {
 import { whoJudges } from "../../core/judgement/request.js";
 import { SeeResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
-import { pageStatusNotice } from "../page-status-notice.js";
+import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { INLINE_IMAGE_ARGS, inlineImage, wantedPart, withInlineImage } from "../inline-image.js";
 import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
@@ -189,7 +189,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
   const reply = pageReply(asked, diagnosticsMode(args.diagnostics));
   const text = stampedTextResult("SeeResult", SeeResultSchema, reply.result);
   const stamped = withNotice(withInlineImage(text, image.blocks), reply.notice);
-  return withNotices(withNotice(stamped, pageStatusNotice(result)), notices);
+  return withNotices(withNotice(stamped, pageNotice(result)), notices);
 }
 
 export const seeTool: ToolDefinition<ToolContent> = {

@@ -28,6 +28,7 @@ import {
   type CompareResult,
   type CompareSideInput,
 } from "../../core/primitives/compare.js";
+import { explainProblem } from "../../core/block-page.js";
 import type { ExistingCapture } from "../../core/primitives/judge.js";
 import type { WaitFor } from "../../core/primitives/see.js";
 import {
@@ -225,6 +226,15 @@ function asCustomCriteria(
   return out.length > 0 ? out : undefined;
 }
 
+/** Which sides are not the page that was asked for. */
+function sidesNotice(result: Partial<CompareResult>): string | null {
+  const lines = (["a", "b"] as const).flatMap((side) => {
+    const problem = result[`side_${side}`]?.page_problem;
+    return problem ? [`Side ${side}: ${explainProblem(problem)}`] : [];
+  });
+  return lines.length > 0 ? lines.join("\n") : null;
+}
+
 /** The reply to an answer: the winners worked out from it, without what the caller already has. */
 function answeredReply(result: CompareResult): ToolResult {
   const { per_criterion, summary, not_scored, ...pages } = result;
@@ -235,6 +245,9 @@ function answeredReply(result: CompareResult): ToolResult {
     `The first page was side ${first}, the second side ${first === "a" ? "b" : "a"}. ${savedAs(result, "compare.json")}`,
   );
 }
+
+const compareReply = (result: CompareResult): ToolResult =>
+  withNotice(stampedTextResult("CompareResult", CompareResultSchema, markPageText(result)), sidesNotice(result));
 
 async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
   if (isFollowUp("compare", args)) return followUpReply("compare", args, answerCompare, answeredReply);
@@ -264,10 +277,10 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
   if (whoJudges(args.judge_by) === "caller") {
     const asked = await requestCompare(opts);
     if ("judgement_id" in asked) return requestReply(asked, args.image_part);
-    return stampedTextResult("CompareResult", CompareResultSchema, markPageText(asked));
+    return compareReply(asked);
   }
   const result = await compare(opts);
-  return stampedTextResult("CompareResult", CompareResultSchema, markPageText(result));
+  return compareReply(result);
 }
 
 export const compareTool: ToolDefinition<ToolContent> = {

@@ -135,6 +135,26 @@ waited for, since that action waits for its own element, and with an
 explicit `wait_for` on the call no step is. The wait is not part of the
 step's `duration_ms`.
 
+### `page_problem`
+
+Set on `SeeResult`, `ActResult`, `ExtractResult`, `JudgeResult`,
+`DiagnoseResult`, each side of a `CompareResult` and a `JudgementRequest`
+when the page that was read is not what a visitor would come for:
+
+- `captcha`, `bot_check`, `blocked`: a CAPTCHA, a check of the browser or a
+  refusal is in the page's place.
+- `captcha_in_form`: an ordinary page with a CAPTCHA next to its form.
+- `blank`: no text, picture or control on the page.
+
+`evidence` holds at least one entry: the signs the first four were told by
+(two at least), or why a blank page is blank. The entries are PixelCheck's
+words, never the page's. The field does not change `status`: the call
+worked. It is absent for an ordinary page, and also for a block page that
+shows fewer than two known signs, so its absence is no proof of the page.
+
+With the default wait, a call that meets a check of the browser waits up to
+15 seconds for it to end, and then for the page behind it to settle.
+
 `navigated_to` on an `act` step is the page's address after the step, with
 credentials redacted. It is there only when the address changed during the
 step (or the wait after it), a `goto` step included, and not when the steps

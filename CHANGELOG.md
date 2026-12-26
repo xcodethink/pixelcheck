@@ -38,6 +38,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read. It works in a `session` too, and the page does not notice. The result
   says in `zoom` what is shown. An element that is not there and one that is
   not visible are told apart.
+- **A CAPTCHA is no longer reviewed as if it were the page.** When a site
+  answers with a CAPTCHA, a check of the browser or a refusal, `see`, `act`,
+  `extract`, `judge`, `compare` and `diagnose` say so at the end of the
+  reply, with what to do, and in `page_problem`. A check of the browser that
+  lets the visitor through is waited for, up to 15 seconds. It takes two
+  signs to call a page one of these. A blank page is told too, with the
+  reason. PixelCheck does not solve CAPTCHAs.
 - `extract` needs no optional component when the caller finds the data. The
   reply holds all of the page's visible text, links and controls up to 20,000
   characters, and names a file with the rest.

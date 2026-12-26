@@ -1,5 +1,8 @@
 /**
- * Say when the page a tool read answered with an HTTP error status.
+ * Say when the page a tool read is not the page that was asked for: a
+ * CAPTCHA, a check of the browser or a refusal in its place, a blank page
+ * (core/block-page.ts tells them), or a page that answered with an HTTP
+ * error status, which the rest of this comment is about.
  *
  * A page tool's `status` says whether the call worked, not what the site
  * answered: a URL that answers 404 or 500 still opens, and the reply says
@@ -25,6 +28,7 @@
  */
 import { STATUS_CODES } from "node:http";
 
+import { explainProblem, type PageProblem } from "../core/block-page.js";
 import { bypassesUpstream, upstreamFromEnv } from "../core/net-guard/policy.js";
 import { classifyHost, isLocalhostName, reachesThisMachine } from "../core/url-guard.js";
 import { redactUrl } from "../core/url-redaction.js";
@@ -33,6 +37,7 @@ import { redactUrl } from "../core/url-redaction.js";
 interface PageReply {
   status?: string;
   url_final?: string;
+  page_problem?: PageProblem;
   diagnostics?: {
     network?: {
       requests?: ReadonlyArray<{ url: string; resource_type?: string; status: number | null }>;
@@ -123,4 +128,14 @@ export function pageStatusNotice(reply: PageReply, env: NodeJS.ProcessEnv = proc
     );
   }
   return answered + "The reply describes the page the site sent with that status, not a page that loaded normally.";
+}
+
+/** A line for the end of the reply when the page is not what was asked for; otherwise null. */
+export function pageNotice(reply: PageReply): string | null {
+  const { page_problem: problem } = reply;
+  if (!problem) return pageStatusNotice(reply);
+  const said = explainProblem(problem);
+  // The other kinds name the status among their evidence.
+  const status = problem.kind === "blank" || problem.kind === "captcha_in_form" ? pageStatusNotice(reply) : null;
+  return status ? `${said} ${status}` : said;
 }

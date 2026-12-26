@@ -37,6 +37,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 
 import { getLogger } from "../logger.js";
+import { explainProblem, type PageProblem } from "../block-page.js";
 import { callVision, extractJson } from "../llm.js";
 import { compressForVision } from "../image.js";
 import { readScreenshotFile } from "../screenshot-file.js";
@@ -292,16 +293,18 @@ function compareSubject(opts: CompareOptions, mode: CompareMode): CompareSubject
 /** One side as the result holds it. */
 function compareSide(
   input: CompareSideInput,
-  capture: ExistingCapture | null,
+  capture: SideCapture | null,
   judged: JudgeResultShape | null,
   dir: string,
 ): CompareSide {
+  const problem = judged?.page_problem ?? capture?.page_problem;
   return {
     url_input: capture?.url_input ?? input.url ?? "",
     url_final: capture?.url_final ?? input.url ?? "",
     title: capture?.title ?? "",
     judge: judged,
     screenshot: judged?.screenshot ?? captureToScreenshot(capture),
+    ...(problem ? { page_problem: problem } : {}),
     artifacts_dir: judged?.artifacts_dir ?? dir,
   };
 }
@@ -369,8 +372,8 @@ export async function compare(opts: CompareOptions): Promise<CompareResult> {
   let judgeA: JudgeResultShape | null = null;
   let judgeB: JudgeResultShape | null = null;
 
-  let sideACapture: ExistingCapture | null = opts.a.capture ?? null;
-  let sideBCapture: ExistingCapture | null = opts.b.capture ?? null;
+  let sideACapture: SideCapture | null = opts.a.capture ?? null;
+  let sideBCapture: SideCapture | null = opts.b.capture ?? null;
 
   try {
     if (mode === "double_blind") {
@@ -499,6 +502,10 @@ export async function requestCompare(opts: CompareOptions): Promise<JudgementReq
     );
     const images = numbered([...parts[first], ...parts[second]]);
     const answerFormat = compareAnswerFormat(criteria);
+    const problem = (side: "a" | "b", which: string): string[] => {
+      const found = captured[side]?.page_problem;
+      return found ? [`${which} page: ${explainProblem(found)}`] : [];
+    };
     const material: CompareMaterial = {
       subject,
       sides: sides(),
@@ -511,6 +518,8 @@ export async function requestCompare(opts: CompareOptions): Promise<JudgementReq
       how_to_answer: [
         "Two pages, shown as the first and the second in an order picked at random; the result says which was which.",
         lookAtImages("compare", images),
+        ...problem(first, "First"),
+        ...problem(second, "Second"),
         "Score both pages on every criterion from 0 to 10; 10 is best, and for a dark pattern it means there is none. Give each criterion a one-sentence rationale naming what you saw on each page.",
         ...(criteria.some(mayAnswerCannotTell) ? [CANNOT_TELL_RULE] : []),
         READING_RULES,
@@ -649,7 +658,7 @@ function captureToScreenshot(
 }
 
 /** A side's capture, and whether its page was still changing when taken. */
-type SideCapture = ExistingCapture & { may_still_be_loading?: boolean };
+type SideCapture = ExistingCapture & { may_still_be_loading?: boolean; page_problem?: PageProblem };
 
 /**
  * Capture one side without judging it: its screenshot, DOM and console with
@@ -700,6 +709,7 @@ async function ensureCapture(
       dom: captured.dom,
       console: captured.console,
       may_still_be_loading: captured.may_still_be_loading,
+      page_problem: captured.page_problem,
     };
   }
   // A test that replaces judge gets it called for the capture.

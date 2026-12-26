@@ -49,7 +49,7 @@ import {
   withoutPage,
 } from "../judgement-reply.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
-import { pageStatusNotice } from "../page-status-notice.js";
+import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
@@ -214,12 +214,12 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
     const asked = await requestDiagnose(opts);
     if ("judgement_id" in asked) {
       const { subject } = openJudgement<DiagnoseMaterial>("diagnose", asked.judgement_id).material;
-      return withNotice(await requestReply(asked, args.image_part), pageStatusNotice({ ...subject, status: "ok" }));
+      return withNotice(await requestReply(asked, args.image_part), pageNotice({ ...subject, status: "ok" }));
     }
     return stampedTextResult("DiagnoseResult", DiagnoseResultSchema, markPageText(asked));
   }
   const result = await diagnose(opts);
-  return withNotice(stampedTextResult("DiagnoseResult", DiagnoseResultSchema, markPageText(result)), pageStatusNotice(result));
+  return withNotice(stampedTextResult("DiagnoseResult", DiagnoseResultSchema, markPageText(result)), pageNotice(result));
 }
 
 export const diagnoseTool: ToolDefinition<ToolContent> = {

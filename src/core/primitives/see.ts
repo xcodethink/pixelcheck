@@ -33,6 +33,7 @@ import { type Page } from "playwright";
 
 import { getLogger } from "../logger.js";
 import { launchAndOpenPage } from "../browser/open-page.js";
+import { findPageProblem, type PageProblem } from "../block-page.js";
 import { throwIfCallCancelled } from "../call-scope.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
@@ -210,6 +211,8 @@ export interface SeeResult {
    *  showing a loading indicator, or, with that wait, when the page changed
    *  between its screenshot and the reads that follow it. Absent otherwise. */
   may_still_be_loading?: boolean;
+  /** A CAPTCHA, a check of the browser or a refusal in place of the page asked for, or a blank page and why. Absent for an ordinary page. */
+  page_problem?: PageProblem;
   note: string | null;
   /** Set only in an MCP reply to a call with a goal that no model answered. */
   goal_for_caller?: string;
@@ -392,6 +395,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
   let note: string | null = null;
   let layout: PageLayout | undefined;
   let mayStillBeLoading = false;
+  let pageProblem: PageProblem | undefined;
   let visualState: SeeResult["visual_state"] = undefined;
   let keyElements: SeeResult["key_elements"] = undefined;
   let costUsd = 0;
@@ -586,6 +590,12 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
           }
         }
       }
+
+      pageProblem = await findPageProblem(page, {
+        stillLoading: mayStillBeLoading,
+        consoleErrors: opened.consoleErrors,
+        network: diagnostics?.network,
+      });
     } finally {
       await opened.close().catch(() => {});
     }
@@ -599,6 +609,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
       dom = null;
       screenshot = null;
       zoom = undefined;
+      pageProblem = undefined;
       layout = undefined;
     }
     log.warn(
@@ -622,6 +633,7 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
     ...(zoom ? { zoom } : {}),
     ...(layout ? { layout } : {}),
     ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
+    ...(pageProblem ? { page_problem: pageProblem } : {}),
     note,
     ...(visualState ? { visual_state: visualState } : {}),
     ...(keyElements?.length ? { key_elements: keyElements } : {}),

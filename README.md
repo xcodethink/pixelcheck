@@ -881,6 +881,18 @@ In a `see` or `act` reply, `diagnostics` is short:
 
 `failures` names the first five requests that were answered with 400 or above or got no answer, `popups` is there when the page opened any, and `file` holds everything: each request, cookie, storage key and timing. Pass `diagnostics: "full"` to get all of it in the reply, or set `PIXELCHECK_DIAGNOSTICS=full` to make that the default. If the file cannot be written, the reply holds everything and says so.
 
+**When it is not the page you asked for.** Some sites answer an automated browser with a CAPTCHA, a check of the browser, or a refusal. Every page tool then says so at the end of its reply and in `page_problem`, so that nobody reviews a CAPTCHA as if it were the site:
+
+| `page_problem.kind` | What it is |
+|---|---|
+| `captcha` | Something only a person can answer. A retry shows it again. |
+| `bot_check` | The site was still checking the browser. The call waits up to 15 seconds for that to end, unless you pass `wait_for`. |
+| `blocked` | The site refused this browser or this address. Retrying can make that last longer. |
+| `captcha_in_form` | An ordinary page with a CAPTCHA next to its form. |
+| `blank` | Nothing to see on the page. |
+
+`page_problem.evidence` names what it was told by, or why the page is blank: no content was sent, a script did not load or ended with an error, or the page was still loading. It takes two signs, such as the HTTP status and the wording, so an article about CAPTCHAs is not taken for one; a block page that looks like nothing PixelCheck knows is not told either. PixelCheck does not solve CAPTCHAs or get around a block.
+
 #### `act` — execute an action sequence
 
 Run a sequence of browser actions (deterministic + AI), get back a per-step trace, the final DOM, and a final screenshot. Engine is auto-selected: pure-deterministic step lists run on raw Playwright (~1 s cold start, no LLM key needed), Stagehand only spins up when at least one step is `{ "type": "act" }`, which needs `pixelcheck install agent` once.
