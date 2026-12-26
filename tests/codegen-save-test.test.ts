@@ -81,8 +81,8 @@ describe("no test is written", () => {
     fs.mkdirSync(path.join(project, "tests"));
     fs.writeFileSync(path.join(project, "tests/a.spec.ts"), "mine");
     expect(saveTest(target, finished([])).reason).toMatch(/already there/);
-    fs.mkdirSync(path.join(project, "e2e"), { mode: 0o500 });
-    expect(saveTest({ file: "e2e/a.spec.ts" }, finished([])).reason).toMatch(/could not be written \(EACCES\)/);
+    // No system takes a name this long; a folder's permissions would not stop Windows.
+    expect(saveTest({ file: `e2e/${"a".repeat(300)}.spec.ts` }, finished([])).reason).toMatch(/could not be written \(E[A-Z]+\)/);
     expect(fs.readFileSync(path.join(project, "tests/a.spec.ts"), "utf-8")).toBe("mine");
   });
 });
