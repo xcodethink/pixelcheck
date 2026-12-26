@@ -29,6 +29,24 @@ describe("WCAG_CATALOG — catalog integrity", () => {
     expect(WCAG_CATALOG.length).toBeGreaterThanOrEqual(50);
   });
 
+  it("has every level A and AA criterion of WCAG 2.1, and all 9 that 2.2 adds", () => {
+    const ids = (list: typeof WCAG_CATALOG) => list.map((sc) => sc.id).sort();
+    // The A and AA rows of https://www.w3.org/TR/WCAG21/, written out so a
+    // missing row cannot hide behind a count.
+    expect(ids(WCAG_CATALOG.filter((sc) => sc.introducedIn !== "2.2" && sc.level !== "AAA"))).toEqual(
+      (
+        "1.1.1 1.2.1 1.2.2 1.2.3 1.2.4 1.2.5 1.3.1 1.3.2 1.3.3 1.3.4 1.3.5 1.4.1 1.4.2 1.4.3 1.4.4 1.4.5 " +
+        "1.4.10 1.4.11 1.4.12 1.4.13 2.1.1 2.1.2 2.1.4 2.2.1 2.2.2 2.3.1 2.4.1 2.4.2 2.4.3 2.4.4 2.4.5 2.4.6 " +
+        "2.4.7 2.5.1 2.5.2 2.5.3 2.5.4 3.1.1 3.1.2 3.2.1 3.2.2 3.2.3 3.2.4 3.3.1 3.3.2 3.3.3 3.3.4 4.1.1 4.1.2 4.1.3"
+      )
+        .split(" ")
+        .sort(),
+    );
+    expect(ids(WCAG_CATALOG.filter((sc) => sc.introducedIn === "2.2"))).toEqual(
+      "2.4.11 2.4.12 2.4.13 2.5.7 2.5.8 3.2.6 3.3.7 3.3.8 3.3.9".split(" ").sort(),
+    );
+  });
+
   it("every criterion has a unique dotted id", () => {
     const ids = WCAG_CATALOG.map((sc) => sc.id);
     expect(new Set(ids).size).toBe(ids.length);
@@ -345,6 +363,10 @@ describe("wcagHelpUrl", () => {
     expect(wcagHelpUrl("2.4.11")).toBe(
       "https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum",
     );
+  });
+
+  it("links 4.1.1 to the page W3C kept under its old name", () => {
+    expect(wcagHelpUrl("4.1.1")).toBe("https://www.w3.org/WAI/WCAG22/Understanding/parsing");
   });
 
   it("falls back to the WCAG 2.2 spec root when the id is unknown", () => {

@@ -117,6 +117,28 @@ export function mutateSpecific(
   return { type: "rephrase", instructions: [rephrase(original)] };
 }
 
+const ACTION_VERBS = "click|type|select|check|toggle|scroll|hover|press";
+
+/**
+ * The text before and after the first match of `separator` that has text on
+ * both sides, or null. The separators below are found by keyword, so the time
+ * taken grows with the length of the instruction and no faster: an
+ * instruction can come from a scenario file somebody else wrote.
+ */
+function splitAt(text: string, separator: RegExp): [string, string] | null {
+  for (const match of text.matchAll(separator)) {
+    const before = text.slice(0, match.index).trim();
+    const after = text.slice(match.index + match[0].length).trim();
+    if (before && after) return [before, after];
+  }
+  return null;
+}
+
+/** `text` without the word `the` in front, unless nothing else is left. */
+function withoutArticle(text: string): string {
+  return text.replace(/^the\s+(?=\S)/i, "");
+}
+
 /**
  * Decompose a complex instruction into simpler atomic steps.
  */
@@ -124,56 +146,42 @@ export function mutateDecompose(original: string): MutationResult {
   const lower = original.toLowerCase();
 
   // Pattern: "X and then Y" / "X, then Y"
-  const thenMatch = original.match(/^(.+?)(?:\s*,?\s*then\s+)(.+)$/i);
-  if (thenMatch) {
-    return {
-      type: "decompose",
-      instructions: [thenMatch[1].trim(), thenMatch[2].trim()],
-    };
+  const then = splitAt(original, /then\s/gi);
+  const first = then?.[0].replace(/,$/, "").trimEnd();
+  if (then && first) {
+    return { type: "decompose", instructions: [first, then[1]] };
   }
 
   // Pattern: "X and Y" (two distinct verbs)
-  const andMatch = original.match(
-    /^((?:click|type|select|check|toggle|scroll|hover|press).+?)\s+and\s+((?:click|type|select|check|toggle|scroll|hover|press).+)$/i,
-  );
-  if (andMatch) {
-    return {
-      type: "decompose",
-      instructions: [andMatch[1].trim(), andMatch[2].trim()],
-    };
+  const and = splitAt(original, new RegExp(`\\sand\\s+(?=(?:${ACTION_VERBS}).)`, "gi"));
+  if (and && new RegExp(`^(?:${ACTION_VERBS}).`, "i").test(and[0])) {
+    return { type: "decompose", instructions: and };
   }
 
   // Pattern: "Fill in the form with X" → click field, type value
-  if (
-    lower.includes("fill") ||
-    lower.includes("enter") ||
-    lower.includes("type")
-  ) {
-    const fieldMatch = original.match(
-      /(?:fill|enter|type)\s+(?:in\s+)?(?:the\s+)?(.+?)\s+(?:with|as|:)\s+(.+)/i,
-    );
-    if (fieldMatch) {
+  const fill = /(?:fill|enter|type)\s+/i.exec(original);
+  if (fill) {
+    const rest = original.slice(fill.index + fill[0].length).replace(/^in\s+(?=\S)/i, "");
+    const parts = splitAt(withoutArticle(rest), /\s(?:with|as|:)\s/gi);
+    if (parts) {
       return {
         type: "decompose",
-        instructions: [
-          `Click on the ${fieldMatch[1].trim()} field`,
-          `Type "${fieldMatch[2].trim()}"`,
-        ],
+        instructions: [`Click on the ${parts[0]} field`, `Type "${parts[1]}"`],
       };
     }
   }
 
   // Pattern: "Select X from the Y dropdown"
-  if (lower.includes("select") && lower.includes("dropdown")) {
-    const selectMatch = original.match(
-      /select\s+(.+?)\s+from\s+(?:the\s+)?(.+?)\s*dropdown/i,
-    );
-    if (selectMatch) {
+  const select = /select\s+/i.exec(original);
+  if (select && lower.includes("dropdown")) {
+    const parts = splitAt(original.slice(select.index + select[0].length), /\sfrom\s/gi);
+    const end = parts ? withoutArticle(parts[1]).toLowerCase().indexOf("dropdown") : -1;
+    if (parts && end > 0) {
       return {
         type: "decompose",
         instructions: [
-          `Click on the ${selectMatch[2].trim()} dropdown`,
-          `Click on "${selectMatch[1].trim()}"`,
+          `Click on the ${withoutArticle(parts[1]).slice(0, end).trim()} dropdown`,
+          `Click on "${parts[0]}"`,
         ],
       };
     }

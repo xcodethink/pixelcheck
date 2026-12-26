@@ -34,9 +34,8 @@ Reporting channels are documented in `CODE_OF_CONDUCT.md`.
 
 ### Prerequisites
 
-- Node.js 20+ (LTS recommended; CI tests on 20 / 22). The dev toolchain
-  (vitest, eslint) requires Node 20+, so 18 is not supported.
-- npm 9+ (ships with Node 20)
+- Node.js 22.12 or newer (LTS recommended; CI tests on 22 / 24)
+- npm 10+ (ships with Node 22)
 - macOS / Linux / Windows / WSL2 — see [INSTALLATION.md](docs/INSTALLATION.md) for platform-specific prereqs
 
 ### Clone + install
@@ -78,10 +77,10 @@ workflows fail rather than report a pass.
 npm run build                   # tsc — check types + emit dist/
 npm run typecheck               # tsc --noEmit (faster, no emit)
 npm run typecheck:tests         # type-check tests/ against tests/typecheck-baseline.json (part of npm test)
-npm test                        # full vitest unit suite (2200+ tests)
+npm test                        # full vitest unit suite (4200+ tests)
 npm run test:watch              # vitest in watch mode for active dev
 npm run test:coverage           # generate coverage HTML report
-npm run test:coverage:check     # enforce thresholds (74/62/75/75 per ADR-017)
+npm run test:coverage:check     # enforce the coverage floor set in vitest.config.ts (76/64/77/77)
 npm run test:integration        # vitest forks pool (file-lock-race)
 npm run test:integration:playwright  # real chromium e2e (recorder/wcag/trends/...)
 npm run bench                   # vitest bench → docs/perf-current.json
@@ -306,7 +305,7 @@ When you **MUST** write an ADR:
 - New SQLite migration
 - New CI gate / threshold change
 
-Browse the existing 26 ADRs (ADR-005 through ADR-030) for examples.
+Browse the existing ADRs in [docs/decisions](docs/decisions/) for examples.
 
 ---
 
@@ -315,13 +314,15 @@ Browse the existing 26 ADRs (ADR-005 through ADR-030) for examples.
 The `main` branch should have these GitHub Settings → Branches → Branch
 protection rules enabled (configure once when forking):
 
-- ✅ Require status checks before merging:
-  - `Test (ubuntu-latest · Node 20)` (and 7 other matrix configs from `ci.yml`)
-  - `Playwright integration (real chromium)` from `integration.yml`
-  - `Coverage gate (ADR-017 ratchet)` from `coverage.yml`
-- **Observation-only (do NOT require as gates)**: the `bench.yml` (perf) +
-  `dogfood.yml` workflows run in observation mode by design. They surface
-  signal but must not block merges.
+- ✅ Require status checks before merging, and branches to be up to date:
+  - from `ci.yml`: `Test (<os> · Node 22)` and `Test (<os> · Node 24)` for
+    `ubuntu-latest`, `macos-15`, `macos-15-intel` and `windows-latest`
+  - from `integration.yml`: `Playwright integration (real chromium)` and
+    `MCP server exits when stdin closes (Windows)`
+  - from `coverage.yml`: `Coverage gate (ADR-017 ratchet)`
+  - from `dogfood.yml`: `dogfood`
+- **Observation-only (do NOT require as a gate)**: `bench.yml` (performance)
+  records numbers and must not block merges.
 - ✅ Require conversation resolution before merging
 - ✅ Do not allow bypassing the above settings
 - ❌ Allow force pushes — keep this OFF on main

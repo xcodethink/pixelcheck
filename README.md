@@ -117,7 +117,7 @@ pixelcheck init projects/my-app --name "My App" --url "https://myapp.com"
 pixelcheck run --project projects/my-app
 ```
 
-**Output**: a structured report with per-step screenshots, video recordings, network logs, WCAG accessibility violations, and AI-scored ratings across 6 dimensions — served as JSON, HTML dashboard, or Markdown.
+**Output**: a structured report with per-step screenshots, video recordings, network logs, WCAG accessibility violations, and AI-scored ratings across 18 dimensions — served as JSON, HTML dashboard, or Markdown.
 
 ## How It Works
 
@@ -149,7 +149,7 @@ For each **(persona x scenario)** combination:
 | **Decision making** | Hardcoded selectors | AI reads the page like a human |
 | **Assertion style** | `expect(text).toBe("Welcome")` | *"As a Japanese free-tier user, is this CTA clear and fully localized?"* |
 | **When UI changes** | Selectors break, tests fail | Semantic instructions adapt automatically |
-| **Failure output** | Stack trace | Screenshots + video + 6-dimension score + specific UX issues |
+| **Failure output** | Stack trace | Screenshots + video + scores on up to 18 dimensions + specific UX issues |
 | **What it catches** | Functional bugs | i18n gaps, UX friction, visual regressions, trust issues, accessibility violations, cultural mismatches |
 
 **PixelCheck's audit preset is not a replacement for E2E tests.** It's what runs *after* them — the layer between "code works" and "product is good."
@@ -557,6 +557,8 @@ Or dispatch to a central PixelCheck repo that audits all your projects:
 
 Exit codes: `0` = pass, `1` = fail, `2` = warn, `3` = overall score below `--min-score`. A failure (1) takes precedence over a score below the minimum (3), which takes precedence over warnings (2). See [docs/ci-integration.md](docs/ci-integration.md#exit-codes).
 
+Gate on the exit code and `--min-score`, not on the number of issues. A model reviews the page, and the same unchanged page can report one or two issues more or fewer from one run to the next.
+
 ### CI output formats
 
 When PixelCheck detects a CI environment (`CI=true`, `GITHUB_ACTIONS=true`, `GITLAB_CI=true`, `CIRCLECI=true`, `TF_BUILD=True`, or `JENKINS_URL`), it automatically emits four standard formats alongside `audit.json`/`audit.html`:
@@ -764,7 +766,7 @@ The lightest tool in the kit. Call it when you want to ask "what's on this page 
 {
   "url": "https://stripe.com/pricing",
   "goal": "Is there a free tier?",      // optional — 2 vision calls, about $0.015 for a short page
-  "wait_for": "load",                   // the default; or "networkidle", "domcontentloaded", or a CSS selector
+  "wait_for": "load",                   // or "networkidle", "domcontentloaded", or a CSS selector; without it, the load event and up to 3 s of settling
   "viewport_width": 1280,               // width and height together; one alone is ignored
   "viewport_height": 800,
   "include_dom": true,
@@ -1099,7 +1101,7 @@ A persistent local cache memoises successful results so repeated identical calls
 - `cache_bust: true` — skip read but persist the new result so subsequent identical calls hit cache.
 - `cache_ttl_ms: number` — override the TTL for this call.
 
-**Schema-version invalidation:** entries written under a different `RESULT_SCHEMA_VERSION` are treated as misses and removed at the next prune. The cache survives additive minor bumps automatically; major bumps invalidate everything.
+**Version invalidation:** entries written by another PixelCheck version, or under another `RESULT_SCHEMA_VERSION`, are treated as misses and removed at the next prune. So every upgrade starts with an empty cache.
 
 **A cache file that cannot be used.** When the cache file cannot be opened or read (another process holds a lock on it for more than 250 ms, or a newer PixelCheck wrote it), the call runs without the cache and a warning in the log names the file. A file that is not a readable SQLite database, or whose contents are damaged, is renamed to `<file>.corrupt-<time>` and a new cache is started; delete the old copy once you no longer need it.
 
