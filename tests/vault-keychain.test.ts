@@ -72,7 +72,7 @@ describe.skipIf(process.platform === "win32").each(SYSTEMS)("the password store 
   it.each([
     ["a plain value", "correct-horse-example"],
     ["quotes, spaces, backslashes and signs", PASSWORD],
-    ["characters of other alphabets", " пароль 密码 \u{1F511} "],
+    ["characters of other alphabets", " пароль \u5BC6\u7801 \u{1F511} "],
     ["something that looks like an option", "-w --help"],
     ["the longest value", "x".repeat(VALUE_MAX_BYTES)],
   ])("gives back what it was given: %s", async (_what, value) => {
