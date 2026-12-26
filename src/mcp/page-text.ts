@@ -114,7 +114,7 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
  * console entry's with that of the address it names, see
  * `consoleEntrySource`):
  *   - what the page wrote: `title`, `dom.headings`, `dom.summary`,
- *     `dom.text_excerpt`, each console message's text and location, the
+ *     `dom.text_excerpt`, the list of `refs`, each console message's text and location, the
  *     value a `fill` step read back from its field, the address a step of
  *     `act` led to (`navigated_to`), what its steps tell of dialogs, tabs,
  *     options and downloads (a tab's with its own origin), the title and text of every popup, each cookie's name (and its path, unless that is short
@@ -186,6 +186,15 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
     if (Array.isArray(dom.headings)) dom.headings = dom.headings.map((h) => wrap(h));
     dom.summary = wrap(dom.summary);
     if ("text_excerpt" in dom) dom.text_excerpt = wrap(dom.text_excerpt);
+  }
+
+  // The numbered controls: their names are the page's, and other sites' whose
+  // frames hold some of them.
+  const refs = capture.refs;
+  if (isObject(refs)) {
+    const frames = Array.isArray(refs.frames) ? refs.frames.filter((f): f is string => typeof f === "string") : [];
+    refs.list = wrap(refs.list, [source, ...frames]);
+    if (typeof refs.error === "string") refs.error = quotes(refs.error);
   }
 
   const consoleBlock = capture.console;

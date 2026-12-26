@@ -251,6 +251,36 @@
           ],
           "additionalProperties": false
         },
+        "refs": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "list": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            },
+            "frames": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "total",
+            "list"
+          ],
+          "additionalProperties": false
+        },
         "layout": {
           "type": "object",
           "properties": {

@@ -173,6 +173,17 @@ describe("page text the reply still carried unfenced", () => {
     expect(SeeResultSchema.safeParse(marked).success).toBe(true);
   });
 
+  it("fences the numbered controls, and names every site whose frame holds some", () => {
+    const list = `[e1] button "${PAYLOAD}"\n[f1e2] textbox "Card" (filled) (in frame pay.example)`;
+    const original = capture({ note: null, refs: { total: 2, list, frames: ["https://pay.example"] } });
+    const marked = markPageText(original) as Record<string, any>;
+    expect(fenced(marked.refs.list, `${PAGE} and https://pay.example`).inner).toBe(list);
+    expect(marked.refs.frames).toEqual(["https://pay.example"]);
+    expect(SeeResultSchema.safeParse(marked).success).toBe(true);
+    const own = markPageText(capture({ refs: { total: 1, list } })) as Record<string, any>;
+    expect(fenced(own.refs.list, PAGE).inner).toBe(list);
+  });
+
   it("fences the address a step of act led to, which the page chose", () => {
     const step = { index: 0, type: "click", status: "ok", duration_ms: 1, cost_usd: 0 };
     const navigated_to = `https://shop.example/${encodeURIComponent(PAYLOAD)}?token=[redacted]`;

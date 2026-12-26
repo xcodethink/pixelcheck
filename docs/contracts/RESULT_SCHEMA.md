@@ -332,6 +332,26 @@ close-up, `layout` is absent, and the result has `zoom`:
 }
 ```
 
+When `see` was asked to number the page's controls (`refs: true`), the result
+has `refs`, and `dom.summary` leaves the controls out:
+
+```jsonc
+"refs": {
+  "total": 214,           // visible, usable controls, in frames and open shadow roots too
+  "list": "[e3] textbox \"Email\" (empty)\n*[e8] button \"Pay\" (disabled)\n…",
+  "file": "…/refs.txt",   // all of them; only when there are more than 200
+  "frames": ["https://pay.example"]  // other sites whose frames hold some of them
+}
+```
+
+- `list`: one line for each control: its number, role and name, its state in
+  brackets, its `data-testid`, and what is next to it when another control has
+  the same name. `*` before the number means that it was not there when this
+  page was last listed. Of more than 200, the first 160 and the last 40.
+- What is in a field is never given, only `empty` or `filled`.
+- The numbers hold until the next list, or until the page is left.
+- `error`, with `total: 0`: why the controls could not be listed.
+
 ### Saved tests (`save_test`)
 
 `saved_test` on `ActResult` says what became of `save_test`; it is absent

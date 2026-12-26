@@ -1084,6 +1084,21 @@ export const MocksReportSchema = z.object({
 /** Added in 3.0.0. Set when the browser had no network connection at the end of the call. */
 const OfflineField = z.literal(true).optional();
 
+/** Added in 3.0.0. The page's controls by number, asked for with `refs`. */
+export const SeeRefsSchema = z.object({
+  /** Visible, usable controls found, in frames and open shadow roots too. */
+  total: z.number().int().nonnegative(),
+  /** One per line: `[e3] textbox "Email" (empty)`, `*` before a new one's
+   *  number. Past 200, the first 160 and the last 40. Never a field's value. */
+  list: z.string(),
+  /** All of them, when `list` leaves some out. */
+  file: z.string().optional(),
+  /** Origins of other sites whose frames hold some of them. */
+  frames: z.array(z.string()).optional(),
+  /** Why there is no list. */
+  error: z.string().optional(),
+});
+
 export const SeeResultSchema = z.object({
   schema_version: SchemaVersionField,
   url_input: z.string(),
@@ -1098,8 +1113,9 @@ export const SeeResultSchema = z.object({
   screenshot: SeeScreenshotSchema.nullable(),
   /** Added in 3.0.0. In an MCP reply that holds the screenshot as an image. */
   inline_image: InlineImageSchema.optional(),
-  /** Added in 5.0.0. What the screenshot shows, when `see` was asked for a close-up. */
+  /** Added in 3.0.0. What the screenshot shows, when `see` was asked for a close-up. */
   zoom: ZoomSchema.optional(),
+  refs: SeeRefsSchema.optional(),
   layout: PageLayoutSchema.optional(),
   mocks: MocksReportSchema.optional(),
   offline: OfflineField,

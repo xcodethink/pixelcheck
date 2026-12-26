@@ -89,6 +89,13 @@ describe("MCP see — arg mapping + persona resolution", () => {
     expect(await texts({ zoom: { selector: ".price" }, inline_image: false })).toBe(plain);
   });
 
+  it("numbers the controls only in a session, and says so before it opens the page", async () => {
+    await expect(seeTool.handler({ url: "https://example.com", refs: true })).rejects.toThrow(/^Invalid arguments: `refs` needs a `session`/);
+    expect(mockSee).not.toHaveBeenCalled();
+    await seeTool.handler({ url: "https://example.com", refs: false });
+    expect(lastOpts()).not.toHaveProperty("refs");
+  });
+
   it.each([
     ["nothing to zoom in on", {}],
     ["an empty selector", { selector: " " }],

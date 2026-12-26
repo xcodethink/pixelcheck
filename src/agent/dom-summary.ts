@@ -244,6 +244,8 @@ export interface DomReadOptions {
   lineMax?: number;
   /** Read only what is inside this element. */
   within?: ElementHandle<Element> | null;
+  /** Leave the list of controls out of the outline. */
+  withoutControls?: boolean;
 }
 
 /** Most links and other controls `readPageText` lists. */
@@ -278,7 +280,7 @@ export async function readDomSummary(
   page: Page,
   maxElements = 50,
   maxTextLength = 500,
-  { lineMax = LINE_MAX, within = null }: DomReadOptions = {},
+  { lineMax = LINE_MAX, within = null, withoutControls = false }: DomReadOptions = {},
 ): Promise<DomSummary> {
   const url = page.url();
 
@@ -1460,7 +1462,7 @@ export async function readDomSummary(
   }
   const textContent = textLines.join("\n");
 
-  const outline = [headingSection, interactiveSection, notRead].filter(Boolean).join("\n\n");
+  const outline = [headingSection, withoutControls ? "" : interactiveSection, notRead].filter(Boolean).join("\n\n");
   const elements = [outline, textContent && `[Visible Text]\n${textContent}`].filter(Boolean).join("\n\n");
 
   return {

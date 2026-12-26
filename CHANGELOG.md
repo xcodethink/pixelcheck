@@ -84,6 +84,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read. It works in a `session` too, and the page does not notice. The result
   says in `zoom` what is shown. An element that is not there and one that is
   not visible are told apart.
+- **`see` can number the controls of a page.** With `refs: true` in a
+  `session`, `refs.list` has one line for each button, link and field a person
+  could see and use, such as `[e8] button "Pay" (disabled)`, those in frames
+  and open shadow roots included. A field is `empty` or `filled`, never with
+  what is in it. `*` marks what is new since the last list, and controls of
+  the same name are told apart by what is next to them.
 - **A CAPTCHA is no longer reviewed as if it were the page.** When a site
   answers with a CAPTCHA, a check of the browser or a refusal, `see`, `act`,
   `extract`, `judge`, `compare` and `diagnose` say so at the end of the

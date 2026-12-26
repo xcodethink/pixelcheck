@@ -915,6 +915,17 @@ With `inline_image: true`, a `see` or `act` reply also holds the screenshot as a
 
 The part is an element, of which the first visible match is taken, or an area in page pixels from the top left. `scale` is 2 unless you pass another, from 1 to 4. The image is at most 1,568 px a side: a larger part is shown at a smaller scale, or cut, and `zoom.note` in the result says so. The page is not told, so its layout stays as it is; a photo on it has no more detail than the page loaded. The image is in the reply, and the page summary is left out unless `include_dom` is `true`. When no element matches the selector, or none of the matches is visible, the call fails and says which.
 
+**The controls by number.** With `refs: true` in a `session`, `see` lists every button, link and field a person could see and use, in frames and open shadow roots too:
+
+```text
+[e3] textbox "Email" (filled)
+[e5] button "Edit" near "Ana Lopez"
+*[e8] button "Pay" (disabled) testid=pay
+[f1e2] textbox "Card number" (empty) (in frame pay.example)
+```
+
+What is in a field is never listed, only whether it is `empty` or `filled`. `*` marks a control that was not there when the page was last listed, such as the buttons of a dialog a click opened. Of more than 200 controls, the reply has the first 160 and the last 40, and `refs.file` has all of them. The numbers hold until the next list, or until the page is left.
+
 In a `see` or `act` reply, `diagnostics` is short:
 
 ```jsonc
