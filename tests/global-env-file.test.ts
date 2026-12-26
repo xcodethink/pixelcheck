@@ -135,6 +135,7 @@ describe("loadGlobalEnvFile", () => {
     HOME: "the system's",
     USERPROFILE: "the system's",
     LOCALAPPDATA: "the system's (Windows)",
+    SystemRoot: "the system's (Windows)",
     TMPDIR: "the system's",
     CI: "set by CI services",
     NODE_ENV: "Node's convention",

@@ -96,9 +96,7 @@ let own: ProcessIdentity | undefined;
 /** The identity of this process. Starts nothing, so it can be written at once. */
 export function ownIdentity(): ProcessIdentity {
   if (!own) {
-    let start: string | null = null;
-    if (process.platform === "linux") start = linuxStart("self");
-    else start = `epoch/${Math.round(performance.timeOrigin)}`;
+    const start = process.platform === "linux" ? linuxStart("self") : `epoch/${Math.round(performance.timeOrigin)}`;
     own = { pid: process.pid, start };
   }
   return { ...own };
