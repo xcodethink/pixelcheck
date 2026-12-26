@@ -90,7 +90,7 @@ The handler covers all 16 action types from `computer_20251124`: screenshot, lef
 
 ## 4-Layer Reliability Stack
 
-The reliability stack targets 98-99% step success rate (up from ~75% with Stagehand alone). Each layer only fires when the previous one fails:
+The reliability stack targets 98-99% step success rate (up from ~75% with Stagehand alone). Each layer only fires when the previous one failed without doing anything to the page:
 
 ```
 Request arrives at handleAct()
@@ -101,16 +101,22 @@ Request arrives at handleAct()
   │
   ├── L2: stagehand.act(instruction)    ��� primary Stagehand semantic action
   │     If success → return
-  │     If fail → cascade
+  │     If the error proves nothing was done → next layer
+  │     Any other error → stop (see "When a layer may follow another")
   │
   ├── L3a: Selector Hint                ← direct Playwright click via step.selector_hint
-  │     If selector_hint exists and element is visible → click → return
+  │     If selector_hint exists, a click is all the instruction asks
+  │     for, and the element can be clicked → click → return
   │     Cost: 0. No LLM call.
   │
   ├── L3b: Instruction Mutation         ← rephrase/decompose/specify the instruction
   │     Uses DOM context to generate targeted variants.
-  │     Tries each variant with Stagehand in order.
-  │     Cost: 0 (local string manipulation, no LLM call).
+  │     Tries each variant with Stagehand in order. A split instruction
+  │     counts only when all its parts were done.
+  │     Cost: ~$0.001 for the LLM rewrite; the local variants are free.
+  │
+  ├── L3c: Auto Selector                ← stagehand.observe(), then a click
+  │     Only elements observe() names a click for.
   │
   └── L4: Computer Use                  ← autonomous pixel-level fallback
         Non-critical: Sonnet, 3 iterations (cheap, fast)
@@ -129,11 +135,19 @@ Request arrives at handleAct()
 | L4    | Computer Use | +3-4% (catches remaining edge cases) |
 | **Total** | | **~98-99%** |
 
+### When a layer may follow another
+
+Every layer after the first does the action again. If the first attempt did it and only then failed, that sends a form twice. So `src/core/act-fallback.ts` lets the next layer run only for an error that proves nothing was done: the element was not found or not visible, or Stagehand was not running. A timeout, a navigation, a lost connection and any error it does not know end the step with `ActMaybeAppliedError`, whose message starts with `timeout_maybe_applied`. The same holds for a rewritten instruction and for a click on a selector: once a click has been sent, a failure ends the step.
+
+When Stagehand answers `success: false`, the step ends as well, because some of the reported actions may have run.
+
+The two selector layers can only click, so they run only for an instruction that a click carries out in full. Everything else goes to the layers that read the instruction.
+
 ### Execution method tracking
 
 Every `StepResult` now includes an `execution_method` field:
 - `"stagehand"` — primary path succeeded
-- `"selector_hint"` — Layer 3a direct Playwright fallback
+- `"selector_hint"` — Layer 3a or 3c, a direct Playwright click
 - `"instruction_mutation"` — Layer 3b rephrased instruction succeeded
 - `"computer_use"` — Layer 4 autonomous fallback
 

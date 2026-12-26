@@ -131,7 +131,7 @@ For each **(persona x scenario)** combination:
     with Playwright, natural-language ones with the optional Stagehand
     component ("click the sign-up button" not "click #btn-37")
                         |
- 3. 5-Layer Reliability Stack ensures 98%+ step success
+ 3. 5-Layer Reliability Stack targets 98%+ step success
     Stability Gate -> LLM Rewrite -> Selector Discovery -> Auto Selector -> Computer Use
                         |
  4. Claude Vision Critic + axe-core score each checkpoint on 18 dimensions
@@ -262,7 +262,8 @@ Layer 2: LLM Rewrite + Local Mutation                     +7%   (~$0.001/call)
          local rules rephrase/decompose/specify as fallback
                             |
 Layer 3a: Selector Hint                                   +3%   (zero cost)
-          Optional CSS selector fallback (manual or YAML-defined)
+          Optional CSS selector fallback (manual or YAML-defined),
+          only when a click is all the instruction asks for
                             |
 Layer 3b: Auto Selector Discovery                         +3%   (zero cost)
           Stagehand observe() extracts candidate selectors automatically
@@ -273,6 +274,8 @@ Layer 4: Computer Use Fallback                            +2-4% ($0.01-0.15/call
 ```
 
 Target: **98-99% step success rate** across all persona/scenario combinations.
+
+Another way is tried only after an error that proves nothing was done to the page, such as an element that was not found or not visible. After a timeout, a navigation or a lost connection the action may already have happened, so the step ends there, is not a pass, and its error starts with `timeout_maybe_applied`. Look at the page before you do it again. That way a late answer does not send a form twice. See [When an `act` step fails](docs/writing-scenarios.md#when-an-act-step-fails).
 
 Each step records which layer succeeded via `execution_method`, giving you a reliability breakdown per run.
 

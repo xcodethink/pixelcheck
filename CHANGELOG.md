@@ -29,20 +29,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`pixelcheck doctor` lists the component** as optional: its version, not
   installed, or what is wrong with the copy that is there.
 
+### Fixed
+
+- **An `act` step in a scenario no longer repeats an action that may already
+  have happened.** When the main attempt failed, the step tried the action
+  again in other ways, also when the first attempt had clicked and only the
+  answer was late, so a form could be sent twice. Other ways are now tried
+  only after an error that proves nothing was done, such as an element that
+  was not found or not visible. After any other error (a timeout, a
+  navigation, a lost connection, a failed model call) the step ends, is not a
+  pass, and its error starts with `timeout_maybe_applied`: look at the page
+  before you do it again.
+- **A click no longer passes for a step that asks for more.** After a failed
+  main attempt, "Type hello into the name box" with a `selector_hint` clicked
+  the box, typed nothing, and passed. The selector is now used only when a
+  click is all the instruction asks for. An element found on the page is
+  clicked only when it was suggested for a click. An instruction split in two
+  passes only when both halves were done.
+
 ### Security
 
 - **`npm audit --omit=dev` on a fresh install finds nothing.** The findings
   in undici 5 came with Stagehand. The versions `pixelcheck install agent`
   installs do not include undici.
-
 - **An audit without natural-language steps opens no debugging port.**
   Every browser an audit opened also listened on a local debugging port, for
   the component that carries out `act`, `extract` and `observe` steps. While
   the browser was open, any program on the machine could connect to that
   port and read the page's cookies. The component is now attached only to a
   run that uses it: a scenario with one of those three steps, an autonomous
-  scenario, and `benchmark`. A scenario with a `custom` step still gets it,
-  since the step's code may call `ctx.stagehand`. Every other scenario is
+  scenario, and `benchmark`. A scenario with a `custom` step still gets it
+  when it is installed, since the step's code may call `ctx.stagehand`. Every other scenario is
   driven over a pipe only the audit itself can use, and gives the same
   results.
 

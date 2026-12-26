@@ -40,6 +40,13 @@ breaking changes only land in major version bumps.
   globally, or in a folder of its own, and use `pixelcheck install agent`.
 - **Code that imports `@browserbasehq/stagehand` and relied on PixelCheck to
   bring it** has to list it itself.
+- **Some `act` steps that used to pass in a scenario no longer do.** When the
+  main attempt failed, a click on `selector_hint` counted as the whole step,
+  also for "Type hello into the name box". It is now used only for
+  instructions that are a click. And after a timeout or a lost connection
+  the step ends with `timeout_maybe_applied` and does not try the action
+  again. See [When an `act` step
+  fails](docs/writing-scenarios.md#when-an-act-step-fails).
 
 ---
 
