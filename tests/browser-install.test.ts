@@ -10,7 +10,6 @@
 
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
-  unzipCommands,
   cftPlatformToken,
   resolveHeadlessShell,
   isMissingBrowserBinaryError,
@@ -19,6 +18,7 @@ import {
   _setEnsureHeadlessShellForTests,
   MISSING_HEADED_BROWSER,
 } from "../src/core/browser-install.js";
+import { unzipCommands } from "../src/core/unpack-zip.js";
 
 describe("assertTrustedDownloadUrl (— supply chain)", () => {
   it("accepts the real Chrome-for-Testing download hosts over HTTPS", () => {

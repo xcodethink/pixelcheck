@@ -68,21 +68,21 @@ function image(blocks: ToolContent[]): Buffer {
 
 describe("which part a call asks for", () => {
   it("is none unless the call or the setting asks", () => {
-    expect(wantedPart({})).toBeNull();
-    expect(wantedPart({ inline_image: false, image_part: 2 })).toBeNull();
-    expect(wantedPart({ inline_image: true })).toBe(1);
-    expect(wantedPart({ inline_image: true, image_part: 3 })).toBe(3);
-    expect(wantedPart({ image_part: 2 })).toBe(2);
-    expect(wantedPart({ image_part: 0 })).toBe(1);
-    expect(wantedPart({ image_part: 2.7 })).toBe(2);
+    expect(wantedPart(undefined, undefined)).toBeNull();
+    expect(wantedPart(false, 2)).toBeNull();
+    expect(wantedPart(true, undefined)).toBe(1);
+    expect(wantedPart(true, 3)).toBe(3);
+    expect(wantedPart(undefined, 2)).toBe(2);
+    expect(wantedPart(undefined, 0)).toBe(1);
+    expect(wantedPart(undefined, 2.7)).toBe(2);
   });
 
   it("follows PIXELCHECK_INLINE_IMAGE, and the call wins over it", () => {
     process.env.PIXELCHECK_INLINE_IMAGE = "1";
-    expect(wantedPart({})).toBe(1);
-    expect(wantedPart({ inline_image: false })).toBeNull();
+    expect(wantedPart(undefined, undefined)).toBe(1);
+    expect(wantedPart(false, undefined)).toBeNull();
     process.env.PIXELCHECK_INLINE_IMAGE = "0";
-    expect(wantedPart({})).toBeNull();
+    expect(wantedPart(undefined, undefined)).toBeNull();
   });
 });
 

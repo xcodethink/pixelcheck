@@ -5,7 +5,7 @@ A scenario is a YAML file in `scenarios/` that describes a goal-oriented user jo
 ## Schema
 
 ```yaml
-id: 01-google-oauth-signup                   # required, unique
+id: 01-google-oauth-signup                   # required, unique: 1 to 80 letters, digits, "-", "_" and ".", not starting with "."
 name: Google OAuth Signup End-to-End         # required, human readable
 priority: P0                                 # P0 | P1 | P2 | P3
 goal: |                                      # required, fed to the critic for context
@@ -136,11 +136,16 @@ API key, the `PIXELCHECK_` and `AUDIT_` settings and the other variables
 PixelCheck reads itself, such as the `STRIPE_TEST_*` values behind
 `${stripe.*}`); any other variable kept there is not loaded.
 
+PixelCheck's own secrets cannot be read: a scenario or persona that names
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ADMIN_COOKIE`, `SLACK_WEBHOOK`,
+`TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` does not load. If the site under
+test needs the same value, set it under another name.
+
 ### Treat a scenario you did not write as code
 
-`${env.VAR_NAME}` reads any variable this process can read — there is no
-allowlist — and the result can go into a URL, an `act` instruction, an email
-assertion or a `computer_use` task. A step declaring
+`${env.VAR_NAME}` reads any other variable this process can read, and the
+result can go into a URL, an `act` instruction, an email assertion or a
+`computer_use` task. A step declaring
 
 ```yaml
 - action: visit

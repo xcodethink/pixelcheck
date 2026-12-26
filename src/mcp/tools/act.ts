@@ -324,7 +324,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
   if (w && h) opts.viewport = { width: w, height: h };
 
   const result = await act(opts);
-  const image = await inlineImage(result, wantedPart(args));
+  const image = await inlineImage(result, wantedPart(args.inline_image, args.image_part));
   const reply = pageReply(image.result, diagnosticsMode(args.diagnostics));
   const text = stampedTextResult("ActResult", ActResultSchema, reply.result);
   const stamped = withNotice(withInlineImage(text, image.blocks), reply.notice);

@@ -88,6 +88,10 @@ const NET_REASONS: Array<[RegExp, string]> = [
   [/^(INTERNET_DISCONNECTED|NETWORK_CHANGED|ADDRESS_UNREACHABLE|NETWORK_ACCESS_DENIED)$/, "the network is not reachable. Retry when the machine is online."],
   [/^TOO_MANY_REDIRECTS$/, "the page redirects in a loop. Retrying will not help; check the address."],
   [/^ABORTED$/, "the page started another navigation or a download. Retry once."],
+  [
+    /^(CONTENT_LENGTH_MISMATCH|INCOMPLETE_CHUNKED_ENCODING)$/,
+    "the server closed the connection in the middle of the page. Retry once; if it fails again, check the server.",
+  ],
   [/^(EMPTY_RESPONSE|CONNECTION_RESET|CONNECTION_CLOSED)$/, "the server closed the connection without a page. Retry once; if it fails again, check the server."],
 ];
 

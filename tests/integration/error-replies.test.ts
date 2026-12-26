@@ -9,11 +9,11 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import * as fs from "node:fs";
-import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 
 import { buildDefaultRegistry } from "../../src/mcp/server.js";
+import { CLOSED_PORT } from "../fixtures/closed-port.js";
 import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
 import { textOf } from "../helpers/reply-text.js";
 
@@ -21,16 +21,8 @@ const ENV_KEYS = ["ANTHROPIC_API_KEY", "PIXELCHECK_HOME", "PIXELCHECK_ALLOW_PRIV
 const savedEnv: Record<string, string | undefined> = {};
 let workspace: string;
 let fixture: FixtureServer;
-let closedUrl: string;
+const closedUrl = `http://127.0.0.1:${CLOSED_PORT}/`;
 const registry = buildDefaultRegistry();
-
-async function closedPortUrl(): Promise<string> {
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as net.AddressInfo).port;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return `http://127.0.0.1:${port}/`;
-}
 
 beforeAll(async () => {
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
@@ -39,7 +31,6 @@ beforeAll(async () => {
   process.env.PIXELCHECK_HOME = path.join(workspace, "home");
   process.env.PIXELCHECK_ALLOW_PRIVATE = "1";
   fixture = await startFixtureServer();
-  closedUrl = await closedPortUrl();
 }, 60_000);
 
 afterAll(async () => {

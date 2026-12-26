@@ -36,6 +36,7 @@ import type { Duplex } from "node:stream";
 
 import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
 import { hostOf, judgeHost } from "./judge.js";
+import { HostLookups } from "./lookups.js";
 import { isOwnAddress } from "./own-addresses.js";
 import { bypassesUpstream, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
 import { addGuardRecord, clipTarget, newGuardRecords } from "./records.js";
@@ -101,6 +102,8 @@ export interface GuardProxyOptions {
    * keeps its own.
    */
   publicNames?: Set<string>;
+  /** The call's name lookups, shared the same way (lookups.ts). */
+  lookups?: HostLookups;
   onBlock?: (blocked: BlockedRequest) => void;
   onFail?: (failed: FailedRequest) => void;
 }
@@ -143,6 +146,17 @@ type Headers = Record<string, string | string[] | undefined>;
 function header(headers: Headers, name: string): string {
   const v = headers[name];
   return (Array.isArray(v) ? v[0] : v) ?? "";
+}
+
+/**
+ * `host` for a connection. `localhost` is two addresses, and Node leaves the
+ * first after 250 ms. A process that was busy for that long has not looked
+ * whether the connection was made, so it would drop one that this machine
+ * had accepted and find nothing at the other address. Nothing here is slow
+ * to refuse, so waiting longer costs nothing when the first is the wrong one.
+ */
+function reach(host: string): { host: string; autoSelectFamilyAttemptTimeout?: number } {
+  return host === "localhost" ? { host, autoSelectFamilyAttemptTimeout: CONNECT_TIMEOUT_MS } : { host };
 }
 
 /** Where to connect for an explicit loopback host: Node picks IPv4 or IPv6 for `localhost`. */
@@ -410,8 +424,8 @@ function upstreamAuth(up: URL): Record<string, string> {
 /** The characters Node lets a reason phrase carry when it writes one. */
 const WRITABLE_REASON = /^[\t\x20-\x7e\x80-\xff]*$/;
 
-function upstreamHost(up: URL): { host: string; port: number } {
-  return { host: up.hostname.replace(/^\[|\]$/g, ""), port: Number(up.port || 80) };
+function upstreamHost(up: URL): http.RequestOptions {
+  return { ...reach(up.hostname.replace(/^\[|\]$/g, "")), port: Number(up.port || 80) };
 }
 
 /** Open a tunnel to `target` (`host:port`) through an http:// proxy. */
@@ -445,7 +459,7 @@ function tunnelVia(up: URL, target: string): Promise<net.Socket> {
 
 function connectDirect(address: string, port: number): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
-    const socket = net.connect({ host: dial(address), port });
+    const socket = net.connect({ ...reach(dial(address)), port });
     socket.setTimeout(CONNECT_TIMEOUT_MS, () => socket.destroy(new Error("connection timed out")));
     socket.once("connect", () => {
       socket.setTimeout(0);
@@ -459,6 +473,7 @@ function connectDirect(address: string, port: number): Promise<net.Socket> {
 export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardProxy> {
   const { policy } = opts;
   const publicNames = opts.publicNames ?? new Set<string>();
+  const lookups = opts.lookups ?? new HostLookups();
 
   const username = `pc-${randomBytes(6).toString("hex")}`;
   const password = randomBytes(18).toString("base64url");
@@ -608,7 +623,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       const port = Number(url.port || 80);
-      let verdict = await judgeHost(policy, url.hostname, port, publicNames);
+      let verdict = await judgeHost(policy, url.hostname, port, publicNames, lookups);
       if (chainRules(url.hostname, port, verdict, false) && loopbackRequestAllowed(req.headers, "http", url.hostname, port)) {
         verdict = { allow: true, address: chainAddress(url.hostname, verdict) };
       }
@@ -672,7 +687,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       } else if (up) {
         target = { ...upstreamHost(up), path: url.href, headers: { ...headers, ...upstreamAuth(up) }, agent: false };
       } else if (verdict.address) {
-        target = { host: dial(verdict.address), port, path: `${url.pathname}${url.search}`, headers, agent };
+        target = { ...reach(dial(verdict.address)), port, path: `${url.pathname}${url.search}`, headers, agent };
       } else {
         // The header lets the navigation fail and say so, instead of
         // returning this text as the page.
@@ -827,7 +842,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       }
       const port = Number(url.port || 443);
       const target = `${url.hostname}:${port}`;
-      const verdict = await judgeHost(policy, url.hostname, port, publicNames);
+      const verdict = await judgeHost(policy, url.hostname, port, publicNames, lookups);
       if (chainRules(url.hostname, port, verdict, true)) {
         // Answer first: the client says what the tunnel is for only once it is open.
         socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");

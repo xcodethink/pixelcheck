@@ -11,6 +11,7 @@
 import { promises as dns } from "node:dns";
 
 import { classifyHost, reachesThisMachine, type HostClass } from "../url-guard.js";
+import { HostLookups } from "./lookups.js";
 import { hostAllowed, type NetGuardPolicy } from "./policy.js";
 import { isOwnAddress } from "./own-addresses.js";
 
@@ -89,12 +90,18 @@ function ipLiteral(host: string): string | null {
  * host still open it, and so does the rule for a name that has led only
  * to private addresses in the call, such as an internal name whose first
  * answer is that address.
+ *
+ * `lookups` holds the call's name lookups (lookups.ts): a name that led to
+ * a public address is not asked about again for 30 seconds, and one that
+ * gives no answer in five seconds counts as not resolved. Without one, the
+ * name is looked up for this judgement alone.
  */
 export async function judgeHost(
   policy: NetGuardPolicy,
   host: string,
   port: number,
   publicNames?: Set<string>,
+  lookups: HostLookups = new HostLookups(),
 ): Promise<Verdict> {
   const name = host.toLowerCase().replace(/\.+$/, "");
   /** Whether a `cls` address is allowed, reached by `name` (and, for a resolved name, at `address`). */
@@ -120,9 +127,12 @@ export async function judgeHost(
   // browsers treat them; connecting by the name lets Node pick IPv4 or IPv6.
   if (spelled === "loopback") return { allow: true, address: "localhost" };
 
+  const kept = lookups.keptAddress(name);
+  if (kept !== undefined) return { allow: true, address: kept };
+
   let addresses: string[];
   try {
-    addresses = await resolveHost(name);
+    addresses = await lookups.resolve(name, resolveHost);
   } catch {
     return { allow: true };
   }
@@ -142,6 +152,7 @@ export async function judgeHost(
     const cls = classifyAddress(hostOf(address));
     if (cls === null) {
       publicNames?.add(name);
+      lookups.keep(name, address);
       return { allow: true, address };
     }
     if (!allowed(cls, address)) refused ??= { cls, address };

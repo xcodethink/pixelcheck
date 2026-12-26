@@ -11,6 +11,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import * as fs from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -143,6 +144,24 @@ describe("argProblems on the real tools", () => {
     // Success criteria that are not all strings.
     expect(problems("explore_url", { url: "u", goal: "g", success_criteria: ["ok", 3] })).toEqual([
       "`success_criteria[1]` must be a string, not the number 3.",
+    ]);
+  });
+
+  it("offers no argument that the tool does not read", () => {
+    // audit_url offered `scenario`, a path to a scenario file, and ignored it.
+    for (const tool of ALL_TOOLS) {
+      const file = new URL(`../src/mcp/tools/${tool.name.replaceAll("_", "-")}.ts`, import.meta.url);
+      const source = fs.readFileSync(file, "utf-8");
+      const offered = Object.keys((tool.inputSchema.properties ?? {}) as Record<string, unknown>);
+      expect({ [tool.name]: offered.filter((arg) => !new RegExp(`\\bargs\\.${arg}\\b`).test(source)) }).toEqual({
+        [tool.name]: [],
+      });
+    }
+  });
+
+  it("says that audit_url ignores the scenario argument it no longer has", () => {
+    expect(problems("audit_url", { url: "https://example.com", scenario: "scenarios/smoke.yaml" })).toEqual([
+      "`scenario` is not a parameter of audit_url and was ignored.",
     ]);
   });
 

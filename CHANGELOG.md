@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is used first. A project's `.env` cannot move the folder.
 - **`pixelcheck doctor` lists the component** as optional: its version, not
   installed, or what is wrong with the copy that is there.
+- `pixelcheck install <component>` installs one thing by name:
+  `headless-shell`, `ffmpeg` or `chromium`. A name it does not know ends with
+  exit code 2 and the list of names.
 
 ### Changed
 
@@ -98,6 +101,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before any browser opens, with a message that names the command. Everything
   else works as before. A fresh install is about 105 MB instead of 200 MB. See
   [MIGRATION.md](MIGRATION.md#v4x--v500).
+- **Spending limits: a paid result is delivered, and calls running at the
+  same time cannot pass a limit together.** A model call that crossed a
+  limit was charged and its result thrown away. The result is now
+  delivered, and the next call is refused before it is sent; `extract` no
+  longer reports `error` for the call that crossed the limit. Each call
+  also holds the most it can cost while it runs, so several calls at once
+  no longer all pass the check and end far over. A call that would pass
+  the limit together with the ones still running is refused with a message
+  that says to retry when they have ended. This holds within one process:
+  another process sees what has been spent, not what is still running. The
+  ledger file and its format are unchanged.
+- **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
+  letters, digits, `-`, `_` and `.`, and does not start with `.`. A persona
+  or scenario file with another id does not load; the error names the file.
+  An id names the folder results are written to, and `../../x` used to place
+  them outside the report folder. If a file of yours is refused, change its
+  id (and the scenarios' `applies_to` lists that name it).
+- **Scenarios and personas cannot read PixelCheck's own secrets.** A file
+  that names `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ADMIN_COOKIE`,
+  `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID`, in
+  `${env.…}`, a persona's `test_credentials` or its `proxy_env`, no longer
+  loads, so a copied scenario cannot send them to an address it chooses.
+  If the site under test needs the same value, set it under another name.
+- **`audit_url` no longer lists a `scenario` argument.** It was never used:
+  every call ran the built-in audit. A call that passes it still runs, and
+  the reply says that the argument was ignored. `pixelcheck run` runs
+  scenario files.
 
 ### Fixed
 
@@ -177,6 +207,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   click is all the instruction asks for. An element found on the page is
   clicked only when it was suggested for a click. An instruction split in two
   passes only when both halves were done.
+- **A site that drops the connection in the middle of a page ends the call
+  at once.** When the connection closed after the page's headers, opening
+  the page waited for its whole timeout, 30 seconds by default, and blamed
+  a slow page. It now fails within about a second and says that the server
+  closed the connection.
+- **A name lookup that gets no answer fails after 5 seconds.** The network
+  guard waited for the system's lookup as long as it took. It also looks a
+  host up once for the requests of 30 seconds instead of once for each
+  request, and connects to the address it checked for all of them. Only
+  public addresses are kept this way, within one tool call.
+- **`--observe` no longer records secrets.** The event files in the run
+  folder, the live dashboard and the log now show `[REDACTED]` in place of
+  the run's known secrets (test credentials, environment values a scenario
+  used, `redact_patterns`), also where they appear URL-encoded, in Base64 or
+  JSON-escaped, and tokens in addresses are removed. The event files are
+  readable by their owner only.
+- **The model no longer sees credentials in addresses.** An autonomous
+  audit and `diagnose` sent the page's address to the model as it was, so a
+  `?token=…` in the start URL went with it. Tokens, passwords and values
+  filled from the environment are now shown as `[redacted]`; the browser
+  still opens the real address, also when the model asks to go back to the
+  start. A `check_email` step that times out names the subject as the
+  scenario wrote it, not the filled value.
+- **Page text in a tool's own error is marked as page text.** When a tool
+  failed with an error that quotes the page, the MCP reply passed the quote
+  on without the markers all other page text has. It has them now.
+- **Text from the history file cannot become markup in a report.** The
+  trends dashboard and the report's trend table wrote some values of
+  `history.db` into the page as they were. All of them are now escaped, and
+  a value that should be a number and is not is shown as a dash and left
+  out of the totals.
+- **Spend is always recorded as a number.** With a model named like a
+  property every JavaScript object has, such as `constructor`, a call's cost
+  was not a number, the ledger's total for the day became `null`, and the
+  daily limit no longer stopped anything. Such a name is now charged like
+  any model without a published price, a reply that leaves out its token
+  counts is charged the most the call could have used, and a `null` left in
+  today's entry is replaced by the cost of its tokens.
+- **An autonomous audit lists the critic's last issues once.** They were
+  added to the report twice, and counted twice in its totals. An issue the
+  critic repeats for the same step is also listed once, at its highest
+  severity.
+- A run that ended before it had a plan left the plan cache's file open,
+  so a server that stayed up held more files open with every such run.
+- **A page or proxy on `localhost` opens also when PixelCheck is busy.**
+  When the process had no time to look at a new connection for a quarter of
+  a second, the network guard dropped a connection the local server had
+  accepted, tried the machine's other address, and the page failed with a
+  502.
+- **The MCP server answers while it installs the browser.** Unpacking the
+  download blocked the whole server until it was done. It now runs beside
+  other calls. It has 120 seconds: an archiver that takes longer is stopped,
+  the half-unpacked files are deleted, the lock is released and the reply
+  says what happened. Before, an archiver that hung kept the server and
+  every other install waiting for good. A process told to stop while it
+  unpacks stops the archiver too and leaves no half-unpacked folder, and the
+  next install deletes one that a killed process left behind. The error now
+  gives each archiver's own reason, such as a full disk.
+- With a network that never answers, installing ffmpeg gives up after 60
+  seconds instead of 90: a host that stayed silent is not asked twice.
 
 ### Security
 

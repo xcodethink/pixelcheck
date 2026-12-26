@@ -15,6 +15,7 @@
  */
 
 import { judgeHost } from "./net-guard/judge.js";
+import { currentNetGuard } from "./net-guard/scope.js";
 import { hostAllowed, ignoredHostsNote, namesPort, policyFromEnv } from "./net-guard/policy.js";
 
 const ALLOWED_SCHEMES = new Set(["http:", "https:"]);
@@ -389,7 +390,7 @@ async function checkResolved(raw: string, policy: ReturnType<typeof policyFromEn
     allowLinkLocal: named,
   });
   if (isExplicitLoopback(parsed.hostname)) return;
-  const verdict = await judgeHost(policy, parsed.hostname, port);
+  const verdict = await judgeHost(policy, parsed.hostname, port, undefined, currentNetGuard()?.lookups);
   if (verdict.allow) return;
   if (verdict.cls === "loopback" && !policy.blockLoopback && localEntry) {
     if (parsed.protocol === "https:" || isLocalhostName(parsed.hostname)) return;

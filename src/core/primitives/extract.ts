@@ -42,11 +42,9 @@
  * Cost-guard: Stagehand v2 exposes a running `metrics` object on the
  * Stagehand instance (extractPromptTokens / extractCompletionTokens).
  * The primitive snapshots `metrics` before and after the extract call,
- * computes the USD cost via `estimateCost(model, deltaIn, deltaOut)`,
- * and hands it to `getCostGuard().recordUsage()` so the persistent
- * daily ledger stays accurate. If recordUsage throws BudgetExceededError
- * (the call straddled a cap), the data is still returned but `status`
- * flips to `"error"` with the budget message — partial success.
+ * and charges the difference through `chargeCompleted`, so the persistent
+ * daily ledger stays accurate. A call that crosses a cap has been paid for:
+ * its data is returned as usual, and the next call is refused.
  *
  * Test seams: `_openStagehand` replaces the Stagehand init+open path,
  * and `_callExtract` replaces the extract method on the opened session
@@ -77,11 +75,8 @@ import { readTitle, withinReadLimit } from "../page-read-limit.js";
 import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { openPageOnBrowser, type OpenedPage } from "../browser/open-page.js";
-import { estimateCost } from "../llm.js";
-import {
-  getCostGuard,
-  BudgetExceededError,
-} from "../cost-guard.js";
+import { chargeCompleted } from "../charged-call.js";
+import { withStagehandBudget } from "../stagehand-spend.js";
 import { RESULT_SCHEMA_VERSION, type ResultCacheMeta } from "../result-schema.js";
 import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import type { ConsoleError } from "../types.js";
@@ -648,14 +643,23 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       urlFinal = safePageUrl(page, opts.url);
 
       const extractFn = opts._callExtract ?? opened.extract;
-      const before = await opened.readMetrics();
       try {
-        // A reached run or daily cap stops the call before it spends.
-        getCostGuard().checkBudget();
-        data = await extractFn({
-          instruction: instructionUsed,
-          schema: zodSchema,
-          selector: opts.selector,
+        // A reached run or daily cap stops the call before it spends. What
+        // the call can cost is held until what it did cost is recorded.
+        await withStagehandBudget(model, async () => {
+          const before = await opened.readMetrics();
+          try {
+            data = await extractFn({
+              instruction: instructionUsed,
+              schema: zodSchema,
+              selector: opts.selector,
+            });
+          } finally {
+            const after = await opened.readMetrics();
+            const deltaIn = Math.max(0, after.extractPromptTokens - before.extractPromptTokens);
+            const deltaOut = Math.max(0, after.extractCompletionTokens - before.extractCompletionTokens);
+            if (deltaIn > 0 || deltaOut > 0) costUsd = chargeCompleted(model, deltaIn, deltaOut);
+          }
         });
       } catch (err) {
         status = "error";
@@ -664,29 +668,6 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
           { err: errorMsg, url: opts.url, runDir },
           "extract: page.extract() failed",
         );
-      }
-      const after = await opened.readMetrics();
-      const deltaIn = Math.max(
-        0,
-        after.extractPromptTokens - before.extractPromptTokens,
-      );
-      const deltaOut = Math.max(
-        0,
-        after.extractCompletionTokens - before.extractCompletionTokens,
-      );
-      if (deltaIn > 0 || deltaOut > 0) {
-        try {
-          const usage = getCostGuard().recordUsage(model, deltaIn, deltaOut);
-          costUsd = usage.usd;
-        } catch (err) {
-          if (err instanceof BudgetExceededError) {
-            costUsd = estimateCost(model, deltaIn, deltaOut);
-            status = "error";
-            errorMsg = errorMsg ?? err.message;
-          } else {
-            throw err;
-          }
-        }
       }
 
       // A full-page screenshot does not scroll, so content drawn only when

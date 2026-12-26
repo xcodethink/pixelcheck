@@ -79,7 +79,7 @@ import {
   SUPPORTED_SHELLS,
   type Shell,
 } from "./commands/completions.js";
-import { installAgentComponent } from "./commands/install-agent.js";
+import { INSTALL_COMPONENTS, installComponent } from "./commands/install-components.js";
 import {
   runInitInteractive,
   writeSampleScenario,
@@ -875,8 +875,8 @@ program
   )
   .argument(
     "[component]",
-    "agent: install the optional natural-language component instead (Stagehand, about 125 MB), " +
-      "into PixelCheck's own folder; your project is not changed",
+    `Install only this: ${INSTALL_COMPONENTS.join(", ")}. agent is the optional natural-language component ` +
+      "(Stagehand, about 125 MB); it goes into PixelCheck's own folder, and your project is not changed",
   )
   .option(
     "--headed",
@@ -885,17 +885,12 @@ program
   .action(async (component: string | undefined, installOpts: { headed?: boolean }) => {
     const progress = (line: string) => console.log(chalk.gray(`  ${line}`));
     if (component !== undefined) {
-      if (component !== "agent") {
-        console.error(`There is no component "${component}". \`pixelcheck install agent\` installs the natural-language one.`);
-        process.exit(2);
-      }
-      const agent = await installAgentComponent({ onProgress: progress });
-      if (agent.status === "error") {
-        console.error(chalk.red(`[FAIL] ${agent.message}`));
-        process.exit(1);
-      }
-      console.log(chalk.green(`[OK] ${agent.message}`));
-      return;
+      const r = installOpts.headed
+        ? { ok: false, exitCode: 2, message: "Name a component or pass --headed, not both. `pixelcheck install chromium` installs full Chromium alone." }
+        : await installComponent(component, { onProgress: progress });
+      if (r.ok) console.log(chalk.green(`[OK] ${r.message}`));
+      else console.error(chalk.red(`[FAIL] ${r.message}`));
+      process.exit(r.exitCode);
     }
     let failed = false;
 

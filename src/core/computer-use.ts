@@ -1,6 +1,6 @@
 import type { Page } from "playwright";
 import { getAnthropicClient, estimateCost } from "./llm.js";
-import { getCostGuard } from "./cost-guard.js";
+import { chargedCall } from "./charged-call.js";
 
 /**
  * Playwright-backed Claude Computer Use loop.
@@ -146,32 +146,23 @@ export async function runComputerUseTask(
       };
     };
 
-    const guard = getCostGuard();
-    guard.checkBudget();
-    const response = await c.beta.messages.create({
-      model: opts.model,
-      max_tokens: 4096,
-      system:
-        opts.systemPrompt ??
-        "You are an expert QA engineer auditing a web product. After each step, take a screenshot and verify the outcome before continuing.",
-      tools,
-      messages,
-      betas: [BETA_HEADER],
-    });
-
-    const callCost = estimateCost(
-      opts.model,
-      response.usage.input_tokens,
-      response.usage.output_tokens,
-    );
-    totalCost += callCost;
-    // Counted before the ledger: recordUsage throws when this call crosses
-    // a cap, after charging it, and the caller must still see it.
-    if (opts.spent) opts.spent.value += callCost;
-    guard.recordUsage(
-      opts.model,
-      response.usage.input_tokens,
-      response.usage.output_tokens,
+    const { response } = await chargedCall(
+      {
+        model: opts.model,
+        max_tokens: 4096,
+        system:
+          opts.systemPrompt ??
+          "You are an expert QA engineer auditing a web product. After each step, take a screenshot and verify the outcome before continuing.",
+        tools,
+        messages,
+        betas: [BETA_HEADER],
+      },
+      (request) => c.beta.messages.create(request),
+      (usage) => {
+        const usd = estimateCost(opts.model, usage.input_tokens, usage.output_tokens);
+        totalCost += usd;
+        if (opts.spent) opts.spent.value += usd;
+      },
     );
 
     const content = response.content as AnyContentBlock[];

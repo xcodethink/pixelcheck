@@ -427,6 +427,7 @@ box, or `PIXELCHECK_SKIP_BROWSER_DOWNLOAD=1` — fetch them on demand with:
 ```bash
 npx pixelcheck install            # headless audits (default)
 npx pixelcheck install --headed   # also fetch full Chromium for --headed runs
+npx pixelcheck install ffmpeg     # only this one: headless-shell, ffmpeg or chromium
 ```
 
 Natural-language steps (`act`, `extract` and `observe` in a scenario) and
@@ -456,8 +457,9 @@ them.
 
 The MCP tools self-heal the same way, but the download can take longer than
 a client lets one tool call run (Codex stops a call after 60 seconds unless
-`tool_timeout_sec` is raised). On a new machine, run `npx pixelcheck install`
-in a terminal before the first MCP call. If the browser is still missing and
+`tool_timeout_sec` is raised). While it installs, the
+server goes on answering calls that need no browser. On a new machine, run
+`npx pixelcheck install` in a terminal before the first MCP call. If the browser is still missing and
 the automatic install fails, the tool's reply says so on its first line and
 names the next step.
 
@@ -1077,7 +1079,7 @@ A process-wide spend cap protects against runaway LLM bills. Every Anthropic API
 - **Per-run** — single audit / MCP tool invocation. Reset at run start.
 - **Per-day** — UTC-day total persisted across processes in a JSON ledger (default `~/.pixelcheck/cost-ledger.json`, override via `AUDIT_COST_LEDGER_PATH`).
 
-Exceeding any cap throws `BudgetExceededError` so the calling loop stops immediately. The ledger auto-prunes entries older than 30 days.
+Once a cap is reached, the next model call throws `BudgetExceededError` before it is sent. The call that reached it is recorded and its result delivered, so spend can end past the cap by the cost of that one call. Calls running at the same time cannot pass a cap together: each holds the most it can cost while it runs. That is per process; other processes see only what is in the ledger. The ledger auto-prunes entries older than 30 days.
 
 | Env var | Default | Effect |
 |---|---|---|

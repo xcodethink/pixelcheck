@@ -38,6 +38,7 @@
  */
 import type { Frame, Page, Request, Response } from "playwright";
 
+import { DroppedPageError, gotoUnlessDropped } from "../goto-dropped.js";
 import {
   CLASS_TEXT,
   NO_ANSWER_HEADER,
@@ -491,8 +492,8 @@ async function errorPageShown(page: OpenablePage, ms: number): Promise<void> {
 }
 
 /**
- * `page.goto` that is not disturbed by Chromium's error page, and leaves
- * none on its way for the next one.
+ * `page.goto` that is not disturbed by Chromium's error page, leaves none on
+ * its way for the next one, and ends when the connection is lost mid-page.
  *
  * `goto` fails before the browser shows its error page, and a navigation
  * started in between is reported as interrupted by it. So a failure is
@@ -514,7 +515,7 @@ async function gotoPastErrorPage(
   const left = (): number => (limited ? Math.max(1, options!.timeout! - (Date.now() - started)) : ERROR_PAGE_WAIT_MS);
   try {
     try {
-      return await page.goto(url, options);
+      return await gotoUnlessDropped(page, url, options);
     } catch (err) {
       if (!ERROR_PAGE_IN_THE_WAY.test(messageOf(err)) || !mayRetry()) throw err;
       await page
@@ -523,10 +524,10 @@ async function gotoPastErrorPage(
           timeout: Math.min(left(), ERROR_PAGE_WAIT_MS),
         })
         .catch(() => undefined);
-      return await page.goto(url, limited ? { ...options, timeout: left() } : options);
+      return await gotoUnlessDropped(page, url, limited ? { ...options, timeout: left() } : options);
     }
   } catch (err) {
-    if (SHOWS_ERROR_PAGE.test(messageOf(err))) await errorPageShown(page, ERROR_PAGE_WAIT_MS);
+    if (SHOWS_ERROR_PAGE.test(messageOf(err)) && !(err instanceof DroppedPageError)) await errorPageShown(page, ERROR_PAGE_WAIT_MS);
     throw err;
   }
 }

@@ -19,6 +19,7 @@ import { parseAxeTags, expandAxeStandard } from "../core/wcag.js";
 import { runComputerUseTask } from "../core/computer-use.js";
 import { ComputerUseLimitError } from "../core/computer-use-limit.js";
 import { substituteTemplate, substituteTemplateForModel } from "../core/scenario.js";
+import { fileNamePart } from "../core/unit-id.js";
 import { withRetry } from "../core/retry.js";
 import { waitForMessage } from "../core/email.js";
 import { diffAgainstBaseline, type DiffResult } from "../core/visual-diff.js";
@@ -1025,7 +1026,7 @@ async function handleCheckEmail(
 
   if (!message) {
     throw new Error(
-      `Email did not arrive within ${step.wait_seconds}s (subject contains: "${subjectMatch ?? "*"}")`,
+      `Email did not arrive within ${step.wait_seconds}s (subject contains: "${step.expected_subject_contains ?? "*"}")`,
     );
   }
   return {
@@ -1065,7 +1066,7 @@ async function maybeDiff(
   if (!ctx.baselineDir) return undefined;
 
   const fileName = path.basename(currentPath);
-  const baselineKey = `${ctx.persona.id}__${ctx.scenario.id}__${stepId}.png`;
+  const baselineKey = fileNamePart(`${ctx.persona.id}__${ctx.scenario.id}__${stepId}`) + ".png";
   const baselinePath = path.join(ctx.baselineDir, baselineKey);
   const diffOutput = path.join(
     path.dirname(currentPath),

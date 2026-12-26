@@ -39,12 +39,15 @@ export const INLINE_IMAGE_ARGS = {
   },
 } as const;
 
-/** The part a call asks for, or null when it wants no image: its arguments, else `PIXELCHECK_INLINE_IMAGE`. */
-export function wantedPart(args: Record<string, unknown>): number | null {
-  const part = typeof args.image_part === "number" ? Math.max(1, Math.trunc(args.image_part)) : undefined;
+/**
+ * The part a call asks for with its `inline_image` and `image_part`
+ * arguments, else with `PIXELCHECK_INLINE_IMAGE`; null when it wants no image.
+ */
+export function wantedPart(inlineImageArg: unknown, imagePartArg: unknown): number | null {
+  const part = typeof imagePartArg === "number" ? Math.max(1, Math.trunc(imagePartArg)) : undefined;
   const wanted =
-    typeof args.inline_image === "boolean"
-      ? args.inline_image
+    typeof inlineImageArg === "boolean"
+      ? inlineImageArg
       : part !== undefined || process.env.PIXELCHECK_INLINE_IMAGE === "1";
   return wanted ? (part ?? 1) : null;
 }

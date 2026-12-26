@@ -32,6 +32,7 @@ import { getLogger } from "../logger.js";
 import { proxyUrl as parseProxyUrl } from "../net-guard/policy.js";
 import type { GuardProxy } from "../net-guard/proxy.js";
 import { registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
+import { readEnvForFile } from "../private-env.js";
 import type { Persona } from "../types.js";
 import { reserveDebuggingPort, waitForCdpWsEndpoint } from "./debugging-port.js";
 
@@ -195,7 +196,7 @@ async function guardAndProxy(
   persona: Persona,
 ): Promise<{ guard: GuardProxy | undefined; proxy: { server: string } | undefined }> {
   const proxyEnv = persona.proxy_env;
-  const proxyUrl = proxyEnv ? process.env[proxyEnv] : undefined;
+  const proxyUrl = proxyEnv ? readEnvForFile(proxyEnv) : undefined;
   const personaProxy = proxyUrl ? parseProxyUrl(proxyUrl) : undefined;
   if (proxyUrl && !personaProxy) {
     throw new Error(`The persona's proxy (${proxyEnv}) is not a proxy address. Set it to one such as http://host:port.`);

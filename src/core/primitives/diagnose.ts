@@ -45,6 +45,7 @@ import * as os from "node:os";
 
 import { getLogger } from "../logger.js";
 import { fenceUntrusted, UNTRUSTED_CONTENT_RULES } from "../../agent/untrusted-content.js";
+import { urlForModel } from "../model-text.js";
 import { callVision, extractJson } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
 import {
@@ -348,7 +349,7 @@ export function buildDiagnoseUserPrompt(args: {
   title: string;
   diagnosticsBlock: string;
 }): string {
-  const page = fenceUntrusted("Page", `URL: ${args.urlFinal}\nTitle: ${JSON.stringify(args.title)}`);
+  const page = fenceUntrusted("Page", `URL: ${urlForModel(args.urlFinal)}\nTitle: ${JSON.stringify(args.title)}`);
   const envelope = fenceUntrusted(
     "Diagnostics envelope (every line is a JSON-pointer path you may cite in evidence_refs)",
     args.diagnosticsBlock,

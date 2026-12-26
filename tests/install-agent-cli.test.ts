@@ -71,7 +71,7 @@ describe("pixelcheck install", () => {
     const r = cli(path.join(dir, "none"), "install", "agnet");
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('"agnet"');
-    expect(r.stderr).toContain("pixelcheck install agent");
+    expect(r.stderr).toMatch(/Components: .*\bagent\b/);
   });
 });
 

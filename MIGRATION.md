@@ -66,6 +66,19 @@ breaking changes only land in major version bumps.
   persona's `network_profile` was ignored before. Pass
   `network_profile: "none"` on the call to load at full speed, or raise
   `timeout_ms` for a heavy page.
+- **`audit_url` has no `scenario` argument.** It was listed and never
+  used: every call ran the built-in audit. A call that still passes it runs
+  as before, and the reply says that the argument was ignored. To run a
+  scenario file, use `pixelcheck run`.
+- **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
+  letters, digits, `-`, `_` and `.`, and does not start with `.`. A file
+  with another id does not load, and the error names the file. Change the
+  id there, and in the `applies_to` lists of the scenarios that name it.
+- **Scenarios and personas cannot read PixelCheck's own secrets.** A file
+  that names `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ADMIN_COOKIE`,
+  `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID`, in
+  `${env.…}`, `test_credentials` or `proxy_env`, does not load. If the site
+  under test needs the same value, set it under another name.
 
 ---
 

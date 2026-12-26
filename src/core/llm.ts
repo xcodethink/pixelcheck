@@ -1,7 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { getCostGuard } from "./cost-guard.js";
 import { callScopedFetch } from "./call-scope.js";
+import { chargedCall } from "./charged-call.js";
 import { getLogger } from "./logger.js";
+import { asTokenCount } from "./token-count.js";
 
 let client: Anthropic | null = null;
 
@@ -117,35 +118,25 @@ export async function callVision(req: VisionRequest): Promise<VisionResponse> {
   }
   content.push({ type: "text", text: req.userPrompt });
 
-  const guard = getCostGuard();
-  guard.checkBudget();
-  const response = await c.messages.create({
-    model: req.model,
-    max_tokens: req.maxTokens ?? 2048,
-    system: req.systemPrompt,
-    messages: [{ role: "user", content }],
-  });
+  const { response, usage, costUsd } = await chargedCall(
+    {
+      model: req.model,
+      max_tokens: req.maxTokens ?? 2048,
+      system: req.systemPrompt,
+      messages: [{ role: "user" as const, content }],
+    },
+    (request) => c.messages.create(request),
+  );
 
   const text = response.content
     .filter((b): b is Anthropic.Messages.TextBlock => b.type === "text")
     .map((b) => b.text)
     .join("\n");
 
-  guard.recordUsage(
-    req.model,
-    response.usage.input_tokens,
-    response.usage.output_tokens,
-  );
-  const costUsd = estimateCost(
-    req.model,
-    response.usage.input_tokens,
-    response.usage.output_tokens,
-  );
-
   return {
     text,
-    inputTokens: response.usage.input_tokens,
-    outputTokens: response.usage.output_tokens,
+    inputTokens: usage.input_tokens,
+    outputTokens: usage.output_tokens,
     costUsd,
   };
 }
@@ -202,7 +193,7 @@ const PRICING: Record<string, ModelRate> = {
 // table, so that a price cut in the table never lowers it. $15 / $75 is at
 // or above the published rate of every model listed when the table was
 // checked.
-const UNPRICED_MODEL_RATE = { in: 15, out: 75 } as const;
+export const UNPRICED_MODEL_RATE = { in: 15, out: 75 } as const;
 
 /**
  * Models already reported as unpriced, so the warning fires once per model
@@ -220,12 +211,16 @@ export function _pricedModelIdsForTests(): string[] {
   return Object.keys(PRICING);
 }
 
+/** What a call costs in USD: always a number. A token count that is not one counts as 0. */
 export function estimateCost(
   model: string,
   inputTokens: number,
   outputTokens: number,
 ): number {
-  const known = PRICING[model];
+  // Not a plain look-up: `constructor` and `__proto__` are found in every object.
+  const known = Object.hasOwn(PRICING, model) ? PRICING[model] : undefined;
+  const input = asTokenCount(inputTokens) ?? 0;
+  const output = asTokenCount(outputTokens) ?? 0;
   if (!known && !warnedUnpricedModels.has(model)) {
     warnedUnpricedModels.add(model);
     // The fallback direction is deliberate and stays — under-counting an
@@ -245,10 +240,10 @@ export function estimateCost(
     );
   }
   const p =
-    known?.longPrompt && inputTokens > LONG_PROMPT_TOKENS
+    known?.longPrompt && input > LONG_PROMPT_TOKENS
       ? known.longPrompt
       : (known ?? UNPRICED_MODEL_RATE);
-  return (inputTokens * p.in + outputTokens * p.out) / 1_000_000;
+  return (input * p.in + output * p.out) / 1_000_000;
 }
 
 /**
