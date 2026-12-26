@@ -322,7 +322,10 @@ protection rules enabled (configure once when forking):
   - from `coverage.yml`: `Coverage gate (ADR-017 ratchet)`
   - from `dogfood.yml`: `dogfood`
 - **Observation-only (do NOT require as a gate)**: `bench.yml` (performance)
-  records numbers and must not block merges.
+  records numbers and must not block merges. From `integration.yml`,
+  `Browser smoke and network guard (macos-15)` and `(windows-latest)` are new
+  since 2026-12-26: watch them for two weeks, then decide whether to require
+  them.
 - ✅ Require conversation resolution before merging
 - ✅ Do not allow bypassing the above settings
 - ❌ Allow force pushes — keep this OFF on main

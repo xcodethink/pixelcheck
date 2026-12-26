@@ -40,15 +40,16 @@ export default defineConfig({
   // (real Stagehand init, full audit) may need longer — they bump per-test.
   timeout: 30_000,
 
-  // Retry once. Real-browser tests can be flaky from GC or OS scheduling;
-  // one retry absorbs that without hiding a real defect. A test that passes
+  // Retry once, to learn more about a failure: the retry records a trace and
+  // a video, and tells a broken test from an unstable one. A test that passes
   // only on its retry is listed by name under "N flaky" at the end of the
-  // run; on CI the same list is in the "Playwright Run Summary" notice and
-  // the failed first attempt is annotated as an error. Fix such a test in
-  // code rather than skipping it. Measured before lowering this from 2: five
-  // consecutive local runs with no retries at all, 22 passed / 3 skipped
-  // each time.
+  // run. Fix such a test in code rather than skipping it.
   retries: 1,
+
+  // On CI that is a failure (tests/flaky-test-gate.test.ts checks it). With
+  // the retry deciding the result, a test that fails every other time left
+  // the run green.
+  failOnFlakyTests: !!process.env.CI,
 
   // Cap workers low to avoid cross-fixture interference. We have ~5 fixture
   // pages; running many in parallel can cause file:// or webserver
