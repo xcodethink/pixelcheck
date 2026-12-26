@@ -21,6 +21,8 @@ export const PersonaSchema = z.object({
       height: z.number().int().positive(),
     })
     .optional(),
+  /** How fast this person's connection is: a name in NETWORK_PROFILES (src/core/network-profiles.ts). */
+  network_profile: z.string().optional(),
   payment_tier: z.enum(["free", "pro", "max", "power"]),
   proxy_env: z.string().optional(),
   mental_model: z.string(),

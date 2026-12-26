@@ -64,6 +64,7 @@ import { withCostRun } from "../core/cost-guard.js";
 import { cancelledBrowsersClosed } from "../core/browser/close-on-cancel.js";
 import { runInCallScope } from "../core/call-scope.js";
 import { argNotice, argProblems, argRefusal } from "./arg-check.js";
+import { boundArgs, boundsNotice } from "./bounded-args.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { clipFirstLine, describeError } from "../core/error-text.js";
 
@@ -281,15 +282,18 @@ export function makeCallToolHandler(
 ): (req: CallToolRequest, extra: CallExtra) => Promise<ServerResult> {
   const pageCalls = new PageCallQueue();
   return (req, extra) => {
-    const { name, arguments: args = {} } = req.params;
+    const { name, arguments: given = {} } = req.params;
     const ctx = toolCallContext(extra, clientInfo());
     return withCostRun(async () => {
       let result: ToolResult<ToolContent>;
       let problems: string[] = [];
+      let bounds: string[] = [];
       // Every browser context the call opens goes through the network guard
       // (src/core/net-guard), and what it refused is said in the reply.
       const guard = runWithNetGuard(policyFromEnv(), async (): Promise<ToolResult<ToolContent>> => {
         const tool = registry.get(name);
+        const { args, notes } = tool ? boundArgs(tool, given) : { args: given, notes: [] };
+        bounds = notes;
         const refusal = tool?.strictArgs ? argRefusal(tool, args) : null;
         if (tool && !tool.strictArgs) problems = argProblems(tool, args);
         if (refusal) return errorResult(refusal);
@@ -314,8 +318,9 @@ export function makeCallToolHandler(
         await closeScope(guard.scope);
       }
       // Arguments the tool could not use: listed after its own blocks and
-      // before the server's notices, never corrected (arg-check.ts).
-      const checked = withNotice(result, argNotice(name, problems));
+      // before the server's notices, never corrected (arg-check.ts). Only
+      // numbers out of range are, each with a note (bounded-args.ts).
+      const checked = withNotice(withNotice(result, argNotice(name, problems)), boundsNotice(name, bounds));
       const refused = withNotice(checked, blockedNotice(guard.scope.blocked, guard.scope.policy.invalidHosts) ?? null);
       // What the upstream proxy could not carry, naming the proxy, not the page.
       const guarded = withNotice(refused, failedNotice(guard.scope.failed) ?? null);

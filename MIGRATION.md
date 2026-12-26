@@ -8,11 +8,36 @@ breaking changes only land in major version bumps.
 
 ## Table of contents
 
+- [v4.x → v5.0.0](#v4x--v500)
 - [v3.x → v4.0.0](#v3x--v400)
 - [v2.x → v3.0.0](#v2x--v300)
 - [v1.x → v2.0.0](#v1x--v200)
 - [v0.3.x → v1.0.0](#v03x--v100)
 - [General upgrade tips](#general-upgrade-tips)
+
+---
+
+## v4.x → v5.0.0
+
+- **MCP replies of `see` and `act` carry a summary of the page diagnostics.**
+  `diagnostics.network`, `cookies`, `storage` and `performance` moved to the
+  JSON file named by `diagnostics.file`; the reply keeps a line of counts,
+  the first failed requests and any pop-ups. To keep the full object in the
+  reply, pass `diagnostics: "full"` on the call, or set
+  `PIXELCHECK_DIAGNOSTICS=full` in the MCP server's environment. The result
+  contract is 3.0.0. The library and the command line are not affected.
+- **MCP replies are JSON without indentation.** Code that parses them needs
+  no change.
+- **`timeout_ms: 0` no longer means "no limit".** The page tools keep
+  `timeout_ms` between 100 ms and 10 minutes, an `act` `wait` step between 0
+  and 60 seconds, and each side of the viewport between 200 and 4,000
+  pixels. A number outside its range is replaced by the nearest accepted
+  one, and the reply says so. For a longer pause, use several `wait` steps
+  or wait for an element with `wait_for`.
+- **A page opened as a `4g` or `3g` persona loads at that speed.** The
+  persona's `network_profile` was ignored before. Pass
+  `network_profile: "none"` on the call to load at full speed, or raise
+  `timeout_ms` for a heavy page.
 
 ---
 

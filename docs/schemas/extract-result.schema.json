@@ -3,7 +3,7 @@
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/extract-result.schema.json",
   "title": "ExtractResult",
   "description": "MCP tool envelope returned by `extract` (N-4 primitive). Schema-bound structured extraction: caller passes a JSON Schema describing the desired shape, the primitive runs Stagehand's extract() and returns matching `data` plus DOM summary, console errors, and screenshot.",
-  "x-result-schema-version": "2.1.0",
+  "x-result-schema-version": "3.0.0",
   "$ref": "#/definitions/ExtractResult",
   "definitions": {
     "ExtractResult": {
@@ -187,6 +187,9 @@
               "maximum": 9007199254740991
             },
             "horizontal_overflow": {
+              "type": "boolean"
+            },
+            "horizontal_scrollable": {
               "type": "boolean"
             },
             "viewport_screenshot": {
@@ -790,6 +793,38 @@
                 "summary"
               ],
               "additionalProperties": false
+            },
+            "summary": {
+              "type": "string"
+            },
+            "failures": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "error": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "file": {
+              "type": "string"
             }
           },
           "additionalProperties": false

@@ -43,7 +43,7 @@ import { gotoChecked, isGuardStop, throwIfGuardRefused } from "../net-guard/navi
 import { beginChainFor } from "../net-guard/scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
-import { readDomSummary, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
+import { readDomSummary, SAFE_FIELD_WORDS, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
 import {
   captureLayout,
   changedSinceCaptureStart,
@@ -53,7 +53,7 @@ import {
   type PageLayout,
 } from "../page-capture.js";
 import { scrollForLazyContent } from "../lazy-scroll.js";
-import { readTitle, withinReadLimit } from "../page-read-limit.js";
+import { PAGE_READ_LIMIT_MS, readTitle, withinReadLimit } from "../page-read-limit.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
 import { RESULT_SCHEMA_VERSION } from "../result-schema.js";
@@ -69,6 +69,8 @@ import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { meterStagehandCall } from "../stagehand-spend.js";
 import { consoleErrorCount } from "../console-errors.js";
 import { maskingSettled, screenshotMasked } from "../masked-screenshot.js";
+import { settleAfterStep, trackRequests } from "../page-settle.js";
+import { redactUrl } from "../url-redaction.js";
 
 const log = getLogger("primitive.act");
 
@@ -88,7 +90,7 @@ export type ActStep =
       state?: "visible" | "attached" | "hidden";
       timeout_ms?: number;
     }
-  | { type: "scroll"; selector?: string; delta_y?: number; to_bottom?: boolean }
+  | { type: "scroll"; selector?: string; delta_y?: number; to_bottom?: boolean; timeout_ms?: number }
   | { type: "screenshot"; label?: string; full_page?: boolean }
   | { type: "act"; instruction: string }
   | { type: "note"; goal: string };
@@ -115,8 +117,10 @@ export interface ActOptions {
   /**
    * Initial-navigation wait strategy. Default: the `load` event, then up to
    * 3 s for the page to settle; the result sets `may_still_be_loading` when
-   * it had not. An explicit value is used as is. `goto` steps keep their
-   * own `wait_for`, which defaults to `load`.
+   * it had not. A click, fill, press or `act` step is then waited for in the
+   * same way before the page is captured. An explicit value is used as is,
+   * and no step is waited for. `goto` steps keep their own `wait_for`, which
+   * defaults to `load`.
    */
   waitFor?: WaitFor;
   /** Run headless. Default true. */
@@ -162,6 +166,9 @@ export interface ActStepResult {
   error?: string;
   screenshot?: { path: string; sha256: string; bytes?: number; width?: number; height?: number };
   note?: string;
+  /** The page's address after the step, credentials redacted. Only on a step
+   *  during which that address changed. */
+  navigated_to?: string;
   output?: unknown;
   cost_usd: number;
 }
@@ -191,10 +198,11 @@ export interface ActResult {
   screenshot: { path: string; sha256: string; bytes?: number; width?: number; height?: number } | null;
   /** Page width against the viewport at the end; absent when it could not be measured. */
   layout?: PageLayout;
-  /** True when the default wait on the first navigation ended with the page
-   *  still changing or showing a loading indicator, or, with that wait,
-   *  when the page changed between the final screenshot and the reads that
-   *  follow it. Absent otherwise. */
+  /** True when the default wait on the first navigation, or the wait for
+   *  what a step started before a capture, ended with the page still
+   *  changing or showing a loading indicator, or, with that wait, when the
+   *  page changed between the final screenshot and the reads that follow
+   *  it. Absent otherwise. */
   may_still_be_loading?: boolean;
   persona_id: string;
   artifacts_dir: string;
@@ -370,9 +378,13 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       _openStagehand: opts._openStagehand,
     });
     mayStillBeLoading = opened.settled === false;
+    // Counted from before the first step, so that a request a click sends
+    // at once is waited for. An explicit wait_for waits for no step.
+    const requests = settle ? trackRequests(opened.page, { navigations: true }) : undefined;
 
     try {
       const page = opened.page;
+      let address = safePageUrl(page, opts.url);
       let aborted = false;
       const dialogsSince = takeDialogs ?? watchDialogs(page);
       const whileLoading = dialogWarning(dialogsSince(), { whileLoading: true });
@@ -403,6 +415,9 @@ export async function act(opts: ActOptions): Promise<ActResult> {
             refused = true;
           },
         });
+        if (requests && result.status === "ok" && changesPage(step) && isCapturedNext(opts.steps, i)) {
+          if (!(await settleAfterStep(page, requests))) mayStillBeLoading = true;
+        }
         // The page may have gone somewhere the guard refuses during the step
         // (a link it clicked, a redirect it waited through), whether or not
         // the step itself succeeded. The step then fails with what was
@@ -422,6 +437,12 @@ export async function act(opts: ActOptions): Promise<ActResult> {
             cost_usd: result.cost_usd,
           };
         }
+        const now = safePageUrl(page, address);
+        // The browser's own error page is not somewhere the step led to.
+        if (now !== address && !refused && !now.startsWith("chrome-error:")) {
+          result = { ...result, navigated_to: redactUrl(now) };
+        }
+        address = now;
         if (i === 0 && whileLoading) result = withWarning(result, whileLoading);
         const dialogs = dialogWarning(dialogsSince());
         if (dialogs) result = withWarning(result, dialogs);
@@ -580,6 +601,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       // were collected may have put the guard's answer in them.
       if (!refused) await throwIfGuardRefused(page);
     } finally {
+      requests?.stop();
       await opened.close().catch(() => {});
     }
   } catch (err) {
@@ -643,6 +665,21 @@ interface RunStepCtx {
   /** Told when the step failed because the guard refused its page (a
    *  goto step finds that itself), which also left the page. */
   onGuardStop: () => void;
+}
+
+/** Whether a step acts on the page, which may answer after the step has ended. */
+function changesPage(step: ActStep): boolean {
+  return step.type === "click" || step.type === "fill" || step.type === "press" || step.type === "act";
+}
+
+/**
+ * Whether the page is captured before another step acts on it: the next
+ * step, scrolls aside, is a screenshot or a note, or there is none and the
+ * final capture follows. Any other step waits for what it needs itself.
+ */
+function isCapturedNext(steps: ActStep[], index: number): boolean {
+  const next = steps.slice(index + 1).find((s) => s.type !== "scroll");
+  return next === undefined || next.type === "screenshot" || next.type === "note";
 }
 
 /** How much of a field's value a `fill` step shows when it differs. */
@@ -883,20 +920,22 @@ async function describeFill(
           (el, arg) => {
             // A field of another document says nothing about this fill.
             if (arg.root !== null && el.ownerDocument.documentElement !== arg.root) return null;
-            const hint = arg.hint;
             const field = el as HTMLInputElement;
             const hasValue = typeof field.value === "string";
             const editable = !hasValue && (el as HTMLElement).isContentEditable;
             const value = hasValue ? field.value : editable ? ((el as HTMLElement).innerText ?? "") : null;
-            const re = new RegExp(hint, "i");
+            // Names are read as in the page summary: see SAFE_FIELD_WORDS.
+            const terms = new RegExp(arg.hint, "i");
+            const safe = new RegExp(arg.safeWords, "gi");
             const sensitive =
               field.type === "password" ||
-              ["name", "id", "autocomplete", "placeholder", "aria-label"].some((a) =>
-                re.test(el.getAttribute(a) ?? ""),
-              );
+              ["name", "id", "autocomplete", "placeholder", "aria-label"].some((a) => {
+                const split = (el.getAttribute(a) ?? "").replace(/([a-z])([A-Z])/g, "$1\n$2").replace(safe, "");
+                return terms.test(split.replace(/\n/g, "_")) || terms.test(split.replace(/\n/g, ""));
+              });
             return { value, sensitive, editable };
           },
-          { hint: SENSITIVE_FIELD_HINT, root: compareWith },
+          { hint: SENSITIVE_FIELD_HINT, safeWords: SAFE_FIELD_WORDS, root: compareWith },
           { timeout: FILL_READBACK_TIMEOUT_MS },
         ), "reading the filled field back");
     }
@@ -934,6 +973,14 @@ async function describeFill(
   if (warnings.length === 0) return undefined;
   notice.warning = warnings.join(" ");
   return notice;
+}
+
+/**
+ * How long the page may take to answer a step that waits for no element:
+ * the step's own limit, up to the limit of any read of a page.
+ */
+function answerLimitMs(step: { timeout_ms?: number }): number {
+  return Math.min(step.timeout_ms ?? PAGE_READ_LIMIT_MS, PAGE_READ_LIMIT_MS);
 }
 
 async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
@@ -1016,7 +1063,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         } else {
           // Without a selector there is no element to wait for, and so no
           // time limit: a key sent to a page that does not answer waits.
-          await withinReadLimit(ctx.page.keyboard.press(ctx.step.key), "pressing a key");
+          await withinReadLimit(ctx.page.keyboard.press(ctx.step.key), "pressing a key", answerLimitMs(ctx.step));
         }
         return { ...base, duration_ms: Date.now() - t0 };
       }
@@ -1033,12 +1080,23 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       }
       case "scroll": {
         if (ctx.step.to_bottom) {
-          await withinReadLimit(ctx.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)), "scrolling it");
+          await withinReadLimit(
+            ctx.page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)),
+            "scrolling it",
+            answerLimitMs(ctx.step),
+          );
         } else if (ctx.step.selector) {
-          await ctx.page.locator(ctx.step.selector).first().scrollIntoViewIfNeeded();
+          await ctx.page
+            .locator(ctx.step.selector)
+            .first()
+            .scrollIntoViewIfNeeded({ timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs });
         } else if (typeof ctx.step.delta_y === "number") {
           const dy = ctx.step.delta_y;
-          await withinReadLimit(ctx.page.evaluate((delta) => window.scrollBy(0, delta), dy), "scrolling it");
+          await withinReadLimit(
+            ctx.page.evaluate((delta) => window.scrollBy(0, delta), dy),
+            "scrolling it",
+            answerLimitMs(ctx.step),
+          );
         } else {
           // No to_bottom / selector / delta_y → there is nothing to scroll.
           // Reporting success would mask a misconfigured step; fail loudly

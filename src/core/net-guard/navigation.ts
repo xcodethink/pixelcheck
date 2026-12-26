@@ -26,13 +26,17 @@
  * where the browser would have shown the guard's 502 as the page.
  * Outside a guard scope `gotoChecked` is `page.goto`.
  *
+ * In both cases it tries once more when the browser's own error page got in
+ * the way: Chromium shows one for an address that failed to open, and while
+ * that is still arriving the next navigation fails, whatever its address.
+ *
  * Only the guard's own records count, matched to the page's own top-level
  * navigation: a site that sends the guard's headers itself changes nothing,
  * because the guard has no record of refusing it, and a refusal or failure
  * of something else the page asked for (a fetch, an image) is not blamed
  * for a navigation that failed for its own reasons.
  */
-import type { Page, Request, Response } from "playwright";
+import type { Frame, Page, Request, Response } from "playwright";
 
 import {
   CLASS_TEXT,
@@ -120,6 +124,9 @@ export function isGuardStop(err: unknown): boolean {
 
 /** The page methods the watch uses; a Playwright `Page` has them all. */
 type WatchedPage = Pick<Page, "goto" | "on" | "mainFrame">;
+
+/** What `gotoPastErrorPage` uses: a page that has only `goto` is opened as it is. */
+type OpenablePage = Pick<Page, "goto"> & Partial<Pick<Page, "on" | "off" | "mainFrame" | "waitForURL">>;
 
 /** Why a top-level navigation did not open: the guard refused it, the upstream proxy could not carry it, or the site was not there to answer. */
 type Stop =
@@ -457,6 +464,78 @@ export function followPage(page: Pick<Page, "on" | "mainFrame" | "url">): void {
   landings.set(page, landing);
 }
 
+/** Playwright's error for a navigation that Chromium's error page for an earlier address replaced. */
+const ERROR_PAGE_IN_THE_WAY = /is interrupted by another navigation to "chrome-error:/;
+
+/** A failure Chromium shows an error page for; an aborted navigation (a download, a 204) has none. */
+const SHOWS_ERROR_PAGE = /net::ERR_(?!ABORTED\b)/;
+
+/** How long the browser gets to show its error page, or to finish the navigation that page interrupted. */
+const ERROR_PAGE_WAIT_MS = 2_000;
+
+/** Waits until the page's main frame goes somewhere: after a failed `goto`, to the error page. At most `ms`. */
+async function errorPageShown(page: OpenablePage, ms: number): Promise<void> {
+  if (!page.on) return;
+  await new Promise<void>((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      page.off?.("framenavigated", onNavigated);
+      resolve();
+    };
+    const onNavigated = (frame: Frame): void => {
+      if (frame === page.mainFrame?.()) done();
+    };
+    const timer = setTimeout(done, ms);
+    page.on?.("framenavigated", onNavigated);
+  });
+}
+
+/**
+ * `page.goto` that is not disturbed by Chromium's error page, and leaves
+ * none on its way for the next one.
+ *
+ * `goto` fails before the browser shows its error page, and a navigation
+ * started in between is reported as interrupted by it. So a failure is
+ * thrown only once that page is there. When the error page of a navigation
+ * started elsewhere still gets in the way, and `mayRetry` holds, the
+ * address is opened once more, in the time that is left. The browser goes
+ * on with the interrupted navigation, which would interrupt the second try
+ * in turn, so that one is waited for first.
+ */
+async function gotoPastErrorPage(
+  page: OpenablePage,
+  url: string,
+  options: Parameters<Page["goto"]>[1],
+  mayRetry: () => boolean = () => true,
+): Promise<Response | null> {
+  const started = Date.now();
+  // A timeout of 0 means none.
+  const limited = (options?.timeout ?? 0) > 0;
+  const left = (): number => (limited ? Math.max(1, options!.timeout! - (Date.now() - started)) : ERROR_PAGE_WAIT_MS);
+  try {
+    try {
+      return await page.goto(url, options);
+    } catch (err) {
+      if (!ERROR_PAGE_IN_THE_WAY.test(messageOf(err)) || !mayRetry()) throw err;
+      await page
+        .waitForURL?.((u) => u.protocol !== "chrome-error:", {
+          waitUntil: "commit",
+          timeout: Math.min(left(), ERROR_PAGE_WAIT_MS),
+        })
+        .catch(() => undefined);
+      return await page.goto(url, limited ? { ...options, timeout: left() } : options);
+    }
+  } catch (err) {
+    if (SHOWS_ERROR_PAGE.test(messageOf(err))) await errorPageShown(page, ERROR_PAGE_WAIT_MS);
+    throw err;
+  }
+}
+
+/** The first line of an error's message, which is Playwright's own; the call log follows it. */
+function messageOf(err: unknown): string {
+  return firstLine(err instanceof Error ? err.message : String(err));
+}
+
 /** `page.goto`, failing with {@link GuardRefusedPageError} when the guard refused the document. */
 export async function gotoChecked(
   page: WatchedPage,
@@ -464,13 +543,13 @@ export async function gotoChecked(
   options?: Parameters<Page["goto"]>[1],
 ): Promise<Response | null> {
   const scope = currentNetGuard();
-  if (!scope) return page.goto(url, options);
+  if (!scope) return gotoPastErrorPage(page, url, options);
   watch(page);
   const landing = newLanding(scope, url);
   landings.set(page, landing);
   let response: Response | null;
   try {
-    response = await page.goto(url, options);
+    response = await gotoPastErrorPage(page, url, options, () => landing.stop === undefined);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const tunnel = REFUSED_TUNNEL.test(message);

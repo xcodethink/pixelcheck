@@ -30,7 +30,7 @@ import {
 } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { markPageText } from "../page-text.js";
-import { loadPersonaHints, withPersonaNotice, personaArg } from "../helpers.js";
+import { loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice, personaArg } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
 const sideSchema = {
@@ -59,10 +59,10 @@ const sideSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for THIS side's capture (judge → see).",
+        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed for THIS side's capture (judge → see).",
     },
-    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
-    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
+    viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
+    viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
   },
 };
 
@@ -97,6 +97,7 @@ const inputSchema = {
         required: ["id", "label", "description"],
       },
     },
+    network_profile: NETWORK_PROFILE_PARAM,
     full_page: { type: "boolean" },
     include_dom: { type: "boolean" },
     include_console: { type: "boolean" },
@@ -154,7 +155,11 @@ export function sideOpensPage(v: unknown): boolean {
   return asString(o.url) !== undefined && asCapture(o.capture) === undefined;
 }
 
-async function asSideInput(v: unknown, label: string): Promise<CompareSideInput> {
+async function asSideInput(
+  v: unknown,
+  label: string,
+  networkProfile: unknown,
+): Promise<CompareSideInput> {
   if (!v || typeof v !== "object" || Array.isArray(v)) {
     throw new Error(`compare: side ${label} must be an object`);
   }
@@ -169,7 +174,7 @@ async function asSideInput(v: unknown, label: string): Promise<CompareSideInput>
     await assertSafeUrlResolved(url);
   }
   const personaId = asString(o.persona);
-  const { hints: persona } = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId, networkProfile);
 
   const w = typeof o.viewport_width === "number" ? o.viewport_width : undefined;
   const h = typeof o.viewport_height === "number" ? o.viewport_height : undefined;
@@ -216,8 +221,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (!args.a) throw new Error("compare: `a` is required");
   if (!args.b) throw new Error("compare: `b` is required");
 
-  const a = await asSideInput(args.a, "a");
-  const b = await asSideInput(args.b, "b");
+  const a = await asSideInput(args.a, "a", args.network_profile);
+  const b = await asSideInput(args.b, "b", args.network_profile);
 
   const opts: CompareOptions = {
     a,

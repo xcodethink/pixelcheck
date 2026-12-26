@@ -216,8 +216,11 @@ function* failureCandidates(base: Json): Generator<{ value: Json; note?: string 
   yield { value: base };
 
   if (isPlainObject(base.diagnostics)) {
+    // The path of the file with the full diagnostics stays whole.
+    const { file } = base.diagnostics;
+    const short = { ...(shrink(base.diagnostics, 5, 300) as Json), ...(file === undefined ? {} : { file }) };
     yield {
-      value: { ...base, diagnostics: shrink(base.diagnostics, 5, 300) },
+      value: { ...base, diagnostics: short },
       note: "diagnostics lists cut to 5 entries",
     };
   }
@@ -297,22 +300,16 @@ export function formatFailureReply<T>(schema: z.ZodType<T>, stamped: Json): stri
  * When the result reports an execution failure (see `isExecutionFailure`),
  * the reply is flagged `isError: true` and rendered by `formatFailureReply`.
  *
- * `compact: true` writes the JSON without indentation, for replies whose
- * size matters more than how they read in a log.
+ * The JSON is written without indentation: a model reads it as well, and in
+ * an ordinary `see` reply the indentation was a fifth of the characters.
  */
-export function stampedTextResult<T>(
-  resultName: string,
-  schema: z.ZodType<T>,
-  value: T,
-  opts: { compact?: boolean } = {},
-): ToolResult {
+export function stampedTextResult<T>(resultName: string, schema: z.ZodType<T>, value: T): ToolResult {
   const stamped = attachSchemaVersion(value);
   validateResult(resultName, schema, stamped);
   if (isExecutionFailure(resultName, stamped)) {
     return errorResult(formatFailureReply(schema, stamped as Json));
   }
-  const shown = cacheHitFirst(stamped);
-  return textResult(opts.compact ? JSON.stringify(shown) : JSON.stringify(shown, null, 2));
+  return textResult(JSON.stringify(cacheHitFirst(stamped)));
 }
 
 /**

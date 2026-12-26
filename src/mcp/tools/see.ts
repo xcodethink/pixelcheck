@@ -6,9 +6,9 @@
  * stamped JSON `ToolResult` (envelope).
  *
  * Persona resolution (`loadPersonaHints`): when `persona` is given, its
- * viewport, locale and timezone come from the personas bundled with the
- * package. An unknown id, or a persona folder that cannot be read, runs with
- * see's defaults, and the reply says which were used.
+ * viewport, locale, timezone and network speed come from the personas
+ * bundled with the package. An unknown id, or a persona folder that cannot
+ * be read, runs with see's defaults, and the reply says which were used.
  *
  * Cost-guard: vision calls inside `see` flow through `callVision`, which
  * is already wired to the cost ledger and the per-run AsyncLocalStorage
@@ -25,8 +25,8 @@ import { SeeResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { pageStatusNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
-import { markPageText } from "../page-text.js";
-import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
+import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
+import { requireString, loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
@@ -42,24 +42,25 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone. If omitted, see uses 1280x800 / en-US / UTC.",
+        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed. Default: 1280x800 / en-US / UTC.",
     },
     wait_for: {
       type: "string",
       description:
         "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
     },
+    network_profile: NETWORK_PROFILE_PARAM,
     viewport_width: {
       type: "number",
-      description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport.",
+      description: "Pixels; needs viewport_height. Overrides the persona's.",
     },
     viewport_height: {
       type: "number",
-      description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport.",
+      description: "Pixels; needs viewport_width. Overrides the persona's.",
     },
     full_page: {
       type: "boolean",
-      description: "Capture full-page screenshot vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true and `layout.viewport_screenshot` shows just the viewport.",
+      description: "Capture full-page screenshot vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true, `layout.horizontal_scrollable` says whether a visitor can scroll to the rest, and `layout.viewport_screenshot` shows just the viewport.",
     },
     include_dom: {
       type: "boolean",
@@ -69,6 +70,7 @@ const inputSchema = {
       type: "boolean",
       description: `Include captured console errors: the first ${CONSOLE_ERRORS_KEPT} distinct ones, with errors_count counting all of them. Default true.`,
     },
+    diagnostics: DIAGNOSTICS_ARG,
     timeout_ms: {
       type: "number",
       description: "Per-navigation timeout. Default 30000.",
@@ -113,7 +115,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const goal = typeof args.goal === "string" && args.goal.length > 0 ? args.goal : undefined;
   const personaId =
     typeof args.persona === "string" && args.persona.length > 0 ? args.persona : undefined;
-  const { hints: persona } = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId, args.network_profile);
 
   const opts: SeeOptions = {
     url,
@@ -136,13 +138,15 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (w && h) opts.viewport = { width: w, height: h };
 
   const result = await see(opts);
-  return withNotice(stampedTextResult("SeeResult", SeeResultSchema, markPageText(result)), pageStatusNotice(result));
+  const reply = pageReply(result, diagnosticsMode(args.diagnostics));
+  const stamped = withNotice(stampedTextResult("SeeResult", SeeResultSchema, reply.result), reply.notice);
+  return withNotice(stamped, pageStatusNotice(result));
 }
 
 export const seeTool: ToolDefinition = {
   name: "see",
   description:
-    "Look at a URL once and return a DOM summary, a screenshot, console errors and page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, 2 vision calls when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser: cookies, logins and page state are not kept between calls.",
+    "Look at a URL once and return a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, 2 vision calls when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser: cookies, logins and page state are not kept between calls.",
   kind: "primitive",
   resultSchema: "SeeResult",
   cacheable: true,

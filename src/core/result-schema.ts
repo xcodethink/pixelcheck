@@ -100,8 +100,13 @@ import { getLogger } from "./logger.js";
  *           `see` already returned them when given a goal; the contract
  *           did not declare them, so the published JSON Schema (which
  *           allows no other fields) rejected those replies. Additive minor.
+ *   3.0.0 — major. The MCP replies of `see` and `act` no longer hold
+ *           `diagnostics.network`, `cookies`, `storage` and `performance`
+ *           by default: `summary`, `failures` and `file` stand for them.
+ *           `diagnostics: "full"` and the library's results keep them. The
+ *           schemas themselves only gained optional fields.
  */
-export const RESULT_SCHEMA_VERSION = "2.1.0";
+export const RESULT_SCHEMA_VERSION = "3.0.0";
 
 const SchemaVersionField = z
   .string()
@@ -352,6 +357,19 @@ export const VisualScoringSchema = z.object({
   duration_ms: z.number().nonnegative().default(0),
 });
 
+/** One entry of `DiagnosticsSchema.failures`: a request that was answered
+ *  with a status of 400 or above, or got no answer. */
+export const FailedRequestSchema = z.object({
+  /** The first 160 characters of the address. */
+  url: z.string(),
+  /** Absent for GET. */
+  method: z.string().optional(),
+  /** Present when the request was answered. */
+  status: z.number().int().optional(),
+  /** Why there was no answer (e.g. "net::ERR_CONNECTION_REFUSED"). */
+  error: z.string().optional(),
+});
+
 export const DiagnosticsSchema = z.object({
   /** Provenance: when did the collectors run.
    *  - `'always'`: collectors ran unconditionally. ADR-034 default.
@@ -367,6 +385,16 @@ export const DiagnosticsSchema = z.object({
   storage: StorageSnapshotSchema.optional(),
   performance: PerformanceMetricsSchema.optional(),
   visual: VisualScoringSchema.optional(),
+  /** Added in 3.0.0, with `failures` and `file`: in place of the fields
+   *  above in the MCP replies of `see` and `act`, unless the call or the
+   *  server asks for the full diagnostics. One line of counts, such as
+   *  "network 23 requests, 2 failed; cookies 4; load 812 ms, LCP 640 ms";
+   *  what there was none of is left out. */
+  summary: z.string().optional(),
+  /** The first failed requests, each once. Absent when none failed. */
+  failures: z.array(FailedRequestSchema).optional(),
+  /** Path of the JSON file with the full diagnostics. */
+  file: z.string().optional(),
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -788,8 +816,10 @@ export const SeeScreenshotSchema = z.object({
  *  `overflow-x: hidden` counts the same whether that is set on `html`, on
  *  `body` or on both. `horizontal_overflow` is
  *  `scroll_width > viewport_width`: content wider than the viewport, the
- *  usual sign of a layout that breaks on narrow screens, whether or not a
- *  visitor can scroll to it. When the page overflows, or a full-page
+ *  usual sign of a layout that breaks on narrow screens.
+ *  `horizontal_scrollable`, there only when the page overflows, says whether
+ *  a visitor can scroll sideways to the rest: false when `overflow-x: hidden`
+ *  or `clip` cuts it off. When the page overflows, or a full-page
  *  capture came out wider than the viewport at the page's pixel ratio,
  *  `viewport_screenshot` holds a capture of just the visible viewport,
  *  which shows what a visitor actually sees, where a full-page capture is
@@ -798,6 +828,7 @@ export const PageLayoutSchema = z.object({
   viewport_width: z.number().int().positive(),
   scroll_width: z.number().int().nonnegative(),
   horizontal_overflow: z.boolean(),
+  horizontal_scrollable: z.boolean().optional(),
   viewport_screenshot: SeeScreenshotSchema.optional(),
 });
 
@@ -958,6 +989,9 @@ export const ActStepResultSchema = z.object({
   error: z.string().optional(),
   screenshot: SeeScreenshotSchema.optional(),
   note: z.string().optional(),
+  /** The page's address after the step, credentials redacted. Present only
+   *  when that address changed during the step. */
+  navigated_to: z.string().optional(),
   output: z.unknown().optional(),
   cost_usd: z.number().nonnegative(),
 });

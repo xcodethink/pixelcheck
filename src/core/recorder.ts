@@ -12,7 +12,7 @@ import { ConsoleErrorLog, listenForConsoleErrors } from "./console-errors.js";
 import { getLogger } from "./logger.js";
 import { scrollForLazyContent } from "./lazy-scroll.js";
 import { takeMaskingTurn } from "./masking-turn.js";
-import { SENSITIVE_FIELD_HINT } from "../agent/dom-summary.js";
+import { SAFE_FIELD_WORDS, SENSITIVE_FIELD_HINT } from "../agent/dom-summary.js";
 
 const log = getLogger("recorder");
 
@@ -558,10 +558,11 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
 
   for (const frame of frames) {
     try {
-      const values = await frame.evaluate(([marker, hint, passId]) => {
+      const values = await frame.evaluate(([marker, hint, safeWords, passId]) => {
         // The page summary masks the values of fields matching the same
         // list, so a field is masked in both or in neither.
         const SENSITIVE_NAME_RE = new RegExp(hint, "i");
+        const SAFE_WORDS_RE = new RegExp(safeWords, "gi");
 
         const SENSITIVE_AUTOCOMPLETE = new Set([
           "current-password",
@@ -617,8 +618,7 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
           const type =
             (input.getAttribute("type") || "").toLowerCase() || "text";
           if (NO_TYPED_TEXT.has(type)) continue;
-          // Each name is also read split at every lowercase-to-uppercase
-          // step, as in the page summary, so `userPin` is read as `user_Pin`.
+          // Read as in the page summary: see SAFE_FIELD_WORDS.
           let named = false;
           for (const raw of [
             input.getAttribute("autocomplete") || "",
@@ -627,7 +627,8 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
             input.getAttribute("aria-label") || "",
             input.getAttribute("placeholder") || "",
           ]) {
-            if (SENSITIVE_NAME_RE.test(raw) || SENSITIVE_NAME_RE.test(raw.replace(/([a-z])([A-Z])/g, "$1_$2"))) {
+            const split = raw.replace(/([a-z])([A-Z])/g, "$1\n$2").replace(SAFE_WORDS_RE, "");
+            if (SENSITIVE_NAME_RE.test(split.replace(/\n/g, "_")) || SENSITIVE_NAME_RE.test(split.replace(/\n/g, ""))) {
               named = true;
               break;
             }
@@ -652,7 +653,7 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
           }
         }
         return originals;
-      }, [REDACT_MARKER, SENSITIVE_FIELD_HINT, passId] as [string, string, string]);
+      }, [REDACT_MARKER, SENSITIVE_FIELD_HINT, SAFE_FIELD_WORDS, passId] as [string, string, string, string]);
       if (values.length > 0) perFrame.push({ frame, values });
     } catch {
       // A frame that navigated or detached mid-pass. Counted rather than

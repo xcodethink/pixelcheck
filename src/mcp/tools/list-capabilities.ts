@@ -153,6 +153,14 @@ function envTable(): Array<{
       default: "~/.pixelcheck",
       required: false,
     },
+    {
+      name: "PIXELCHECK_DIAGNOSTICS",
+      description:
+        "Set to full to get all page diagnostics in `see` and `act` replies, not a one-line summary and a file. A call's `diagnostics` argument wins.",
+      scope: "artifacts",
+      default: "summary",
+      required: false,
+    },
     // ── cache ─────────────────────────────────────────────
     {
       name: "AUDIT_RESULT_CACHE_PATH",
@@ -165,7 +173,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_RESULT_CACHE_TTL_MS",
       description:
-        "Default time-to-live for cache entries. Per-call `cache_ttl_ms` overrides this.",
+        "How long a cached result is used; a call's `cache_ttl_ms` wins.",
       scope: "cache",
       default: String(DEFAULT_RESULT_CACHE_TTL_MS),
       required: false,
@@ -173,7 +181,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_RESULT_CACHE_DISABLED",
       description:
-        "Set to 1/true/yes to globally bypass the result cache (no read, no write).",
+        "Set to 1/true/yes to turn the result cache off.",
       scope: "cache",
       default: "",
       required: false,
@@ -203,7 +211,7 @@ function envTable(): Array<{
     },
     {
       name: "AUDIT_COST_GUARD_DISABLED",
-      description: "Set to 1/true/yes to globally bypass cost guard (every check no-ops).",
+      description: "Set to 1/true/yes to turn the cost guard off.",
       scope: "cost_guard",
       default: "",
       required: false,
@@ -211,14 +219,14 @@ function envTable(): Array<{
     // ── artifacts (per-primitive) ────────────────────────────────
     {
       name: "AUDIT_SEES_DIR",
-      description: "Artifacts root for `see` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "Artifacts of `see`, a folder per call. Use a folder of its own; prune deletes old ones.",
       scope: "artifacts",
       default: "~/.pixelcheck/sees",
       required: false,
     },
     {
       name: "AUDIT_ACTS_DIR",
-      description: "Artifacts root for `act` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "Artifacts of `act`, a folder per call. Use a folder of its own; prune deletes old ones.",
       scope: "artifacts",
       default: "~/.pixelcheck/acts",
       required: false,
@@ -226,28 +234,28 @@ function envTable(): Array<{
     {
       name: "AUDIT_EXTRACTS_DIR",
       description:
-        "Artifacts root for `extract` (one subdir per call, with data.json sidecar). Use a folder of its own; prune deletes old call folders.",
+        "Artifacts of `extract` (data.json too), a folder per call. Use a folder of its own; prune deletes old ones.",
       scope: "artifacts",
       default: "~/.pixelcheck/extracts",
       required: false,
     },
     {
       name: "AUDIT_JUDGES_DIR",
-      description: "Artifacts root for `judge` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "Artifacts of `judge`, a folder per call. Use a folder of its own; prune deletes old ones.",
       scope: "artifacts",
       default: "~/.pixelcheck/judges",
       required: false,
     },
     {
       name: "AUDIT_COMPARES_DIR",
-      description: "Artifacts root for `compare` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "Artifacts of `compare`, a folder per call. Use a folder of its own; prune deletes old ones.",
       scope: "artifacts",
       default: "~/.pixelcheck/compares",
       required: false,
     },
     {
       name: "AUDIT_DIAGNOSE_DIR",
-      description: "Artifacts root for `diagnose` (one subdir per call). Use a folder of its own; prune deletes old call folders.",
+      description: "Artifacts of `diagnose`, a folder per call. Use a folder of its own; prune deletes old ones.",
       scope: "artifacts",
       default: "~/.pixelcheck/diagnoses",
       required: false,
@@ -255,7 +263,7 @@ function envTable(): Array<{
     {
       name: "AUDIT_WHITEBOX_RAW_VALUES",
       description:
-        "Debugging only. Set to 1 to include cookie and storage values in the diagnostics of see / act / extract / diagnose; by default every cookie value is [REDACTED] and every storage value is [REDACTED:<length>]. Values under names such as session, token or password stay redacted either way.",
+        "Debugging only. Set to 1 to include cookie and storage values in page diagnostics; by default they are [REDACTED] and [REDACTED:<length>]. Values under names such as session, token or password stay redacted either way.",
       scope: "artifacts",
       default: "",
       required: false,
@@ -270,7 +278,7 @@ function envTable(): Array<{
     },
     {
       name: "AUDIT_MEMORY_DISABLED",
-      description: "Set to 1/true/yes to bypass agent memory entirely.",
+      description: "Set to 1/true/yes to turn agent memory off.",
       scope: "memory",
       default: "",
       required: false,
@@ -284,7 +292,7 @@ function envTable(): Array<{
     },
     {
       name: "AUDIT_PLAN_CACHE_DISABLED",
-      description: "Set to 1/true/yes to bypass the planner's cache.",
+      description: "Set to 1/true/yes to turn the planner's cache off.",
       scope: "memory",
       default: "",
       required: false,
@@ -405,7 +413,6 @@ async function handler(_args: Record<string, unknown>): Promise<ToolResult> {
     "ListCapabilitiesResult",
     ListCapabilitiesResultSchema,
     capabilities,
-    { compact: true },
   );
 }
 

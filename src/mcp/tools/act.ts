@@ -6,8 +6,9 @@
  * returns a stamped JSON ToolResult (envelope).
  *
  * Persona resolution: identical to the `see` MCP wrapper
- * (`loadPersonaHints`): the bundled personas supply viewport, locale and
- * timezone, and an unknown id runs with act's defaults and says so.
+ * (`loadPersonaHints`): the bundled personas supply viewport, locale,
+ * timezone and network speed, and an unknown id runs with act's defaults
+ * and says so.
  *
  * Cost-guard: vision spend (note steps and Stagehand-internal LLM calls)
  * inherits from the dispatcher's withCostRun scope. The persistent ledger
@@ -24,8 +25,8 @@ import { ActResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { pageStatusNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
-import { markPageText } from "../page-text.js";
-import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
+import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
+import { requireString, loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
@@ -100,7 +101,7 @@ export const stepShape = {
     },
     timeout_ms: {
       type: "number",
-      description: "[goto/click/fill/wait_for] Per-action timeout. Default 30000.",
+      description: "[goto/click/fill/press/wait_for/scroll] Per-action timeout. Default 30000.",
     },
     wait_for: {
       type: "string",
@@ -134,13 +135,14 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone. If omitted, act uses 1280x800 / en-US / UTC.",
+        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed. Default: 1280x800 / en-US / UTC.",
     },
-    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
-    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
+    network_profile: NETWORK_PROFILE_PARAM,
+    viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
+    viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
     full_page: {
       type: "boolean",
-      description: "Final-screenshot full-page vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true and `layout.viewport_screenshot` shows just the viewport.",
+      description: "Final-screenshot full-page vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true, `layout.horizontal_scrollable` says whether a visitor can scroll to the rest, and `layout.viewport_screenshot` shows just the viewport.",
     },
     include_dom: {
       type: "boolean",
@@ -150,6 +152,7 @@ const inputSchema = {
       type: "boolean",
       description: `Include captured console errors: the first ${CONSOLE_ERRORS_KEPT} distinct ones, with errors_count counting all of them. Default true.`,
     },
+    diagnostics: DIAGNOSTICS_ARG,
     timeout_ms: {
       type: "number",
       description: "Default per-action timeout. Default 30000.",
@@ -157,7 +160,7 @@ const inputSchema = {
     wait_for: {
       type: "string",
       description:
-        "Initial-navigation wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
+        "Initial-navigation wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle, and again after a click, fill, press or act step when a capture comes next; the result sets may_still_be_loading when it had not. An explicit value is used as is, and no step is waited for.",
     },
     headless: {
       type: "boolean",
@@ -241,6 +244,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
         type: "press",
         key: requireString(s.key, `steps[${i}].key`),
         selector: typeof s.selector === "string" ? s.selector : undefined,
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "wait":
       if (typeof s.ms !== "number") throw new Error(`steps[${i}].ms must be a number`);
@@ -258,6 +262,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
         selector: typeof s.selector === "string" ? s.selector : undefined,
         delta_y: typeof s.delta_y === "number" ? s.delta_y : undefined,
         to_bottom: typeof s.to_bottom === "boolean" ? s.to_bottom : undefined,
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "screenshot":
       return {
@@ -291,7 +296,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   }
   const personaId =
     typeof args.persona === "string" && args.persona.length > 0 ? args.persona : undefined;
-  const { hints: persona } = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId, args.network_profile);
 
   const opts: ActOptions = {
     url,
@@ -317,7 +322,9 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (w && h) opts.viewport = { width: w, height: h };
 
   const result = await act(opts);
-  return withNotice(stampedTextResult("ActResult", ActResultSchema, markPageText(result)), pageStatusNotice(result));
+  const reply = pageReply(result, diagnosticsMode(args.diagnostics));
+  const stamped = withNotice(stampedTextResult("ActResult", ActResultSchema, reply.result), reply.notice);
+  return withNotice(stamped, pageStatusNotice(result));
 }
 
 export const actTool: ToolDefinition = {

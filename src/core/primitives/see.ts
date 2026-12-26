@@ -305,6 +305,8 @@ function seeCacheKeyInputs(opts: SeeOptions): unknown {
     viewport: opts.viewport ?? persona.viewport ?? { width: 1280, height: 800 },
     locale: persona.locale ?? DEFAULT_LOCALE,
     timezone: persona.timezone ?? DEFAULT_TIMEZONE,
+    // The page loads at this speed, so what it shows at another is another result.
+    network_profile: persona.network_profile,
     user_agent: persona.user_agent,
     persona_id: persona.id,
     critic_model: opts.criticModel ?? DEFAULT_CRITIC_MODEL,

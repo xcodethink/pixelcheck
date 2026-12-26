@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `navigated_to` on an `act` step: the page's address after the step, when
+  the step changed it.
+- `layout.horizontal_scrollable`, on a page wider than the window: whether a
+  visitor can scroll sideways to the rest. It is `false` when
+  `overflow-x: hidden` cuts it off.
+
 ### Changed
 
 - **The accessibility table is complete for WCAG 2.1 A and AA and for the
@@ -23,6 +31,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seconds. A script that writes a request and closes the input at once no
   longer gets the reply to a call that is still running: keep the input open
   until the reply has arrived.
+- **A persona's network speed now takes effect, so some calls are slower.**
+  Every bundled persona names a connection (`broadband`, `4g` or `3g`), but
+  the field was dropped when the persona was read, and every page opened at
+  full speed. The 4.0.1 notes said that `act` and `extract` use it; they did
+  not, and neither did `see`. Now `see`, `act`, `extract`, `judge`,
+  `compare` and `diagnose` load the page at the persona's speed: 4 Mbps for
+  `4g`, 1.6 Mbps with 300 ms latency for `3g`. A 1 MB page takes about 5
+  seconds as a `3g` persona, and a heavy page can reach the 30-second
+  timeout. To keep the persona and load at full speed, pass
+  `network_profile: "none"`; to give a page more time, raise `timeout_ms`.
+  Calls without a persona, and `broadband` personas, are as fast as before.
+  Audits still run at full speed.
+- **Replies of `see` and `act` are shorter: page diagnostics are a summary
+  and a file.** Every reply carried each request, cookie, storage key and
+  timing of the page. `diagnostics` now holds one line of counts
+  (`summary`), the first five failed requests (`failures`), any pop-ups, and
+  the path of a JSON file with everything (`file`). On ten test pages an
+  average `see` reply went from 3,072 to 2,023 characters. A script that
+  reads `diagnostics.network`, `cookies`, `storage` or `performance` from a
+  reply finds them in the file; to keep them in the reply, pass
+  `diagnostics: "full"` or set `PIXELCHECK_DIAGNOSTICS=full` in the server's
+  environment. If the file cannot be written, the reply holds everything and
+  says so. The library's results are unchanged.
+- **Replies are JSON without indentation**, for every tool. The content is
+  the same.
+- **A cookie path such as `/` or `/app` is no longer fenced** as page text
+  in a reply. Longer paths, and paths with other characters, still are.
+- The result contract is now 3.0.0; the published schemas gained optional
+  fields only.
+- **`act` waits for what a step started before it captures the page.** A
+  click that sends a request shows "Processing" first; the page was captured
+  right away, so the reply could show that with `status: "ok"` and no hint.
+  After a click, fill, press or natural-language step, the page now gets up
+  to 3 seconds to settle when the final capture, a `screenshot` or a `note`
+  comes next. A page still busy then is captured as it is, with
+  `may_still_be_loading: true`. A quiet page takes about 0.3 s more. With an
+  explicit `wait_for` nothing is added.
+- **Timeouts, waits and screen sizes have a range.** `timeout_ms` is kept
+  between 100 ms and 10 minutes, an `act` `wait` step between 0 and 60
+  seconds, and each side of the viewport between 200 and 4,000 pixels. A
+  number outside its range is replaced by the nearest accepted one, and the
+  reply says which. Before, a `timeout_ms` of 0 or of a few billion left the
+  call without any limit, with nothing in the reply to say so.
 
 ### Fixed
 
@@ -48,6 +99,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The MCP server deletes the ones whose process is gone when it starts, and
   so does any run that makes such a folder. Folders of a running process,
   and folders without a record, are left alone.
+- **A page that shows "Loading data…" or a single skeleton block is
+  recognized as loading.** The default wait only knew "Loading…" on its own
+  and three or more placeholder blocks, so such a page was captured
+  unfinished and not flagged. It is now waited for within the same 3
+  seconds, and flagged `may_still_be_loading` when that is not enough.
+- **A `<select>` in the page summary is named by the option it shows.** Its
+  options' texts were run together ("Label OneLabel Two"), with nothing to
+  say which was selected. The line now reads
+  `"Label Two" value="2" options: 2`.
+- **The page summary lists more of what can be used**: the `<summary>` of a
+  `<details>` (with whether it is open), editable areas, and elements with an
+  `onclick` attribute. An `<a>` with no `href`, `role`, `tabindex` or
+  `onclick` is no longer counted as a control; its text stays in the text.
+- **An image that did not load is mentioned in the page text**, as
+  `[image not loaded: "alt text"]` at its place. Nothing in the summary said
+  so before. At most 20 are listed, then their total.
+- **Fields named `author`, `passenger`, `discard` or `compass` are no longer
+  treated as secret.** Those words contain "auth", "pass" and "card", so the
+  value of such a field came back as `[redacted]` and was masked in
+  screenshots. `author_token`, `authorization` and `passport` still are.
+- **A result no longer names a persona that was not applied.** With an
+  unknown persona id, `see`, `act`, `extract`, `judge` and `diagnose` ran
+  without a persona and said so, but `persona_id` still held the id. It is
+  now the same as in a call without a persona.
+- **`timeout_ms` works on `scroll` and `press` steps of `act`.** A `scroll`
+  to an element that is not on the page waited 30 seconds, whatever
+  `timeout_ms` the call or the step gave, and the tool dropped a `press`
+  step's own `timeout_ms`. Both now follow the step's `timeout_ms`, or the
+  call's when the step has none.
+- **A page opens right after another address failed.** In `act`, a `goto`
+  to a good address straight after a `goto` that failed was reported as
+  "interrupted by another navigation to chrome-error://chromewebdata/", every
+  time: the browser's error page for the first address was still arriving. A
+  failed `goto` now ends once that page is there, and an address it still
+  gets in the way of is opened once more.
+
+### Known limits
+
+- An element that is clickable only through a handler a script added is not
+  listed among the controls: the page holds no trace of it. Its text is in
+  the page text, and a selector for it works in `act`.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 

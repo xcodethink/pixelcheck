@@ -33,7 +33,7 @@ import { stampedTextResult, type ToolResult } from "../result.js";
 import { pageStatusNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
-import { loadPersonaHints, withPersonaNotice } from "../helpers.js";
+import { loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
@@ -47,10 +47,11 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for the upstream capture. If omitted, diagnose uses 1280x800 / en-US / UTC.",
+        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed for the upstream capture. Default: 1280x800 / en-US / UTC.",
     },
-    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
-    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
+    network_profile: NETWORK_PROFILE_PARAM,
+    viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
+    viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
     timeout_ms: {
       type: "number",
       description: "Per-navigation timeout. Default 30000.",
@@ -163,7 +164,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   await assertSafeUrlResolved(url);
 
   const personaId = asString(args.persona);
-  const { hints: persona } = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId, args.network_profile);
 
   const opts: DiagnoseOptions = {
     url,

@@ -742,7 +742,7 @@ When it connects, the server sends the client a short set of instructions (what 
 |---|---|---|
 | `audit_url` | preset | You want the full audit pipeline against one URL — agent loop, scoring, JSON + HTML report. |
 | `explore_url` | preset | You want a quick autonomous run with a free-form goal; no scenario YAML needed. |
-| `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional natural-language note. 0 LLM cost when `goal` is omitted. |
+| `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional natural-language note. 0 LLM cost when `goal` is omitted. |
 | `act` | primitive | You want to drive an action sequence (click / fill / scroll / screenshot / natural-language `act` / vision `note`) and get back per-step status + final DOM + screenshot. |
 | `extract` | primitive | You want a typed payload back from a URL — pricing tiers, feature lists, FAQ entries — shaped exactly the way you asked for. Hand the tool a JSON Schema; get back `data` matching it plus DOM / console / screenshot. |
 | `judge` | primitive | You want a rubric-driven critique of one URL — aesthetic polish, dark-pattern risk, or any custom rubric. Returns per-criterion scores (0..10) + severity-graded findings with on-screen locations. 1 vision call. |
@@ -771,12 +771,30 @@ The lightest tool in the kit. Call it when you want to ask "what's on this page 
   "viewport_height": 800,
   "include_dom": true,
   "include_console": true,
+  "diagnostics": "summary",             // the default; "full" puts every request, cookie and storage key in the reply
   "headless": true,
-  "timeout_ms": 30000
+  "timeout_ms": 30000                   // 100 to 600000
 }
 ```
 
-Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (post-redirect), `title`, `dom` (interactive count + headings + summary), `console.errors`, `screenshot` (path, sha256, width and height), `diagnostics` (network, cookies, storage, performance, pop-ups), and `note` (the goal answer when set). Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
+In every page tool, `timeout_ms` is kept between 100 ms and 10 minutes, an `act` step's `wait` between 0 and 60 seconds, and each side of the viewport between 200 and 4,000 pixels. A number outside its range is replaced by the nearest accepted one, and the reply says so. There is no value for "no limit".
+
+Every page tool also takes `persona`, an id from `list_personas`. It sets the viewport, locale, timezone and network speed: a page opened as a `3g` persona loads at 1.6 Mbps, so a 1 MB page takes about 5 seconds. Pass `network_profile: "none"` to keep the persona and load at full speed.
+
+Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (post-redirect), `title`, `dom` (interactive count + headings + summary), `console.errors`, `screenshot` (path, sha256, width and height), `diagnostics`, and `note` (the goal answer when set). Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
+
+In a `see` or `act` reply, `diagnostics` is short:
+
+```jsonc
+"diagnostics": {
+  "collected_at": "always",
+  "summary": "network 23 requests, 2 failed; cookies 4; storage 3 keys; load 812 ms, LCP 640 ms",
+  "failures": [ { "url": "<<<UNTRUSTED:3f9a2c1d from https://example.com>>>https://example.com/api/total<<<END:3f9a2c1d>>>", "status": 404 } ],
+  "file": "/Users/me/.pixelcheck/sees/2026-12-26T10-00-00-000Z-abc123/diagnostics.json"
+}
+```
+
+`failures` names the first five requests that were answered with 400 or above or got no answer, `popups` is there when the page opened any, and `file` holds everything: each request, cookie, storage key and timing. Pass `diagnostics: "full"` to get all of it in the reply, or set `PIXELCHECK_DIAGNOSTICS=full` to make that the default. If the file cannot be written, the reply holds everything and says so.
 
 #### `act` — execute an action sequence
 
@@ -808,7 +826,9 @@ Each step kind:
 | `act` | ~1 LLM call | Stagehand-resolved natural-language action. Forces the engine to Stagehand for the whole session. |
 | `note` | ~$0.005 | One vision call against the current page. Works on either engine. |
 
-Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas/act-result.schema.json)) with `engine` (`"playwright"` | `"stagehand"`), `steps[]` (each with `status`, `duration_ms`, `cost_usd`, optional `screenshot` / `note` / `output` / `error`), final `dom` / `console` / `screenshot`, and total `cost_usd`. Failure semantics: `stop_on_error: true` (default) skips remaining steps after the first failure (recorded as `status: "skipped"`); `false` runs them all and the top-level `status` is `"error"` if any failed. Artefacts land under `$AUDIT_ACTS_DIR` or `~/.pixelcheck/acts/<UTC-iso>-<rand6>/`. See [ADR-012](./docs/decisions/ADR-012-act-primitive.md) for design rationale.
+Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas/act-result.schema.json)) with `engine` (`"playwright"` | `"stagehand"`), `steps[]` (each with `status`, `duration_ms`, `cost_usd`, optional `screenshot` / `note` / `output` / `error`, and `navigated_to` when the page's address changed), final `dom` / `console` / `screenshot`, and total `cost_usd`. Failure semantics: `stop_on_error: true` (default) skips remaining steps after the first failure (recorded as `status: "skipped"`); `false` runs them all and the top-level `status` is `"error"` if any failed. Artefacts land under `$AUDIT_ACTS_DIR` or `~/.pixelcheck/acts/<UTC-iso>-<rand6>/`. See [ADR-012](./docs/decisions/ADR-012-act-primitive.md) for design rationale.
+
+After a `click`, `fill`, `press` or `act` step, the page gets up to 3 seconds to settle before it is captured (the final capture, or a `screenshot` or `note` step that comes next), so the reply shows what the step led to and not a "Processing…" on the way. A page still busy then is captured as it is, with `may_still_be_loading: true`. Pass `wait_for` to turn these waits off.
 
 #### `extract` — schema-bound structured extraction
 
@@ -867,7 +887,7 @@ Score one URL against a rubric — aesthetic polish, dark-pattern risk, or any c
   "custom_criteria": [                                // optional one-off rubric
     { "id": "pricing_clarity", "label": "Pricing clarity", "description": "Is total cost visible without scrolling?" }
   ],
-  "persona": "uk-english-power-desktop",               // optional — an id from list_personas; sets viewport and locale
+  "persona": "uk-english-power-desktop",               // optional — an id from list_personas; sets viewport, locale and network speed
   "wait_for": "networkidle"
 }
 ```
@@ -919,9 +939,9 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
 
 ```jsonc
 {
-  "schema_version": "2.1.0",
+  "schema_version": "3.0.0",
   "server": { "name": "pixelcheck", "version": "3.0.0" },
-  "result_schema_version": "2.1.0",
+  "result_schema_version": "3.0.0",
   "tools": [
     {
       "name": "judge",
@@ -934,7 +954,7 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
   ],
   "env": [
     { "name": "ANTHROPIC_API_KEY", "description": "...", "scope": "auth", "default": "", "required": false }
-    /* …25 rows across auth / network / browser / artifacts / cache / cost_guard / reports / memory / logging */
+    /* …29 more across auth / network / browser / artifacts / cache / cost_guard / reports / memory / logging */
   ],
   "cache": { "enabled": true, "ttl_ms_default": 86400000, "path": "~/.pixelcheck/result-cache.db" }
 }
@@ -985,6 +1005,7 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 |---|---|---|
 | `ANTHROPIC_API_KEY` | unset | Key for the tools and audits that call a model. `see`, `act` with fixed steps, `doctor` and the list tools work without it. |
 | `PIXELCHECK_HOME` | `~/.pixelcheck` | Folder for PixelCheck's own files: caches, the cost ledger, per-call artifacts and notices. |
+| `PIXELCHECK_DIAGNOSTICS` | `summary` | `full` puts all page diagnostics in the replies of `see` and `act`, in place of a one-line summary and the path of a file. A call's `diagnostics` argument wins over it. |
 | `PIXELCHECK_ALLOW_PRIVATE` | unset | `1` lets the tools open private network addresses, but not this machine or link-local addresses (169.254.0.0/16, fe80::/10). `localhost`, `127.0.0.1` and `[::1]` open without it; `0.0.0.0` and this machine's own network addresses stay refused, and a page from another site still cannot reach this machine's servers. Restart the MCP server after changing it. |
 | `PIXELCHECK_ALLOW_HOSTS` | unset | Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of `host` or `host:port`, such as `staging.internal, 10.0.0.5:8080`. A link-local address opens only when an entry names the address itself. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). Over plain http and `ws` it does not open that port to pages from elsewhere; an `https` or `wss` port it names takes a connection from any page, because the guard cannot read inside TLS. An entry that is none of these is ignored, and a refusal names it. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it. |
 | `PIXELCHECK_BLOCK_LOOPBACK` | unset | `1` refuses `localhost`, `127.0.0.1`, `[::1]` and every other address of this machine, whatever else is set. Restart the MCP server after changing it. |
@@ -1203,7 +1224,7 @@ Starting **v1.0.0**, the following surfaces are stable per
 
 - **CLI** — flags, subcommands, exit codes, env var names
 - **Config schema** — `config.yaml` / `personas/*.yaml` / `scenarios/*.yaml`
-- **Result Schema** — the contract version in `RESULT_SCHEMA_VERSION` (2.1.0 as of 4.0.0) and the 32 published JSON Schemas in `docs/schemas/`
+- **Result Schema** — the contract version in `RESULT_SCHEMA_VERSION` (3.0.0 as of 5.0.0) and the 32 published JSON Schemas in `docs/schemas/`
 - **MCP tool surface** — 14 tool names + input/output schemas (as of 4.0.0)
 - **Library exports** — 89 named exports from `src/index.ts` (as of 4.0.0)
 

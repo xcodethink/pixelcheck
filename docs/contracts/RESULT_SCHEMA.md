@@ -1,10 +1,10 @@
 # Result Schema — Stability Contract
 
-> **Status**: stable (v2.1.0) — applies to every result the auditor emits to AI agents and external consumers.
+> **Status**: stable (v3.0.0) — applies to every result the auditor emits to AI agents and external consumers.
 > **Source of truth**: [`src/core/result-schema.ts`](../../src/core/result-schema.ts)
 > **Generated artefacts**: [`docs/schemas/`](../schemas/) (Draft-7 JSON Schema files, regenerable via `npm run schemas`)
 > **Related ADRs**: [ADR-007](../decisions/ADR-007-result-schema-versioning.md), [ADR-015](../decisions/ADR-015-result-cache.md), [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md)
-> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult`
+> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult` · 3.0.0 made `diagnostics` in the MCP replies of `see` and `act` a summary and a file
 
 This document is the long-form spec for the `RESULT_SCHEMA_VERSION` SemVer string and the rules for evolving it. The TL;DR lives in `result-schema.ts`; everything below is binding.
 
@@ -35,7 +35,7 @@ stays the audit verdict, so a completed audit that found serious problems is
 The body of a failure reply is still a valid instance of the tool's result
 type, written to be read in full by a client that truncates long errors:
 
-- at most 5,000 characters, written without indentation;
+- at most 5,000 characters;
 - `error` first, then the URL, the screenshot path when there is one, and
   report paths; `error` is cut to 500 characters;
 - fields that only matter when the call worked are emptied: a `compare`
@@ -45,7 +45,7 @@ type, written to be read in full by a client that truncates long errors:
   `diagnostics` is dropped and `dom` set to `null`, then other lists and
   text are shortened. A second line of `error` says what was cut.
 
-Successful replies are unchanged.
+Every reply is JSON without indentation.
 
 ### Screenshots and page layout in primitive results
 
@@ -73,22 +73,48 @@ inner width, `scroll_width` the larger of the scroll widths of `html` and
 `body`, and `horizontal_overflow` is `scroll_width > viewport_width`.
 Content cut off by `overflow-x: hidden` counts, the same whether that is
 set on `html`, on `body` or on both. A wide table that scrolls inside its
-own box does not count. When the page overflows, `viewport_screenshot`
+own box does not count. `horizontal_scrollable` is there only when the page
+overflows: `true` when a visitor can scroll sideways to the rest, `false`
+when `overflow-x: hidden` or `clip` cuts it off. When the page overflows, `viewport_screenshot`
 shows just the viewport: a separate capture when the main one is
 full-page, or the main capture itself when it is viewport-only. A
 full-page capture wider than the viewport (times the device pixel ratio)
 also gets the separate viewport capture. `layout` is absent when the page
 could not be measured.
 
+### The page summary: controls and images
+
+`dom.summary` lists the page's headings and controls. A control's line has
+its element and id, its type, role, label and address, its state (`[checked]`,
+`[expanded]`, `[editable]`, ...), its text, and its value. A `<select>` is
+named by the option it shows and ends with `options: N`, the number of
+options it has; a `<select multiple>` lists the selected values instead
+(`selected=["a", "b"]`).
+
+Listed are links, buttons, form fields, elements with an interactive role or
+a `tabindex`, the `<summary>` of a `<details>`, editable areas
+(`contenteditable`) and elements with an `onclick` attribute. An `<a>` with
+no `href`, `role`, `tabindex` or `onclick` is plain text. A click handler
+that a script adds (`addEventListener`, and most frameworks) cannot be seen
+from the page, so an element that has nothing else is not listed: its text is
+in `dom.text_excerpt`, and a selector for it works in `act`.
+
+`dom.text_excerpt` has a line `[image not loaded: "alt text"]` where an image
+whose file did not load stands, or `[image not loaded]` when it has no alt
+text: at most 20, then a line with their total. Images that loaded, and ones
+still loading, add nothing.
+
 ### The default page wait and `may_still_be_loading`
 
 When a call gives no `wait_for`, `see`, `act` (its first navigation),
 `extract`, `judge`, `compare` and `diagnose` navigate until the `load`
 event, then wait up to 3 seconds for the page to settle: the DOM stops
-changing and no loading indicator (`aria-busy="true"`, `role="progressbar"`,
-a spinner, a cluster of skeleton placeholders that are empty or animate)
-is showing. Network traffic alone does not hold the wait: a page that keeps
-polling is not flagged.
+changing and no loading indicator (`aria-busy="true"`, `role="progressbar"`
+without a value, a spinner, an empty block of class `skeleton` or `shimmer`,
+a cluster of other placeholders that are empty or animate, a text such as
+"Loading…" or "Loading data…") is showing. The page's unfinished `fetch` and
+XHR requests are waited for too, but a page that keeps polling is not
+flagged for it.
 
 `may_still_be_loading: true` on `SeeResult`, `ActResult`, `ExtractResult`
 and `DiagnoseResult` means the 3 seconds ran out first, so the capture may
@@ -97,6 +123,20 @@ field is absent when the page settled and whenever an explicit `wait_for`
 was given; an explicit value (`load`, `domcontentloaded`, `networkidle`, a
 selector) is used exactly as before, with no settle step. To wait for a
 specific element, pass it as `wait_for`.
+
+In `act`, a `click`, `fill`, `press` or natural-language step is waited for
+in the same way, up to 3 seconds, when the page is captured next: before a
+`screenshot` or `note` step, and before the final capture. A click that
+opens another page is waited for until that page has settled. When the 3
+seconds run out, the capture is taken as the page stands and the result has
+`may_still_be_loading: true`. A step followed by another action is not
+waited for, since that action waits for its own element, and with an
+explicit `wait_for` on the call no step is. The wait is not part of the
+step's `duration_ms`.
+
+`navigated_to` on an `act` step is the page's address after the step, with
+credentials redacted. It is there only when the address changed during the
+step (or the wait after it), a `goto` step included.
 
 The address and title are read just before the screenshot (for `act`, the
 final one), and the text and layout just after it. With the default wait,
@@ -131,6 +171,31 @@ They are a model's reading of a screenshot, not a measurement of the page.
 them, so a consumer validating replies against the published JSON Schema,
 which allows no other fields, rejected them.
 
+### Diagnostics in the replies of `see` and `act`
+
+Both tools record every request, cookie, storage key and timing. The library
+returns them all in `diagnostics`. An MCP reply holds, by default:
+
+- `summary`: one line of counts, such as `network 23 requests, 2 failed;
+  cookies 4; storage 3 keys; popups 1; load 812 ms, LCP 640 ms`. What there
+  was none of is left out. It is made of numbers only, so it is not fenced.
+- `failures`: the first five failed requests, each once: those answered with
+  a status of 400 or above (`status`), then those that got no answer
+  (`error`). `url` is cut to 160 characters and `method` is there when it is
+  not `GET`. Absent when nothing failed; when more than five did, the summary
+  says so.
+- `popups` when the page opened any: the first five, each with the first 500
+  characters of its text.
+- `visual`, unchanged, when visual scoring was asked for.
+- `file`: the path of `diagnostics.json` in the call's `artifacts_dir`, which
+  holds the full object, redacted and fenced as a full reply is, readable by
+  its owner only.
+
+`diagnostics: "full"` on the call, or `PIXELCHECK_DIAGNOSTICS=full` in the
+server's environment, puts the full object in the reply and writes no file;
+the argument wins over the variable. When the file cannot be written the
+reply holds the full object too, and a line after the JSON says why.
+
 ### Page text in MCP replies is fenced
 
 In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
@@ -143,7 +208,10 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
 - **Fenced fields:** in every page capture (an object with a string
   `url_final`), `title`, each entry of `dom.headings`, `dom.summary`,
   `dom.text_excerpt`, the console messages and their locations, the title
-  and text of each popup, and cookie names and storage keys. The origin is
+  and text of each popup, `navigated_to` on a step, the `url` of each entry
+  of `diagnostics.failures`,
+  storage keys, cookie names, and cookie paths other than short plain ones
+  such as `/` or `/app` (letters, digits, `/`, `_` and `-`). The origin is
   the page the text came from; a popup's is its own, and a console entry's
   is that of the address it names (the script or frame that logged it, the
   first script in an uncaught error's stack, the address that failed to
@@ -179,7 +247,7 @@ model that follows the text anyway (ADR-039).
 ## 2. The version
 
 ```ts
-export const RESULT_SCHEMA_VERSION = "2.1.0";
+export const RESULT_SCHEMA_VERSION = "3.0.0";
 ```
 
 ### Version history
@@ -234,6 +302,17 @@ export const RESULT_SCHEMA_VERSION = "2.1.0";
   `key_elements` (see "Visual state and key elements on `see`" above). `see`
   already returned them when given a goal; the published JSON Schema did not
   list them and allows no other fields, so those replies failed validation.
+
+- **3.0.0** (major) — in the MCP replies of `see` and `act`,
+  `diagnostics.network`, `cookies`, `storage` and `performance` are no longer
+  there by default; `summary`, `failures` and `file` stand for them (see
+  "Diagnostics in the replies of `see` and `act`" above). The published
+  schemas only gained optional fields: these three, `navigated_to` on
+  an `act` step, and `horizontal_scrollable` in `layout`. The library's results have `diagnostics` as in 2.x.
+  **Migration**: a consumer that reads those four fields from
+  an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
+  in the server's environment, or reads them from the JSON at
+  `diagnostics.file`.
 
 - **1.4.0** (additive minor) — added optional `summary.planned` on `AuditRun`:
   the number of units the matrix asked for, alongside `summary.total`, which

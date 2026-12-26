@@ -35,6 +35,7 @@ import {
 } from "../core/call-scope.js";
 import { LLM_MAX_RETRIES, llmTimeoutMs } from "../core/llm.js";
 import { stepTypesOf } from "./arg-check.js";
+import { boundedNumber, TIMEOUT_MS, WAIT_MS } from "./bounded-args.js";
 import type { ToolCallContext } from "./registry.js";
 import { stepShape as actStepShape } from "./tools/act.js";
 import { sideOpensPage } from "./tools/compare.js";
@@ -65,13 +66,10 @@ export const STAGEHAND_ACT_REQUESTS = 4;
 /** Model requests Stagehand's extract makes: the data, then whether it is complete. */
 export const STAGEHAND_EXTRACT_REQUESTS = 2;
 
-/** Playwright's own time limit, used where a step does not pass `timeout_ms`. */
-const PLAYWRIGHT_DEFAULT_TIMEOUT_MS = 30_000;
-
 /** The page wait a tool uses when `timeout_ms` is not given. */
 const DEFAULT_PAGE_WAIT_MS = 30_000;
 
-/** The longest delay `setTimeout` keeps; a longer one fires at once. */
+/** The longest delay `setTimeout` keeps; a longer one fires at once. Only the model timeout can lead past it. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** The `wait_for` values that are a load state rather than a CSS selector. */
@@ -114,14 +112,9 @@ interface CallParts {
   modelRequests: number;
 }
 
-/**
- * One page wait as the tools use it: `fallback` when `value` is not a
- * usable number, and no limit for 0, which Playwright reads as "wait for
- * ever".
- */
+/** One page wait as the tools use it: within the accepted range, or `fallback` when `value` is no number. */
 function pageWaitMs(value: unknown, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return fallback;
-  return value === 0 ? Number.POSITIVE_INFINITY : value;
+  return (typeof value === "number" ? boundedNumber(value, TIMEOUT_MS) : undefined) ?? fallback;
 }
 
 /**
@@ -140,26 +133,19 @@ function hasText(value: unknown): boolean {
 /** What one `act` step may wait for, and the model requests it can make. */
 function actStepParts(step: unknown, callWait: number): CallParts {
   if (step === null || typeof step !== "object") return { pageWaitMs: callWait, modelRequests: 0 };
-  const s = step as { type?: unknown; ms?: unknown; timeout_ms?: unknown; wait_for?: unknown; selector?: unknown };
+  const s = step as { type?: unknown; ms?: unknown; timeout_ms?: unknown; wait_for?: unknown };
   // A step's own timeout_ms counts only where it is used. On any other step
-  // it is dropped, and what the step waits for has the call's timeout_ms (a
-  // press waits up to it for its element).
+  // it is dropped, and what the step waits for has the call's timeout_ms.
   const ownTimeout = OWN_TIMEOUT_STEPS === null || (typeof s.type === "string" && OWN_TIMEOUT_STEPS.has(s.type));
   const wait = ownTimeout ? pageWaitMs(s.timeout_ms, callWait) : callWait;
   switch (s.type) {
     case "wait":
       return {
-        pageWaitMs: typeof s.ms === "number" && Number.isFinite(s.ms) ? Math.max(0, s.ms) : callWait,
+        pageWaitMs: (typeof s.ms === "number" ? boundedNumber(s.ms, WAIT_MS) : undefined) ?? callWait,
         modelRequests: 0,
       };
     case "goto":
       return { pageWaitMs: openWaitMs(s.wait_for, wait), modelRequests: 0 };
-    case "scroll":
-      // Scrolling to an element waits for it with Playwright's own limit.
-      return {
-        pageWaitMs: hasText(s.selector) ? Math.max(wait, PLAYWRIGHT_DEFAULT_TIMEOUT_MS) : wait,
-        modelRequests: 0,
-      };
     case "act":
       return { pageWaitMs: wait, modelRequests: STAGEHAND_ACT_REQUESTS };
     case "note":
@@ -216,8 +202,8 @@ const CALL_PARTS: Record<string, (args: Record<string, unknown>, wait: number) =
 
 /**
  * The limit of a call to `tool` with `args`, or undefined when the tool has
- * none. A `timeout_ms` of 0 leaves a call that opens a page without a
- * limit, as it leaves the page waits.
+ * none. It is finite whatever the arguments are: the numbers in them count
+ * as `boundArgs` passes them to the tool.
  */
 export function callTimeLimit(
   tool: { name: string },
@@ -300,9 +286,9 @@ export async function runWithinCallLimit<T>(
   stoppedWaitMs: number = STOPPED_WORK_WAIT_MS,
 ): Promise<T> {
   const stop = new AbortController();
-  const limited = limit !== undefined && limit.totalMs <= MAX_TIMER_MS;
+  const limited = limit !== undefined;
   const timer = limited
-    ? setTimeout(() => stop.abort(new CallTimeLimitError(limit)), limit.totalMs)
+    ? setTimeout(() => stop.abort(new CallTimeLimitError(limit)), Math.min(limit.totalMs, MAX_TIMER_MS))
     : undefined;
   const signal = limited ? AbortSignal.any([ctx.signal, stop.signal]) : ctx.signal;
   const stopped = whenAborted(signal);
