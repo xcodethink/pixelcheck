@@ -119,6 +119,9 @@
               "note": {
                 "type": "string"
               },
+              "navigated_to": {
+                "type": "string"
+              },
               "output": {},
               "cost_usd": {
                 "type": "number",

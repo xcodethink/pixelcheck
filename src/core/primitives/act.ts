@@ -69,6 +69,8 @@ import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { meterStagehandCall } from "../stagehand-spend.js";
 import { consoleErrorCount } from "../console-errors.js";
 import { maskingSettled, screenshotMasked } from "../masked-screenshot.js";
+import { settleAfterStep, trackRequests } from "../page-settle.js";
+import { redactUrl } from "../url-redaction.js";
 
 const log = getLogger("primitive.act");
 
@@ -115,8 +117,10 @@ export interface ActOptions {
   /**
    * Initial-navigation wait strategy. Default: the `load` event, then up to
    * 3 s for the page to settle; the result sets `may_still_be_loading` when
-   * it had not. An explicit value is used as is. `goto` steps keep their
-   * own `wait_for`, which defaults to `load`.
+   * it had not. A click, fill, press or `act` step is then waited for in the
+   * same way before the page is captured. An explicit value is used as is,
+   * and no step is waited for. `goto` steps keep their own `wait_for`, which
+   * defaults to `load`.
    */
   waitFor?: WaitFor;
   /** Run headless. Default true. */
@@ -162,6 +166,9 @@ export interface ActStepResult {
   error?: string;
   screenshot?: { path: string; sha256: string; bytes?: number; width?: number; height?: number };
   note?: string;
+  /** The page's address after the step, credentials redacted. Only on a step
+   *  during which that address changed. */
+  navigated_to?: string;
   output?: unknown;
   cost_usd: number;
 }
@@ -191,10 +198,11 @@ export interface ActResult {
   screenshot: { path: string; sha256: string; bytes?: number; width?: number; height?: number } | null;
   /** Page width against the viewport at the end; absent when it could not be measured. */
   layout?: PageLayout;
-  /** True when the default wait on the first navigation ended with the page
-   *  still changing or showing a loading indicator, or, with that wait,
-   *  when the page changed between the final screenshot and the reads that
-   *  follow it. Absent otherwise. */
+  /** True when the default wait on the first navigation, or the wait for
+   *  what a step started before a capture, ended with the page still
+   *  changing or showing a loading indicator, or, with that wait, when the
+   *  page changed between the final screenshot and the reads that follow
+   *  it. Absent otherwise. */
   may_still_be_loading?: boolean;
   persona_id: string;
   artifacts_dir: string;
@@ -370,9 +378,13 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       _openStagehand: opts._openStagehand,
     });
     mayStillBeLoading = opened.settled === false;
+    // Counted from before the first step, so that a request a click sends
+    // at once is waited for. An explicit wait_for waits for no step.
+    const requests = settle ? trackRequests(opened.page, { navigations: true }) : undefined;
 
     try {
       const page = opened.page;
+      let address = safePageUrl(page, opts.url);
       let aborted = false;
       const dialogsSince = takeDialogs ?? watchDialogs(page);
       const whileLoading = dialogWarning(dialogsSince(), { whileLoading: true });
@@ -403,6 +415,9 @@ export async function act(opts: ActOptions): Promise<ActResult> {
             refused = true;
           },
         });
+        if (requests && result.status === "ok" && changesPage(step) && isCapturedNext(opts.steps, i)) {
+          if (!(await settleAfterStep(page, requests))) mayStillBeLoading = true;
+        }
         // The page may have gone somewhere the guard refuses during the step
         // (a link it clicked, a redirect it waited through), whether or not
         // the step itself succeeded. The step then fails with what was
@@ -422,6 +437,12 @@ export async function act(opts: ActOptions): Promise<ActResult> {
             cost_usd: result.cost_usd,
           };
         }
+        const now = safePageUrl(page, address);
+        // The browser's own error page is not somewhere the step led to.
+        if (now !== address && !refused && !now.startsWith("chrome-error:")) {
+          result = { ...result, navigated_to: redactUrl(now) };
+        }
+        address = now;
         if (i === 0 && whileLoading) result = withWarning(result, whileLoading);
         const dialogs = dialogWarning(dialogsSince());
         if (dialogs) result = withWarning(result, dialogs);
@@ -580,6 +601,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       // were collected may have put the guard's answer in them.
       if (!refused) await throwIfGuardRefused(page);
     } finally {
+      requests?.stop();
       await opened.close().catch(() => {});
     }
   } catch (err) {
@@ -643,6 +665,21 @@ interface RunStepCtx {
   /** Told when the step failed because the guard refused its page (a
    *  goto step finds that itself), which also left the page. */
   onGuardStop: () => void;
+}
+
+/** Whether a step acts on the page, which may answer after the step has ended. */
+function changesPage(step: ActStep): boolean {
+  return step.type === "click" || step.type === "fill" || step.type === "press" || step.type === "act";
+}
+
+/**
+ * Whether the page is captured before another step acts on it: the next
+ * step, scrolls aside, is a screenshot or a note, or there is none and the
+ * final capture follows. Any other step waits for what it needs itself.
+ */
+function isCapturedNext(steps: ActStep[], index: number): boolean {
+  const next = steps.slice(index + 1).find((s) => s.type !== "scroll");
+  return next === undefined || next.type === "screenshot" || next.type === "note";
 }
 
 /** How much of a field's value a `fill` step shows when it differs. */

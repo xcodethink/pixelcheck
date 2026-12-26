@@ -24,8 +24,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the same.
 - **A cookie path such as `/` or `/app` is no longer fenced** as page text
   in a reply. Longer paths, and paths with other characters, still are.
-- The result contract is now 3.0.0; the published schemas gained three
-  optional fields under `diagnostics`.
+- The result contract is now 3.0.0; the published schemas gained optional
+  fields only.
+- **`act` waits for what a step started before it captures the page.** A
+  click that sends a request shows "Processing" first; the page was captured
+  right away, so the reply could show that with `status: "ok"` and no hint.
+  After a click, fill, press or natural-language step, the page now gets up
+  to 3 seconds to settle when the final capture, a `screenshot` or a `note`
+  comes next. A page still busy then is captured as it is, with
+  `may_still_be_loading: true`. A quiet page takes about 0.3 s more. With an
+  explicit `wait_for` nothing is added.
+
+### Added
+
+- `navigated_to` on an `act` step: the page's address after the step, when
+  the step changed it.
+
+### Fixed
+
+- **A page that shows "Loading data…" or a single skeleton block is
+  recognized as loading.** The default wait only knew "Loading…" on its own
+  and three or more placeholder blocks, so such a page was captured
+  unfinished and not flagged. It is now waited for within the same 3
+  seconds, and flagged `may_still_be_loading` when that is not enough.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 

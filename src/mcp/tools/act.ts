@@ -158,7 +158,7 @@ const inputSchema = {
     wait_for: {
       type: "string",
       description:
-        "Initial-navigation wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
+        "Initial-navigation wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle, and again after a click, fill, press or act step when a capture comes next; the result sets may_still_be_loading when it had not. An explicit value is used as is, and no step is waited for.",
     },
     headless: {
       type: "boolean",

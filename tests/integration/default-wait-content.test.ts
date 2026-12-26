@@ -85,3 +85,28 @@ describe("see waits for content that is still on its way", () => {
     expect(r.duration_ms).toBeLessThan(7_000);
   }, 30_000);
 });
+
+describe("a loading message that says what is loading, and a single placeholder block", () => {
+  it("waits for the content behind the message", async () => {
+    // Without the full-page scroll, which takes a second of its own.
+    const r = await see({ url: `${fixture.url}/wait/loading-data.html`, artifactsRoot: workspace, timeoutMs: 10_000, fullPage: false });
+    expect(r.dom?.text_excerpt).toContain("Active users: 1,284");
+    expect("may_still_be_loading" in r).toBe(false);
+  }, 30_000);
+
+  it.each(["loading-messages-stay.html", "one-skeleton-stays.html"])("flags %s, within the budget", async (file) => {
+    const r = await open(file);
+    expect(r.status).toBe("ok");
+    expect(r.may_still_be_loading).toBe(true);
+    expect(r.duration_ms).toBeLessThan(7_000);
+  }, 30_000);
+
+  it("does not flag a finished page with words and classes that only look like them", async () => {
+    // "Loading docks", a long sentence that ends in dots, a `skeleton` class
+    // on the whole page, a sheen in a link, a `skeleton-key` box, a progress
+    // bar with a value.
+    const r = await open("finished-lookalikes.html");
+    expect(r.dom?.text_excerpt).toContain("Open every day.");
+    expect("may_still_be_loading" in r).toBe(false);
+  }, 30_000);
+});

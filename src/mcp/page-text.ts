@@ -115,8 +115,8 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
  * `consoleEntrySource`):
  *   - what the page wrote: `title`, `dom.headings`, `dom.summary`,
  *     `dom.text_excerpt`, each console message's text and location, the
- *     value a `fill` step read back from its field, the title and text of
- *     every popup, each cookie's name (and its path, unless that is short
+ *     value a `fill` step read back from its field, the address a step of
+ *     `act` led to (`navigated_to`), the title and text of every popup, each cookie's name (and its path, unless that is short
  *     and plain, see {@link PLAIN_PATH}), the addresses of the failed
  *     requests a short `diagnostics` names, and the keys of `local_storage`
  *     and `session_storage`;
@@ -218,6 +218,8 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
       if (step.type === "fill" && isObject(step.output) && typeof step.output.value === "string") {
         step.output.value = wrap(step.output.value);
       }
+      // The page picks the address it goes to, path and query included.
+      if (typeof step.navigated_to === "string") step.navigated_to = wrap(step.navigated_to);
       // A `note` step's answer.
       if (typeof step.note === "string") step.note = wrap(step.note);
       // Stagehand's report of a natural-language step; selectors, methods

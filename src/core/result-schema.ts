@@ -986,6 +986,9 @@ export const ActStepResultSchema = z.object({
   error: z.string().optional(),
   screenshot: SeeScreenshotSchema.optional(),
   note: z.string().optional(),
+  /** The page's address after the step, credentials redacted. Present only
+   *  when that address changed during the step. */
+  navigated_to: z.string().optional(),
   output: z.unknown().optional(),
   cost_usd: z.number().nonnegative(),
 });

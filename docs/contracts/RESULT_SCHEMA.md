@@ -85,10 +85,12 @@ could not be measured.
 When a call gives no `wait_for`, `see`, `act` (its first navigation),
 `extract`, `judge`, `compare` and `diagnose` navigate until the `load`
 event, then wait up to 3 seconds for the page to settle: the DOM stops
-changing and no loading indicator (`aria-busy="true"`, `role="progressbar"`,
-a spinner, a cluster of skeleton placeholders that are empty or animate)
-is showing. Network traffic alone does not hold the wait: a page that keeps
-polling is not flagged.
+changing and no loading indicator (`aria-busy="true"`, `role="progressbar"`
+without a value, a spinner, an empty block of class `skeleton` or `shimmer`,
+a cluster of other placeholders that are empty or animate, a text such as
+"Loading…" or "Loading data…") is showing. The page's unfinished `fetch` and
+XHR requests are waited for too, but a page that keeps polling is not
+flagged for it.
 
 `may_still_be_loading: true` on `SeeResult`, `ActResult`, `ExtractResult`
 and `DiagnoseResult` means the 3 seconds ran out first, so the capture may
@@ -97,6 +99,20 @@ field is absent when the page settled and whenever an explicit `wait_for`
 was given; an explicit value (`load`, `domcontentloaded`, `networkidle`, a
 selector) is used exactly as before, with no settle step. To wait for a
 specific element, pass it as `wait_for`.
+
+In `act`, a `click`, `fill`, `press` or natural-language step is waited for
+in the same way, up to 3 seconds, when the page is captured next: before a
+`screenshot` or `note` step, and before the final capture. A click that
+opens another page is waited for until that page has settled. When the 3
+seconds run out, the capture is taken as the page stands and the result has
+`may_still_be_loading: true`. A step followed by another action is not
+waited for, since that action waits for its own element, and with an
+explicit `wait_for` on the call no step is. The wait is not part of the
+step's `duration_ms`.
+
+`navigated_to` on an `act` step is the page's address after the step, with
+credentials redacted. It is there only when the address changed during the
+step (or the wait after it), a `goto` step included.
 
 The address and title are read just before the screenshot (for `act`, the
 final one), and the text and layout just after it. With the default wait,
@@ -168,7 +184,8 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
 - **Fenced fields:** in every page capture (an object with a string
   `url_final`), `title`, each entry of `dom.headings`, `dom.summary`,
   `dom.text_excerpt`, the console messages and their locations, the title
-  and text of each popup, the `url` of each entry of `diagnostics.failures`,
+  and text of each popup, `navigated_to` on a step, the `url` of each entry
+  of `diagnostics.failures`,
   storage keys, cookie names, and cookie paths other than short plain ones
   such as `/` or `/app` (letters, digits, `/`, `_` and `-`). The origin is
   the page the text came from; a popup's is its own, and a console entry's
@@ -266,8 +283,9 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   `diagnostics.network`, `cookies`, `storage` and `performance` are no longer
   there by default; `summary`, `failures` and `file` stand for them (see
   "Diagnostics in the replies of `see` and `act`" above). The published
-  schemas only gained these three optional fields, and the library's results
-  are as in 2.x. **Migration**: a consumer that reads those four fields from
+  schemas only gained optional fields: these three, and `navigated_to` on
+  an `act` step. The library's results have `diagnostics` as in 2.x.
+  **Migration**: a consumer that reads those four fields from
   an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
   in the server's environment, or reads them from the JSON at
   `diagnostics.file`.
