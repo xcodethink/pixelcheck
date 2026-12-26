@@ -27,8 +27,14 @@ const log = getLogger("temp-dir");
 /** The record inside each folder. */
 const OWNER_FILE = ".pixelcheck-owner.json";
 
-/** Folders a browser writes to for as long as it runs. */
-const PROFILE_PREFIXES = ["pixelcheck-profile-", "pixelcheck-session-", "playwright_chromiumdev_profile-"] as const;
+/** Folders a browser writes to for as long as it runs, and names on its command line. */
+const PROFILE_PREFIXES = [
+  "pixelcheck-profile-",
+  "pixelcheck-session-",
+  "pixelcheck-home-",
+  "playwright_chromiumdev_profile-",
+  "playwright_firefoxdev_profile-",
+] as const;
 
 /** How the names of these folders start. */
 export const TEMP_DIR_PREFIXES: readonly string[] = [

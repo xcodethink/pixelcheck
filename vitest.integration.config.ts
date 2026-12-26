@@ -74,6 +74,7 @@ export default defineConfig({
         "tests/integration/audit-without-ffmpeg.test.ts",
         "tests/integration/mcp-stdio-see.test.ts",
         "tests/integration/net-guard.test.ts",
+        "tests/integration/other-browsers.test.ts",
         "tests/integration/net-guard-loopback.test.ts",
         "tests/integration/net-guard-flood.test.ts",
         "tests/integration/net-guard-command-line.test.ts",

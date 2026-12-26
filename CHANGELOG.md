@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the test files have fewer assertions than at the last run. It has no way to
   change a test or a baseline image. It runs the project's own code, to which
   the network guard does not apply.
+- **`see` and `act` can open a page in Firefox**, with `browser: "firefox"`,
+  to find what differs there. The result has the same fields, and names a
+  page's problems in the same words, as in Chromium, which stays the default.
+  `pixelcheck install firefox` installs it once, `pixelcheck install --all`
+  every browser; a call never downloads one, and the reply says at once what
+  to run. `pixelcheck doctor` lists the browsers. The network guard covers
+  Firefox too. Natural-language steps, a persona's network speed, and
+  `profile` and `sites` of a session work only in Chromium, and are refused
+  with the reason. Not tried on Windows yet.
 - **`see` and `act` can simulate the network.** `mocks` takes rules such as
   `{"url": "**/api/orders", "status": 500}`: PixelCheck answers the page's
   requests that match, and the server does not get them. A rule can also
@@ -252,6 +261,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A key that closes the tab it was sent to counts as done, as a click did.
+  The step failed with "The browser closed during the call".
 - **Installing from Git Bash on Windows gets the browser.** The install step
   unpacked the browser with the `unzip` or `tar` it found first, which in
   Git Bash is Git's own, and neither could. It now uses the `tar` that comes

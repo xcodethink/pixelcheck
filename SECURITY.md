@@ -314,7 +314,8 @@ no longer reported.
   browser is missing, download Chromium over HTTPS. The headless browser
   comes from `cdn.playwright.dev`, Google's Chrome for Testing bucket or
   Playwright's Microsoft mirror; a redirect to any other host is refused, and
-  the archive's size is checked. The full Chromium for `--headed` runs is
+  the archive's size is checked. The full Chromium for `--headed` runs, and
+  Firefox for `pixelcheck install firefox`, are
   fetched by Playwright's own installer. Neither Playwright nor Chrome for Testing
   publishes a checksum per file, so the download is not checked against one:
   its integrity rests on HTTPS and these hosts, as Playwright's own installer
@@ -382,6 +383,15 @@ network, and show it to the model or put it in a report. A visit the model
 writes is then still checked by its address and by the page the browser is
 on when the navigation ends, and nothing after that. To let an AI browse
 sites you do not trust, use the MCP server or leave the guard on.
+
+**Firefox** (`browser: "firefox"` in `see` and `act`). The guard is the same
+proxy, and Firefox sends every request of a page through it, those of service
+workers and workers included. Behind the guard its WebRTC and WebTransport
+are switched off, because their UDP goes past any proxy. When the guard has
+refused the page itself, every later request to that address is refused as
+well: Firefox asks a site it could not open for its icon, and says nothing
+about where that request came from. A session in Firefox takes neither
+`sites` nor `profile`.
 
 **The project's own tests.** `pixelcheck test` runs the project's own
 Playwright tests. So does the MCP tool `run_tests`, the one tool whose

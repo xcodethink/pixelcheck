@@ -146,17 +146,18 @@ export async function closeNow(
     }),
   ]);
   clearTimeout(timer);
-  if (closed || !marker || process.platform === "win32") return;
+  if (closed || !marker) return;
   await killProcessGroup(marker);
 }
 
 /**
- * Kill, with SIGKILL, the process group led by the process whose command
- * line carries `marker`. Only a group leader is killed, so a renderer or
- * any other process that merely mentions the marker is never taken for
- * the browser. Returns whether a group was killed. Never throws.
+ * The pid of the browser launched with `marker`: the process whose command
+ * line carries it and that leads its process group. A renderer or any other
+ * process that merely mentions the marker leads none, so it is never taken
+ * for the browser. Null when there is none, and on Windows. Never throws.
  */
-export async function killProcessGroup(marker: string): Promise<boolean> {
+export async function launchedPid(marker: string): Promise<number | null> {
+  if (process.platform === "win32") return null;
   let stdout: string;
   try {
     ({ stdout } = await execFileAsync("ps", ["-A", "-o", "pid=,pgid=,args="], {
@@ -164,26 +165,34 @@ export async function killProcessGroup(marker: string): Promise<boolean> {
     }));
   } catch (err) {
     log.warn({ err: err instanceof Error ? err.message : String(err) }, "could not list processes");
-    return false;
+    return null;
   }
   for (const line of stdout.split("\n")) {
     const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
     if (!m) continue;
     const pid = Number(m[1]);
     const pgid = Number(m[2]);
-    if (pid !== pgid || pgid <= 1) continue;
-    if (!m[3]!.split(/\s+/).includes(marker)) continue;
-    try {
-      process.kill(-pgid, "SIGKILL");
-      log.info({ pgid }, "killed a browser that did not close");
-      return true;
-    } catch (err) {
-      log.warn(
-        { pgid, err: err instanceof Error ? err.message : String(err) },
-        "could not kill a browser that did not close",
-      );
-      return false;
-    }
+    if (pid === pgid && pgid > 1 && m[3]!.split(/\s+/).includes(marker)) return pid;
   }
-  return false;
+  return null;
+}
+
+/**
+ * Kill, with SIGKILL, the process group of the browser launched with
+ * `marker`. Returns whether a group was killed. Never throws.
+ */
+export async function killProcessGroup(marker: string): Promise<boolean> {
+  const pgid = await launchedPid(marker);
+  if (pgid === null) return false;
+  try {
+    process.kill(-pgid, "SIGKILL");
+    log.info({ pgid }, "killed a browser that did not close");
+    return true;
+  } catch (err) {
+    log.warn(
+      { pgid, err: err instanceof Error ? err.message : String(err) },
+      "could not kill a browser that did not close",
+    );
+    return false;
+  }
 }

@@ -38,6 +38,12 @@
         "error_code": {
           "type": "string"
         },
+        "browser": {
+          "type": "string",
+          "enum": [
+            "firefox"
+          ]
+        },
         "dom": {
           "anyOf": [
             {

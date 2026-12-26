@@ -17,14 +17,16 @@ vi.mock("../src/core/browser-install.js", async (importActual) => ({
   ...(await importActual<typeof import("../src/core/browser-install.js")>()),
   ...installers,
 }));
+const other = vi.hoisted(() => ({ installOtherBrowser: vi.fn() }));
+vi.mock("../src/core/browser/other-browsers.js", () => other);
 const agent = vi.hoisted(() => ({ installAgentComponent: vi.fn() }));
 vi.mock("../src/commands/install-agent.js", () => agent);
 
 import { resolveFfmpeg } from "../src/core/browser-install.js";
-import { INSTALL_COMPONENTS, installComponent } from "../src/commands/install-components.js";
+import { INSTALL_COMPONENTS, installAll, installComponent } from "../src/commands/install-components.js";
 
 beforeEach(() => {
-  for (const [name, fn] of Object.entries({ ...installers, ...agent })) {
+  for (const [name, fn] of Object.entries({ ...installers, ...other, ...agent })) {
     fn.mockReset().mockReturnValue({ status: "installed", message: `${name} done` });
   }
 });
@@ -45,7 +47,14 @@ describe("installComponent", () => {
 
   it("agent installs the natural-language component, and no browser", async () => {
     expect(await installComponent("agent")).toEqual({ ok: true, exitCode: 0, message: "installAgentComponent done" });
-    for (const fn of Object.values(installers)) expect(fn).not.toHaveBeenCalled();
+    for (const fn of Object.values({ ...installers, ...other })) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("firefox installs that browser, and nothing else", async () => {
+    const onProgress = vi.fn();
+    expect(await installComponent("firefox", { onProgress })).toEqual({ ok: true, exitCode: 0, message: "installOtherBrowser done" });
+    expect(other.installOtherBrowser.mock.calls).toEqual([["firefox", { onProgress }]]);
+    for (const fn of Object.values({ ...installers, ...agent })) expect(fn).not.toHaveBeenCalled();
   });
 
   it("replaces a headless shell that cannot be run, as `pixelcheck install` does", async () => {
@@ -71,7 +80,33 @@ describe("installComponent", () => {
     const r = await installComponent(name);
     expect(r).toMatchObject({ ok: false, exitCode: 2 });
     for (const known of INSTALL_COMPONENTS) expect(r.message).toContain(known);
-    for (const fn of Object.values({ ...installers, ...agent })) expect(fn).not.toHaveBeenCalled();
+    for (const fn of Object.values({ ...installers, ...other, ...agent })) expect(fn).not.toHaveBeenCalled();
+  });
+});
+
+describe("installAll", () => {
+  it("installs every browser and ffmpeg, and not the natural-language component", async () => {
+    const results: string[] = [];
+    await installAll({ onResult: (r) => results.push(r.message) });
+    expect(installers.ensureHeadlessShell.mock.calls[0]![0]).toMatchObject({ repair: true });
+    expect(installers.ensureFfmpeg).toHaveBeenCalledTimes(1);
+    expect(installers.installFullChromium).toHaveBeenCalledTimes(1);
+    expect(other.installOtherBrowser.mock.calls.map(([name]) => name)).toEqual(["firefox"]);
+    expect(agent.installAgentComponent).not.toHaveBeenCalled();
+    expect(results).toHaveLength(4);
+  });
+
+  it("goes on after one that failed, and tells the caller of each", async () => {
+    installers.ensureFfmpeg.mockResolvedValue({ status: "error", message: "no space" });
+    other.installOtherBrowser.mockReturnValue({ status: "unsupported", message: "no build" });
+    const results: Array<[boolean, string]> = [];
+    await installAll({ onResult: (r) => results.push([r.ok, r.message]) });
+    expect(results).toEqual([
+      [true, "ensureHeadlessShell done"],
+      [false, "no space"],
+      [true, "installFullChromium done"],
+      [false, "no build"],
+    ]);
   });
 });
 
@@ -118,9 +153,9 @@ describe("pixelcheck install <component>", () => {
     expect(fs.readdirSync(dir).filter((n) => /^(chromium|ffmpeg)/.test(n))).toEqual([]);
   }, 70_000);
 
-  it("refuses a name together with --headed, which would install something else", () => {
-    const r = cli("ffmpeg", "--headed");
+  it.each(["--headed", "--all"])("refuses a name together with %s, which would install something else", (option) => {
+    const r = cli("ffmpeg", option);
     expect(r.status).toBe(2);
-    expect(r.out).toMatch(/--headed/);
+    expect(r.out).toContain(option);
   }, 70_000);
 });

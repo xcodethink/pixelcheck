@@ -444,6 +444,8 @@ box, or `PIXELCHECK_SKIP_BROWSER_DOWNLOAD=1` — fetch them on demand with:
 npx pixelcheck install            # headless audits (default)
 npx pixelcheck install --headed   # also fetch full Chromium for --headed runs
 npx pixelcheck install ffmpeg     # only this one: headless-shell, ffmpeg or chromium
+npx pixelcheck install firefox    # for see and act with browser: "firefox"
+npx pixelcheck install --all      # all of the above
 ```
 
 Natural-language steps (`act`, `extract` and `observe` in a scenario) and
@@ -967,7 +969,7 @@ The tool `session` lists the open ones, closes them, and deletes a saved profile
 ```
 
 - **Name**: up to 32 characters: `a` to `z`, digits, `-` and `_`.
-- **Fixed when it opens**: `persona`, `locale`, `timezone`, `profile`, `sites` and `headless` (`true` unless you pass `false`). A later call may leave them out or repeat them; with another value it is refused, since a page read in the wrong language looks like a finding. Use another session name for that. The viewport can change with every call.
+- **Fixed when it opens**: `browser`, `persona`, `locale`, `timezone`, `profile`, `sites` and `headless` (`true` unless you pass `false`). A later call may leave them out or repeat them; with another value it is refused, since a page read in the wrong language looks like a finding. Use another session name for that. The viewport can change with every call.
 - **One call at a time**: a second call waits for the first, up to 30 seconds, then fails with `session_busy`.
 - **How long it lasts**: until you close it, until it was unused for 30 minutes (`PIXELCHECK_SESSION_IDLE_MINUTES`), or until the MCP server stops. Then its cookies and sign-ins are deleted, unless it has a `profile`.
 - **How many**: 3 for one server (`PIXELCHECK_MAX_SESSIONS`), 6 on the machine, 10 tabs in each. When the machine is full, the session that was unused the longest is closed, if that is more than 5 minutes; otherwise the call fails with `session_limit` and lists those in use.
@@ -1045,6 +1047,27 @@ A call takes up to 20 rules, and the first one that matches a request answers it
 - **Service workers are off while there are rules**, since they could answer from their own store. Without rules they work as usual, also offline.
 - **Not simulated**: WebSockets, requests of a shared worker, and the address a redirect leads to, which the browser asks the server for. While there are rules, the browser's question whether another site allows a request (CORS preflight) is always answered with yes.
 - **Only in `see` and `act`.** A call to another tool, or a scenario file, that has `mocks` or `offline` is refused: reviews and audits are about the real site. The result cache is not used either.
+
+#### Other browsers: `browser`
+
+`see` and `act` open pages in Chromium. With `browser: "firefox"` they use Firefox, to find what looks or works differently there:
+
+```jsonc
+{ "url": "http://localhost:3000/checkout", "browser": "firefox" }
+```
+
+Install it once, in a terminal: `npx pixelcheck install firefox`. A call never downloads it: while it is missing, the reply says so at once and names that command. `pixelcheck doctor` lists which browsers are installed.
+
+The result has the same fields as in Chromium, with `browser` added, and names the page's problems in the same words. The network guard works as in Chromium. `mocks`, `offline`, `zoom` and `session` work too. What is different:
+
+- **Refused, with the reason**: natural-language `act` steps, a persona's network speed (pass `network_profile: "none"`), and `profile` and `sites` of a session. Leaving one of them out silently would make the result about something else than you asked for.
+- **`diagnostics` has no layout shift** (`cls` is `null`), which only Chromium measures.
+- **A `zoom` is drawn at the page's own size**, and `zoom.note` says so.
+- **In a session**, the browser is chosen when the session opens. A service worker that a page started before can still answer in place of a rule of `mocks`.
+- **A page has no WebRTC**, which would go around the network guard.
+- A call takes one to two seconds longer, and Firefox needs about 1 GB of memory while it is open, three times as much as Chromium.
+
+The other tools, audits and scenarios use Chromium only, and a call that asks them for another browser is refused.
 
 #### `extract` — schema-bound structured extraction
 

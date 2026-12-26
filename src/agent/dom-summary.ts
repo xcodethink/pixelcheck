@@ -1345,8 +1345,9 @@ export async function readDomSummary(
           }
           // Text a ::before or ::after shows: a quoted string with a letter
           // or a digit in it, or a counter. An icon font's character (private
-          // use) and an escape such as "\A" for a line break are neither.
-          for (const pseudo of ["::before", "::after"]) {
+          // use) and an escape such as "\A" for a line break are neither. An
+          // image shows none; Firefox gives the alt text of a broken one here.
+          for (const pseudo of tag === "IMG" ? [] : ["::before", "::after"]) {
             const ps = getComputedStyle(el, pseudo);
             if (ps.content === "none" || ps.content === "normal" || ps.display === "none") continue;
             const quoted = ps.content.match(/"(?:[^"\\]|\\.)*"/g) ?? [];

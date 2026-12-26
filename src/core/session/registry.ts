@@ -9,6 +9,7 @@
  */
 import * as fs from "node:fs";
 
+import { refuseUnsupported, type OtherBrowser } from "../browser/browser-name.js";
 import { callSignal } from "../call-scope.js";
 import { howLong, SessionError, type SessionNotice } from "./errors.js";
 import { BrowserSession, noPage, type SessionDeps, type SessionEnd, type SessionLease } from "./browser-session.js";
@@ -37,6 +38,8 @@ export interface SessionInfo {
   url: string;
   tabs: number;
   headless: boolean;
+  /** Absent for Chromium. */
+  browser?: OtherBrowser;
   profile?: string;
   sites?: string[];
   /** How long until what changed in its cookies and storage is in the profile. */
@@ -111,6 +114,8 @@ export class BrowserSessionRegistry {
     const given = settingsFor(options);
     const settings = earlier ? { ...given, ...keptFrom(earlier, options) } : given;
     checkHasSites(settings);
+    const { browser, networkProfile, sites, profile } = settings;
+    refuseUnsupported(browser, { networkProfile, sites: sites !== undefined, profile: profile !== undefined });
     const session = new BrowserSession(
       name,
       settings,
@@ -174,6 +179,7 @@ export class BrowserSessionRegistry {
       url: s.url,
       tabs: s.tabs,
       headless: s.settings.headless,
+      ...(s.settings.browser !== undefined ? { browser: s.settings.browser } : {}),
       ...(s.settings.profile !== undefined ? { profile: s.settings.profile } : {}),
       ...(s.settings.sites !== undefined ? { sites: s.settings.sites } : {}),
       ...(s.notSavedMs > 0 ? { notSavedMs: s.notSavedMs } : {}),
@@ -250,12 +256,13 @@ function siteOf(url: string): string {
 
 /** What an ended session was opened with, where the call that reopens it does not say otherwise. */
 function keptFrom(earlier: SessionSettings, now: SessionOptions): Partial<SessionSettings> {
-  const { locale, timezone, headless, persona, profile, sites, userAgent, networkProfile, viewport } = earlier;
+  const { locale, timezone, headless, browser, persona, profile, sites, userAgent, networkProfile, viewport } = earlier;
   const sameProfile = now.profile === undefined || now.profile === profile;
   return {
     ...(now.locale === undefined && !now.persona ? { locale } : {}),
     ...(now.timezone === undefined && !now.persona ? { timezone } : {}),
     ...(now.headless === undefined ? { headless } : {}),
+    ...(now.browser === undefined && browser !== undefined ? { browser } : {}),
     ...(now.profile === undefined && profile !== undefined ? { profile } : {}),
     ...(now.sites === undefined && sameProfile && sites !== undefined ? { sites } : {}),
     ...(now.persona

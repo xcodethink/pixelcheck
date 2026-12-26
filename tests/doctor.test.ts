@@ -9,10 +9,11 @@
  * real api.anthropic.com from tests).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { findBrowser } from "../src/core/browser/other-browsers.js";
 import {
   renderDoctorReport,
   runDoctor,
@@ -215,6 +216,21 @@ describe("runDoctor — individual checks", () => {
     }
   });
 
+  it("lists Firefox when it is installed", async () => {
+    const cache = fs.mkdtempSync(path.join(os.tmpdir(), "pw-firefox-"));
+    vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", cache);
+    try {
+      const { executablePath } = findBrowser("firefox")!;
+      fs.mkdirSync(path.dirname(executablePath), { recursive: true });
+      fs.writeFileSync(executablePath, "");
+      const c = findCheck(await runDoctor({ projectDir: tmpRoot, skipNetwork: true }), "Firefox binary");
+      expect(c).toMatchObject({ status: "ok", section: "mcp", detail: `Path: ${executablePath}` });
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(cache, { recursive: true, force: true });
+    }
+  });
+
   it("Headless-shell missing → FAIL + honest summary (clean-room repro)", async () => {
     // Point Playwright at an empty browser cache to simulate a fresh machine
     // where the headless-shell was never downloaded. This is the exact
@@ -233,6 +249,13 @@ describe("runDoctor — individual checks", () => {
       // don't need it).
       const chromium = findCheck(r, "Chromium binary");
       expect(chromium.status).toBe("skip");
+
+      // Nor is a browser that only a call that names it needs. It is not
+      // downloaded by --fix, so the report says what does.
+      const firefox = findCheck(r, "Firefox binary");
+      expect(firefox.status).toBe("skip");
+      expect(firefox.message).toMatch(/not installed.*optional.*`pixelcheck install firefox`/);
+      expect(firefox.detail).toContain(emptyCache);
 
       // The aggregate must be blocking, and the rendered summary must NOT
       // claim audits will work — the core lie this fix removes.

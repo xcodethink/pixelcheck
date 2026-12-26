@@ -20,6 +20,7 @@ vi.mock("../src/core/session/index.js", async (original) => ({
   browserSessions: () => registry,
 }));
 
+import { BrowserArgumentError } from "../src/core/browser/browser-name.js";
 import { act } from "../src/core/primitives/act.js";
 import { see } from "../src/core/primitives/see.js";
 import { SessionArgumentError, SessionError, type SessionUse } from "../src/core/session/index.js";
@@ -89,6 +90,30 @@ describe("a call without a session", () => {
     await actTool.handler({ url: URL_A, steps: [], persona: PERSONA, timezone: "UTC" });
     expect(acted().persona).toMatchObject({ id: PERSONA, locale: "vi-VN", timezone: "UTC" });
     await expect(seeTool.handler({ url: URL_A, locale: "Portuguese!" })).rejects.toThrow("is not a language tag");
+  });
+});
+
+describe("a call that names a browser", () => {
+  it("works in that one, alone and in a session", async () => {
+    await seeTool.handler({ url: URL_A, browser: "firefox" });
+    expect(seen().browser).toBe("firefox");
+    await actTool.handler({ url: URL_A, steps: [], browser: "firefox", session: "shop" });
+    expect(asked().options).toEqual({ browser: "firefox" });
+  });
+
+  it("is told which one a session is in", async () => {
+    lease.settings = { ...lease.settings, browser: "firefox" };
+    await seeTool.handler({ session: "shop" });
+    expect(asked().options).toEqual({});
+    expect(seen().browser).toBe("firefox");
+  });
+
+  it("is refused for a name that is not one, before anything opens", async () => {
+    for (const args of [{ browser: "safari" }, { browser: "Firefox", session: "shop" }]) {
+      await expect(seeTool.handler({ url: URL_A, ...args })).rejects.toThrow("`browser` must be one of chromium, firefox");
+    }
+    expect(see).not.toHaveBeenCalled();
+    expect(registry.run).not.toHaveBeenCalled();
   });
 });
 
@@ -230,6 +255,13 @@ describe("a session that keeps its sign-ins", () => {
     vi.mocked(see).mockResolvedValueOnce(result({ loaded_at: "", status: "error", error: "Target closed" }) as never);
     expect((await seeTool.handler(args)).content).toHaveLength(1);
   });
+});
+
+it("a browser that cannot do what is asked is refused with the whole reason", () => {
+  const long = `The persona's network speed can be imitated only in Chromium. ${"Pass another one. ".repeat(12)}`;
+  const reply = thrownToolError("see", new BrowserArgumentError(long));
+  expect(reply.isError).toBe(true);
+  expect(textOf(reply.content[0]!)).toBe(`see failed: ${long}`);
 });
 
 describe("a call a session refuses", () => {

@@ -39,7 +39,8 @@ import { type BrowserContext, type JSHandle, type Page } from "playwright";
 import { requireAgentComponent } from "../agent-component.js";
 import { getLogger } from "../logger.js";
 import { findPageProblem, type PageProblem } from "../block-page.js";
-import { sentBeforeTimeout, TIMEOUT_MAYBE_APPLIED, UnconfirmedKeyError } from "../action-timeout.js";
+import { sentBeforeClosing, sentBeforeTimeout, TIMEOUT_MAYBE_APPLIED, UnconfirmedKeyError } from "../action-timeout.js";
+import { browserField, errorPageOf, refuseUnsupported, type BrowserName, type OtherBrowser } from "../browser/browser-name.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
 import { NO_DIALOG_WARNING, watchDialogs, type DialogAnswer, type DialogReport, type DialogWatch } from "../dialogs.js";
@@ -164,6 +165,8 @@ export interface ActOptions {
   waitFor?: WaitFor;
   /** Run headless. Default true. */
   headless?: boolean;
+  /** Which browser to work in. Default Chromium, the only one for `act` steps. See `SeeOptions.browser`. */
+  browser?: BrowserName;
   /** Stop the loop on first error and skip remaining steps. Default true. */
   stopOnError?: boolean;
   /** Where to write per-call artifacts. Default `$AUDIT_ACTS_DIR` or `~/.pixelcheck/acts/`. */
@@ -236,6 +239,8 @@ export interface ActResult extends SimulationReport {
   error?: string;
   /** What kind of failure it was, when the caller has to act on it: the failed step's `error_code`, or a browser session's. */
   error_code?: string;
+  /** The browser the page was opened in. Absent for Chromium. */
+  browser?: OtherBrowser;
   engine: ActEngine;
   steps: ActStepResult[];
   dom: {
@@ -326,6 +331,7 @@ export interface OpenConfig {
   /** The persona's network profile (`slow-3g`, `3g`, ...), emulated on the page. */
   networkProfile?: string;
   headless: boolean;
+  browser?: BrowserName;
   timeoutMs: number;
   waitFor: WaitFor;
   /** Wait for the page to settle after `load` (the default wait). */
@@ -440,6 +446,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       userAgent,
       networkProfile: persona.network_profile,
       headless,
+      browser: opts.browser,
       timeoutMs,
       waitFor,
       settle,
@@ -527,7 +534,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         const now = safePageUrl(tabs.page, address);
         // The browser's own error page is not somewhere the step led to,
         // and another tab's address is not where this one went.
-        if (now !== address && tabs.page === page && !refused && !now.startsWith("chrome-error:")) {
+        if (now !== address && tabs.page === page && !refused && !(await errorPageOf(page))) {
           result = { ...result, navigated_to: redactUrl(now) };
         }
         address = now;
@@ -743,6 +750,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     status,
     error: errorMsg,
     ...(errorCode ? { error_code: errorCode } : {}),
+    ...browserField(opts.browser),
     engine,
     steps: stepResults,
     dom,
@@ -1273,6 +1281,8 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
     }
   } catch (caught) {
     if (isGuardStop(caught)) ctx.onGuardStop();
+    // The action closed the tab it was in, which is then told with the tabs.
+    if (sentBeforeClosing(caught) && isClosed(ctx.page) && ctx.page.context().pages().length > 0) return done();
     const about = caught instanceof SelectorError ? caught : undefined;
     const err = about ? about.reason : caught;
     return {
@@ -1304,6 +1314,7 @@ async function openSession(
   cfg: OpenSessionInput,
 ): Promise<OpenedPlaywright | OpenedStagehand> {
   if (engine === "stagehand") {
+    refuseUnsupported(cfg.browser, { naturalLanguage: true });
     const open = cfg._openStagehand ?? defaultOpenStagehand;
     return open(cfg);
   }

@@ -64,6 +64,23 @@ Playwright records the video, the HAR and the console of every audit, so PixelCh
 
 Stagehand would also nearly double the size of the install, so it is an optional peer dependency. `src/core/agent-component.ts` is the one place that loads it: the copy next to PixelCheck first, then the one `pixelcheck install agent` put in `~/.pixelcheck/agent`. See [ADR-035](decisions/ADR-035-stagehand-v3-migration.md) for the bridge and [ADR-040](decisions/ADR-040-optional-natural-language-component.md) for making it optional.
 
+## Browsers other than Chromium
+
+`see` and `act` take `browser`. `src/core/browser/browser-name.ts` has the names and refuses what only Chromium can do (`refuseUnsupported`: natural-language steps, a persona's network speed, a session's `sites` and `profile`), so that a result is never about something else than what was asked for. `src/core/browser/other-browsers.ts` starts the others:
+
+- **Never downloaded by a call.** `findBrowser` looks for the executable of the bundled Playwright's build; a missing one is an error that names `pixelcheck install <name>`.
+- **A home folder of its own.** Firefox reads and writes settings in the user's home whatever its profile is, so `HOME` and `CFFIXED_USER_HOME` name a new temporary folder (`pixelcheck-home-…`). It is deleted once the browser's process group has ended: Firefox says that it is gone about 0.3 s before that, and then still writes there. A folder whose owner was killed is deleted by the next server (`src/core/temp-dir.ts`).
+- **Ends with its owner.** Preferences shorten the minute Firefox gives a stuck page when it closes, so that it ends within about two seconds after the process that started it is killed.
+
+What the browsers say differently is brought to Chromium's words, so that one page gives one result:
+
+- `src/core/firefox-console.ts`: Firefox reports a failed request in the console once more in its own words, wraps script errors, and prints logged objects without their content.
+- `errorPageOf` in `browser-name.ts`: after a failed navigation a Firefox tab keeps the address and shows a page of its own; only the document tells.
+- `src/core/net-guard/challenge.ts`: Firefox reports the guard's own password question (407) as an answer to the page's first request. It is left out of the console errors and the network log.
+- What a browser does not measure is `null` in `diagnostics.performance`, not 0.
+
+`tests/integration/other-browsers.test.ts` compares what `see` returns for the same pages in each browser and in Chromium.
+
 ## How Computer Use is wired
 
 Anthropic's Computer Use reference uses Xvfb + Linux desktop. We replace that with **Playwright-backed action handlers**:

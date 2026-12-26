@@ -23,7 +23,9 @@ import { launchWithBrowserAutoInstall } from "../browser-install.js";
 import { waitOutBotCheck } from "../block-page.js";
 import { endsWithCall, orCancelled, settlesWithin } from "../call-scope.js";
 import { emulateSpeed, setMocks, setOffline, type CheckedMocks } from "../mocks.js";
+import { checkBrowser, errorPageOf, refuseUnsupported, type BrowserName } from "./browser-name.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf } from "./close-on-cancel.js";
+import { homeCleared, launchOther } from "./other-browsers.js";
 import type { GuardProxy } from "../net-guard/proxy.js";
 import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor, registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
@@ -68,14 +70,21 @@ export interface OpenedPage {
   usePage?: (page: Page) => void;
 }
 
-/** Launch Chromium, installing it first when it is missing, and open the page. */
+/**
+ * Launch the browser and open the page. Chromium is installed first when it
+ * is missing; another browser that is missing is refused, and so is one that
+ * cannot do what `cfg` asks for, before it starts.
+ */
 export async function launchAndOpenPage(
-  cfg: OpenPageConfig & { headless: boolean },
+  cfg: OpenPageConfig & { headless: boolean; browser?: BrowserName },
 ): Promise<OpenedPage> {
-  const browser = await launchWithBrowserAutoInstall(
-    (args) => chromium.launch({ headless: cfg.headless, args }),
-    { headless: cfg.headless },
-  );
+  const { headless } = cfg;
+  const name = checkBrowser(cfg.browser) ?? "chromium";
+  refuseUnsupported(name, { networkProfile: cfg.networkProfile });
+  const browser =
+    name === "chromium"
+      ? await launchWithBrowserAutoInstall((args) => chromium.launch({ headless, args }), { headless })
+      : await launchOther(name, { headless }, (type, options) => type.launch(options));
   return openPageOnBrowser(browser, cfg);
 }
 
@@ -91,9 +100,18 @@ export async function openPageOnBrowser(browser: Browser, cfg: OpenPageConfig): 
   try {
     return await openPage(browser, cfg);
   } catch (err) {
-    await closeNow(browser, markerOf(browser), CLOSE_LIMIT_MS);
+    await closeBrowser(browser, () => browser.close());
     throw err;
   }
+}
+
+/**
+ * Close `browser` with `close`. One that has stopped answering holds it for
+ * 30 s or more; past the limit its process group is killed.
+ */
+async function closeBrowser(browser: Browser, close: () => Promise<void>): Promise<void> {
+  await closeNow({ close }, markerOf(browser), CLOSE_LIMIT_MS);
+  await homeCleared(browser);
 }
 
 /** The `waitUntil` for `goto`. A selector wait navigates to `load`, then waits for the selector. */
@@ -154,13 +172,10 @@ async function openGuardedPage(
     whitebox,
     performance,
     close: async () => {
-      // A browser that has stopped answering holds close() for 30 s or
-      // more; past the limit its process group is killed.
-      const closeBoth = async () => {
+      await closeBrowser(browser, async () => {
         await context.close().catch(() => {});
         await browser.close();
-      };
-      await closeNow({ close: closeBoth }, markerOf(browser), CLOSE_LIMIT_MS);
+      });
       await guard?.close();
     },
   };
@@ -284,7 +299,7 @@ export async function openPageInSession(
   if (stay) {
     // Where the page went by itself since the last call.
     await throwIfGuardRefused(page);
-    if (page.url().startsWith("chrome-error:")) {
+    if (await errorPageOf(page)) {
       throw new Error("The last address this session opened did not load, so there is no page to go on with. Pass url to open one.");
     }
   }
@@ -342,6 +357,6 @@ export async function openPageInSession(
  */
 export function recordConsoleErrors(page: Pick<Page, "on">, stops: Array<() => unknown> = []): ConsoleError[] {
   const log = newConsoleErrorLog();
-  stops.push(listenForConsoleErrors(page, (entry) => log.add(entry)));
+  stops.push(listenForConsoleErrors(page, (entry, final) => log.add(entry, final)));
   return log.entries;
 }

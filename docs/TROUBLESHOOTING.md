@@ -175,13 +175,19 @@ Ask the agent to call the `doctor` tool with `fix: true`, or run
 faster than a tool call. `headless: false` needs the full Chromium as well:
 `npx pixelcheck install --headed`.
 
+### `Firefox is not installed`
+
+A call asked for `browser: "firefox"`. Run `npx pixelcheck install firefox` in
+a terminal and call again; the server need not be restarted. PixelCheck never
+downloads it by itself. Without `browser` the page opens in Chromium.
+
 ### `The browser could not start` or `The browser did not start within …`
 
 The browser is installed but crashed, hung or could not be run, so no page
 was opened. Ask the agent to call the `doctor` tool, or run
 `npx pixelcheck doctor`: its `Browser launch` line shows Playwright's own
 error. On Linux the usual cause is a missing system library;
-`npx playwright install-deps chromium` adds them. An error such as
+`npx playwright install-deps chromium` (or `firefox`) adds them. An error such as
 `spawn ENOEXEC` or `spawn Unknown system error -88` means the browser's
 file is damaged, often by an install that stopped part-way:
 `npx pixelcheck install`, or `doctor` with `fix: true`, installs it again.

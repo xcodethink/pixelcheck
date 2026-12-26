@@ -13,6 +13,7 @@
  */
 import type { BrowserContext, Page, Request } from "playwright";
 
+import { browserNameOf } from "./browser/browser-name.js";
 import { settlesWithin } from "./call-scope.js";
 import { listenForConsoleErrors, newConsoleErrorLog } from "./console-errors.js";
 import { clipText } from "./error-text.js";
@@ -50,6 +51,11 @@ interface Watched {
 
 /** How long a step waits for the tab it opened, whose address may be slow to answer. */
 const NEW_TAB_LIMIT_MS = 3_000;
+/**
+ * Chromium asks for a new tab's page before the click that opens the tab
+ * ends, the other browsers up to about 10 ms after it.
+ */
+const OTHER_BROWSERS_ASK_WITHIN_MS = 100;
 const TITLE_LIMIT_MS = 1_000;
 const CLOSE_LIMIT_MS = 2_000;
 const NAME_MAX_CHARS = 200;
@@ -76,6 +82,8 @@ export class Tabs {
   private downloadCount = 0;
 
   private readonly context: BrowserContext | null;
+  /** How long after a step the request for a new tab's page can come. */
+  private readonly askWithinMs: number;
 
   constructor(
     private current: Page,
@@ -84,6 +92,7 @@ export class Tabs {
   ) {
     // A stand-in for a context, in a test, has no tabs.
     this.context = typeof context?.pages === "function" ? context : null;
+    this.askWithinMs = browserNameOf(current) === "chromium" ? 0 : OTHER_BROWSERS_ASK_WITHIN_MS;
     this.watch(current, opts.consoleErrors);
     if (!this.context || !context) return;
     for (const page of context.pages()) this.watch(page);
@@ -139,7 +148,7 @@ export class Tabs {
     if (!consoleErrors) {
       const log = newConsoleErrorLog();
       watched.consoleErrors = log.entries;
-      this.stops.push(listenForConsoleErrors(page, (entry) => log.add(entry)));
+      this.stops.push(listenForConsoleErrors(page, (entry, final) => log.add(entry, final)));
       if (this.guard) runInNetGuardScope(this.guard, () => followPage(page));
     }
     this.watched.set(page, watched);
@@ -202,8 +211,11 @@ export class Tabs {
 
   /** Wait until no new tab is on its way, at most `limitMs`. */
   private async arrival(limitMs: number): Promise<void> {
-    const deadline = Date.now() + limitMs;
-    while (this.awaited.size > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    const began = Date.now();
+    const passed = (): number => Date.now() - began;
+    while ((this.awaited.size > 0 && passed() < limitMs) || (this.opened.length === 0 && passed() < Math.min(this.askWithinMs, limitMs))) {
+      await new Promise((resolve) => setTimeout(resolve, this.awaited.size > 0 ? 50 : 10));
+    }
   }
 
   /**

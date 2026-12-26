@@ -63,9 +63,11 @@ import {
 import { getLogger, registerSecret } from "../core/logger.js";
 import { buildRedactPatterns } from "../core/secrets.js";
 import { withCostRun } from "../core/cost-guard.js";
+import { BrowserArgumentError } from "../core/browser/browser-name.js";
 import { cancelledBrowsersClosed } from "../core/browser/close-on-cancel.js";
 import { runInCallScope } from "../core/call-scope.js";
 import { argNotice, argProblems, argRefusal } from "./arg-check.js";
+import { browserRefusal } from "./browser-arg.js";
 import { simulationRefusal } from "./simulation.js";
 import { boundArgs, boundsNotice } from "./bounded-args.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
@@ -82,7 +84,7 @@ import { markQuotes, newPageTextMarker } from "./page-text.js";
  */
 export function thrownToolError(name: string, err: unknown, url?: unknown): ToolResult {
   if (err instanceof SessionError) return errorResult(`${name} failed: ${err.code}: ${err.message}`);
-  if (err instanceof SessionArgumentError) return errorResult(`${name} failed: ${err.message}`);
+  if (err instanceof SessionArgumentError || err instanceof BrowserArgumentError) return errorResult(`${name} failed: ${err.message}`);
   const text = `${name} failed: ${describeError(err)}`;
   const marker = newPageTextMarker();
   const fenced = markQuotes(text, (quoted) => marker.wrap(quoted, typeof url === "string" ? url : ""), { fitFirstLine: true });
@@ -309,7 +311,7 @@ export function makeCallToolHandler(
         const tool = registry.get(name);
         const { args, notes } = tool ? boundArgs(tool, given) : { args: given, notes: [] };
         bounds = notes;
-        const refusal = tool ? (tool.strictArgs ? argRefusal(tool, args) : simulationRefusal(tool, args)) : null;
+        const refusal = tool ? (tool.strictArgs ? argRefusal(tool, args) : (simulationRefusal(tool, args) ?? browserRefusal(tool, args))) : null;
         if (tool && !tool.strictArgs) problems = argProblems(tool, args);
         if (refusal) return errorResult(refusal);
         // The call scope carries the cancel signal to the browser launcher,

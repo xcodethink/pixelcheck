@@ -10,7 +10,7 @@
  * - FCP: first paint entry
  * - TTFB: navigation responseStart - requestStart
  *
- * All metrics are best-effort; browsers without PerformanceObserver support return nulls.
+ * All metrics are best-effort; what a browser does not measure is null (Firefox and WebKit measure no layout shifts).
  * Zero LLM cost.
  */
 
@@ -47,9 +47,11 @@ export interface PerformanceSignal {
 const COLLECTOR_SCRIPT = `
 (() => {
   if (window.__avPerf) return;
+  // A browser that does not measure shifts has seen none, which says nothing.
+  const types = (window.PerformanceObserver && PerformanceObserver.supportedEntryTypes) || [];
   const state = {
     lcp: null,
-    cls: 0,
+    cls: types.includes('layout-shift') ? 0 : null,
     inp: null,
     fcp: null,
     started: performance.now(),
