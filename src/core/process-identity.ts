@@ -10,8 +10,9 @@
  */
 import { execFile } from "node:child_process";
 import * as fs from "node:fs";
-import * as path from "node:path";
 import { promisify } from "node:util";
+
+import { windowsProgram } from "./windows-program.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -37,11 +38,6 @@ const START_TOLERANCE_MS = process.platform === "win32" ? 10_000 : 3_000;
 
 /** PowerShell takes about a second to start, and more on a busy machine. */
 const WINDOWS_COMMAND_LIMIT_MS = 15_000;
-
-/** A program of Windows itself, by its full path: a bare name is looked up in the current folder first. */
-function windowsProgram(...parts: string[]): string {
-  return path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", ...parts);
-}
 
 async function windowsStart(pid: number): Promise<string | null> {
   const { stdout } = await execFileAsync(

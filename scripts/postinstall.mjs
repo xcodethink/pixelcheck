@@ -22,6 +22,9 @@
 
 const log = (line) => process.stdout.write(`[pixelcheck postinstall] ${line}\n`);
 
+/** Why an install did not work, on one line. */
+const reason = (result) => String(result.message ?? result.status).split(/\r?\n/)[0].slice(0, 400);
+
 async function main() {
   if (
     process.env.PIXELCHECK_SKIP_BROWSER_DOWNLOAD === "1" ||
@@ -56,7 +59,7 @@ async function main() {
       if (ff.status === "already-present") {
         log("ffmpeg (audit video) already installed.");
       } else if (ff.status !== "installed") {
-        log(`ffmpeg not installed (${ff.status}): audits will run without video. Run \`pixelcheck install\` later.`);
+        log(`ffmpeg not installed (${reason(ff)}): audits will run without video. Run \`pixelcheck install\` later.`);
       }
     }
   } catch (err) {
@@ -74,7 +77,7 @@ async function main() {
       log("ready. Run `pixelcheck doctor` to verify your environment.");
     } else {
       log(
-        `could not auto-install the browser (${result.status}). ` +
+        `could not auto-install the browser (${reason(result)}). ` +
           "Run `pixelcheck install` or `pixelcheck doctor --fix` later.",
       );
     }

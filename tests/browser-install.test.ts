@@ -10,6 +10,7 @@
 
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
+  unzipCommands,
   cftPlatformToken,
   resolveHeadlessShell,
   isMissingBrowserBinaryError,
@@ -89,6 +90,19 @@ describe("resolveHeadlessShell", () => {
     const info = resolveHeadlessShell();
     if (!info) return;
     expect(info.executablePath.startsWith(info.installDir)).toBe(true);
+  });
+});
+
+describe("unzipCommands", () => {
+  it("asks Windows for its own tar first, by its full path", () => {
+    const [first, ...rest] = unzipCommands("win32", "C:\\d\\a.zip", "C:\\out");
+    expect(first!.cmd).toMatch(/^[A-Z]:\\.*\\System32\\tar\.exe$/i);
+    expect(first!.args).toEqual(["-xf", "C:\\d\\a.zip", "-C", "C:\\out"]);
+    expect(rest.map((c) => c.cmd)).toEqual(["unzip", "tar"]);
+  });
+
+  it("starts with unzip elsewhere, where tar may not read a zip", () => {
+    expect(unzipCommands("linux", "/d/a.zip", "/out").map((c) => c.cmd)).toEqual(["unzip", "tar"]);
   });
 });
 

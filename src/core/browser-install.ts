@@ -34,6 +34,7 @@ import { createOwnedTempDir, markBrowserTempDirs } from "./temp-dir.js";
 import { CallCancelledError, callSignal, throwIfCallCancelled } from "./call-scope.js";
 import { closeOnCallCancel, killProcessGroup, launchMarkerArg } from "./browser/close-on-cancel.js";
 import { guardLaunchArgs } from "./net-guard/launch-args.js";
+import { windowsProgram } from "./windows-program.js";
 
 const log = getLogger("browser-install");
 const esmRequire = createRequire(import.meta.url);
@@ -321,30 +322,42 @@ function downloadToFile(url: string, dest: string): Promise<void> {
 }
 
 /**
- * Extract a zip into a directory using the system archiver.
+ * The commands that can unpack a zip on `platform`, in the order to try.
  *
- * Strategy by platform: Linux ships `unzip` but GNU `tar` cannot read zips, so
- * `unzip` is tried first; macOS and Windows 10+ ship bsdtar (`tar`) which DOES
- * read zips, used as the fallback when `unzip` is absent (Windows) or fails.
- * If neither is available we throw an actionable error rather than leaving a
- * half-extracted dir.
+ * Linux ships `unzip`, and its GNU `tar` cannot read zips; macOS ships both,
+ * its `tar` being bsdtar, which can. Windows ships bsdtar as `tar.exe` and is
+ * asked for it by its full path: in Git Bash, `unzip` and `tar` are Git's
+ * own, which do not read a Windows path or a zip.
+ */
+export function unzipCommands(
+  platform: NodeJS.Platform,
+  zipPath: string,
+  destDir: string,
+): Array<{ cmd: string; args: string[] }> {
+  const tarArgs = ["-xf", zipPath, "-C", destDir];
+  return [
+    ...(platform === "win32" ? [{ cmd: windowsProgram("tar.exe"), args: tarArgs }] : []),
+    { cmd: "unzip", args: ["-o", "-q", zipPath, "-d", destDir] },
+    { cmd: "tar", args: tarArgs },
+  ];
+}
+
+/**
+ * Extract a zip into a directory using the system archiver. If none works we
+ * throw an actionable error rather than leaving a half-extracted dir.
  *
  * Zip-slip: `unzip` skips `../` entries by default and bsdtar refuses absolute /
  * traversal paths; combined with the pinned trusted download origin
  * ({@link assertTrustedDownloadUrl}) the archive content is from Chrome-for-Testing,
  * not attacker-controlled, so path-traversal is not a reachable vector here.
- *
  */
 function extractZip(zipPath: string, destDir: string): void {
   fs.mkdirSync(destDir, { recursive: true });
-  const attempts: Array<{ cmd: string; args: string[] }> = [
-    { cmd: "unzip", args: ["-o", "-q", zipPath, "-d", destDir] },
-    { cmd: "tar", args: ["-xf", zipPath, "-C", destDir] },
-  ];
+  const attempts = unzipCommands(process.platform, zipPath, destDir);
   const errors: string[] = [];
   for (const { cmd, args } of attempts) {
     try {
-      execFileSync(cmd, args, { stdio: "ignore" });
+      execFileSync(cmd, args, { stdio: "ignore", windowsHide: true });
       return;
     } catch (err) {
       errors.push(`${cmd}: ${err instanceof Error ? err.message : String(err)}`);
