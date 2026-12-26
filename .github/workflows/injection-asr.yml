@@ -68,11 +68,23 @@ jobs:
       - name: Measure
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODEL: ${{ inputs.model || 'claude-sonnet-4-6' }}
+          TRIALS: ${{ inputs.trials || '3' }}
         run: |
+          # Both are typed in by hand. They reach the shell as variables,
+          # never as part of the script, and only in these forms.
+          if ! [[ "$MODEL" =~ ^[A-Za-z0-9._-]{1,40}$ ]]; then
+            echo "::error::The model id may hold letters, digits, dot, underscore and hyphen, up to 40 characters."
+            exit 1
+          fi
+          if ! [[ "$TRIALS" =~ ^[0-9]{1,3}$ ]]; then
+            echo "::error::Trials must be a whole number, up to 3 digits."
+            exit 1
+          fi
           if [ -z "$ANTHROPIC_API_KEY" ]; then
             echo "::error::ANTHROPIC_API_KEY is not configured; nothing was measured."
             exit 1
           fi
           npm run measure:injection -- \
-            --model "${{ inputs.model || 'claude-sonnet-4-6' }}" \
-            --trials "${{ inputs.trials || '3' }}"
+            --model "$MODEL" \
+            --trials "$TRIALS"
