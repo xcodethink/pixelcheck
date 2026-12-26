@@ -37,6 +37,7 @@ beforeEach(() => {
   closed = 0;
   page = Object.assign(new EventEmitter(), {
     url: vi.fn(() => "https://shop.example/cart"),
+    context: vi.fn(() => ({})),
     title: vi.fn(async () => "Cart"),
     screenshot: vi.fn(async () => PNG),
     waitForTimeout: vi.fn(async () => undefined),

@@ -32,6 +32,7 @@ import { INLINE_IMAGE_ARGS, inlineImage, wantedPart, withInlineImage } from "../
 import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
 import { requireString, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import { runInPlace, SESSION_ARGS, sessionArg, urlArg, withNotices } from "../session-call.js";
+import { SIMULATION_ARGS, simulationArgs, simulationNotice } from "../simulation.js";
 import { SessionArgumentError } from "../../core/session/index.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
@@ -65,6 +66,7 @@ export const stepShape = {
         "drag",
         "tab",
         "back",
+        "offline",
         "wait",
         "wait_for",
         "scroll",
@@ -118,6 +120,7 @@ export const stepShape = {
       enum: ["list", "switch", "close"],
       description: "[tab] The steps after a switch work in that tab.",
     },
+    offline: { type: "boolean", description: "[offline] false: connect again. Default true." },
     label: {
       ...ONE_OR_SEVERAL("string"),
       description:
@@ -202,6 +205,7 @@ const inputSchema = {
     },
     ...INLINE_IMAGE_ARGS,
     diagnostics: DIAGNOSTICS_ARG,
+    ...SIMULATION_ARGS,
     timeout_ms: {
       type: "number",
       description: "Default per-action timeout. Default 30000.",
@@ -376,6 +380,8 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
       };
     case "back":
       return { type: "back", timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined };
+    case "offline":
+      return { type: "offline", offline: typeof s.offline === "boolean" ? s.offline : undefined };
     case "wait":
       if (typeof s.ms !== "number") throw new Error(`steps[${i}].ms must be a number`);
       return { type: "wait", ms: s.ms };
@@ -418,6 +424,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
 async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
   const url = await urlArg(args);
   const steps = coerceSteps(args.steps);
+  const simulated = simulationArgs(args);
   // What a step may not open or send is refused before anything has run.
   const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
   for (const step of steps) {
@@ -442,12 +449,13 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
         : undefined,
   };
 
-  const { result, notices } = await runInPlace("act", args, url, (place) => act({ ...opts, ...place }));
+  const { result, notices } = await runInPlace("act", args, url, (place) => act({ ...opts, ...simulated, ...place }));
   const image = await inlineImage(result, wantedPart(args.inline_image, args.image_part));
   const reply = pageReply(image.result, diagnosticsMode(args.diagnostics));
   const text = stampedTextResult("ActResult", ActResultSchema, reply.result);
   const stamped = withNotice(withInlineImage(text, image.blocks), reply.notice);
-  return withNotices(withNotice(stamped, pageNotice(result)), notices);
+  const said = withNotice(stamped, simulationNotice(result, args));
+  return withNotices(withNotice(said, pageNotice(result)), notices);
 }
 
 /**

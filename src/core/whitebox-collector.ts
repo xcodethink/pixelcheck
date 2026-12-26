@@ -54,7 +54,8 @@
  * architecture rather than that project's persistent session model.
  */
 
-import type { BrowserContext, Page } from "playwright";
+import type { BrowserContext, Page, Request } from "playwright";
+import { isMocked } from "./mocks.js";
 import {
   DEFAULT_SENSITIVE_KEY_PATTERNS,
   isSensitiveKey,
@@ -133,6 +134,8 @@ export interface NetworkRequestEntry {
   duration_ms: number | null;
   size_bytes: number | null;
   from_cache?: boolean;
+  /** A rule of the call (`mocks`) answered it; it did not reach the server. */
+  mocked?: true;
 }
 
 export interface NetworkFailureEntry {
@@ -140,6 +143,8 @@ export interface NetworkFailureEntry {
   method: string;
   resource_type?: string;
   error_text: string;
+  /** A rule of the call (`mocks`) failed it; it did not reach the server. */
+  mocked?: true;
 }
 
 export interface NetworkLog {
@@ -220,7 +225,7 @@ export class WhiteboxCollector {
   private listening: Array<{ removeAll(): void }> | undefined;
 
   // network tracking — keyed by Playwright Request identity
-  private readonly requests = new Map<unknown, RequestRecord>();
+  private readonly requests = new Map<Request, RequestRecord>();
   /** Total requests observed (may exceed NETWORK_REQUEST_CAP). */
   private requestCount = 0;
   /** Total failures observed. */
@@ -419,13 +424,15 @@ export class WhiteboxCollector {
   private serializeNetwork(): NetworkLog {
     const requests: NetworkRequestEntry[] = [];
     const failures: NetworkFailureEntry[] = [];
-    for (const rec of this.requests.values()) {
+    for (const [request, rec] of this.requests) {
+      const mocked = isMocked(request) ? { mocked: true as const } : {};
       if (rec.failure_text !== null) {
         failures.push({
           url: redactUrl(rec.url),
           method: rec.method,
           resource_type: rec.resource_type,
           error_text: rec.failure_text,
+          ...mocked,
         });
       } else {
         const duration =
@@ -438,6 +445,7 @@ export class WhiteboxCollector {
           duration_ms: duration,
           size_bytes: rec.size_bytes,
           from_cache: rec.from_cache,
+          ...mocked,
         });
       }
     }

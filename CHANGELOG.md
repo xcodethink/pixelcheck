@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the test files have fewer assertions than at the last run. It has no way to
   change a test or a baseline image. It runs the project's own code, to which
   the network guard does not apply.
+- **`see` and `act` can simulate the network.** `mocks` takes rules such as
+  `{"url": "**/api/orders", "status": 500}`: PixelCheck answers the page's
+  requests that match, and the server does not get them. A rule can also
+  delay its answer or fail the connection. `offline: true`, and an `offline`
+  step in `act`, cut the network. Every reply lists the rules in use, those
+  that answered, and those that were not needed. Other tools and scenario
+  files refuse both, since their reports are about the real site.
 - **`judge`, `compare`, `diagnose`, `extract`, and `see` with a `goal`, work
   without an API key.** The AI that calls them does the judging. The first
   call opens the page and replies with `status: "awaiting_judgement"`: the
