@@ -78,6 +78,34 @@ The MCP tool `run_tests` runs the same tests with the same rules, in the folder 
 
 An agent that is asked to make tests pass can also make them check less. The tool's description tells it not to, and its reply has the number of assertions and a note when there are fewer. Neither can stop an agent that edits the test files itself, so read the changes to your tests.
 
+## Recording a test
+
+```bash
+pixelcheck install --headed      # once: the browser with a window
+pixelcheck record https://shop.example/login --output tests/e2e/login.spec.ts
+```
+
+Playwright's recorder opens. Use the site as a visitor would, and close the browser window when you are done: that saves the test. Ctrl+C stops without saving. The recorder's toolbar can also record checks, such as that a text is visible. Without one, the test only shows that the steps can be done, and the command says so.
+
+- **What you typed is not in the file.** Each value becomes a variable named after its field, such as `TEST_EMAIL`, and the command lists them with what to set. That includes what you chose in a list, and the files you uploaded, whose variables take the files' paths. Where a value also stands in an address, a link or a check, the variable is used there too.
+- `--keep-values` keeps what you typed into a field whose English name says it is an ordinary one: an email address, a name, a city, a search. Passwords, codes, card numbers and tokens still become variables. So does what you typed into a field whose name does not tell, because the recorder does not say what kind of field it was.
+- Playwright's own window shows the code as it is recorded, with what you type. Only the saved file is without it. The recorder's file is a temporary one that only your user can read, and it is deleted at the end.
+- When the recorder wrote something PixelCheck does not know, or a secret would be left where no variable can go, nothing is saved.
+- The recording does not say how you answered a dialog, so the test dismisses it. Change that line if you accepted it.
+- The file has to be in the project and end in `.spec.ts` or `.test.ts`. One that is there is only replaced with `--overwrite`.
+- The window is an ordinary browser. PixelCheck's network guard does not check where it goes, so the pages you open there can reach your computer and your private network.
+
+The exit code is 0 when the test was saved, 1 when a recording was not saved, 2 when nothing was recorded and 130 when you stopped it.
+
+## Saving what an agent did as a test
+
+The MCP tool `act` writes its steps to a test file when it gets `save_test`: see [the README](../README.md#save-test). The test repeats the steps with Playwright's own calls and ends with two checks, the last page's address and its main heading.
+
+- Numbers that a server makes up, such as an order's, are left open in both checks, because the next run gets another. A number you gave is not.
+- Files to upload are named from the project's folder, which is where `pixelcheck test` starts. Start your own Playwright there too.
+- Set the variables the reply lists, in the shell or in the project's `.env`, which `pixelcheck test` reads. With your own Playwright, load them yourself.
+- The test is yours from then on. PixelCheck writes the file once and does not change it later.
+
 ## What a test may do
 
 The test files are your own code. They run with your user's rights, like any script in the project: they can read files, start processes and reach any address, and the network guard of the MCP tools does not apply to them. Read tests you did not write before you run them.

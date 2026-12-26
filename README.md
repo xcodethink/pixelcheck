@@ -428,6 +428,15 @@ pixelcheck test --update-baselines            # accept the new look of the pages
 
 Tests are ordinary Playwright files that import from `@playwright/test`, so they run without PixelCheck too. A project that has its own `@playwright/test` is tested with that copy, any other with the one PixelCheck brings, and the last line of a run says which. The exit code is 0 when all pass, 1 when a test fails, 2 when no test could be run and 130 when the run was interrupted. The report, and the trace and screenshot of each failure, are in `reports/tests/`.
 
+To write a test by using the site, record it. Your agent can do the same with [`save_test`](#save-test).
+
+```bash
+pixelcheck install --headed                   # once: the browser with a window
+pixelcheck record http://localhost:3000/login --output tests/e2e/login.spec.ts
+```
+
+This opens Playwright's own recorder, and saves the test when you close the browser window. Nothing you typed is in the file: the test reads it from environment variables, which the command lists. With `--keep-values`, what you typed into ordinary fields, such as an email address or a city, is kept; passwords, codes, card numbers and tokens never are. The recorder's window is an ordinary browser that the network guard does not check.
+
 Your tests are your own code: they run with your user's rights, and the network guard of the MCP tools does not apply to them. See [docs/running-tests.md](docs/running-tests.md) for how files are found, baseline images, time limits and what stays on disk.
 
 ## Quick Start
@@ -447,7 +456,7 @@ box, or `PIXELCHECK_SKIP_BROWSER_DOWNLOAD=1` — fetch them on demand with:
 
 ```bash
 npx pixelcheck install            # headless audits (default)
-npx pixelcheck install --headed   # also fetch full Chromium for --headed runs
+npx pixelcheck install --headed   # also fetch full Chromium for --headed runs and `record`
 npx pixelcheck install ffmpeg     # only this one: headless-shell, ffmpeg or chromium
 ```
 
@@ -977,6 +986,37 @@ Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas
 A step that ran out of time after it was sent to the page (a `click`, `fill`, `press`, `select`, `upload` or `drag`) has `error_code: "timeout_maybe_applied"`, on the step and on the result: the page was too busy to confirm it, and it may have taken effect. Look at the page before you repeat it, or an order can be placed twice.
 
 After a step that acts on the page (`click`, `fill`, `press`, `select`, `upload`, `drag`, `back`, `offline`, `act`, or a `tab` step that switches or closes), the page gets up to 3 seconds to settle before it is captured (the final capture, or a `screenshot` or `note` step that comes next), so the reply shows what the step led to and not a "Processing…" on the way. A page still busy then is captured as it is, with `may_still_be_loading: true`. Pass `wait_for` to turn these waits off.
+
+<a id="save-test"></a>**Save the steps as a test.** With `save_test`, a call in which every step worked also writes them to your project as a Playwright test, to be run with [`pixelcheck test`](#running-tests), `run_tests` or your own Playwright:
+
+```jsonc
+// MCP tools/call arguments
+{
+  "url": "http://localhost:3000/login",
+  "steps": [ /* fill, fill, click */ ],
+  "save_test": { "file": "tests/e2e/login.spec.ts", "name": "sign in works" }   // "overwrite": true replaces a file
+}
+```
+
+```ts
+import { test, expect } from "@playwright/test";
+
+// Set before running: TEST_PASSWORD
+test("sign in works", async ({ page }) => {
+  await page.goto("http://localhost:3000/login");
+  await page.locator("#email").fill("qa@example.com");
+  await page.locator("#password").fill(process.env.TEST_PASSWORD ?? "");
+  await page.locator("#submit").click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+});
+```
+
+- The test repeats every step, answers dialogs and requests (`mocks`) as the call did, and ends with two checks: the address, and the main heading. Add the ones that matter to you.
+- **Secrets are not in the file.** What was typed into a password, code, card or token field, a card number, a token in an address, and any value that is also a secret in your environment or `.env` files is read from an environment variable. The reply lists them. When one would be somewhere no variable can go, such as the test's name, no file is written.
+- A natural-language `act` or a `note` step cannot be repeated by code. It becomes a comment, and the test is marked `test.fixme`: it is not run until you finish it.
+- The file has to be in the folder the MCP server was started in and end in `.spec.ts` or `.test.ts`. A file that is there is kept unless you pass `overwrite`.
+- A test starts in an empty browser. So a call in a `session` has to pass `url`, or begin with a `goto` step, and sign in itself.
 
 #### `session` — keep the browser open between calls
 

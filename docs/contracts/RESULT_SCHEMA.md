@@ -310,6 +310,22 @@ close-up, `layout` is absent, and the result has `zoom`:
 }
 ```
 
+### Saved tests (`save_test`)
+
+`saved_test` on `ActResult` says what became of `save_test`; it is absent
+when the call did not ask for a test.
+
+- `saved`: whether the file was written. `false` does not change `status`:
+  the steps may all have worked.
+- `file`: from the project folder.
+- `reason`: why there is no file. Only with `saved: false`.
+- `env`: `{ name, value }` for each environment variable the test reads in
+  place of a secret; `value` says in words what to set, never the secret.
+- `fixme`: why the test is marked `test.fixme`, so that it is not run.
+- `notes`: anything else to know about the test.
+
+All of it is PixelCheck's words and the caller's, none the page's.
+
 ### Simulated answers (`mocks` and `offline`)
 
 `see` and `act` can answer a page's requests by rules, in place of the server,
@@ -500,7 +516,7 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   `diagnostics.performance`, whose times are then those of the middle one of
   several loads, the engine `caller` on
   `ExtractResult`, `mocks`, `offline` and `mocked` (see "Simulated answers"
-  above), and `optional_api_keys` in a tool's requirements.
+  above), `saved_test` on `ActResult` (see "Saved tests" above), and `optional_api_keys` in a tool's requirements.
   `CompareResult.overall_winner` is now always the side that won more
   criteria. The library's results have `diagnostics` as in 2.x.
   **Migration**: a consumer that reads those four fields from

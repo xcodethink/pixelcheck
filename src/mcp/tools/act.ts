@@ -23,6 +23,7 @@ import {
 import type { DialogAnswer } from "../../core/dialogs.js";
 import type { OptionChoice } from "../../core/page-operations.js";
 import type { WaitFor } from "../../core/primitives/see.js";
+import { checkSaveTest, savedTestText, type SaveTest } from "../../core/codegen/save-test.js";
 import { checkUploads, MAX_UPLOAD_FILES } from "../../core/upload-guard.js";
 import { ActResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
@@ -206,6 +207,13 @@ const inputSchema = {
     ...INLINE_IMAGE_ARGS,
     diagnostics: DIAGNOSTICS_ARG,
     ...SIMULATION_ARGS,
+    save_test: {
+      type: "object",
+      description:
+        "When every step worked, write them to the project as a Playwright test, e.g. {\"file\": \"tests/e2e/checkout.spec.ts\", \"name\": \"checkout works\"}. Secrets become environment variables. overwrite: true replaces the file.",
+      properties: { file: { type: "string" }, name: { type: "string" }, overwrite: { type: "boolean" } },
+      required: ["file"],
+    },
     timeout_ms: {
       type: "number",
       description: "Default per-action timeout. Default 30000.",
@@ -421,6 +429,18 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
   }
 }
 
+/** Where to save the steps as a test. `url` is what the call opens; undefined when it goes on with an open page. */
+function saveTestArg(args: Record<string, unknown>, url: string | undefined): SaveTest | undefined {
+  if (args.save_test === undefined || args.save_test === null) return undefined;
+  const { file, name, overwrite } = asObject(args.save_test) ?? {};
+  return {
+    file: requireString(file, "save_test.file"),
+    ...(name !== undefined && name !== null ? { name: requireString(name, "save_test.name") } : {}),
+    overwrite: overwrite === true,
+    beginsWithStep: url === undefined,
+  };
+}
+
 async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
   const url = await urlArg(args);
   const steps = coerceSteps(args.steps);
@@ -432,9 +452,12 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
     if (step.type === "upload") checkUploads(step.files);
   }
   if (sessionArg(args) !== undefined) refuseStagehand(steps, args.engine);
+  const saveTest = saveTestArg(args, url);
+  if (saveTest) checkSaveTest(saveTest, steps);
 
   const opts: Omit<ActOptions, "url"> = {
     steps,
+    saveTest,
     waitFor: parseWaitFor(args.wait_for),
     fullPage: typeof args.full_page === "boolean" ? args.full_page : undefined,
     includeDom: typeof args.include_dom === "boolean" ? args.include_dom : undefined,
@@ -454,7 +477,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
   const reply = pageReply(image.result, diagnosticsMode(args.diagnostics));
   const text = stampedTextResult("ActResult", ActResultSchema, reply.result);
   const stamped = withNotice(withInlineImage(text, image.blocks), reply.notice);
-  const said = withNotice(stamped, simulationNotice(result, args));
+  const tested = withNotice(stamped, savedTestText(result, { inSession: sessionArg(args) !== undefined }));
+  const said = withNotice(tested, simulationNotice(result, args));
   return withNotices(withNotice(said, pageNotice(result)), notices);
 }
 

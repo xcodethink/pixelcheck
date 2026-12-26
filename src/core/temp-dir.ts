@@ -35,6 +35,7 @@ export const TEMP_DIR_PREFIXES: readonly string[] = [
   ...PROFILE_PREFIXES,
   "playwright-artifacts-",
   "pixelcheck-download-",
+  "pixelcheck-recording-",
   ".benchmark-tmp-",
 ];
 

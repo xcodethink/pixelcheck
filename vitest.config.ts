@@ -129,6 +129,8 @@ export default defineConfig({
       "tests/integration/test-runner.test.ts",
       "tests/integration/mcp-run-tests.test.ts",
       "tests/integration/mocks.test.ts",
+      "tests/integration/record.test.ts",
+      "tests/integration/save-test.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
     // skip when neither AUDIT_E2E_REPLAY=1 nor AUDIT_E2E_RECORD=1 is

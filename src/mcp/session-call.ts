@@ -18,6 +18,7 @@ import { recordStep, type RecordedResult } from "../core/caller-audit/recorder.j
 import { auditForStep, auditIdOf, CallerAuditError, type CallerAudit } from "../core/caller-audit/store.js";
 import { isCallCancelled } from "../core/call-scope.js";
 import { openPageInSession, type OpenedPage, type OpenPageConfig } from "../core/browser/open-page.js";
+import type { ActOptions } from "../core/primitives/act.js";
 import type { SeePersonaHints } from "../core/primitives/see.js";
 import {
   browserSessions,
@@ -96,6 +97,7 @@ export interface CallPlace {
   _open?: (cfg: OpenPageConfig) => Promise<OpenedPage>;
   /** Set in an audit's session: the script errors decide a criterion. */
   includeConsole?: true;
+  _settings?: ActOptions["_settings"];
 }
 
 /** The parts of a `see` or `act` result that a session can change, or an audit records. */
@@ -265,7 +267,7 @@ function sessionPersona(hints: SeePersonaHints): NonNullable<SessionOptions["per
 }
 
 function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolean): CallPlace {
-  const { persona, networkProfile } = lease.settings;
+  const { persona, networkProfile, locale, timezone, userAgent } = lease.settings;
   const stay = url === undefined;
   return {
     // The page chose the address it is at; credentials in it are the user's.
@@ -275,6 +277,7 @@ function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolea
       ...(networkProfile !== undefined && !fullSpeed ? { network_profile: networkProfile } : {}),
     },
     _open: (cfg) => openPageInSession(lease, cfg, stay),
+    _settings: { locale, timezone, userAgent },
   };
 }
 
