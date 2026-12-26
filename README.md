@@ -396,7 +396,12 @@ Plus six summary cards at the top (latest score, mean last 7, mean last 30, tota
 
 ```bash
 pixelcheck trends --project myapp -n 90 --dashboard reports/trends.html
+pixelcheck trends --persona cn-chinese-free-mobile  # only that persona's scores
+pixelcheck trends --format csv > history.csv        # one row per run, for a spreadsheet
+pixelcheck trends --format json --output runs.json  # the same for a script
 ```
+
+Scores are averages over all personas unless you name one with `--persona`. How runs ended, their issues and their cost are counted for whole runs, so the view of one persona leaves them out. An export has every run in the history unless `-n` says otherwise, oldest first; `score` is empty (`null` in JSON) for a run in which nothing was scored.
 
 The per-run `audit.html` also includes inline sparkline charts for at-a-glance trends within that single report.
 
@@ -825,6 +830,7 @@ A page tool's `status` says whether the call worked, not what the site answered:
 - **What a picture cannot show is not scored.** For four dark patterns that take more than one look (`forced_continuity`, `obstruction`, `bait_and_switch`, `nagging`) the agent may answer `cannot_tell`. Those are listed under `not_scored` and do not count in the total.
 - **`compare` shows the two pages as the first and the second**, in an order picked at random, without their addresses. The result says which was which. The scores of one agent that sees both pages are not blind; `mode: "single_pass"` in the result says so.
 - **`diagnose` leaves out a finding that cites nothing that was measured**, and lists it under `dropped_findings`.
+- **`diagnose` loads the page three times** to time it, in a new browser each time, and reports the load in the middle. `diagnostics.performance.lcp_breakdown` splits the time to the largest paint into four parts (server, wait before the download, download, drawing), and names the element, its file and what else held the page up. These are the times of your machine, not of your visitors. A page that loads slowly is loaded fewer times.
 - A judgement can be answered for 24 hours.
 
 `see` with a `goal` replies with the picture and the question, for the agent to answer itself.

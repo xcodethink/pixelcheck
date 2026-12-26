@@ -49,6 +49,7 @@ import * as os from "node:os";
 
 import { getLogger } from "../logger.js";
 import type { PageProblem } from "../block-page.js";
+import type { PerformanceSignal } from "../../agent/signals/performance.js";
 import { fenceUntrusted, UNTRUSTED_CONTENT_RULES } from "../../agent/untrusted-content.js";
 import { urlForModel } from "../model-text.js";
 import { callVision, extractJson } from "../llm.js";
@@ -87,6 +88,15 @@ import {
 import { buildVisualScoring } from "../visual-collector.js";
 import { resolveCriteria } from "./judge.js";
 import { cacheEnabledFor, withResultCache } from "../result-cache.js";
+import { throwIfCallCancelled } from "../call-scope.js";
+import {
+  lcpBreakdown,
+  middleLoad,
+  readLoadTimings,
+  type LcpBreakdown,
+  type LcpPart,
+  type LoadTimings,
+} from "../lcp-breakdown.js";
 import {
   see,
   type SeeOptions,
@@ -117,6 +127,11 @@ export interface DiagnoseOptions {
   timeoutMs?: number;
   /** Run headless. Default true. */
   headless?: boolean;
+  /**
+   * How many times the page is loaded to time it, 1 to 5. Default 3; fewer
+   * when it loads slowly. The first load is the one that is looked at.
+   */
+  loads?: number;
   /** Where to write per-call artifacts. Default `$AUDIT_DIAGNOSE_DIR`
    *  or `~/.pixelcheck/diagnoses/`. */
   artifactsRoot?: string;
@@ -150,6 +165,10 @@ export type DiagnoseResult = DiagnoseResultShape;
 
 export const DEFAULT_DIAGNOSE_PERSONA_ID = "diagnose-default-desktop";
 export const DEFAULT_DIAGNOSE_MODEL = "claude-sonnet-4-6";
+const DEFAULT_LOADS = 3;
+const MAX_LOADS = 5;
+/** The loads after the first may take this long together; a tool call that waits longer may time out at its client. */
+const MORE_LOADS_LIMIT_MS = 20_000;
 
 export function defaultDiagnoseArtifactsRoot(): string {
   const envDir = process.env.AUDIT_DIAGNOSE_DIR;
@@ -201,6 +220,7 @@ export function serializeDiagnosticsForPrompt(
     lines.push(`/diagnostics/performance/load_ms = ${fmtN(perf.load_ms)}`);
     lines.push(`/diagnostics/performance/transfer_bytes = ${perf.transfer_bytes}`);
     lines.push(`/diagnostics/performance/resources/total = ${perf.resources.total}`);
+    if (perf.lcp_breakdown) lines.push(...lcpBreakdownLines(perf.lcp_breakdown));
     lines.push("");
   } else {
     lines.push("# performance: (collector did not run)\n");
@@ -279,6 +299,25 @@ export function serializeDiagnosticsForPrompt(
   }
 
   return lines.join("\n").trim();
+}
+
+function lcpBreakdownLines(lcp: LcpBreakdown): string[] {
+  const at = "/diagnostics/performance/lcp_breakdown";
+  const part = (name: LcpPart, what: string): string[] => {
+    const ms = lcp[`${name}_ms`];
+    return ms === undefined ? [] : [`${at}/${name}_ms = ${ms}  (${what})${lcp.slowest_part === name ? "  <- most of the LCP" : ""}`];
+  };
+  return [
+    `${at}/lcp_ms_of_loads = [${lcp.lcp_ms_of_loads.join(", ")}]  (${lcp.note})`,
+    ...(lcp.element ? [`${at}/element = ${JSON.stringify(lcp.element)}`] : []),
+    ...(lcp.url ? [`${at}/url = ${lcp.url}`] : []),
+    ...part("first_byte", "until the server's answer started"),
+    ...part("load_delay", "until the element's file was asked for"),
+    ...part("load_duration", "its download"),
+    ...part("render_delay", "until the element was drawn"),
+    ...(lcp.slow.length > 0 ? [`${at}/slow (what else may have held the page up):`] : []),
+    ...lcp.slow.map((s) => `  - ${s.kind} ${s.ms} ms ${s.url}${s.blocks_rendering ? " (nothing is drawn until it has ended)" : ""}`),
+  ];
 }
 
 function fmtN(v: number | null | undefined): string {
@@ -408,7 +447,13 @@ function diagnoseCacheKeyInputs(opts: DiagnoseOptions): unknown {
     visual_rubrics: opts.visualRubrics,
     visual_custom_criteria: opts.visualCustomCriteria,
     visual_model: opts.visualModel,
+    loads: loadCount(opts),
   };
+}
+
+function loadCount(opts: DiagnoseOptions): number {
+  const asked = Math.round(opts.loads ?? DEFAULT_LOADS);
+  return Number.isFinite(asked) ? Math.min(MAX_LOADS, Math.max(1, asked)) : DEFAULT_LOADS;
 }
 
 export async function diagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
@@ -471,6 +516,7 @@ async function captureForDiagnosis(
   opts: DiagnoseOptions,
   visual: Partial<SeeOptions>,
 ): Promise<{ screenshot: Buffer; costUsd: number }> {
+  let timings: LoadTimings | undefined;
   const captured: SeeResult = await (opts._see ?? see)({
     url: opts.url,
     persona: opts.persona,
@@ -483,6 +529,9 @@ async function captureForDiagnosis(
     headless: opts.headless,
     artifactsRoot: subject.artifacts_dir,
     ...visual,
+    _read: async (page) => {
+      timings = await readLoadTimings(page);
+    },
   });
   // Copied before the status check so a failed capture still reports
   // the screenshot it took and what it spent.
@@ -498,7 +547,69 @@ async function captureForDiagnosis(
   if (!captured.screenshot) {
     throw new CaptureError("diagnose: see returned no screenshot", captured.cost_usd);
   }
+  const performance = captured.diagnostics?.performance;
+  // A page that keeps visitors out is not loaded again to be timed.
+  if (timings && performance && !captured.page_problem) {
+    subject.diagnostics = { ...captured.diagnostics!, performance: await timedPerformance(subject, opts, { timings, performance }) };
+  }
   return { screenshot: fs.readFileSync(captured.screenshot.path), costUsd: captured.cost_usd };
+}
+
+interface TimedLoad {
+  timings: LoadTimings;
+  performance: PerformanceSignal;
+}
+
+/**
+ * The page's performance with the timings of the load in the middle of a few,
+ * and where the time of that load went: one load says little, as the next can
+ * take twice as long. What is not a time (layout shift, sizes, counts) stays
+ * that of `first`, the load that was looked at from top to bottom.
+ */
+async function timedPerformance(subject: DiagnoseSubject, opts: DiagnoseOptions, first: TimedLoad): Promise<PerformanceSignal> {
+  const loads = [first, ...(await loadAgain(subject, opts, first.timings, loadCount(opts) - 1))];
+  const timings = loads.map((load) => load.timings);
+  const { lcp_ms, fcp_ms, ttfb_ms, dom_content_loaded_ms, load_ms } = loads[middleLoad(timings)]!.performance;
+  return { ...first.performance, lcp_ms, fcp_ms, ttfb_ms, dom_content_loaded_ms, load_ms, lcp_breakdown: lcpBreakdown(timings) };
+}
+
+/** Up to `times` more loads of the page, in a new browser each, while they fit in the time for them. One that fails is left out and ends them. */
+async function loadAgain(subject: DiagnoseSubject, opts: DiagnoseOptions, first: LoadTimings, times: number): Promise<TimedLoad[]> {
+  const loads: TimedLoad[] = [];
+  const dir = path.join(subject.artifacts_dir, "loads");
+  const started = Date.now();
+  let longest = 0;
+  try {
+    while (loads.length < times) {
+      throwIfCallCancelled();
+      const begun = Date.now();
+      const left = started + MORE_LOADS_LIMIT_MS - begun;
+      if (left <= longest) break;
+      let timings: LoadTimings | undefined;
+      const { status, diagnostics } = await (opts._see ?? see)({
+        url: opts.url,
+        persona: opts.persona,
+        waitFor: opts.waitFor,
+        viewport: opts.viewport,
+        fullPage: false,
+        includeDom: false,
+        includeConsole: false,
+        timeoutMs: Math.min(opts.timeoutMs ?? 30_000, left),
+        headless: opts.headless,
+        artifactsRoot: dir,
+        _read: async (page) => {
+          timings = await readLoadTimings(page, first);
+        },
+      });
+      if (status !== "ok" || !timings || !diagnostics?.performance) break;
+      loads.push({ timings, performance: diagnostics.performance });
+      longest = Math.max(longest, Date.now() - begun);
+    }
+  } finally {
+    // Its screenshots are of the page the first load shows.
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  return loads;
 }
 
 /** A capture that failed, and what it had cost by then. */

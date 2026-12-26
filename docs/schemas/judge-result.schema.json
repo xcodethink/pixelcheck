@@ -743,6 +743,101 @@
                 "window_ms": {
                   "type": "number",
                   "minimum": 0
+                },
+                "lcp_breakdown": {
+                  "type": "object",
+                  "properties": {
+                    "loads": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "lcp_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "lcp_ms_of_loads": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "element": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "first_byte_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "load_delay_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "load_duration_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "render_delay_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "slowest_part": {
+                      "type": "string",
+                      "enum": [
+                        "first_byte",
+                        "load_delay",
+                        "load_duration",
+                        "render_delay"
+                      ]
+                    },
+                    "slow": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "script",
+                              "request"
+                            ]
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "ms": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "blocks_rendering": {
+                            "type": "boolean",
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "url",
+                          "ms"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "loads",
+                    "lcp_ms",
+                    "lcp_ms_of_loads",
+                    "slow",
+                    "note"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [

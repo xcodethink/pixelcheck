@@ -477,7 +477,9 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   `SeeResult`, `navigated_to` on an `act` step, `horizontal_scrollable` in
   `layout`, `not_scored` on `JudgeResult`, `CompareResult` and visual
   scoring, `judged_by` and `not_scored` on audits, `first_side` and the mode `single_pass` on `CompareResult`,
-  `dropped_findings` on `DiagnoseResult`, the engine `caller` on
+  `dropped_findings` on `DiagnoseResult` and `lcp_breakdown` in its
+  `diagnostics.performance`, whose times are then those of the middle one of
+  several loads, the engine `caller` on
   `ExtractResult`, `mocks`, `offline` and `mocked` (see "Simulated answers"
   above), and `optional_api_keys` in a tool's requirements.
   `CompareResult.overall_winner` is now always the side that won more

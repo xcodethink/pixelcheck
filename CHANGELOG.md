@@ -75,6 +75,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `not_scored` in the results of `judge` and `compare` and in visual scoring:
   the criteria the caller could not tell from the page, with the reason. They
   do not count in the total.
+- **`diagnose` says where the time to the largest paint went.** It loads the
+  page three times and reports the load in the middle: how long until the
+  server answered, until the element's file was asked for, for its download,
+  and until it was drawn, with the element, its file and up to five requests
+  or scripts that held the page up. The four parts add up to the total. The
+  times are of your machine, and the report says so. A page that takes long
+  to load is loaded fewer times, and one that asks for a CAPTCHA only once.
+  In the library, `loads` sets the number (1 to 5).
+- **`pixelcheck trends --format csv` and `--format json`** export the history,
+  one row per run with a column for each dimension, to standard output or to
+  `--output <path>`. Text that a spreadsheet would run as a formula is made
+  harmless.
+- **`pixelcheck trends --persona <id>`** shows the scores of one persona, on
+  the page and in an export, in place of the average over all of them.
 - `dropped_findings` in `diagnose`'s result: the findings that were left out
   because they cite nothing that was measured. They used to disappear without
   a word.

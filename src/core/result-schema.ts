@@ -264,6 +264,47 @@ export const PerformanceResourceCountsSchema = z.object({
   xhr_or_fetch: z.number().int().nonnegative(),
 });
 
+/**
+ * Where the time to the largest contentful paint went, for the load in the
+ * middle of those `diagnose` made. The four parts add up to `lcp_ms`; they
+ * are absent when the browser did not time the server's answer or the
+ * element's file.
+ */
+export const LcpBreakdownSchema = z.object({
+  /** How many loads of the page were measured. */
+  loads: z.number().int().positive(),
+  /** The LCP of the load reported on, in ms. */
+  lcp_ms: z.number().nonnegative(),
+  /** The LCP of every load, in the order they were made. */
+  lcp_ms_of_loads: z.array(z.number().nonnegative()),
+  /** The largest element, as `main > img.hero`: its tags, first class names and id. Other elements may have the same. */
+  element: z.string().optional(),
+  /** The file the element shows. Absent for text. */
+  url: z.string().optional(),
+  /** Until the server's answer started: redirects, the connection and the server's own work. */
+  first_byte_ms: z.number().nonnegative().optional(),
+  /** From then until the element's file was asked for. */
+  load_delay_ms: z.number().nonnegative().optional(),
+  /** The download of that file. */
+  load_duration_ms: z.number().nonnegative().optional(),
+  /** From then until the element was on the screen. */
+  render_delay_ms: z.number().nonnegative().optional(),
+  slowest_part: z.enum(["first_byte", "load_delay", "load_duration", "render_delay"]).optional(),
+  /** What else may have held the page up, slowest first: at most 5 requests that ended before the largest paint and scripts that kept the page busy, of 50 ms or more. */
+  slow: z.array(
+    z.object({
+      kind: z.enum(["script", "request"]),
+      url: z.string(),
+      /** For a request, from its start to its end; for a script, how long it ran. */
+      ms: z.number().nonnegative(),
+      /** The browser draws nothing until this request has ended. */
+      blocks_rendering: z.literal(true).optional(),
+    }),
+  ),
+  /** What the times are of, for a reader of the result. */
+  note: z.string(),
+});
+
 /** Core Web Vitals + supporting page-load metrics. Mirrors the
  *  `PerformanceSignal` interface in `src/agent/signals/performance.ts`,
  *  which is the existing PerformanceObserver-based collector reused by
@@ -291,6 +332,8 @@ export const PerformanceMetricsSchema = z.object({
   transfer_bytes: z.number().nonnegative(),
   /** Wall-clock time the collector observed, ms since `attach()`. */
   window_ms: z.number().nonnegative(),
+  /** Added in 3.0.0: where the time to the largest paint went. Only in a `DiagnoseResult`, whose timings (`lcp_ms`, `fcp_ms`, `ttfb_ms`, `dom_content_loaded_ms`, `load_ms`) are then those of the load it is about. */
+  lcp_breakdown: LcpBreakdownSchema.optional(),
 });
 
 /** Visual scoring sub-finding — mirrors the shape of `JudgeVerdict`
