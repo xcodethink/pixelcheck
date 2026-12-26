@@ -49,6 +49,7 @@ import { beginChainFor } from "../net-guard/scope.js";
 import { endsWithCall, isCallCancelled, orCancelled, throwIfCallCancelled } from "../call-scope.js";
 import { clipFirstLine, describeError } from "../error-text.js";
 import { checkSaveTest, saveTest, type SavedTest, type SaveTest } from "../codegen/save-test.js";
+import type { FieldFacts } from "../codegen/redact-values.js";
 import { givenTexts, type RecordedRun, type StepFacts } from "../codegen/playwright-test.js";
 import { FIELD_TERMS, headingsToCheck, readFieldInPage, RunTrace, type ReadField } from "../codegen/run-trace.js";
 import { checkMocks, rulesOf, setOffline, takeSimulation, type CheckedMocks, type MockRule, type SimulationReport } from "../mocks.js";
@@ -199,6 +200,8 @@ export interface ActOptions {
   _open?: PlaywrightOpenFn;
   /** What a session's browser was started with, for the test the call is saved as. */
   _settings?: { locale: string; timezone: string; userAgent?: string };
+  /** Told what a `fill` step typed and into which field, undefined when that could not be read: what is typed is a secret then. */
+  _typed?: (value: string, field: FieldFacts | undefined) => void;
   // ── Test seams (same pattern as see / cost-guard) ────────────
   /** Replace the Stagehand open path. */
   _openStagehand?: StagehandOpenFn;
@@ -511,6 +514,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           onGuardStop: () => {
             refused = true;
           },
+          typed: opts._typed,
         });
         if (result.status === "ok") {
           const settled = tabs.requests && changesPage(step) && isCapturedNext(opts.steps, i)
@@ -834,6 +838,7 @@ interface RunStepCtx {
   /** Told when the step failed because the guard refused its page (a
    *  goto step finds that itself), which also left the page. */
   onGuardStop: () => void;
+  typed: ActOptions["_typed"];
 }
 
 /** A failed step as the whole call's error: which step, and its own error. */
@@ -1119,14 +1124,17 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         const { selector, value } = ctx.step;
         const page = ctx.page;
         const root = await documentRoot(page, selector);
+        let field: ReadField | undefined;
         try {
           const matched = await actOnFirstMatch(ctx.step.timeout_ms ?? ctx.defaultTimeoutMs, (opts) =>
             page.fill(selector, value, opts),
           );
           const { notice, read } = await describeFill(page, selector, value, root, matched);
+          field = read ?? undefined;
           if (ctx.facts) Object.assign(ctx.facts, { matched: [matched], ...(read ? { field: read } : {}) });
           return { ...base, duration_ms: Date.now() - t0, ...(notice ? { output: notice } : {}) };
         } finally {
+          ctx.typed?.(value, field);
           await root?.handle.dispose().catch(() => undefined);
         }
       }

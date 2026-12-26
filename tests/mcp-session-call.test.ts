@@ -4,6 +4,7 @@
  * registry are stand-ins; tests/integration/mcp-sessions.test.ts runs the
  * same calls with Chromium.
  */
+import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/core/primitives/see.js", async (original) => ({
@@ -20,6 +21,8 @@ vi.mock("../src/core/session/index.js", async (original) => ({
   browserSessions: () => registry,
 }));
 
+import { runInCallScope } from "../src/core/call-scope.js";
+import { evidenceOf, forgetEvidence } from "../src/core/evidence/record.js";
 import { act } from "../src/core/primitives/act.js";
 import { see } from "../src/core/primitives/see.js";
 import { SessionArgumentError, SessionError, type SessionUse } from "../src/core/session/index.js";
@@ -229,6 +232,61 @@ describe("a session that keeps its sign-ins", () => {
     lease.checkAfterFailure.mockResolvedValueOnce(new SessionError("session_lost", "The browser ended."));
     vi.mocked(see).mockResolvedValueOnce(result({ loaded_at: "", status: "error", error: "Target closed" }) as never);
     expect((await seeTool.handler(args)).content).toHaveLength(1);
+  });
+});
+
+describe("the evidence of a session", () => {
+  const steps = [{ type: "fill", selector: "#password", value: "plain words 1" }];
+  let context: EventEmitter;
+  const listening = () => context.eventNames();
+
+  beforeEach(() => {
+    forgetEvidence();
+    context = new EventEmitter();
+    Object.assign(lease, { session: "shop", opened: true, context });
+  });
+
+  it("has every call, and nothing is listened to between two of them", async () => {
+    vi.mocked(act).mockImplementationOnce(async (options) => {
+      expect(listening()).toContain("request");
+      // A field that could not be read counts as a secret one.
+      options._typed!("plain words 1", undefined);
+      return result({ steps: [{ type: "fill", status: "ok" }], url_final: `${URL_A}welcome`, dom: { headings: ["plain words 1"], summary: "" } }) as never;
+    });
+    await actTool.handler({ session: "shop", url: URL_A, steps });
+    expect(listening()).toEqual([]);
+    Object.assign(lease, { opened: false });
+    await seeTool.handler({ session: "shop" });
+    expect(listening()).toEqual([]);
+
+    const evidence = evidenceOf("shop")!;
+    expect(evidence.steps.map((s) => [s.id, s.tool])).toEqual([["s1", "act"], ["s2", "see"]]);
+    expect(evidence.steps[0]!.asked).toEqual([URL_A]);
+    // What was typed into a password field is known, to be taken out of the export.
+    expect(evidence.mask()("Hello plain words 1")).not.toContain("plain words 1");
+  });
+
+  it("has no call that was cancelled or thrown out of, and none without a session", async () => {
+    vi.mocked(see).mockRejectedValueOnce(new Error("broken"));
+    await expect(seeTool.handler({ session: "shop", url: URL_A })).rejects.toThrow("broken");
+    expect(listening()).toEqual([]);
+
+    const cancel = new AbortController();
+    vi.mocked(see).mockImplementationOnce(async () => {
+      cancel.abort();
+      return result({ loaded_at: "" }) as never;
+    });
+    await runInCallScope(cancel.signal, () => seeTool.handler({ session: "shop", url: URL_A }));
+    expect(listening()).toEqual([]);
+    await seeTool.handler({ url: URL_A });
+    expect(evidenceOf("shop")!.steps).toEqual([]);
+  });
+
+  it("never makes a call fail", async () => {
+    Object.assign(lease, { context: {} });
+    const reply = await seeTool.handler({ session: "shop", url: URL_A });
+    expect(reply.isError).toBeUndefined();
+    expect(evidenceOf("shop")!.steps).toEqual([]);
   });
 });
 

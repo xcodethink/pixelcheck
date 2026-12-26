@@ -268,6 +268,12 @@ describe("redactText", () => {
     for (const t of texts) expect(redactText(t)).toBe(t);
   });
 
+  it("leaves an address that was redacted before as it is", () => {
+    for (const text of ["at https://a.example/?token=[redacted]", "(https://a.example/?token=[redacted]).", "https://a.example/reset/[redacted], then"]) {
+      expect(redactText(text)).toBe(text);
+    }
+  });
+
   it("never throws on odd input", () => {
     expect(redactText("")).toBe("");
     expect(redactText("https://")).toBe("https://");

@@ -218,6 +218,15 @@ result also has the names in `closed` and, in `not_closed`, those it could not
 close and why; the reply is an MCP error when one of these is still open.
 After `forget` it has the name of the deleted profile in `forgotten`.
 
+After `export` it has `exported`: the `folder` the evidence was written to
+(`evidence.md`, `evidence.json`, `document-template.md`, `screenshots/`), the
+number of `steps`, `screenshots` and `network_calls` in it, and in `pages` how
+many pages there are of each level. The level comes from PixelCheck's record
+of the session: `checked` (seen, and the result of something done there was
+waited for and came), `seen` (there are a screenshot and a summary), `tried`
+(opened, but its content was not seen) and `found` (only a link to it).
+`evidence.json` has `format: "pixelcheck-evidence/1"`.
+
 ### The tools `handoff` and `wait_for_human`
 
 Both return a `HandoffResult`: the `session`, a `status`, and a `message` with

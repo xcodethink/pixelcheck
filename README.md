@@ -805,7 +805,7 @@ When it connects, the server sends the client a short set of instructions (what 
 | `explore_url` | preset | You have a goal in your own words ("find the cheapest plan") and want to know which of your criteria were met. No API key needed. |
 | `see` | primitive | You want to look at a URL once and get back a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), and the screenshot itself when you ask for it. No API key needed. |
 | `act` | primitive | You want to drive an action sequence (click / fill / scroll / screenshot / natural-language `act` / vision `note`) and get back per-step status + final DOM + screenshot. |
-| `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused, whether the sign-in is saved), close one or all of them, or delete a saved profile. |
+| `session` | meta | You want to see which browsers `see` and `act` keep open under a `session` name (page, tabs, how long unused, whether the sign-in is saved), close one or all of them, delete a saved profile, or export what was seen in one to a folder, to write a document from. |
 | `handoff` | meta | A page needs a person: a CAPTCHA, a password you should not see, an approval. It gives the window of a session to your user. No API key needed. |
 | `wait_for_human` | meta | You handed a window over and want to know when they are done. One call waits at most 45 seconds. |
 | `extract` | primitive | You want a typed payload back from a URL — pricing tiers, feature lists, FAQ entries — shaped exactly the way you asked for. Hand the tool a JSON Schema; your agent finds the data in the page's text and the tool checks it against the schema. No API key needed. |
@@ -1031,7 +1031,7 @@ Without `session`, each `see` and `act` call opens a browser and closes it again
 { "session": "shop", "url": "http://localhost:3000/orders" }
 ```
 
-The tool `session` lists the open ones, closes them, and deletes a saved profile (see below):
+The tool `session` lists the open ones, closes them, deletes a saved profile, and exports what was seen (both below):
 
 ```jsonc
 // MCP tools/call arguments
@@ -1066,6 +1066,36 @@ The tool `session` lists the open ones, closes them, and deletes a saved profile
 - It needs `sites`, so that a browser with your sign-ins does not end up somewhere else.
 - `see` and `act` record no video and no copy of the network traffic, in any session.
 - On Windows it has not been tried with a real browser yet.
+
+**Export what was seen, to write a document from.** After your agent has walked through a site in a session, the action `export` writes the evidence to a folder. PixelCheck gives the evidence only; your agent writes the document.
+
+```jsonc
+// tool: session
+{ "action": "export", "session": "shop", "folder": "docs/evidence/shop" }
+```
+
+| File | What it is |
+|---|---|
+| `evidence.md` | Each page with its level, headings, links, what was done there, its screenshots and the steps they come from; what was not covered; the network calls; every step |
+| `evidence.json` | The same, for programs |
+| `screenshots/` | The pictures `see` and `act` took |
+| `document-template.md` | A template for the document, with rules for what each level allows it to say |
+
+PixelCheck works out the level of a page from its own record. No argument changes it:
+
+| Level | When |
+|---|---|
+| `checked` | It was seen, something was done on it (a click, a fill), and a `wait_for` step after that in the same call found the result |
+| `seen` | It was opened, and there is a screenshot and a summary of it |
+| `tried` | It was opened, but there was an error, a CAPTCHA or a sign-in page in its place, or no screenshot with a summary was taken |
+| `found` | A page links to it, and it was not opened |
+
+Pages that are `tried` or `found` are listed as not covered, with the reason: not opened, needs a sign-in, blocked, did not work, or no evidence of its content.
+
+- **Network calls** are listed with method, path, status and the names of the fields. Their values are not kept. A part of a path that looks like a value, such as an order number, becomes `{id}`; a plain word is kept.
+- **Left out**: what was typed, passwords and tokens, the full text of the pages, and what a person did after a `handoff`. The screenshots show what the pages showed, and headings and links are the page's own words, so look through the folder before you pass it on.
+- **`folder`** has to be a new one in the project the MCP server was started in. Without it, the export goes to `~/.pixelcheck/exports/`, where it stays until you delete it.
+- **Every session is recorded**, in the server's memory: up to 500 calls, 2,000 links and 1,000 different network calls for each of the last 10 sessions. An export also works after the session was closed, but not after the server has stopped. Calls without a `session` are not recorded.
 
 **Keep a session to certain sites.** With `sites`, its tabs open only these, whether the call, a link, a script, a form, a redirect or a new tab leads elsewhere. It works without a `profile` too.
 

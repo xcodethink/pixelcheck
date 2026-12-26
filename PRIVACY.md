@@ -70,6 +70,7 @@ All on your local filesystem:
 | `~/.pixelcheck/plan-cache.db` | Cached autonomous plans by site host + DOM hash | `0600` | TTL 7d, auto-pruned |
 | `~/.pixelcheck/memory.db` | Per-site facts learned across runs | `0600` | TTL 30d, auto-pruned |
 | `~/.pixelcheck/profiles/<name>/` | Only when a call passes `profile`: the cookies and page storage of that browser session, so its sign-ins. Not encrypted; use test accounts | `0700` | Until you delete it with the action `forget` of the MCP tool `session` |
+| `~/.pixelcheck/exports/` | Only when the MCP tool `session` was called with `export` and no `folder`: screenshots, page addresses, headings, links, what was done, and network calls without their values. Until an export, this record is only in the server's memory | `0700` | Forever (manual delete) |
 | `~/.pixelcheck/run/` | Which browser sessions are open: their names, process ids and profile names | `0700` | Until the session closes |
 | `~/.pixelcheck/consent.json` | Records that you acknowledged the first-run consent prompt | `0600` | Forever (delete to re-prompt) |
 | `~/.pixelcheck/notices/page-content-sent-to-model` | Records when the MCP server showed its one-time note on where page content goes; not a record of consent | `0600` | Forever (delete to see the note again) |
