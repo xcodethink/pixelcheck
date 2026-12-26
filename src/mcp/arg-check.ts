@@ -7,7 +7,7 @@
  * the model believes the argument took effect. `argProblems` lists those
  * problems so the dispatcher can say so in the reply. It never changes the
  * arguments: a tool runs exactly as it did before, it is only no longer
- * silent. A tool that sets `strictArgs` is refused instead when its
+ * silent. (Numbers out of range are put in range before: `bounded-args.ts`.) A tool that sets `strictArgs` is refused instead when its
  * arguments break the schema (`argRefusal`); the two rules about how the
  * original tools read a viewport and `wait_for` do not apply to it.
  *
@@ -354,7 +354,8 @@ function checkStepFields(
 
 /**
  * Every tool applies a viewport only when both sides are non-zero numbers
- * (`if (w && h)`); a negative size is passed on as given.
+ * (`if (w && h)`). In a call through the server a size of 0 or less never
+ * gets here: `boundArgs` has replaced it, and says so itself.
  */
 function checkViewport(obj: Record<string, unknown>, path: string, out: Problems): void {
   const wName = joinPath(path, "viewport_width");

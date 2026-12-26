@@ -28,6 +28,12 @@ breaking changes only land in major version bumps.
   contract is 3.0.0. The library and the command line are not affected.
 - **MCP replies are JSON without indentation.** Code that parses them needs
   no change.
+- **`timeout_ms: 0` no longer means "no limit".** The page tools keep
+  `timeout_ms` between 100 ms and 10 minutes, an `act` `wait` step between 0
+  and 60 seconds, and each side of the viewport between 200 and 4,000
+  pixels. A number outside its range is replaced by the nearest accepted
+  one, and the reply says so. For a longer pause, use several `wait` steps
+  or wait for an element with `wait_for`.
 
 ---
 

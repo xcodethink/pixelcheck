@@ -82,8 +82,9 @@ describe("callTimeLimit", () => {
     });
     expect(limitOf("see", { goal: "" })!.modelRequests).toBe(0);
     expect(limitOf("see", { timeout_ms: 5000 })!.totalMs).toBe(5000 + CALL_TIME_MARGIN_MS);
-    // A timeout_ms the tools cannot use counts as the default.
-    expect(limitOf("see", { timeout_ms: -1 })!.pageWaitMs).toBe(30_000);
+    // One out of range counts as the nearest accepted value, which is what
+    // the tool is given; one that is no number counts as the default.
+    expect(limitOf("see", { timeout_ms: -1 })!.pageWaitMs).toBe(100);
     expect(limitOf("see", { timeout_ms: "5000" })!.pageWaitMs).toBe(30_000);
   });
 
@@ -149,11 +150,11 @@ describe("callTimeLimit", () => {
     expect(limit.totalMs).toBe(limit.pageWaitMs + 5 * REQUEST_MS + CALL_TIME_MARGIN_MS);
   });
 
-  it("sets no limit when a page wait is 0, which Playwright reads as no limit", () => {
-    expect(limitOf("see", { timeout_ms: 0 })!.totalMs).toBe(Number.POSITIVE_INFINITY);
+  it("keeps a limit when a page wait is 0, which Playwright would read as no limit", () => {
+    expect(limitOf("see", { timeout_ms: 0 })!.totalMs).toBe(100 + CALL_TIME_MARGIN_MS);
     expect(
       limitOf("act", { steps: [{ type: "wait_for", selector: "#a", timeout_ms: 0 }] })!.totalMs,
-    ).toBe(Number.POSITIVE_INFINITY);
+    ).toBe(30_000 + 100 + CALL_TIME_MARGIN_MS);
     // A judgment of a capture opens no page, so it keeps its limit.
     expect(limitOf("judge", { capture: {}, timeout_ms: 0 })!.totalMs).toBe(REQUEST_MS + CALL_TIME_MARGIN_MS);
   });
@@ -183,9 +184,10 @@ describe("callTimeLimit", () => {
     const kinds = (actTool.inputSchema as { properties: { steps: { items: { properties: { type: { enum: string[] } } } } } })
       .properties.steps.items.properties.type.enum;
     for (const type of kinds) {
-      const args = { url: "https://example.com", steps: [{ type, timeout_ms: 0 }] };
+      const args = { url: "https://example.com", steps: [{ type, timeout_ms: 1234 }] };
       const ignored = argProblems(actTool, args).some((p) => p.startsWith("`steps[0].timeout_ms` is not used"));
-      expect(limitOf("act", args)!.totalMs === Number.POSITIVE_INFINITY, type).toBe(!ignored);
+      const without = limitOf("act", { ...args, steps: [{ type }] })!;
+      expect(limitOf("act", args)!.totalMs === without.totalMs - 30_000 + 1234, type).toBe(!ignored);
     }
   });
 

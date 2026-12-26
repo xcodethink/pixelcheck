@@ -771,9 +771,11 @@ The lightest tool in the kit. Call it when you want to ask "what's on this page 
   "include_console": true,
   "diagnostics": "summary",             // the default; "full" puts every request, cookie and storage key in the reply
   "headless": true,
-  "timeout_ms": 30000
+  "timeout_ms": 30000                   // 100 to 600000
 }
 ```
+
+In every page tool, `timeout_ms` is kept between 100 ms and 10 minutes, an `act` step's `wait` between 0 and 60 seconds, and each side of the viewport between 200 and 4,000 pixels. A number outside its range is replaced by the nearest accepted one, and the reply says so. There is no value for "no limit".
 
 Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (post-redirect), `title`, `dom` (interactive count + headings + summary), `console.errors`, `screenshot` (path, sha256, width and height), `diagnostics`, and `note` (the goal answer when set). Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
 

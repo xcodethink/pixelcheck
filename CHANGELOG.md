@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comes next. A page still busy then is captured as it is, with
   `may_still_be_loading: true`. A quiet page takes about 0.3 s more. With an
   explicit `wait_for` nothing is added.
+- **Timeouts, waits and screen sizes have a range.** `timeout_ms` is kept
+  between 100 ms and 10 minutes, an `act` `wait` step between 0 and 60
+  seconds, and each side of the viewport between 200 and 4,000 pixels. A
+  number outside its range is replaced by the nearest accepted one, and the
+  reply says which. Before, a `timeout_ms` of 0 or of a few billion left the
+  call without any limit, with nothing in the reply to say so.
 
 ### Added
 
