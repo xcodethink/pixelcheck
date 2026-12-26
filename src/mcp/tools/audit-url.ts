@@ -17,7 +17,7 @@ import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { AuditUrlResultSchema } from "../../core/result-schema.js";
 import { whoJudges } from "../../core/judgement/request.js";
 import { assertFolderAllowed } from "../allowed-folder.js";
-import { AUDIT_ARGS, auditFollowUp, isAuditFollowUp, startAudit, type CallerReport } from "../caller-audit.js";
+import { AUDIT_ARGS, BUDGET_ARG, auditFollowUp, isAuditFollowUp, startAudit, type CallerReport } from "../caller-audit.js";
 import { WAIT_ARG } from "../job-calls.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { presetFailureFields } from "../preset-failure.js";
@@ -31,27 +31,22 @@ import { saveMcpAuditToHistory } from "../history-save.js";
 const inputSchema = {
   type: "object",
   properties: {
-    url: { type: "string", description: "The URL to audit. Not needed with audit_id." },
+    url: { type: "string", description: "Not needed with audit_id." },
     persona: {
       type: "string",
       description:
-        "Persona id from list_personas, e.g. 'us-english-free-mobile' or 'jp-japanese-pro-desktop'. " +
-          "If omitted or not found, a default persona is used; for an id that was not found, the reply says which.",
+        "Id from list_personas. Without one, or for an unknown id, a default is used; the reply says which.",
     },
-    budget_usd: {
-      type: "number",
-      description:
-        "USD this audit should spend at most. Once it is spent no new unit or step starts, so the one under way can go past it; AUDIT_COST_MAX_RUN_USD in the server's environment is the hard limit per call. Defaults to 2.0.",
-    },
+    budget_usd: BUDGET_ARG,
     cost_mode: {
       type: "string",
       enum: ["max", "balanced", "economy"],
-      description: "Cost/quality profile. Defaults to 'balanced'.",
+      description: "Of a model. Default balanced.",
     },
     personas_dir: {
       type: "string",
       description:
-        "Optional folder of persona YAML files. Defaults to ./personas when that folder exists, otherwise the bundled personas.",
+        "As in list_personas.",
     },
     ...AUDIT_ARGS,
     ...WAIT_ARG,
@@ -181,7 +176,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const auditUrlTool: ToolDefinition = {
   name: "audit_url",
   description:
-    "Audit a site as one persona, with a report. No API key: you do it. The reply (status awaiting_walkthrough) says who to be, what to look for and which browser session to use see and act in; then call this again with audit_id and verdict. With ANTHROPIC_API_KEY a model does it in one call.",
+    "Audit a site as one persona, with a report. No API key: you do it. The reply (status awaiting_walkthrough) says who to be, what to look for and which browser session to use see and act in; then call this again with audit_id and verdict. With ANTHROPIC_API_KEY, and `pixelcheck install agent`, a model does it in one call.",
   kind: "preset",
   resultSchema: "AuditUrlResult",
   cacheable: false,

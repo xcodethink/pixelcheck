@@ -56,85 +56,26 @@ import { stampedTextResult, type ToolContent, type ToolResult } from "../result.
 import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
-import { requireString, loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
+import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
+import { DESCRIBED_IN, undescribedArgs, CACHE_ARGS, CONTENT_ARGS, HEADLESS_ARG, LOADING_ARGS, MODEL_ARG, VIEWER_ARGS } from "../page-args.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
 const inputSchema = {
   type: "object",
   properties: {
-    url: { type: "string", description: "The URL to load." },
+    url: { type: "string" },
     schema: {
       type: "object",
       description:
-        "JSON Schema of the data. Root type \"object\". Read: type, properties, required, items, enum, description, nullable; oneOf / anyOf / allOf / not / $ref / const are refused. Without it, `data` is `{ extraction: string }`, driven by `instruction`.",
+        'JSON Schema of the data, root type "object". Read: type, properties, required, items, enum, description, nullable; oneOf, anyOf, allOf, not, $ref and const are refused. Without it `data` is {extraction: string}, by `instruction`.',
       additionalProperties: true,
     },
-    instruction: {
-      type: "string",
-      description:
-        "What to find, in words. Default: made from the schema's top-level fields.",
-    },
-    selector: {
-      type: "string",
-      description:
-        "Read only this part of the page (e.g. `main`, `section.pricing`).",
-    },
-    ...JUDGEMENT_ARGS,
-    persona: {
-      type: "string",
-      description:
-        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed. Default: 1280x800 / en-US / UTC.",
-    },
-    network_profile: NETWORK_PROFILE_PARAM,
-    viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
-    viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
-    full_page: {
-      type: "boolean",
-      description: "Final-screenshot full-page vs viewport-only. Default true. When the page is wider than the viewport, the result's `layout.horizontal_overflow` is true, `layout.horizontal_scrollable` says whether a visitor can scroll to the rest, and `layout.viewport_screenshot` shows just the viewport.",
-    },
-    include_dom: {
-      type: "boolean",
-      description: "Include final DOM summary. Default true.",
-    },
-    include_console: {
-      type: "boolean",
-      description: `Include captured console errors: the first ${CONSOLE_ERRORS_KEPT} distinct ones, with errors_count counting all of them. Default true.`,
-    },
-    timeout_ms: {
-      type: "number",
-      description: "Per-navigation timeout. Default 30000.",
-    },
-    wait_for: {
-      type: "string",
-      description:
-        "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
-    },
-    headless: {
-      type: "boolean",
-      description:
-        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
-    },
-    model: {
-      type: "string",
-      description:
-        "Model id used with a key. Default 'claude-sonnet-4-6'. Must be a key in the cost-guard PRICING table.",
-    },
-    cache: {
-      type: "boolean",
-      description:
-        "Result cache. Default true, except for localhost and private network addresses (a dev server changes between calls), which are cached only when this is true. A cached reply starts with `cache` (`hit: true`, `age_ms`): it describes the page as it was then. Set false to bypass for one call.",
-    },
-    cache_bust: {
-      type: "boolean",
-      description:
-        "Force a fresh compute, but still write the new result to the cache. Default false.",
-    },
-    cache_ttl_ms: {
-      type: "number",
-      description:
-        "Per-call cache TTL override (ms). Default: AUDIT_RESULT_CACHE_TTL_MS env or 24h.",
-    },
+    instruction: { type: "string", description: "What to find, in words. Default: made from the schema's top-level fields." },
+    selector: { type: "string", description: "Read only this part of the page, e.g. `main`." },
+    ...undescribedArgs({ ...JUDGEMENT_ARGS, model: MODEL_ARG }),
+    ...undescribedArgs({ ...VIEWER_ARGS, ...LOADING_ARGS, ...CONTENT_ARGS, ...CACHE_ARGS }),
+    headless: HEADLESS_ARG,
   },
 };
 
@@ -220,7 +161,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
 export const extractTool: ToolDefinition<ToolContent> = {
   name: "extract",
   description:
-    "Pull data from a page into the shape of a JSON Schema you give. Without an API key you find the data: the reply has status awaiting_judgement, the page's visible text with its links, and an answer_format; use the text directly, or call again with judgement_id and answer to have the data checked against your schema and saved. With ANTHROPIC_API_KEY a model reads the page instead, through the optional component `pixelcheck install agent` adds, and the reply holds `data`, the page summary, console errors and a screenshot.",
+    "Pull data from a page into the shape of a JSON Schema you give. No API key: you find the data. The reply (status awaiting_judgement) has the page's visible text with its links, and an answer_format; use the text directly, or call again with judgement_id and answer to have the data checked against your schema and saved. With ANTHROPIC_API_KEY, and `pixelcheck install agent`, a model does it, and the reply holds `data`." +
+    DESCRIBED_IN("see", "judge"),
   kind: "primitive",
   resultSchema: "ExtractResult",
   cacheable: true,

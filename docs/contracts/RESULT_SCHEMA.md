@@ -576,7 +576,8 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   criteria. The library's results have `diagnostics` as in 2.x.
   MCP replies leave out the fields listed in "What an MCP reply leaves out"
   above, which are optional in the schemas now, and `list_capabilities` can
-  have `warnings`.
+  have `warnings` and `groups_off` (the tool groups that `PIXELCHECK_TOOLS`
+  leaves out: `group`, its `tools`, and the setting that turns it on).
   **Migration**: a consumer that reads those four fields from
   an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
   in the server's environment, or reads them from the JSON at

@@ -2051,7 +2051,9 @@ export const ListCapabilitiesResultSchema = z.object({
   result_schema_version: z.string(),
   /** Added in 3.0.0. Settings in the server's environment that it cannot use as they are. */
   warnings: z.array(z.string()).optional(),
-  /** Stable insertion-ordered list of every shipped tool. */
+  /** Added in 3.0.0. The tool groups `PIXELCHECK_TOOLS` leaves out, each with the setting that turns it on. Absent when there are none. */
+  groups_off: z.array(z.object({ group: z.string(), tools: z.array(z.string()), turn_on: z.string() })).optional(),
+  /** Stable insertion-ordered list of every tool this server offers. */
   tools: z.array(ToolCapabilitySchema),
   /** Public env vars that influence behaviour. Secrets named, never valued. */
   env: z.array(EnvVarDocSchema),

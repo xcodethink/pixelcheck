@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CallCancelledError } from "../../src/core/call-scope.js";
 import { pidInUse } from "../../src/core/process-identity.js";
 import { defaultWorkers, MAX_TIME_LIMIT_MS, runTests, testEnvironment, type RunTestsOptions } from "../../src/core/test-runner/run.js";
+import { runTestsTool } from "../../src/mcp/tools/run-tests.js";
 import { fakeProject, resultsJson, type FakeProject } from "./fake-project.js";
 
 let home: string;
@@ -229,9 +230,14 @@ describe("stopping a run", () => {
     const cancel = new AbortController();
     const first = run({ signal: cancel.signal });
     await untilStarted();
-    const second = await run();
+    vi.spyOn(process, "cwd").mockReturnValue(project.dir);
+    const [second, asked] = await Promise.all([run(), runTestsTool.handler({})]).finally(() => vi.mocked(process.cwd).mockRestore());
     expect(second).toMatchObject({ status: "error", playwright: null });
     expect(second.error).toContain("already running");
+    expect(second.error).toMatch(/Wait for it to end, then retry\.$/);
+    // The AI that started it has a job_id to ask with.
+    expect(asked.isError).toBe(true);
+    expect((JSON.parse(asked.content[0]!.text) as { error: string }).error).toMatch(/already running.* job_status with its job_id says when it has ended; then retry\.$/);
     // The next one waits for a cancelled run to be over, and is not refused.
     cancel.abort();
     project.plan({ results: oneFailed(), exitCode: 1 });

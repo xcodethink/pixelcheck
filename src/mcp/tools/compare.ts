@@ -48,81 +48,48 @@ import {
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
-import { loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice, personaArg } from "../helpers.js";
+import { loadPersonaHints, withPersonaNotice, personaArg } from "../helpers.js";
+import { DESCRIBED_IN, undescribedArgs, CAPTURE_ARG, CONTENT_ARGS, CRITERIA_ITEMS, HEADLESS_ARG, LOADING_ARGS, MODEL_ARG, VIEWER_ARGS } from "../page-args.js";
 import type { ToolDefinition } from "../registry.js";
 
-const sideSchema = {
+/** One page of the two. */
+const SIDE = {
   type: "object",
   description: "One page. Give `url` or `capture`; `capture` wins.",
   properties: {
     url: { type: "string" },
-    capture: {
-      type: "object",
-      description: "A page already captured: a prior `see` or `extract` result.",
-      properties: {
-        url_input: { type: "string" },
-        url_final: { type: "string" },
-        title: { type: "string" },
-        screenshot_path: { type: "string", description: "A PNG, JPEG or WebP file of at most 64 MiB." },
-        loaded_at: { type: "string" },
-      },
-      required: ["url_final", "title", "screenshot_path"],
-    },
-    persona: {
-      type: "string",
-      description: "Persona id (list_personas shows them): viewport, locale, timezone and network speed for this side.",
-    },
-    viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
-    viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
+    capture: CAPTURE_ARG,
+    ...undescribedArgs({ persona: VIEWER_ARGS.persona, viewport_width: VIEWER_ARGS.viewport_width, viewport_height: VIEWER_ARGS.viewport_height }),
   },
 };
+
+/** The second page takes what the first does, which says it. */
+const OTHER_SIDE = { ...undescribedArgs({ side: SIDE }).side, description: "The other page, as `a`." };
 
 const inputSchema = {
   type: "object",
   properties: {
-    a: sideSchema,
-    b: sideSchema,
+    a: SIDE,
+    b: OTHER_SIDE,
     mode: {
       type: "string",
       enum: ["double_blind", "fast"],
       description:
-        "When a model judges. `double_blind` (default): 3 vision calls, each side judged alone at full resolution, then compared. `fast`: 1 call sees both, each as one scaled-down image, so small text on a tall page may not be legible, and scores are drawn towards the difference.",
+        "For a model. double_blind (default): 3 vision calls, each side judged alone at full resolution, then compared. fast: 1 call sees both, scaled down: small text may not be legible, and scores are drawn towards the difference.",
     },
     rubrics: {
       type: "array",
       items: { type: "string", enum: ["aesthetic", "dark_pattern", "custom"] },
-      description: "As in `judge`. Default ['aesthetic'].",
+      description: "As in `judge`. Default aesthetic.",
     },
     custom_criteria: {
       type: "array",
       description: "Your own criteria, as in `judge`.",
-      items: {
-        type: "object",
-        properties: {
-          id: { type: "string" },
-          label: { type: "string" },
-          description: { type: "string" },
-        },
-        required: ["id", "label", "description"],
-      },
+      items: CRITERIA_ITEMS,
     },
-    ...JUDGEMENT_ARGS,
-    network_profile: NETWORK_PROFILE_PARAM,
-    full_page: { type: "boolean" },
-    include_dom: { type: "boolean" },
-    include_console: { type: "boolean" },
-    timeout_ms: { type: "number" },
-    wait_for: {
-      type: "string",
-      description:
-        "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle. An explicit value is used as is.",
-    },
-    headless: {
-      type: "boolean",
-      description:
-        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
-    },
-    model: { type: "string", description: "LLM model id used for vision calls. Default 'claude-sonnet-4-6'." },
+    ...undescribedArgs({ ...JUDGEMENT_ARGS, model: MODEL_ARG }),
+    ...undescribedArgs({ network_profile: VIEWER_ARGS.network_profile, ...CONTENT_ARGS, ...LOADING_ARGS }),
+    headless: HEADLESS_ARG,
   },
 };
 
@@ -286,7 +253,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
 export const compareTool: ToolDefinition<ToolContent> = {
   name: "compare",
   description:
-    "Compare two pages, each a `{url}` or a `{capture}`, by a rubric: scores and a winner (a, b or tie) per criterion with a reason, the overall winner and the main difference. Without an API key you are the judge: the reply has status awaiting_judgement and shows both pages, in random order, with the criteria and an answer_format; look, then tell your user, or call again with judgement_id and answer for winners worked out from your scores, and saved. With ANTHROPIC_API_KEY a vision model judges instead, and the result also has each side's JudgeResult.",
+    "Compare two pages by a rubric: scores and a winner (a, b or tie) per criterion with a reason, the overall winner and the main difference. No API key: you are the judge. The reply (status awaiting_judgement) shows both pages, in random order, with the criteria and an answer_format; look, then tell your user, or call again with judgement_id and answer to have the winners worked out from your scores, and saved. With ANTHROPIC_API_KEY a vision model judges, each side alone too." +
+    DESCRIBED_IN("see", "judge"),
   kind: "primitive",
   resultSchema: "CompareResult",
   cacheable: false,

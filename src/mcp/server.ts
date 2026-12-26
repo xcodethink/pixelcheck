@@ -10,6 +10,7 @@
  * Architecture:
  *   server.ts       — transport lifecycle + dispatcher (this file)
  *   registry.ts     — ToolRegistry + ToolDefinition shape
+ *   tool-groups.ts  — which tools PIXELCHECK_TOOLS leaves on
  *   result.ts       — ToolResult helpers (text / error / stamped)
  *   helpers.ts      — argument coercion + persona resolution
  *   tools/<name>.ts — one file per tool, exports ToolDefinition
@@ -37,7 +38,8 @@
  *   - run_tests         (preset)    — run the project's Playwright tests
  *
  * Adding a new tool: drop a file under `src/mcp/tools/<name>.ts` exporting
- * a `ToolDefinition`, then push it into the `ALL_TOOLS` array below.
+ * a `ToolDefinition`, then push it into the `ALL_TOOLS` array below and its
+ * name into a group in tool-groups.ts.
  *
  * Registration example for Claude Code ~/.mcp.json:
  *   {
@@ -122,9 +124,10 @@ import { runTestsTool } from "./tools/run-tests.js";
 import { jobCancelTool, jobStatusTool } from "./tools/job.js";
 import { answerInTime, mayBecomeJob, type JobOptions } from "./job-calls.js";
 import { toMcpTool } from "./annotations.js";
+import { toolIsOn, toolOffReply } from "./tool-groups.js";
 import { policyFromEnv } from "../core/net-guard/policy.js";
 import { blockedNotice, closeScope, failedNotice, runWithNetGuard } from "../core/net-guard/scope.js";
-import { SERVER_INSTRUCTIONS } from "./instructions.js";
+import { serverInstructions } from "./instructions.js";
 import { CLIENT_GONE_LIMIT_MS, exitServer, SESSION_CLOSE_GRACE_MS, Shutdown, watchForClient } from "./shutdown.js";
 import { exitOnStopSignals } from "./signal-exit.js";
 import { exitWhenStdoutCloses } from "./stdout-close.js";
@@ -148,7 +151,8 @@ const log = getLogger("mcp.server");
 for (const p of buildRedactPatterns([])) registerSecret(p);
 
 /**
- * The canonical tool catalog. Order is preserved in `tools/list` output.
+ * The canonical tool catalog, whatever PIXELCHECK_TOOLS leaves on. Order is
+ * preserved in `tools/list` output.
  * Exported so unit tests can iterate and assert per-tool invariants
  * without spinning up the transport.
  */
@@ -175,10 +179,10 @@ export const ALL_TOOLS: readonly ToolDefinition<ToolContent>[] = [
   jobCancelTool,
 ];
 
-/** Build a fresh registry containing every shipped tool. */
+/** Build a fresh registry of the tools this server offers: all of them, unless PIXELCHECK_TOOLS leaves groups out. */
 export function buildDefaultRegistry(): ToolRegistry<ToolContent> {
   const registry = new ToolRegistry<ToolContent>();
-  registry.registerAll(ALL_TOOLS);
+  registry.registerAll(ALL_TOOLS.filter((tool) => toolIsOn(tool.name)));
   return registry;
 }
 
@@ -350,7 +354,7 @@ export function makeCallToolHandler(
               },
               args,
             )
-          : errorResult(`unknown tool: ${name}`);
+          : errorResult(toolOffReply(name) ?? `unknown tool: ${name}`);
       });
       try {
         result = await guard.result;
@@ -369,7 +373,7 @@ export function makeCallToolHandler(
       return finishReply(name, guarded, dataNotice, () => null);
     });
     const ctx = toolCallContext(extra, clientInfo());
-    const reply = mayBecomeJob(name, given) ? await answerInTime(name, ctx, work, jobOptions) : await work(ctx);
+    const reply = registry.get(name) && mayBecomeJob(name, given) ? await answerInTime(name, ctx, work, jobOptions) : await work(ctx);
     // Said about the server as it is when the reply is sent, not when the work ended.
     return withNotice(reply, installedVersionNotice()) as unknown as ServerResult;
   };
@@ -392,7 +396,7 @@ export async function runMcpServer(jobOptions: JobOptions = {}): Promise<void> {
 
   const server = new Server(
     { name: "pixelcheck", version },
-    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
+    { capabilities: { tools: {} }, instructions: serverInstructions() },
   );
 
   // Closing the connection cancels every call in flight and takes no new one.

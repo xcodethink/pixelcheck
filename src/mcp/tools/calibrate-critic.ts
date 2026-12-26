@@ -20,10 +20,10 @@ const inputSchema = {
     fixtures_dir: {
       type: "string",
       description:
-        "Folder of labeled screenshots: a PNG and a JSON label file per sample. " +
-        `Default: ${DEFAULT_FIXTURES_DIR}, which exists only in a clone of the PixelCheck repository.`,
+        "Folder with a PNG and a JSON label file per sample. " +
+        `Default: ${DEFAULT_FIXTURES_DIR}, which only a clone of the PixelCheck repository has.`,
     },
-    model: { type: "string", description: "Critic model id override." },
+    model: { type: "string" },
   },
 };
 
@@ -88,7 +88,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const calibrateCriticTool: ToolDefinition = {
   name: "calibrate_critic",
   description:
-    "Run the critic calibration gate against labeled screenshot fixtures. Returns pass/fail + metrics.",
+    "Check the model that scores pages against labeled screenshots: pass or fail, and metrics. Needs ANTHROPIC_API_KEY.",
   kind: "meta",
   resultSchema: "CalibrateCriticResult",
   cacheable: false,

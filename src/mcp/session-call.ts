@@ -42,27 +42,27 @@ export const SESSION_ARGS = {
   session: {
     type: "string",
     description:
-      "Name of a browser that stays open for later calls (a-z, 0-9, - and _). The first call opens it; the next one that names it finds the page, cookies and sign-ins as they were left. profile, sites, persona, locale, timezone and headless stay as the first call set them. Closed after 30 minutes unused.",
+      "Name (a-z, 0-9, - and _) of a browser that stays open: the first call opens it, later ones find its page, cookies and sign-ins as left. profile, sites, persona, locale, timezone and headless stay as the first call set them. Closed after 30 minutes unused.",
   },
   profile: {
     type: "string",
     description:
-      "With `session`: save its cookies and localStorage under this name, so that a later session with the same profile is still signed in. Test accounts only. Needs `sites`.",
+      "With `session` and `sites`: save its sign-ins under this name, for later sessions that give it. Test accounts only.",
   },
   sites: {
     type: "array",
     items: { type: "string" },
     maxItems: MAX_SITES,
     description:
-      "With `session`: the only sites its pages may go to: shop.example.com, localhost:3000, or *.example.com for subdomains too. Include the site it signs in on. Images and scripts from other sites still load.",
+      "With `session`: the only sites its pages may go to: shop.example.com, localhost:3000, *.example.com for subdomains too. Include the one it signs in on. Images and scripts load from any site.",
   },
   locale: {
     type: "string",
-    description: "Such as vi-VN. Overrides the persona's.",
+    description: "E.g. vi-VN. Overrides the persona's.",
   },
   timezone: {
     type: "string",
-    description: "Such as Asia/Ho_Chi_Minh. Overrides the persona's.",
+    description: "E.g. Asia/Ho_Chi_Minh. Overrides the persona's.",
   },
 } as const;
 

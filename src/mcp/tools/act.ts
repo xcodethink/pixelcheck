@@ -31,7 +31,8 @@ import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { INLINE_IMAGE_ARGS, inlineImage, wantedPart, withInlineImage } from "../inline-image.js";
 import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
-import { requireString, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
+import { requireString, withPersonaNotice } from "../helpers.js";
+import { DESCRIBED_IN, undescribedArgs, CONTENT_ARGS, HEADLESS_ARG, VIEWER_ARGS } from "../page-args.js";
 import { runInPlace, SESSION_ARGS, sessionArg, urlArg, withNotices } from "../session-call.js";
 import { SIMULATION_ARGS, simulationArgs, simulationNotice } from "../simulation.js";
 import { SessionArgumentError } from "../../core/session/index.js";
@@ -51,8 +52,6 @@ const ONE_OR_SEVERAL = (type: "string" | "number"): { type: string[]; items: { t
  */
 export const stepShape = {
   type: "object",
-  description:
-    "One action. `act` and `note` call a model; every other type is deterministic.",
   properties: {
     type: {
       type: "string",
@@ -76,37 +75,37 @@ export const stepShape = {
         "note",
       ],
     },
-    url: { type: "string", description: "[goto] Target URL." },
+    url: { type: "string", description: "[goto] The address." },
     selector: {
       type: "string",
       description:
-        "[click/fill/hover/select/upload/wait_for/scroll] CSS selector. [press] Optional — if absent, key is sent to the page-level keyboard.",
+        "[click/fill/hover/select/upload/wait_for/scroll] CSS selector. [press] Optional; without it the key goes to the page.",
     },
     value: {
       ...ONE_OR_SEVERAL("string"),
-      description: "[fill] Value to type into the input. [select] The option's value attribute.",
+      description: "[fill] The text. [select] The option's value attribute.",
     },
-    key: { type: "string", description: "[press] Key name, e.g. 'Enter' or 'Tab'." },
+    key: { type: "string", description: "[press] E.g. 'Enter', 'Tab'." },
     ms: {
       type: "number",
-      description: "[wait] Milliseconds to sleep.",
+      description: "[wait] Milliseconds.",
     },
     state: {
       type: "string",
       enum: ["visible", "attached", "hidden"],
-      description: "[wait_for] Element state to wait for. Default 'visible'.",
+      description: "[wait_for] Default 'visible'.",
     },
     delta_y: {
       type: "number",
-      description: "[scroll] Pixels to scroll by (negative = up). Ignored if to_bottom=true.",
+      description: "[scroll] Pixels; negative is up.",
     },
     to_bottom: {
       type: "boolean",
-      description: "[scroll] Scroll to the bottom.",
+      description: "[scroll] To the bottom instead.",
     },
     index: {
       ...ONE_OR_SEVERAL("number"),
-      description: "[select] The option's place, from 0. [tab] The tab's number, from 0.",
+      description: "[select] The option's place, [tab] the tab's, from 0.",
     },
     files: {
       type: "array",
@@ -114,8 +113,8 @@ export const stepShape = {
       maxItems: MAX_UPLOAD_FILES,
       description: "[upload] Paths of files in the project folder.",
     },
-    from: { type: "string", description: "[drag] Selector of what to drag." },
-    to: { type: "string", description: "[drag] Selector of where to drop it." },
+    from: { type: "string", description: "[drag] What to drag: a selector." },
+    to: { type: "string", description: "[drag] Where to drop it: a selector." },
     do: {
       type: "string",
       enum: ["list", "switch", "close"],
@@ -125,38 +124,38 @@ export const stepShape = {
     label: {
       ...ONE_OR_SEVERAL("string"),
       description:
-        "[select] The option's text; give one of label, value and index, an array for several. [screenshot] File name without .png; one already used in the call gets -2, -3 and so on. Default 'step-<index>'.",
+        "[select] The option's text. Give one of label, value and index; an array for several. [screenshot] File name without .png. Default 'step-<index>'.",
     },
     full_page: {
       type: "boolean",
-      description: "[screenshot] Full-page vs viewport-only. Default true.",
+      description: "[screenshot] false: the viewport only.",
     },
     instruction: {
       type: "string",
       description:
-        "[act] What to do, in words, e.g. 'Click the Sign Up button in the navigation'.",
+        "[act] What to do, in words, e.g. 'Click Sign up in the navigation'.",
     },
     goal: {
       type: "string",
       description:
-        "[note] Question to answer about the current screen. Costs ~$0.005 per note step.",
+        "[note] A question about the page as it is then. About $0.005.",
     },
     timeout_ms: {
       type: "number",
       description:
-        "[goto/click/fill/press/hover/select/upload/drag/tab/back/wait_for/scroll] Per-action timeout. Default 30000.",
+        "[goto/click/fill/press/hover/select/upload/drag/tab/back/wait_for/scroll] Default 30000.",
     },
     wait_for: {
       type: "string",
       description:
-        "[goto] Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default 'load'.",
+        "[goto] load, domcontentloaded, networkidle or a CSS selector. Default load.",
     },
     on_dialog: {
       type: "string",
       enum: ["accept", "dismiss"],
-      description: "How to answer an alert, confirm or prompt that opens during this step. Default: dismiss.",
+      description: "The answer to an alert, confirm or prompt that opens in this step. Default dismiss.",
     },
-    prompt_text: { type: "string", description: "What to enter in a prompt; needs on_dialog: 'accept'." },
+    prompt_text: { type: "string", description: "For a prompt; needs on_dialog: 'accept'." },
   },
   required: ["type"],
 };
@@ -171,73 +170,30 @@ export const MAX_ACT_STEPS = 100;
 const inputSchema = {
   type: "object",
   properties: {
-    url: {
-      type: "string",
-      description:
-        "Initial URL to load before the first step runs. Leave out in a `session` to go on with the page it has open.",
-    },
-    ...SESSION_ARGS,
-    steps: {
-      type: "array",
-      description: `Ordered sequence of actions, at most ${MAX_ACT_STEPS}.`,
-      maxItems: MAX_ACT_STEPS,
-      items: stepShape,
-    },
-    persona: {
-      type: "string",
-      description:
-        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed. Default: 1280x800 / en-US / UTC.",
-    },
-    network_profile: NETWORK_PROFILE_PARAM,
-    viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
-    viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
-    full_page: {
-      type: "boolean",
-      description:
-        "Final screenshot full-page vs viewport-only. Default true. On a page wider than the viewport, `layout.horizontal_overflow` is true, `horizontal_scrollable` says whether a visitor can scroll to the rest, and `viewport_screenshot` shows just the viewport.",
-    },
-    include_dom: {
-      type: "boolean",
-      description: "Include final DOM summary. Default true.",
-    },
-    include_console: {
-      type: "boolean",
-      description: `Include captured console errors: the first ${CONSOLE_ERRORS_KEPT} distinct ones, with errors_count counting all of them. Default true.`,
-    },
-    ...INLINE_IMAGE_ARGS,
-    diagnostics: DIAGNOSTICS_ARG,
-    ...SIMULATION_ARGS,
-    save_test: {
-      type: "object",
-      description:
-        "When every step worked, write them to the project as a Playwright test, e.g. {\"file\": \"tests/e2e/checkout.spec.ts\", \"name\": \"checkout works\"}. Secrets become environment variables. overwrite: true replaces the file.",
-      properties: { file: { type: "string" }, name: { type: "string" }, overwrite: { type: "boolean" } },
-      required: ["file"],
-    },
-    timeout_ms: {
-      type: "number",
-      description: "Default per-action timeout. Default 30000.",
-    },
+    url: { type: "string", description: "The page to start on. Leave out in a `session` to go on with the page it has open." },
+    ...undescribedArgs(SESSION_ARGS),
+    steps: { type: "array", description: `In order, at most ${MAX_ACT_STEPS}.`, maxItems: MAX_ACT_STEPS, items: stepShape },
+    ...undescribedArgs(VIEWER_ARGS),
+    headless: HEADLESS_ARG,
+    timeout_ms: { type: "number", description: "For each step, unless it has its own. Default 30000." },
     wait_for: {
       type: "string",
       description:
-        "Initial-navigation wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle, and again after a click, fill, press or act step when a capture comes next; the result sets may_still_be_loading when it had not. An explicit value is used as is, and no step is waited for.",
+        "For the first page, as in `see`. By default the page also settles before a capture that follows a click, fill, press or act step; with a value of yours no step is waited for.",
     },
-    headless: {
-      type: "boolean",
+    ...undescribedArgs({ ...CONTENT_ARGS, ...INLINE_IMAGE_ARGS, diagnostics: DIAGNOSTICS_ARG, ...SIMULATION_ARGS }),
+    save_test: {
+      type: "object",
       description:
-        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
+        'When every step worked, write them to the project as a Playwright test: {"file": "tests/e2e/checkout.spec.ts", "name": "checkout works"}. Secrets become environment variables. overwrite: true replaces the file.',
+      properties: { file: { type: "string" }, name: { type: "string" }, overwrite: { type: "boolean" } },
+      required: ["file"],
     },
-    stop_on_error: {
-      type: "boolean",
-      description:
-        "Stop the loop on first failed step and mark remaining steps as 'skipped'. Default true.",
-    },
+    stop_on_error: { type: "boolean", description: "After a failed step, skip the rest. Default true." },
     engine: {
       type: "string",
       enum: ["playwright", "stagehand"],
-      description:
-        "Force the engine. Default: auto — 'stagehand' if any step.type='act', else 'playwright'.",
+      description: "Default: stagehand when there is an `act` step, else playwright.",
     },
   },
   required: ["steps"],
@@ -500,7 +456,8 @@ function refuseStagehand(steps: ActStep[], engine: unknown): void {
 export const actTool: ToolDefinition<ToolContent> = {
   name: "act",
   description:
-    "Execute a sequence of actions on a URL: click, fill, choose in a list, upload, drag, go back, switch tabs, wait, screenshot and more, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'. The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key. Each call opens a new browser, so cookies, logins and page state are not kept between calls, unless it names a `session`.",
+    "Open a URL and run steps on the page: click, fill, choose in a list, upload, drag, go back, switch tabs, wait, screenshot and more. Returns the status of each step, and then the page as `see` does. Fixed steps need no API key. Two need ANTHROPIC_API_KEY: `act`, an instruction in words, which also needs `pixelcheck install agent`, and `note`, a question to a vision model. Each call opens a new browser and keeps no cookies, logins or page state, unless it names a `session`." +
+    DESCRIBED_IN("see"),
   kind: "primitive",
   resultSchema: "ActResult",
   cacheable: false,

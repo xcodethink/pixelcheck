@@ -42,7 +42,7 @@ describe("tool descriptions state the limits", () => {
   it("see and act say a call opens a new browser unless it names a session", () => {
     for (const name of ["see", "act"]) {
       expect(tool(name).description).toContain(
-        "Each call opens a new browser, so cookies, logins and page state are not kept between calls, unless it names a `session`.",
+        "Each call opens a new browser and keeps no cookies, logins or page state, unless it names a `session`.",
       );
     }
   });
@@ -50,11 +50,11 @@ describe("tool descriptions state the limits", () => {
   it("say which calls need ANTHROPIC_API_KEY", () => {
     expect(tool("see").description).toContain("No API key needed.");
     expect(tool("act").description).toContain(
-      "The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key.",
+      "Fixed steps need no API key. Two need ANTHROPIC_API_KEY: `act`",
     );
     // Without a key the AI that calls these does the judging.
     for (const name of ["extract", "judge", "compare", "diagnose"]) {
-      expect(tool(name).description, name).toMatch(/\bWithout an API key you\b/);
+      expect(tool(name).description, name).toMatch(/\bNo API key: you (?:are the judge|find the data)\b/);
       expect(tool(name).requires, name).toMatchObject({ apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"] });
     }
     for (const name of ["audit_url", "explore_url"]) {

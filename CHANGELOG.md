@@ -202,6 +202,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by a PAC file is not supported, and the error says so. Without the switch,
   nothing changes. Not tried on a Windows machine with a proxy yet.
 
+- **`PIXELCHECK_TOOLS` chooses which groups of tools the MCP server offers**:
+  `core`, `review`, `test` and `audit`, for example `core,test`. All are on by
+  default, and `core` always is. `list_capabilities` lists the groups that are
+  off, a call of a tool that is off says how to turn it on, and the server's
+  instructions name only the tools that are on. A name that is no group is
+  reported and does not stop the server.
+
 ### Changed
 
 - **`audit_url`, `explore_url` and `diagnose` with an API key can reply before
@@ -289,6 +296,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PIXELCHECK_REPLY=v4` in the server's environment brings all of it back,
   with full page diagnostics; it goes away in 6.0. The library's results and
   report files are unchanged. [MIGRATION.md](MIGRATION.md) names every field.
+- **The descriptions of the MCP tools are shorter**: 28,000 characters for the
+  20 tools, where the 14 tools of 4.0.1 took 30,500; `core` alone takes 13,600.
+  Arguments that several tools take are described once, in `see`, `judge` or
+  `audit_url`; the other tools say which. The descriptions also say now that
+  steps in words, `audit_url` and `explore_url` with a model need
+  `pixelcheck install agent`.
+- **`run_tests`, called while the project's tests are running, names
+  `job_status`** as the way to know when they have ended.
 - **Replies are JSON without indentation**, for every tool.
 - **A cookie path such as `/` or `/app` is no longer fenced** as page text
   in a reply. Longer paths, and paths with other characters, still are.

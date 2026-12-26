@@ -49,90 +49,30 @@ import { stampedTextResult, type ToolContent, type ToolResult } from "../result.
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { pageNotice } from "../page-status-notice.js";
-import { loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
+import { loadPersonaHints, withPersonaNotice } from "../helpers.js";
+import { DESCRIBED_IN, undescribedArgs, CACHE_ARGS, CAPTURE_ARG, CONTENT_ARGS, CRITERIA_ITEMS, HEADLESS_ARG, LOADING_ARGS, MODEL_ARG, VIEWER_ARGS } from "../page-args.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
   type: "object",
   properties: {
-    url: { type: "string", description: "The page to judge. Give `url` or `capture`; `capture` wins." },
-    capture: {
-      type: "object",
-      description: "A page already captured: a prior `see` or `extract` result. No browser is opened.",
-      properties: {
-        url_input: { type: "string" },
-        url_final: { type: "string" },
-        title: { type: "string" },
-        screenshot_path: {
-          type: "string",
-          description: "A PNG, JPEG or WebP file of at most 64 MiB.",
-        },
-        loaded_at: { type: "string" },
-      },
-      required: ["url_final", "title", "screenshot_path"],
-    },
+    url: { type: "string", description: "Give `url` or `capture`; `capture` wins." },
+    capture: CAPTURE_ARG,
     rubrics: {
       type: "array",
       description:
-        "Default ['aesthetic']: visual hierarchy, typography, alignment, contrast, spacing, polish, density, brand cohesion. 'dark_pattern': 12 tricks such as hidden costs, fake urgency and pre-selected options.",
+        "aesthetic (default): visual hierarchy, typography, alignment, contrast, spacing, polish, density, brand cohesion. dark_pattern: 12 tricks such as hidden costs, fake urgency and pre-selected options.",
       items: { type: "string", enum: ["aesthetic", "dark_pattern", "custom"] },
     },
     custom_criteria: {
       type: "array",
       description: "Your own criteria, scored after the rubrics'. `id` in snake_case.",
-      items: {
-        type: "object",
-        properties: {
-          id: { type: "string" },
-          label: { type: "string" },
-          description: { type: "string" },
-        },
-        required: ["id", "label", "description"],
-      },
+      items: CRITERIA_ITEMS,
     },
     ...JUDGEMENT_ARGS,
-    persona: {
-      type: "string",
-      description:
-        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed for the upstream `see` capture. Default: 1280x800 / en-US / UTC.",
-    },
-    network_profile: NETWORK_PROFILE_PARAM,
-    viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
-    viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
-    full_page: { type: "boolean", description: "Full-page screenshot vs viewport-only. Default true." },
-    include_dom: { type: "boolean", description: "Include DOM summary in the result. Default true." },
-    include_console: { type: "boolean", description: "Include console errors. Default true." },
-    timeout_ms: { type: "number", description: "Per-navigation timeout. Default 30000." },
-    wait_for: {
-      type: "string",
-      description:
-        "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle. An explicit value is used as is.",
-    },
-    headless: {
-      type: "boolean",
-      description:
-        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
-    },
-    model: {
-      type: "string",
-      description:
-        "LLM model id used for the vision call. Default 'claude-sonnet-4-6'. Must be a key in the cost-guard PRICING table.",
-    },
-    cache: {
-      type: "boolean",
-      description:
-        "Result cache. Default true, except for localhost and private network addresses (a dev server changes between calls), which are cached only when this is true. A cached reply starts with `cache` (`hit: true`, `age_ms`): it describes the page as it was then. Set false to bypass for one call.",
-    },
-    cache_bust: {
-      type: "boolean",
-      description:
-        "Force a fresh compute, but still write the new result to the cache. Default false.",
-    },
-    cache_ttl_ms: {
-      type: "number",
-      description:
-        "Per-call cache TTL override (ms). Default: AUDIT_RESULT_CACHE_TTL_MS env or 24h.",
-    },
+    ...undescribedArgs({ ...VIEWER_ARGS, ...LOADING_ARGS, ...CONTENT_ARGS, ...CACHE_ARGS }),
+    headless: HEADLESS_ARG,
+    model: MODEL_ARG,
   },
 };
 
@@ -258,7 +198,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
 export const judgeTool: ToolDefinition<ToolContent> = {
   name: "judge",
   description:
-    "Review one page by a rubric: a score from 0 to 10 per criterion with a reason, and the problems found, with where they are. Without an API key you are the judge: the reply has status awaiting_judgement, the page's images, the criteria and an answer_format; look, then tell your user, or call again with judgement_id and answer for a checked, averaged and saved result. With ANTHROPIC_API_KEY one vision call judges instead.",
+    "Review one page by a rubric: a score from 0 to 10 per criterion with a reason, and the problems found, with where they are. No API key: you are the judge. The reply (status awaiting_judgement) has the images, the criteria and an answer_format; look, then tell your user, or call again with judgement_id and answer to have it checked, averaged and saved. With ANTHROPIC_API_KEY a vision model judges." +
+    DESCRIBED_IN("see"),
   kind: "primitive",
   resultSchema: "JudgeResult",
   cacheable: true,

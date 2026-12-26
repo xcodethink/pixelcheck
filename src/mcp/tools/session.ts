@@ -20,7 +20,7 @@ const inputSchema = {
     action: { type: "string", enum: ["list", "close", "forget"] },
     session: {
       type: "string",
-      description: "The session's name. Leave it out for all sessions of this server.",
+      description: "Leave it out for all of this server.",
     },
     profile: { type: "string", description: "For forget: the saved profile to delete." },
   },
@@ -116,7 +116,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const sessionTool: ToolDefinition = {
   name: "session",
   description:
-    "The browsers that see and act keep open under a `session` name. list: each one's page, number of tabs, how long it has been unused and whether its sign-ins are saved. close: close one, or all; its tabs are gone, and its sign-ins unless they are saved in a `profile`. forget: delete a saved profile. No API key.",
+    "The browsers that see and act keep open under a `session` name. list: each one's page, tabs, time unused and whether its sign-ins are saved. close: one, or all; its tabs are gone, and its sign-ins unless saved in a `profile`. forget: delete a saved profile.",
   kind: "meta",
   resultSchema: "SessionResult",
   cacheable: false,

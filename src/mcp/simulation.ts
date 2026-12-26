@@ -12,11 +12,11 @@ export const SIMULATION_ARGS = {
     type: "array",
     items: { type: "object" },
     description:
-      'Rules that answer requests in place of the server, e.g. {"url": "**/api/orders", "status": 500}. Also method, headers, json or body or body_file, delay_ms, fail: true. The first match counts. A session keeps them until you pass others or [].',
+      'Rules that answer requests in place of the server: [{"url": "**/api/orders", "status": 500}]. Also method, headers, json or body or body_file, delay_ms, fail: true. The first match counts. A session keeps them until others or [].',
   },
   offline: {
     type: "boolean",
-    description: "true: cut the network once the page has loaded. A session stays offline until false.",
+    description: "true: cut the network after the page loads. A session stays offline until false.",
   },
 } as const;
 

@@ -53,81 +53,24 @@ import { stampedTextResult, type ToolContent, type ToolResult } from "../result.
 import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
-import { loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
+import { loadPersonaHints, withPersonaNotice } from "../helpers.js";
+import { DESCRIBED_IN, undescribedArgs, CACHE_ARGS, CRITERIA_ITEMS, HEADLESS_ARG, LOADING_ARGS, MODEL_ARG, VIEWER_ARGS } from "../page-args.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
   type: "object",
   properties: {
-    url: { type: "string", description: "The page to diagnose." },
-    ...JUDGEMENT_ARGS,
-    persona: {
-      type: "string",
-      description:
-        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed. Default: 1280x800 / en-US / UTC.",
-    },
-    network_profile: NETWORK_PROFILE_PARAM,
-    viewport_width: { type: "number", description: "Pixels; needs viewport_height. Overrides the persona's." },
-    viewport_height: { type: "number", description: "Pixels; needs viewport_width. Overrides the persona's." },
-    timeout_ms: {
-      type: "number",
-      description: "Per-navigation timeout. Default 30000.",
-    },
-    wait_for: {
-      type: "string",
-      description:
-        "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
-    },
-    headless: {
-      type: "boolean",
-      description:
-        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
-    },
-    model: {
-      type: "string",
-      description:
-        "LLM model id used for the diagnosis vision call. Default 'claude-sonnet-4-6'. Must be a key in the cost-guard PRICING table.",
-    },
+    url: { type: "string" },
+    ...undescribedArgs({ ...JUDGEMENT_ARGS, model: MODEL_ARG }),
+    ...undescribedArgs({ ...VIEWER_ARGS, ...LOADING_ARGS, ...CACHE_ARGS }),
+    headless: HEADLESS_ARG,
     visual_rubrics: {
       type: "array",
-      description:
-        "How the page's looks are scored, as `rubrics` in `judge`. Default ['aesthetic'].",
+      description: "For its looks: `rubrics` as in `judge`. Default aesthetic.",
       items: { type: "string", enum: ["aesthetic", "dark_pattern", "custom"] },
     },
-    visual_custom_criteria: {
-      type: "array",
-      description:
-        "Your own criteria for its looks, as in `judge`.",
-      items: {
-        type: "object",
-        properties: {
-          id: { type: "string" },
-          label: { type: "string" },
-          description: { type: "string" },
-        },
-        required: ["id", "label", "description"],
-      },
-    },
-    visual_model: {
-      type: "string",
-      description:
-        "Model id for scoring the looks. Default: same as `model`.",
-    },
-    cache: {
-      type: "boolean",
-      description:
-        "Result cache. Default true, except for localhost and private network addresses (a dev server changes between calls), which are cached only when this is true. A cached reply starts with `cache` (`hit: true`, `age_ms`): it describes the page as it was then. Set false to bypass for one call.",
-    },
-    cache_bust: {
-      type: "boolean",
-      description:
-        "Force a fresh compute, but still write the new result to the cache. Default false.",
-    },
-    cache_ttl_ms: {
-      type: "number",
-      description:
-        "Per-call cache TTL override (ms). Default: AUDIT_RESULT_CACHE_TTL_MS env or 24h.",
-    },
+    visual_custom_criteria: { type: "array", description: "For its looks: your own criteria, as in `judge`.", items: CRITERIA_ITEMS },
+    visual_model: { type: "string", description: "For its looks. Default: `model`." },
     ...WAIT_ARG,
   },
 };
@@ -227,7 +170,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
 export const diagnoseTool: ToolDefinition<ToolContent> = {
   name: "diagnose",
   description:
-    "What is wrong with one page, why, and how to fix it: findings with severity, evidence and the standard they break (Core Web Vitals, WCAG, OWASP, GDPR), from its speed, network, cookies, storage and looks, and a health score from 0 to 100. Loads the page 3 times, to time it. Without an API key you are the judge: the reply has status awaiting_judgement, the page's images, its measurements and an answer_format; look, then tell your user, or call again with judgement_id and answer for a checked, scored and saved report. With ANTHROPIC_API_KEY 2 vision calls judge instead.",
+    "Find what is wrong with one page, why, and how to fix it: findings with severity, evidence and the standard they break (Core Web Vitals, WCAG, OWASP, GDPR), from its speed, network, cookies, storage and looks, and a health score from 0 to 100. Loads the page 3 times, to time it. No API key: you are the judge. The reply (status awaiting_judgement) has the images, the measurements and an answer_format; look, then tell your user, or call again with judgement_id and answer to have it checked, scored and saved. With ANTHROPIC_API_KEY a vision model judges." +
+    DESCRIBED_IN("see", "judge"),
   kind: "preset",
   resultSchema: "DiagnoseResult",
   cacheable: true,
