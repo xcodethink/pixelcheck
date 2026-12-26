@@ -816,8 +816,10 @@ export const SeeScreenshotSchema = z.object({
  *  `overflow-x: hidden` counts the same whether that is set on `html`, on
  *  `body` or on both. `horizontal_overflow` is
  *  `scroll_width > viewport_width`: content wider than the viewport, the
- *  usual sign of a layout that breaks on narrow screens, whether or not a
- *  visitor can scroll to it. When the page overflows, or a full-page
+ *  usual sign of a layout that breaks on narrow screens.
+ *  `horizontal_scrollable`, there only when the page overflows, says whether
+ *  a visitor can scroll sideways to the rest: false when `overflow-x: hidden`
+ *  or `clip` cuts it off. When the page overflows, or a full-page
  *  capture came out wider than the viewport at the page's pixel ratio,
  *  `viewport_screenshot` holds a capture of just the visible viewport,
  *  which shows what a visitor actually sees, where a full-page capture is
@@ -826,6 +828,7 @@ export const PageLayoutSchema = z.object({
   viewport_width: z.number().int().positive(),
   scroll_width: z.number().int().nonnegative(),
   horizontal_overflow: z.boolean(),
+  horizontal_scrollable: z.boolean().optional(),
   viewport_screenshot: SeeScreenshotSchema.optional(),
 });
 

@@ -73,7 +73,9 @@ inner width, `scroll_width` the larger of the scroll widths of `html` and
 `body`, and `horizontal_overflow` is `scroll_width > viewport_width`.
 Content cut off by `overflow-x: hidden` counts, the same whether that is
 set on `html`, on `body` or on both. A wide table that scrolls inside its
-own box does not count. When the page overflows, `viewport_screenshot`
+own box does not count. `horizontal_scrollable` is there only when the page
+overflows: `true` when a visitor can scroll sideways to the rest, `false`
+when `overflow-x: hidden` or `clip` cuts it off. When the page overflows, `viewport_screenshot`
 shows just the viewport: a separate capture when the main one is
 full-page, or the main capture itself when it is viewport-only. A
 full-page capture wider than the viewport (times the device pixel ratio)
@@ -283,8 +285,8 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   `diagnostics.network`, `cookies`, `storage` and `performance` are no longer
   there by default; `summary`, `failures` and `file` stand for them (see
   "Diagnostics in the replies of `see` and `act`" above). The published
-  schemas only gained optional fields: these three, and `navigated_to` on
-  an `act` step. The library's results have `diagnostics` as in 2.x.
+  schemas only gained optional fields: these three, `navigated_to` on
+  an `act` step, and `horizontal_scrollable` in `layout`. The library's results have `diagnostics` as in 2.x.
   **Migration**: a consumer that reads those four fields from
   an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
   in the server's environment, or reads them from the JSON at

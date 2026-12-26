@@ -33,6 +33,8 @@ export interface PageLayout {
   viewport_width: number;
   scroll_width: number;
   horizontal_overflow: boolean;
+  /** Whether a visitor can scroll sideways to the rest; only with `horizontal_overflow`. */
+  horizontal_scrollable?: boolean;
   viewport_screenshot?: CaptureInfo;
 }
 
@@ -70,25 +72,37 @@ async function measure(page: Page): Promise<{ layout: PageLayout; pixelRatio: nu
   let raw: unknown;
   try {
     raw = await withinReadLimit(
-      page.evaluate(() => ({
-        layoutViewportWidth: window.innerWidth,
-        // `overflow-x: hidden` on both html and body leaves the document's
-        // scroll width at the viewport while body still holds the wider
-        // content; set on only one of them, the document's scroll width
-        // shows it. The larger of the two is the same in all three cases.
-        layoutScrollWidth: Math.max(
-          document.documentElement.scrollWidth,
-          document.body ? document.body.scrollWidth : 0,
-        ),
-        pixelRatio: window.devicePixelRatio,
-      })),
+      page.evaluate(() => {
+        const html = document.documentElement;
+        const body = document.body as HTMLElement | null;
+        // The window scrolls by html's overflow or, when that is `visible`,
+        // by body's. When html has its own, body scrolls by itself.
+        const htmlOverflow = getComputedStyle(html).overflowX;
+        const bodyOverflow = body ? getComputedStyle(body).overflowX : "visible";
+        const windowOverflow = htmlOverflow === "visible" ? bodyOverflow : htmlOverflow;
+        return {
+          layoutViewportWidth: window.innerWidth,
+          // `overflow-x: hidden` on both html and body leaves the document's
+          // scroll width at the viewport while body still holds the wider
+          // content; set on only one of them, the document's scroll width
+          // shows it. The larger of the two is the same in all three cases.
+          layoutScrollWidth: Math.max(html.scrollWidth, body ? body.scrollWidth : 0),
+          pixelRatio: window.devicePixelRatio,
+          scrollsSideways:
+            (!/hidden|clip/.test(windowOverflow) && html.scrollWidth > window.innerWidth) ||
+            (body !== null &&
+              htmlOverflow !== "visible" &&
+              /auto|scroll/.test(bodyOverflow) &&
+              body.scrollWidth > body.clientWidth),
+        };
+      }),
       "measuring its layout",
     );
   } catch {
     return undefined;
   }
   if (!raw || typeof raw !== "object") return undefined;
-  const { layoutViewportWidth, layoutScrollWidth, pixelRatio } = raw as Record<string, unknown>;
+  const { layoutViewportWidth, layoutScrollWidth, pixelRatio, scrollsSideways } = raw as Record<string, unknown>;
   if (typeof layoutViewportWidth !== "number" || typeof layoutScrollWidth !== "number") {
     return undefined;
   }
@@ -98,11 +112,13 @@ async function measure(page: Page): Promise<{ layout: PageLayout; pixelRatio: nu
   const viewportWidth = Math.round(layoutViewportWidth);
   const scrollWidth = Math.max(0, Math.round(layoutScrollWidth));
   if (viewportWidth <= 0) return undefined;
+  const overflows = scrollWidth > viewportWidth;
   return {
     layout: {
       viewport_width: viewportWidth,
       scroll_width: scrollWidth,
-      horizontal_overflow: scrollWidth > viewportWidth,
+      horizontal_overflow: overflows,
+      ...(overflows && typeof scrollsSideways === "boolean" ? { horizontal_scrollable: scrollsSideways } : {}),
     },
     pixelRatio: typeof pixelRatio === "number" && Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 1,
   };

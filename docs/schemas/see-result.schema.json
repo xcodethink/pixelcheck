@@ -177,6 +177,9 @@
             "horizontal_overflow": {
               "type": "boolean"
             },
+            "horizontal_scrollable": {
+              "type": "boolean"
+            },
             "viewport_screenshot": {
               "type": "object",
               "properties": {

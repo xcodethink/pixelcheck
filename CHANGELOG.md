@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `navigated_to` on an `act` step: the page's address after the step, when
   the step changed it.
+- `layout.horizontal_scrollable`, on a page wider than the window: whether a
+  visitor can scroll sideways to the rest. It is `false` when
+  `overflow-x: hidden` cuts it off.
 
 ### Fixed
 
