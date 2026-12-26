@@ -144,15 +144,21 @@ describe("while a person has the browser", () => {
     expect(launched).toHaveLength(2);
   });
 
-  it("it is not closed for being unused, nor by another process to make room; after that it is again", async () => {
+  it("it is not closed for being unused; after that it is again", async () => {
     const r = registry({ idleMs: 40 });
     const { done } = await given(r);
     await tick(120);
     expect(launched[0]!.closedWith).toBeUndefined();
     expect(record()).toMatchObject({ busy: true });
     await done.close();
-    await vi.waitFor(() => expect(record()).toMatchObject({ busy: false }));
     await vi.waitFor(() => expect(launched[0]!.closedWith).toBeDefined());
+  });
+
+  it("another process does not close it to make room; after that it may", async () => {
+    const { done } = await given(registry());
+    expect(record()).toMatchObject({ busy: true });
+    await done.close();
+    await vi.waitFor(() => expect(record()).toMatchObject({ busy: false }));
   });
 
   it("neither the list nor the error of a full server says where it is", async () => {
