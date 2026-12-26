@@ -321,6 +321,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one word for one thing across the PDF, trends, diff and interactive reports,
   the old product name removed, and mistranslated labels replaced. AI models
   reviewed them; no native speaker has yet.
+- **The interactive report translates its status and severity badges**, as
+  the other reports did, and fits a phone's screen.
 - **Installing from Git Bash on Windows gets the browser.** The install step
   unpacked the browser with the `unzip` or `tar` it found first, which in
   Git Bash is Git's own, and neither could. It now uses the `tar` that comes
