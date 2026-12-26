@@ -35,7 +35,7 @@
  */
 
 import { ListCapabilitiesResultSchema } from "../../core/result-schema.js";
-import { stampedTextResult, type ToolResult } from "../result.js";
+import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import {
   defaultDbPath as defaultResultCacheDbPath,
 } from "../../core/result-cache.js";
@@ -100,7 +100,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_PRIVATE",
       description:
-        "Set to 1 to let the tools open private network addresses, which are blocked otherwise; link-local addresses (169.254.0.0/16) stay blocked unless PIXELCHECK_ALLOW_HOSTS names them. It does not open this machine: localhost, 127.0.0.1 and [::1] open without it, and other spellings such as 0.0.0.0 stay closed. Restart the MCP server after changing it.",
+        "Set to 1 to let the tools open private network addresses, which are blocked otherwise; link-local addresses (169.254.0.0/16) stay blocked unless PIXELCHECK_ALLOW_HOSTS names them. It does not open this machine: localhost, 127.0.0.1 and [::1] open without it, and other spellings such as 0.0.0.0 stay closed.",
       scope: "network",
       default: "",
       required: false,
@@ -108,7 +108,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_ALLOW_HOSTS",
       description:
-        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it.",
+        "Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of host or host:port, such as `staging.internal, 10.0.0.5:8080`. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). A link-local address opens only when an entry names the address itself. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked.",
       scope: "network",
       default: "",
       required: false,
@@ -116,7 +116,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_UPSTREAM_RESOLVES",
       description:
-        "Set to 1 when the tools reach the web through an http:// proxy (HTTPS_PROXY or HTTP_PROXY) that must look names up itself, such as a corporate proxy for names this machine cannot resolve. Without it, the network guard sends that proxy only the addresses it checked. With it, the proxy gets the name, and must refuse private and local addresses itself. Restart the MCP server after changing it.",
+        "Set to 1 when the tools reach the web through an http:// proxy (HTTPS_PROXY or HTTP_PROXY) that must look names up itself, such as a corporate proxy for names this machine cannot resolve. Without it, the network guard sends that proxy only the addresses it checked. With it, the proxy gets the name, and must refuse private and local addresses itself.",
       scope: "network",
       default: "",
       required: false,
@@ -124,7 +124,7 @@ function envTable(): Array<{
     {
       name: "PIXELCHECK_BLOCK_LOOPBACK",
       description:
-        "Set to 1 to refuse localhost, 127.0.0.1, [::1] and every other address of this machine, whatever else is set. Restart the MCP server after changing it.",
+        "Set to 1 to refuse localhost, 127.0.0.1, [::1] and every other address of this machine, whatever else is set.",
       scope: "network",
       default: "",
       required: false,
@@ -159,6 +159,13 @@ function envTable(): Array<{
         "Set to full to get all page diagnostics in `see` and `act` replies, not a one-line summary and a file. A call's `diagnostics` argument wins.",
       scope: "artifacts",
       default: "summary",
+      required: false,
+    },
+    {
+      name: "PIXELCHECK_INLINE_IMAGE",
+      description: "1: see and act put the screenshot in the reply. A call's `inline_image` wins.",
+      scope: "artifacts",
+      default: "",
       required: false,
     },
     // ── cache ─────────────────────────────────────────────
@@ -366,7 +373,7 @@ function snapshotCacheInfo(): {
  * can fetch a published JSON Schema by this title", absent means
  * "freeform / undocumented body".
  */
-function describeTool(def: ToolDefinition): Record<string, unknown> {
+function describeTool(def: ToolDefinition<ToolContent>): Record<string, unknown> {
   const cap: Record<string, unknown> = {
     name: def.name,
     kind: def.kind,
@@ -392,7 +399,7 @@ function describeTool(def: ToolDefinition): Record<string, unknown> {
 }
 
 export function buildCapabilities(
-  tools: readonly ToolDefinition[],
+  tools: readonly ToolDefinition<ToolContent>[],
 ): Record<string, unknown> {
   return {
     server: { name: SERVER_NAME, version: getPackageVersion() },
@@ -419,7 +426,7 @@ async function handler(_args: Record<string, unknown>): Promise<ToolResult> {
 export const listCapabilitiesTool: ToolDefinition = {
   name: "list_capabilities",
   description:
-    "Lists every tool with its kind, what it needs (API keys, a browser, project folders), its result schema and its cost band per call; the environment variables PixelCheck reads; and the result cache state. Compact JSON without each tool's description and arguments, which the tool list already has. No LLM, no browser, no secret values. Call it to find out which tools need an API key, what a call may cost, or which environment variables apply.",
+    "Lists every tool with its kind, what it needs (API keys, a browser, project folders), its result schema and its cost band per call; the environment variables PixelCheck reads (restart the MCP server after changing one); and the result cache state. Compact JSON without each tool's description and arguments, which the tool list already has. No LLM, no browser, no secret values.",
   kind: "meta",
   resultSchema: "ListCapabilitiesResult",
   cacheable: false,

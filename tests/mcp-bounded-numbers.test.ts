@@ -15,10 +15,10 @@ import { describe, expect, it, vi } from "vitest";
 import { boundArgs, boundedNumber, SCREEN_PX, TIMEOUT_MS, WAIT_MS } from "../src/mcp/bounded-args.js";
 import { callTimeLimit, CALL_TIME_MARGIN_MS } from "../src/mcp/call-time-limit.js";
 import { ToolRegistry, type ToolDefinition } from "../src/mcp/registry.js";
-import { textResult } from "../src/mcp/result.js";
+import { textResult, type ToolContent } from "../src/mcp/result.js";
 import { ALL_TOOLS, makeCallToolHandler } from "../src/mcp/server.js";
 
-const real = (name: string): ToolDefinition => ALL_TOOLS.find((t) => t.name === name)!;
+const real = (name: string): ToolDefinition<ToolContent> => ALL_TOOLS.find((t) => t.name === name)!;
 const ODD = [0, -1, 3e9, Number.NaN, Number.POSITIVE_INFINITY];
 
 /** Calls `name` through the dispatcher: what its handler received, and the reply's text blocks. */

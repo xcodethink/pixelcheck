@@ -51,7 +51,7 @@ import {
   resolvePersonaWithNotice,
   withPersonaNotice,
 } from "../src/mcp/helpers.js";
-import { textResult } from "../src/mcp/result.js";
+import { textResult, type ToolContent, type ToolResult } from "../src/mcp/result.js";
 import { seeTool } from "../src/mcp/tools/see.js";
 import { actTool } from "../src/mcp/tools/act.js";
 import { extractTool } from "../src/mcp/tools/extract.js";
@@ -61,6 +61,7 @@ import { diagnoseTool } from "../src/mcp/tools/diagnose.js";
 import { auditUrlTool } from "../src/mcp/tools/audit-url.js";
 import { exploreUrlTool } from "../src/mcp/tools/explore-url.js";
 import type { Persona } from "../src/core/types.js";
+import { textOf } from "./helpers/reply-text.js";
 
 const JP = {
   id: "jp-japanese-pro-desktop",
@@ -195,7 +196,7 @@ describe("withPersonaNotice", () => {
 });
 
 describe("every page tool says when its persona was not found", () => {
-  const cases: Array<[string, (args: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }>, Record<string, unknown>]> = [
+  const cases: Array<[string, (args: Record<string, unknown>) => Promise<ToolResult<ToolContent>>, Record<string, unknown>]> = [
     ["see", seeTool.handler, { url: "https://example.com" }],
     ["act", actTool.handler, { url: "https://example.com", steps: [] }],
     ["extract", extractTool.handler, { url: "https://example.com", instruction: "title" }],
@@ -205,7 +206,7 @@ describe("every page tool says when its persona was not found", () => {
 
   it.each(cases)("%s", async (_name, handler, args) => {
     const res = await handler({ ...args, persona: "ghost" });
-    expect(res.content.at(-1)!.text).toBe(NOT_FOUND);
+    expect(textOf(res.content.at(-1))).toBe(NOT_FOUND);
     const ok = await handler({ ...args, persona: JP.id });
     expect(ok.content).toHaveLength(1);
   });

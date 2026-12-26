@@ -772,6 +772,7 @@ The lightest tool in the kit. Call it when you want to ask "what's on this page 
   "include_dom": true,
   "include_console": true,
   "diagnostics": "summary",             // the default; "full" puts every request, cookie and storage key in the reply
+  "inline_image": true,                 // put the screenshot in the reply; default false
   "headless": true,
   "timeout_ms": 30000                   // 100 to 600000
 }
@@ -782,6 +783,8 @@ In every page tool, `timeout_ms` is kept between 100 ms and 10 minutes, an `act`
 Every page tool also takes `persona`, an id from `list_personas`. It sets the viewport, locale, timezone and network speed: a page opened as a `3g` persona loads at 1.6 Mbps, so a 1 MB page takes about 5 seconds. Pass `network_profile: "none"` to keep the persona and load at full speed.
 
 Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (post-redirect), `title`, `dom` (interactive count + headings + summary), `console.errors`, `screenshot` (path, sha256, width and height), `diagnostics`, and `note` (the goal answer when set). Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
+
+With `inline_image: true`, a `see` or `act` reply also holds the screenshot as a JPEG of at most 1 MB, for a client whose model can look at images. A page taller than about 1,700 px is cut into parts of 1,400 px at full size, because text on a long page scaled down to one image cannot be read. The reply holds part 1, or the one `image_part` names, and gives the files of all the parts. A window wider than 1,568 px is scaled down, and the reply says so. For `act` it is the screenshot taken after the last step. Set `PIXELCHECK_INLINE_IMAGE=1` to make it the default. An error reply holds no image; it names the file.
 
 In a `see` or `act` reply, `diagnostics` is short:
 
@@ -1006,6 +1009,7 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 | `ANTHROPIC_API_KEY` | unset | Key for the tools and audits that call a model. `see`, `act` with fixed steps, `doctor` and the list tools work without it. |
 | `PIXELCHECK_HOME` | `~/.pixelcheck` | Folder for PixelCheck's own files: caches, the cost ledger, per-call artifacts and notices. |
 | `PIXELCHECK_DIAGNOSTICS` | `summary` | `full` puts all page diagnostics in the replies of `see` and `act`, in place of a one-line summary and the path of a file. A call's `diagnostics` argument wins over it. |
+| `PIXELCHECK_INLINE_IMAGE` | unset | `1` puts the screenshot in the replies of `see` and `act` as an image. A call's `inline_image` argument wins over it. |
 | `PIXELCHECK_ALLOW_PRIVATE` | unset | `1` lets the tools open private network addresses, but not this machine or link-local addresses (169.254.0.0/16, fe80::/10). `localhost`, `127.0.0.1` and `[::1]` open without it; `0.0.0.0` and this machine's own network addresses stay refused, and a page from another site still cannot reach this machine's servers. Restart the MCP server after changing it. |
 | `PIXELCHECK_ALLOW_HOSTS` | unset | Hosts the tools may open, and pages may reach, even when they are private: a comma-separated list of `host` or `host:port`, such as `staging.internal, 10.0.0.5:8080`. A link-local address opens only when an entry names the address itself. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). Over plain http and `ws` it does not open that port to pages from elsewhere; an `https` or `wss` port it names takes a connection from any page, because the guard cannot read inside TLS. An entry that is none of these is ignored, and a refusal names it. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it. |
 | `PIXELCHECK_BLOCK_LOOPBACK` | unset | `1` refuses `localhost`, `127.0.0.1`, `[::1]` and every other address of this machine, whatever else is set. Restart the MCP server after changing it. |

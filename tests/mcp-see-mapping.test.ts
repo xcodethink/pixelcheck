@@ -14,6 +14,7 @@ vi.mock("../src/core/persona.js", () => ({
 import { seeTool } from "../src/mcp/tools/see.js";
 import { see } from "../src/core/primitives/see.js";
 import { loadPersonas } from "../src/core/persona.js";
+import { textOf } from "./helpers/reply-text.js";
 
 const mockSee = vi.mocked(see);
 const mockLoadPersonas = vi.mocked(loadPersonas);
@@ -41,7 +42,7 @@ describe("MCP see — arg mapping + persona resolution", () => {
 
   it("returns a stamped (schema_version) JSON ToolResult", async () => {
     const res = await seeTool.handler({ url: "https://example.com" });
-    const body = JSON.parse(res.content[0]!.text);
+    const body = JSON.parse(textOf(res.content[0]));
     expect(body.schema_version).toBeDefined();
     expect(body.ok).toBe(true);
   });
@@ -121,6 +122,6 @@ describe("MCP see — arg mapping + persona resolution", () => {
     expect(lastOpts().persona).toBeUndefined();
     // The call still runs; the reply's last block says the persona was not applied.
     expect(res.content).toHaveLength(2);
-    expect(res.content[1]!.text).toMatch(/^Persona "ghost" was not found, so this call used no persona/);
+    expect(textOf(res.content[1])).toMatch(/^Persona "ghost" was not found, so this call used no persona/);
   });
 });

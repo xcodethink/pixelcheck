@@ -22,7 +22,7 @@ import type { ToolContent } from "../src/mcp/result.js";
 import { ALL_TOOLS, makeCallToolHandler } from "../src/mcp/server.js";
 import { seeTool } from "../src/mcp/tools/see.js";
 
-function real(name: string): ToolDefinition {
+function real(name: string): ToolDefinition<ToolContent> {
   const tool = ALL_TOOLS.find((t) => t.name === name);
   if (!tool) throw new Error(`no tool ${name}`);
   return tool;

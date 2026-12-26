@@ -19,6 +19,7 @@ import * as path from "node:path";
 import { act, type ActStep } from "../../src/core/primitives/act.js";
 import { buildDefaultRegistry } from "../../src/mcp/server.js";
 import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
+import { textOf } from "../helpers/reply-text.js";
 
 const COOKIE_NAMES = ["app_session", "sid", "connect.sid", "PHPSESSID", "JSESSIONID", "access_token", "csrftoken", "remember_token"];
 const COOKIE_VALUES = COOKIE_NAMES.map((n) => `wbx-cookie-${n.replace(".", "-")}-4d1e`);
@@ -94,7 +95,7 @@ describe("act after a sign-in", () => {
     const tool = buildDefaultRegistry().get("act")!;
     const reply = await tool.handler({ url: `${fixture.url}/sign-in.html`, steps: STEPS });
     expect(leaks(JSON.stringify(reply))).toEqual([]);
-    const { file } = (JSON.parse(reply.content[0]!.text) as { diagnostics: { file: string } }).diagnostics;
+    const { file } = (JSON.parse(textOf(reply.content[0])) as { diagnostics: { file: string } }).diagnostics;
     const written = fs.readFileSync(file, "utf8");
     expect(written).toContain("PHPSESSID");
     expect(leaks(written)).toEqual([]);

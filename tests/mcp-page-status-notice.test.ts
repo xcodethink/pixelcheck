@@ -24,6 +24,7 @@ import { seeTool } from "../src/mcp/tools/see.js";
 import { actTool } from "../src/mcp/tools/act.js";
 import { extractTool } from "../src/mcp/tools/extract.js";
 import { diagnoseTool } from "../src/mcp/tools/diagnose.js";
+import { textOf } from "./helpers/reply-text.js";
 
 const URL_FINAL = "https://example.com/missing";
 
@@ -202,7 +203,7 @@ describe("the page tools end their reply with it", () => {
     expect(res.content).toHaveLength(2);
     expect(res.content[1]).toEqual({ type: "text", text: NOT_FOUND });
     // The result block is the result as before: no field was added.
-    expect(JSON.parse(res.content[0]!.text as string)).not.toHaveProperty("http_status");
+    expect(JSON.parse(textOf(res.content[0]))).not.toHaveProperty("http_status");
 
     state.reply = reply([doc(URL_FINAL, 200)]);
     expect((await handler(args)).content).toHaveLength(1);

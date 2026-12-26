@@ -1,6 +1,6 @@
 {
   "note": "Type errors per test file, checked by scripts/check-test-types.ts. Counts may only go down; lower them with `npm run typecheck:tests -- --update` when you fix errors. New files must have none.",
-  "total": 111,
+  "total": 110,
   "files": {
     "tests/agent-loop.test.ts": 5,
     "tests/benchmark-executor.test.ts": 9,
@@ -16,7 +16,6 @@
     "tests/integration/playwright/stagehand-smoke.test.ts": 1,
     "tests/integration/playwright/wcag-axe.test.ts": 1,
     "tests/integration/primitives-real-browser.test.ts": 1,
-    "tests/list-capabilities.test.ts": 1,
     "tests/mcp-failure-reply.test.ts": 7,
     "tests/mcp-see-mapping.test.ts": 1,
     "tests/notify.test.ts": 1,

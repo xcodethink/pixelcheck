@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The screenshot can be in the reply.** `see` and `act` take
+  `inline_image: true` and put it in the reply as a JPEG, so its file need
+  not be opened in a second call. A page taller than about 1,700 px is cut
+  into parts at full size: the reply holds the first, or the one
+  `image_part` names, and gives the files of all. `inline_image` in the
+  result says which rows it shows. `PIXELCHECK_INLINE_IMAGE=1` makes it the
+  default. An image is at most 1 MB. Fields that are masked in the
+  screenshot are masked in the image. An error reply holds no image.
 - `navigated_to` on an `act` step: the page's address after the step, when
   the step changed it.
 - `layout.horizontal_scrollable`, on a page wider than the window: whether a
@@ -77,6 +85,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Installing from Git Bash on Windows gets the browser.** The install step
+  unpacked the browser with the `unzip` or `tar` it found first, which in
+  Git Bash is Git's own, and neither could. It now uses the `tar` that comes
+  with Windows. When an install step fails, the message says why.
 - The help link for WCAG 4.1.1 opened a missing page.
 - Shell completions: a backslash in a description is escaped for zsh and
   fish.

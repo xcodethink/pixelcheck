@@ -9,7 +9,7 @@ import * as fs from "node:fs";
 import { defaultPersona, loadPersonas, resolvePersonasDir } from "../core/persona.js";
 import type { SeePersonaHints } from "../core/primitives/see.js";
 import type { Persona } from "../core/types.js";
-import { stripAnsi, type ToolResult } from "./result.js";
+import { stripAnsi, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { withNotice } from "./startup.js";
 import type { ToolCallContext } from "./registry.js";
 
@@ -183,10 +183,10 @@ export interface NamedPersona {
  * changed. `personasOf` says where the call names its personas: by default
  * the top-level `persona` argument.
  */
-export function withPersonaNotice(
-  handler: (args: Record<string, unknown>, ctx?: ToolCallContext) => Promise<ToolResult>,
+export function withPersonaNotice<C extends ToolContent = TextContent>(
+  handler: (args: Record<string, unknown>, ctx?: ToolCallContext) => Promise<ToolResult<C>>,
   personasOf: (args: Record<string, unknown>) => NamedPersona[] = (args) => [{ id: personaArg(args) }],
-): (args: Record<string, unknown>, ctx?: ToolCallContext) => Promise<ToolResult> {
+): (args: Record<string, unknown>, ctx?: ToolCallContext) => Promise<ToolResult<C | TextContent>> {
   return async (args, ctx) => {
     const result = await handler(args, ctx);
     const notices: string[] = [];

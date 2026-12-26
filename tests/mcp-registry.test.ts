@@ -21,6 +21,7 @@ import * as path from "node:path";
 import { ToolRegistry, type ToolDefinition } from "../src/mcp/registry.js";
 import { ALL_TOOLS, buildDefaultRegistry } from "../src/mcp/server.js";
 import type { ToolResult } from "../src/mcp/result.js";
+import { textOf } from "./helpers/reply-text.js";
 
 const VALID_KINDS = new Set(["preset", "primitive", "meta"]);
 const VALID_SIDE_EFFECTS = new Set([
@@ -260,7 +261,7 @@ describe("registry routing smoke", () => {
     const result = await tool!.handler({});
     expect(result.isError).toBeUndefined();
     expect(result.content).toHaveLength(1);
-    const text = result.content[0]!.text;
+    const text = textOf(result.content[0]);
     // list_personas returns a top-level JSON array of summaries.
     const parsed = JSON.parse(text) as Array<{ id: string }>;
     expect(Array.isArray(parsed)).toBe(true);
@@ -278,6 +279,6 @@ describe("registry routing smoke", () => {
       scenarios_dir: "/tmp/definitely-no-scenarios-here-" + Date.now(),
     });
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]!.text).toMatch(/no scenarios directory/);
+    expect(textOf(result.content[0])).toMatch(/no scenarios directory/);
   });
 });

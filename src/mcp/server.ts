@@ -126,7 +126,7 @@ for (const p of buildRedactPatterns([])) registerSecret(p);
  * Exported so unit tests can iterate and assert per-tool invariants
  * without spinning up the transport.
  */
-export const ALL_TOOLS: readonly ToolDefinition[] = [
+export const ALL_TOOLS: readonly ToolDefinition<ToolContent>[] = [
   auditUrlTool,
   exploreUrlTool,
   seeTool,
@@ -144,8 +144,8 @@ export const ALL_TOOLS: readonly ToolDefinition[] = [
 ];
 
 /** Build a fresh registry containing every shipped tool. */
-export function buildDefaultRegistry(): ToolRegistry {
-  const registry = new ToolRegistry();
+export function buildDefaultRegistry(): ToolRegistry<ToolContent> {
+  const registry = new ToolRegistry<ToolContent>();
   registry.registerAll(ALL_TOOLS);
   return registry;
 }

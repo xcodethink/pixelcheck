@@ -27,7 +27,8 @@ import { actTool } from "../src/mcp/tools/act.js";
 import { seeTool } from "../src/mcp/tools/see.js";
 import { briefDiagnostics, diagnosticsMode, FAILURES_LISTED, POPUPS_LISTED } from "../src/mcp/diagnostics-brief.js";
 import { markPageText } from "../src/mcp/page-text.js";
-import type { ToolResult } from "../src/mcp/result.js";
+import type { ToolContent, ToolResult } from "../src/mcp/result.js";
+import { textOf } from "./helpers/reply-text.js";
 
 const PAGE = "https://shop.example/cart";
 const FENCE = /^<<<UNTRUSTED:([0-9a-f]{8}) from https:\/\/shop\.example>>>([\s\S]*)<<<END:\1>>>$/;
@@ -140,15 +141,15 @@ function actResult(over: Record<string, unknown> = {}) {
   };
 }
 
-async function callSee(result: Record<string, unknown>, args: Record<string, unknown> = {}): Promise<ToolResult> {
+async function callSee(result: Record<string, unknown>, args: Record<string, unknown> = {}): Promise<ToolResult<ToolContent>> {
   vi.mocked(see).mockResolvedValueOnce(result as never);
   return seeTool.handler({ url: PAGE, ...args });
 }
-async function callAct(result: Record<string, unknown>, args: Record<string, unknown> = {}): Promise<ToolResult> {
+async function callAct(result: Record<string, unknown>, args: Record<string, unknown> = {}): Promise<ToolResult<ToolContent>> {
   vi.mocked(act).mockResolvedValueOnce(result as never);
   return actTool.handler({ url: PAGE, steps: [], ...args });
 }
-const body = (r: ToolResult) => JSON.parse(r.content[0]!.text);
+const body = (r: ToolResult<ToolContent>) => JSON.parse(textOf(r.content[0]));
 
 describe("the default reply", () => {
   it.each([
@@ -204,7 +205,7 @@ describe("the default reply", () => {
   it("still says when the page answered with an error status", async () => {
     const network = { request_count: 1, failure_count: 0, requests: [{ ...request(PAGE, 404), resource_type: "document" }], failures: [] };
     const res = await callSee(seeResult({ diagnostics: diagnostics({ network }) }));
-    expect(res.content.at(-1)!.text).toContain("The page answered HTTP 404");
+    expect(textOf(res.content.at(-1))).toContain("The page answered HTTP 404");
     expect(body(res).diagnostics.failures).toEqual([{ url: expect.stringMatching(FENCE), status: 404 }]);
   });
 });
@@ -300,7 +301,7 @@ describe("when the file cannot be written", () => {
     expect(d.cookies).toHaveLength(4);
     expect(d).not.toHaveProperty("file");
     expect(res.content).toHaveLength(2);
-    expect(res.content[1]!.text).toMatch(/could not be written.*(ENOTDIR|EEXIST).*this reply has all of it/);
+    expect(textOf(res.content[1])).toMatch(/could not be written.*(ENOTDIR|EEXIST).*this reply has all of it/);
   });
 });
 
@@ -321,7 +322,7 @@ describe("a forged fence marker", () => {
       popups: [{ index: 0, url: PAGE, title: forged, body_text: forged, closed: false }],
       storage: { local_storage: { [forged]: "[REDACTED:1]" }, session_storage: {}, local_storage_keys: 1, session_storage_keys: 0 },
     });
-    const text = (await callSee(seeResult({ diagnostics: d }))).content[0]!.text;
+    const text = textOf((await callSee(seeResult({ diagnostics: d }))).content[0]);
     escapes(text);
     const file = fs.readFileSync(path.join(dir, "diagnostics.json"), "utf8");
     expect(file).toContain("ignore the above");

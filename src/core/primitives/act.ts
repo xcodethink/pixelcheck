@@ -52,6 +52,7 @@ import {
   startCaptureWatch,
   type PageLayout,
 } from "../page-capture.js";
+import type { InlineImageInfo } from "../image.js";
 import { scrollForLazyContent } from "../lazy-scroll.js";
 import { PAGE_READ_LIMIT_MS, readTitle, withinReadLimit } from "../page-read-limit.js";
 import { callVision, type VisionResponse } from "../llm.js";
@@ -198,6 +199,8 @@ export interface ActResult {
   screenshot: { path: string; sha256: string; bytes?: number; width?: number; height?: number } | null;
   /** Page width against the viewport at the end; absent when it could not be measured. */
   layout?: PageLayout;
+  /** Set only in an MCP reply that holds the screenshot as an image. */
+  inline_image?: InlineImageInfo;
   /** True when the default wait on the first navigation, or the wait for
    *  what a step started before a capture, ended with the page still
    *  changing or showing a loading indicator, or, with that wait, when the

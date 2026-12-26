@@ -15,6 +15,7 @@ import type { AddressInfo } from "node:net";
 
 import { actTool } from "../../src/mcp/tools/act.js";
 import { seeTool } from "../../src/mcp/tools/see.js";
+import { textOf } from "../helpers/reply-text.js";
 
 /** 1.6 Mbps down. */
 const SLOW = "vn-vietnamese-free-mobile";
@@ -49,7 +50,7 @@ afterAll(async () => {
 /** How long the page took to its load event, as the reply's diagnostics have it. */
 async function loadMs(tool: typeof seeTool, args: Record<string, unknown>): Promise<number> {
   const res = await tool.handler({ url: base, diagnostics: "full", include_dom: false, full_page: false, ...args });
-  const reply = JSON.parse(res.content[0]!.text) as {
+  const reply = JSON.parse(textOf(res.content[0])) as {
     status: string;
     persona_id: string;
     diagnostics: { performance: { load_ms: number } };

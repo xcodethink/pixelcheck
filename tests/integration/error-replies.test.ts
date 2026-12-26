@@ -14,8 +14,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { buildDefaultRegistry } from "../../src/mcp/server.js";
-import type { ToolResult } from "../../src/mcp/result.js";
 import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
+import { textOf } from "../helpers/reply-text.js";
 
 const ENV_KEYS = ["ANTHROPIC_API_KEY", "PIXELCHECK_HOME", "PIXELCHECK_ALLOW_PRIVATE"] as const;
 const savedEnv: Record<string, string | undefined> = {};
@@ -53,8 +53,8 @@ afterAll(async () => {
 
 /** Call a tool and return its failure reply's `error`, checking the reply's shape. */
 async function failure(tool: string, args: Record<string, unknown>): Promise<string> {
-  const r: ToolResult = await registry.get(tool)!.handler(args);
-  const text = r.content[0]!.text;
+  const r = await registry.get(tool)!.handler(args);
+  const text = textOf(r.content[0]);
   expect(r.isError).toBe(true);
   expect(text).not.toMatch(/\u001b\[/);
   expect(text).not.toMatch(/Call log/);

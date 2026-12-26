@@ -196,6 +196,21 @@ server's environment, puts the full object in the reply and writes no file;
 the argument wins over the variable. When the file cannot be written the
 reply holds the full object too, and a line after the JSON says why.
 
+### The image in a `see` or `act` reply
+
+When the call asked for the screenshot in the reply (`inline_image: true`, or
+`PIXELCHECK_INLINE_IMAGE=1`), the reply has a text block and an image block
+after the JSON, and the result has `inline_image`:
+
+- `part` and `parts`: which part of the screenshot it is, from 1 at the top.
+- `y` and `rows`: the first row of the screenshot it shows, and how many.
+- `width` and `height`: the image's own size, smaller than what it shows when
+  it was scaled down.
+
+The parts are `image-part-1.jpg` and so on in the call's `artifacts_dir`. A
+reply that has no image although one was asked for says why and has no
+`inline_image`. The library never sets the field.
+
 ### Page text in MCP replies is fenced
 
 In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
@@ -307,8 +322,8 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   `diagnostics.network`, `cookies`, `storage` and `performance` are no longer
   there by default; `summary`, `failures` and `file` stand for them (see
   "Diagnostics in the replies of `see` and `act`" above). The published
-  schemas only gained optional fields: these three, `navigated_to` on
-  an `act` step, and `horizontal_scrollable` in `layout`. The library's results have `diagnostics` as in 2.x.
+  schemas only gained optional fields: these three, `inline_image`,
+  `navigated_to` on an `act` step, and `horizontal_scrollable` in `layout`. The library's results have `diagnostics` as in 2.x.
   **Migration**: a consumer that reads those four fields from
   an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
   in the server's environment, or reads them from the JSON at

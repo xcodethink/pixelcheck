@@ -811,6 +811,18 @@ export const SeeScreenshotSchema = z.object({
   bytes: z.number().int().positive().optional(),
 });
 
+/** The image in an MCP reply, when the call asked for one. Not set by the
+ *  library. `y` and `rows` say which rows of the screenshot it shows;
+ *  `width` and `height` are its own size. */
+export const InlineImageSchema = z.object({
+  part: z.number().int().positive(),
+  parts: z.number().int().positive(),
+  y: z.number().int().nonnegative(),
+  rows: z.number().int().positive(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+
 /** Page geometry measured after load. `scroll_width` is the larger of the
  *  scroll widths of `html` and `body`, so content cut off by
  *  `overflow-x: hidden` counts the same whether that is set on `html`, on
@@ -881,6 +893,8 @@ export const SeeResultSchema = z.object({
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
+  /** Added in 3.0.0. In an MCP reply that holds the screenshot as an image. */
+  inline_image: InlineImageSchema.optional(),
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
   note: z.string().nullable(),
@@ -1010,6 +1024,8 @@ export const ActResultSchema = z.object({
   dom: SeeDomSchema.nullable(),
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
+  /** Added in 3.0.0. In an MCP reply that holds the screenshot as an image. */
+  inline_image: InlineImageSchema.optional(),
   layout: PageLayoutSchema.optional(),
   may_still_be_loading: MayStillBeLoadingField,
   persona_id: z.string(),

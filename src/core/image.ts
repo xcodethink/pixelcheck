@@ -238,23 +238,22 @@ export const MULTI_IMAGE_PROMPT_NOTE =
  * top to bottom. Consecutive slices overlap by about
  * {@link SLICE_OVERLAP_RATIO} of a slice and the last one ends at the
  * bottom, so every row of the page is in at least one slice. Up to
- * {@link MAX_SLICES} slices of {@link SLICE_HEIGHT} px are used; a page too
- * tall for that gets {@link MAX_SLICES} taller slices instead of gaps.
- * Exported for tests.
+ * `maxSlices` slices of {@link SLICE_HEIGHT} px are used; a page too
+ * tall for that gets `maxSlices` taller slices instead of gaps.
  */
-export function sliceRegions(height: number): Array<{ top: number; height: number }> {
+export function sliceRegions(height: number, maxSlices = MAX_SLICES): Array<{ top: number; height: number }> {
   if (height <= 0) return [];
   const idealStride = Math.max(1, Math.floor(SLICE_HEIGHT * (1 - SLICE_OVERLAP_RATIO)));
   const needed = Math.max(1, Math.ceil(Math.max(0, height - SLICE_HEIGHT) / idealStride) + 1);
   let sliceHeight = SLICE_HEIGHT;
   let stride = idealStride;
-  if (needed > MAX_SLICES) {
+  if (needed > maxSlices) {
     // n slices of height h, each starting (1 - overlap) * h below the last,
     // span h * (1 + (n - 1) * (1 - overlap)) rows.
-    sliceHeight = Math.ceil(height / (1 + (MAX_SLICES - 1) * (1 - SLICE_OVERLAP_RATIO)));
+    sliceHeight = Math.ceil(height / (1 + (maxSlices - 1) * (1 - SLICE_OVERLAP_RATIO)));
     stride = Math.max(1, Math.floor(sliceHeight * (1 - SLICE_OVERLAP_RATIO)));
   }
-  const count = Math.min(needed, MAX_SLICES);
+  const count = Math.min(needed, maxSlices);
   const regions: Array<{ top: number; height: number }> = [];
   for (let i = 0; i < count; i++) {
     // The last slice always ends at the bottom of the page.
@@ -319,4 +318,77 @@ export async function compressForVisionMulti(
   }
 
   return images;
+}
+
+/** One part of a screenshot as a JPEG. */
+export interface ImagePart {
+  jpeg: Buffer;
+  /** The rows of the screenshot it shows: the first, and how many. */
+  y: number;
+  rows: number;
+  /** The size of the JPEG, smaller than what it shows when it was scaled down. */
+  width: number;
+  height: number;
+}
+
+export interface ScreenshotParts {
+  /** The screenshot's own size. */
+  width: number;
+  height: number;
+  parts: ImagePart[];
+}
+
+/** Which part of the screenshot an MCP reply holds as an image. */
+export interface InlineImageInfo {
+  part: number;
+  parts: number;
+  /** First row of the screenshot the image shows, and how many rows it shows. */
+  y: number;
+  rows: number;
+  /** The image's own size, smaller than what it shows when it was scaled down. */
+  width: number;
+  height: number;
+}
+
+/** Parts a screenshot is cut into at most. 20 cover 22,680 px at full size. */
+const MAX_PARTS = 20;
+
+/** JPEG quality and longest width to try, in order, until a part is small enough. */
+const PART_ATTEMPTS = [
+  { quality: 70, maxWidth: MAX_LONG_EDGE },
+  { quality: 55, maxWidth: MAX_LONG_EDGE },
+  { quality: 55, maxWidth: 1280 },
+] as const;
+
+/**
+ * A screenshot as JPEGs a model can read: cut as {@link sliceRegions} says,
+ * at full size unless a side is longer than {@link MAX_LONG_EDGE}, and each
+ * at most `maxBytes` large where that can be reached by lowering the
+ * quality and then the width. A part that is still larger is returned as it
+ * is; the caller decides. Throws when the image cannot be read.
+ */
+export async function screenshotParts(input: Buffer, maxBytes: number): Promise<ScreenshotParts> {
+  const { default: sharp } = (await import("sharp")) as unknown as {
+    default: (input: Buffer, options?: import("sharp").SharpOptions) => import("sharp").Sharp;
+  };
+  // Decoded once: cutting each part from the PNG would decode it every time.
+  const { data, info } = await sharp(input).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width, height, channels } = info;
+  const regions = height <= SLICE_TRIGGER_HEIGHT ? [{ top: 0, height }] : sliceRegions(height, MAX_PARTS);
+  const parts: ImagePart[] = [];
+  for (const region of regions) {
+    const rowBytes = width * channels;
+    const rows = data.subarray(region.top * rowBytes, (region.top + region.height) * rowBytes);
+    let part: ImagePart | undefined;
+    for (const { quality, maxWidth } of PART_ATTEMPTS) {
+      const out = await sharp(rows, { raw: { width, height: region.height, channels } })
+        .resize({ width: maxWidth, height: MAX_LONG_EDGE, fit: "inside", withoutEnlargement: true })
+        .jpeg({ quality })
+        .toBuffer({ resolveWithObject: true });
+      part = { jpeg: out.data, y: region.top, rows: region.height, width: out.info.width, height: out.info.height };
+      if (out.data.length <= maxBytes) break;
+    }
+    parts.push(part!);
+  }
+  return { width, height, parts };
 }

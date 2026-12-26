@@ -22,9 +22,10 @@ import {
   type WaitFor,
 } from "../../core/primitives/see.js";
 import { SeeResultSchema } from "../../core/result-schema.js";
-import { stampedTextResult, type ToolResult } from "../result.js";
+import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import { pageStatusNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
+import { INLINE_IMAGE_ARGS, inlineImage, wantedPart, withInlineImage } from "../inline-image.js";
 import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
 import { requireString, loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
@@ -70,6 +71,7 @@ const inputSchema = {
       type: "boolean",
       description: `Include captured console errors: the first ${CONSOLE_ERRORS_KEPT} distinct ones, with errors_count counting all of them. Default true.`,
     },
+    ...INLINE_IMAGE_ARGS,
     diagnostics: DIAGNOSTICS_ARG,
     timeout_ms: {
       type: "number",
@@ -108,7 +110,7 @@ function parseWaitFor(value: unknown): WaitFor | undefined {
   return { type: "selector", selector: value };
 }
 
-async function handler(args: Record<string, unknown>): Promise<ToolResult> {
+async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
   const url = requireString(args.url, "url");
   const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
   await assertSafeUrlResolved(url);
@@ -138,12 +140,14 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (w && h) opts.viewport = { width: w, height: h };
 
   const result = await see(opts);
-  const reply = pageReply(result, diagnosticsMode(args.diagnostics));
-  const stamped = withNotice(stampedTextResult("SeeResult", SeeResultSchema, reply.result), reply.notice);
+  const image = await inlineImage(result, wantedPart(args));
+  const reply = pageReply(image.result, diagnosticsMode(args.diagnostics));
+  const text = stampedTextResult("SeeResult", SeeResultSchema, reply.result);
+  const stamped = withNotice(withInlineImage(text, image.blocks), reply.notice);
   return withNotice(stamped, pageStatusNotice(result));
 }
 
-export const seeTool: ToolDefinition = {
+export const seeTool: ToolDefinition<ToolContent> = {
   name: "see",
   description:
     "Look at a URL once and return a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups), plus an optional vision note. Lightweight primitive: 0 LLM cost when goal is omitted, 2 vision calls when set. Faster than audit_url / explore_url for one-shot inspection. goal needs ANTHROPIC_API_KEY; without it no key is needed. Each call opens a new browser: cookies, logins and page state are not kept between calls.",

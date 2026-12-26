@@ -22,9 +22,10 @@ import {
 } from "../../core/primitives/act.js";
 import type { WaitFor } from "../../core/primitives/see.js";
 import { ActResultSchema } from "../../core/result-schema.js";
-import { stampedTextResult, type ToolResult } from "../result.js";
+import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import { pageStatusNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
+import { INLINE_IMAGE_ARGS, inlineImage, wantedPart, withInlineImage } from "../inline-image.js";
 import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
 import { requireString, loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
@@ -152,6 +153,7 @@ const inputSchema = {
       type: "boolean",
       description: `Include captured console errors: the first ${CONSOLE_ERRORS_KEPT} distinct ones, with errors_count counting all of them. Default true.`,
     },
+    ...INLINE_IMAGE_ARGS,
     diagnostics: DIAGNOSTICS_ARG,
     timeout_ms: {
       type: "number",
@@ -285,7 +287,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
   }
 }
 
-async function handler(args: Record<string, unknown>): Promise<ToolResult> {
+async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
   const url = requireString(args.url, "url");
   const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
   await assertSafeUrlResolved(url);
@@ -322,12 +324,14 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (w && h) opts.viewport = { width: w, height: h };
 
   const result = await act(opts);
-  const reply = pageReply(result, diagnosticsMode(args.diagnostics));
-  const stamped = withNotice(stampedTextResult("ActResult", ActResultSchema, reply.result), reply.notice);
+  const image = await inlineImage(result, wantedPart(args));
+  const reply = pageReply(image.result, diagnosticsMode(args.diagnostics));
+  const text = stampedTextResult("ActResult", ActResultSchema, reply.result);
+  const stamped = withNotice(withInlineImage(text, image.blocks), reply.notice);
   return withNotice(stamped, pageStatusNotice(result));
 }
 
-export const actTool: ToolDefinition = {
+export const actTool: ToolDefinition<ToolContent> = {
   name: "act",
   description:
     "Execute a sequence of actions on a URL: goto / click / fill / press / wait / wait_for / scroll / screenshot, plus AI steps `act` (Stagehand natural language) and `note` (one vision call). Returns per-step status, final DOM summary, console errors, and a final screenshot. Engine auto-selects: Stagehand only if any step.type='act'. The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key. Each call opens a new browser: cookies, logins and page state are not kept between calls. Do a login and the steps that need it in one act call.",

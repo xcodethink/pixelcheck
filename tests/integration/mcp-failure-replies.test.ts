@@ -20,8 +20,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { buildDefaultRegistry } from "../../src/mcp/server.js";
-import { FAILURE_REPLY_MAX_CHARS, type ToolResult } from "../../src/mcp/result.js";
+import { FAILURE_REPLY_MAX_CHARS, type ToolContent, type ToolResult } from "../../src/mcp/result.js";
 import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
+import { textOf } from "../helpers/reply-text.js";
 
 const ENV_KEYS = [
   "ANTHROPIC_API_KEY",
@@ -107,8 +108,8 @@ function screenshotPaths(parsed: Record<string, unknown>): string[] {
   return out;
 }
 
-function expectFailureReply(result: ToolResult, url: string, reason: RegExp): void {
-  const body = result.content[0]!.text;
+function expectFailureReply(result: ToolResult<ToolContent>, url: string, reason: RegExp): void {
+  const body = textOf(result.content[0]);
   expect(result.isError, body.slice(0, 600)).toBe(true);
   expect(body.length).toBeLessThanOrEqual(FAILURE_REPLY_MAX_CHARS);
   const parsed = JSON.parse(body) as Record<string, unknown>;

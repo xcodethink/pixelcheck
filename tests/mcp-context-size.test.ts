@@ -27,9 +27,10 @@ import { toMcpTool } from "../src/mcp/annotations.js";
 import { ALL_TOOLS } from "../src/mcp/server.js";
 import { actTool } from "../src/mcp/tools/act.js";
 import { seeTool } from "../src/mcp/tools/see.js";
+import { textOf } from "./helpers/reply-text.js";
 
 /** All tools as `tools/list` sends them, in characters of JSON. */
-const TOOL_LIST_MAX = 31_500;
+const TOOL_LIST_MAX = 32_000;
 /** A `see` reply for an ordinary page: a few requests, cookies and storage keys. */
 const SEE_REPLY_MAX = 2_350;
 /** The same page after two steps. */
@@ -121,7 +122,7 @@ async function seeReply(n: typeof ORDINARY): Promise<number> {
   fs.mkdirSync(dir, { recursive: true });
   vi.mocked(see).mockResolvedValueOnce({ ...page(n), loaded_at: "2026-12-26T10:00:00.000Z", note: null } as never);
   const res = await seeTool.handler({ url: "https://shop.example/dashboard" });
-  return res.content.map((c) => c.text).join("\n").length;
+  return res.content.map(textOf).join("\n").length;
 }
 
 async function actReply(n: typeof ORDINARY): Promise<number> {
@@ -137,7 +138,7 @@ async function actReply(n: typeof ORDINARY): Promise<number> {
     ],
   } as never);
   const res = await actTool.handler({ url: "https://shop.example/dashboard", steps: [] });
-  return res.content.map((c) => c.text).join("\n").length;
+  return res.content.map(textOf).join("\n").length;
 }
 
 describe("context used by PixelCheck", () => {
