@@ -423,6 +423,7 @@ box, or `PIXELCHECK_SKIP_BROWSER_DOWNLOAD=1` — fetch them on demand with:
 ```bash
 npx pixelcheck install            # headless audits (default)
 npx pixelcheck install --headed   # also fetch full Chromium for --headed runs
+npx pixelcheck install ffmpeg     # only this one: headless-shell, ffmpeg or chromium
 ```
 
 You never need a bare `npx playwright install` — pixelcheck installs the exact

@@ -64,6 +64,7 @@ import {
   installFullChromium,
   resolveHeadlessShell,
 } from "./core/browser-install.js";
+import { INSTALL_COMPONENTS, installComponent } from "./core/install-components.js";
 import { pixelcheckHome, securePixelcheckHome } from "./core/home-dir.js";
 import { loadGlobalEnvFile } from "./core/global-env.js";
 import { loadProjectEnvFile } from "./core/project-env.js";
@@ -871,12 +872,20 @@ program
     "Download what pixelcheck needs: Chrome Headless Shell, and Playwright's ffmpeg for audit video. " +
       "Usually automatic via postinstall; run this if either is missing, or if the browser cannot be run.",
   )
+  .argument("[component]", `Install only this: ${INSTALL_COMPONENTS.join(", ")}`)
   .option(
     "--headed",
     "Also install full Chromium (only needed for `--headed` runs)",
   )
-  .action(async (installOpts: { headed?: boolean }) => {
+  .action(async (component: string | undefined, installOpts: { headed?: boolean }) => {
     const progress = (line: string) => console.log(chalk.gray(`  ${line}`));
+    if (component !== undefined) {
+      const r = installOpts.headed
+        ? { ok: false, exitCode: 2, message: "Name a component or pass --headed, not both. `pixelcheck install chromium` installs full Chromium alone." }
+        : await installComponent(component, { onProgress: progress });
+      console.log(r.ok ? chalk.green(`[OK] ${r.message}`) : chalk.red(`[FAIL] ${r.message}`));
+      process.exit(r.exitCode);
+    }
     let failed = false;
 
     if (!resolveHeadlessShell()?.present) {

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `pixelcheck install <component>` installs one thing by name:
+  `headless-shell`, `ffmpeg` or `chromium`. A name it does not know ends with
+  exit code 2 and the list of names.
+
 ### Changed
 
 - **Spending limits: a paid result is delivered, and calls running at the
