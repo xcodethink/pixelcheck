@@ -80,6 +80,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   walk did not show is listed instead of scored, and script errors are
   decided by what the browser recorded. The steps are kept in
   `~/.pixelcheck/audits` (`AUDIT_AUDITS_RETENTION_DAYS`).
+- **`session` can `export` what was seen in a session**, for an AI to write a
+  document from. The folder has the pages with how far each was covered
+  (`found`, `tried`, `seen`, `checked`), their screenshots, what was done, the
+  network calls with the names of their fields and no values, what was not
+  covered and why, and a template for the document. PixelCheck works the
+  levels out from its own record; the AI cannot set them. What was typed is
+  not in it.
 - **The interactive report shows the picture next to each issue**, of the step
   it was seen at, and opens it at full size. A run with one unit is shown
   expanded. A report by the calling AI says so at the top, gives the reason

@@ -433,10 +433,10 @@ export function redactUrl(input: string): string {
  */
 const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]{0,100}:\/\/[^\s"'<>`]+/gi;
 
-/** The punctuation at the end of `text` that ends a sentence rather than the URL before it. */
+/** The punctuation at the end of `text` that ends a sentence rather than the URL before it. The marker's own bracket belongs to the URL. */
 function trailingPunctuation(text: string): string {
   let end = text.length;
-  while (end > 0 && ".,;:!?)]}".includes(text[end - 1]!)) end--;
+  while (end > 0 && ".,;:!?)]}".includes(text[end - 1]!) && !text.endsWith(REDACTED, end)) end--;
   return text.slice(end);
 }
 

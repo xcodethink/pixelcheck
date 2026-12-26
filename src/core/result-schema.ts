@@ -1825,6 +1825,29 @@ export const SessionResultSchema = z.object({
   closed: z.array(z.string()).optional(),
   /** The saved profile this call deleted. Only after a `forget`. */
   forgotten: z.string().optional(),
+  /** The evidence this call wrote. Only after an `export`. */
+  exported: z
+    .object({
+      session: z.string(),
+      /** Holds `evidence.md`, `evidence.json`, `document-template.md` and `screenshots/`. */
+      folder: z.string(),
+      /** The calls to `see` and `act` it is about. */
+      steps: z.number().int().positive(),
+      /** How many pages of each level there are. PixelCheck works the level out from its own record. */
+      pages: z.object({
+        /** Seen, and something was done there whose result a `wait_for` step showed. */
+        checked: z.number().int().nonnegative(),
+        /** There are a screenshot and a summary. */
+        seen: z.number().int().nonnegative(),
+        /** Opened, and its content was not seen. */
+        tried: z.number().int().nonnegative(),
+        /** Only a link to it was seen. */
+        found: z.number().int().nonnegative(),
+      }),
+      screenshots: z.number().int().nonnegative(),
+      network_calls: z.number().int().nonnegative(),
+    })
+    .optional(),
   /** Sessions this call did not close, and why. `error_code` is set when one is still open. */
   not_closed: z.array(z.object({ name: z.string(), error: z.string(), error_code: z.string().optional() })).optional(),
   /** The open sessions of this server, oldest first; after a `close`, those that are left. */

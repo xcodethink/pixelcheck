@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { isInside, projectFolder, realOrGiven } from "../project-folder.js";
+import { entryAt, isInside, projectFolder, realOrGiven, refusedPlace } from "../project-folder.js";
 
 export interface TestFileTarget {
   /** From the project folder, or in full. Ends in `.spec.ts` or `.test.ts`. */
@@ -36,29 +36,6 @@ export class TestFileError extends Error {
   }
 }
 
-/** Folders whose content is not the project's own. */
-const NO_PLACE_FOR_TESTS = new Set([".git", "node_modules"]);
-
-/** What is at `p` itself, a link not followed; undefined for nothing, also below a file. */
-function entryAt(p: string): fs.Stats | undefined {
-  try {
-    return fs.lstatSync(p);
-  } catch {
-    return undefined;
-  }
-}
-
-/** The part of `p` that is there already, and the names after it. */
-function partThere(p: string): { there: string; missing: string[] } {
-  const missing: string[] = [];
-  let there = p;
-  while (!entryAt(there) && path.dirname(there) !== there) {
-    missing.unshift(path.basename(there));
-    there = path.dirname(there);
-  }
-  return { there, missing };
-}
-
 /** Check where a test is to be written. Throws a {@link TestFileError} that says what to change. */
 export function checkTestFile({ file, overwrite, toReplace = "overwrite: true" }: TestFileTarget): TestFile {
   const refuse = (why: string): never => {
@@ -74,17 +51,13 @@ export function checkTestFile({ file, overwrite, toReplace = "overwrite: true" }
     return refuse('name a test file that ends in .spec.ts or .test.ts, such as "tests/e2e/checkout.spec.ts"');
   }
   const full = path.resolve(project, file);
-  const outside = `it is not in ${project}, the only folder tests are saved in`;
-  if (!isInside(project, full)) return refuse(outside);
-  if (path.relative(project, full).split(path.sep).some((part) => NO_PLACE_FOR_TESTS.has(part.toLowerCase()))) {
-    return refuse("that folder is not a place for tests of the project");
-  }
   const there = entryAt(full);
-  if (there?.isSymbolicLink()) return refuse("it is a link to another file. Give the file itself");
-  // Where it will be once it is written: links in the part that is there are followed.
-  const { there: base, missing } = partThere(full);
-  if (!fs.existsSync(base) || !isInside(project, path.join(fs.realpathSync(base), ...missing))) return refuse(outside);
-  if (missing.length > 0 && !fs.statSync(base).isDirectory()) return refuse(`${path.basename(base)} is a file, not a folder`);
+  // A link in the project is refused as one, wherever it leads.
+  if (there?.isSymbolicLink() && isInside(project, full)) return refuse("it is a link to another file. Give the file itself");
+  const refused = refusedPlace(project, full);
+  if (refused?.why === "outside") return refuse(`it is not in ${project}, the only folder tests are saved in`);
+  if (refused?.why === "not_its_own") return refuse("that folder is not a place for tests of the project");
+  if (refused?.why === "below_a_file") return refuse(`${refused.file} is a file, not a folder`);
   if (there && !there.isFile()) return refuse("it is there and is not a file");
   if (there && !overwrite) return refuse(`it is already there. Choose another name, or pass ${toReplace} to replace it`);
   return { path: full, shown: path.relative(project, full).split(path.sep).join("/"), project };
