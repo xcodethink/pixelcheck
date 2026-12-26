@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **The spend ledger no longer loses an update when a process is killed
+  while writing it.** A process killed at that moment leaves its lock
+  behind. When several others then found it at once, two of them could go
+  in together, and one call's spend went unrecorded or the ledger was read
+  half written. Only one process at a time can now take a lock away. A lock
+  file that cannot be read for a moment, as happens on Windows, is waited
+  for instead of being treated as abandoned.
+
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 
 ### Changed

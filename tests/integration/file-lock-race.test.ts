@@ -246,3 +246,75 @@ process.exit(0);
     120_000,
   );
 });
+
+describe("withFileLockSync — many processes and locks left by killed ones", () => {
+  // With a lock left behind after every update, removing it used to cost an
+  // update in about half of these rounds: the counter ended short, or a
+  // process read it half written. With no lock left behind it never showed.
+  const PROCS = 20;
+  const ITERATIONS = 50;
+
+  /** One round: every process adds ITERATIONS; returns the total and what the processes wrote to stderr. */
+  async function round(leaveAbandonedLocks: boolean): Promise<{ total: number; errors: string[] }> {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lock-takeover-"));
+    const counterPath = path.join(dir, "counter.json");
+    const lockPath = `${counterPath}.lock`;
+    fs.writeFileSync(counterPath, JSON.stringify({ n: 0 }));
+    // An abandoned lock is one whose process is gone: after each update, a
+    // child takes the lock under the name of a process that does not exist.
+    const child = `
+const fs = require("node:fs");
+const { withFileLockSync } = require(${JSON.stringify(path.join(process.cwd(), "dist/core/file-lock.js"))});
+const lock = ${JSON.stringify(lockPath)};
+const counter = ${JSON.stringify(counterPath)};
+function abandon(i) {
+  const tmp = lock + "." + process.pid + "." + i + ".abandoned";
+  fs.writeFileSync(tmp, JSON.stringify({ pid: 999999999, acquiredAt: new Date().toISOString(), id: process.pid + "-" + i }));
+  try { fs.linkSync(tmp, lock); } catch {}
+  fs.unlinkSync(tmp);
+}
+for (let i = 0; i < ${ITERATIONS}; i++) {
+  withFileLockSync(lock, () => {
+    const d = JSON.parse(fs.readFileSync(counter, "utf-8"));
+    d.n += 1;
+    fs.writeFileSync(counter, JSON.stringify(d));
+  }, { timeoutMs: 60000, maxBackoffMs: 5 });
+  if (${leaveAbandonedLocks}) abandon(i);
+}
+`;
+    const { spawn } = await import("node:child_process");
+    const errors = await Promise.all(
+      Array.from(
+        { length: PROCS },
+        () =>
+          new Promise<string>((resolve, reject) => {
+            const p = spawn(process.execPath, ["-e", child], { cwd: process.cwd() });
+            let stderr = "";
+            p.stderr?.on("data", (b: Buffer) => (stderr += b.toString()));
+            p.on("exit", (code) => resolve(code === 0 ? "" : `code ${code}: ${stderr.slice(0, 500)}`));
+            p.on("error", reject);
+          }),
+      ),
+    );
+    const total = (JSON.parse(fs.readFileSync(counterPath, "utf-8")) as { n: number }).n;
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { total, errors: errors.filter((e) => e !== "") };
+  }
+
+  it.each([
+    ["while they only compete for the lock", 20, false],
+    ["while abandoned locks keep appearing", 8, true],
+  ])(
+    `adds up to ${PROCS * ITERATIONS} every time, %s`,
+    async (_what, rounds, leaveAbandonedLocks) => {
+      const totals: number[] = [];
+      for (let i = 0; i < rounds; i++) {
+        const { total, errors } = await round(leaveAbandonedLocks);
+        expect(errors).toEqual([]);
+        totals.push(total);
+      }
+      expect(totals).toEqual(Array(rounds).fill(PROCS * ITERATIONS));
+    },
+    300_000,
+  );
+});
