@@ -30,9 +30,10 @@ import {
 
 /**
  * Fields that take another tool's whole result (`capture` is a `see` or
- * `extract` reply), so their extra fields are expected, not mistakes.
+ * `extract` reply), so their extra fields are expected, not mistakes, and
+ * `answer`, which is checked against the format its judgement asked for.
  */
-const OPEN_FIELDS = new Set(["capture"]);
+const OPEN_FIELDS = new Set(["capture", "answer"]);
 
 /** At most this many problems are listed; the rest are counted. */
 const MAX_LISTED = 10;

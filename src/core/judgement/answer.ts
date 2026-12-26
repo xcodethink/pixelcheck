@@ -76,8 +76,12 @@ export const CANNOT_TELL_RULE =
 
 const SCORE: Schema = { type: "number", minimum: 0, maximum: 10 };
 
-/** The format of one entry per criterion, scored in each of `scoreFields`. */
-export function criterionEntryFormat(criteria: JudgeCriterionSpec[], scoreFields: readonly string[]): Schema {
+/** The format of one entry per criterion, scored in each of `scoreFields`; `evidence` asks for what was seen. */
+export function criterionEntryFormat(
+  criteria: JudgeCriterionSpec[],
+  scoreFields: readonly string[],
+  { evidence = true }: { evidence?: boolean } = {},
+): Schema {
   const undecidable = criteria.some(mayAnswerCannotTell);
   return {
     type: "object",
@@ -86,7 +90,7 @@ export function criterionEntryFormat(criteria: JudgeCriterionSpec[], scoreFields
       criterion_id: { type: "string", enum: criteria.map((c) => c.id) },
       ...Object.fromEntries(scoreFields.map((field) => [field, SCORE])),
       rationale: { type: "string", minLength: 1 },
-      evidence: { type: "array", items: { type: "string" } },
+      ...(evidence ? { evidence: { type: "array", items: { type: "string" } } } : {}),
       ...(undecidable ? { cannot_tell: { type: "boolean" } } : {}),
     },
   };

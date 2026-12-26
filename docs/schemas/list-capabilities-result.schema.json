@@ -124,6 +124,12 @@
                       "type": "string"
                     }
                   },
+                  "optional_api_keys": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "browser": {
                     "type": "boolean"
                   },

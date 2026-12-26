@@ -4,7 +4,7 @@
 > **Source of truth**: [`src/core/result-schema.ts`](../../src/core/result-schema.ts)
 > **Generated artefacts**: [`docs/schemas/`](../schemas/) (Draft-7 JSON Schema files, regenerable via `npm run schemas`)
 > **Related ADRs**: [ADR-007](../decisions/ADR-007-result-schema-versioning.md), [ADR-015](../decisions/ADR-015-result-cache.md), [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md)
-> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult` · 3.0.0 made `diagnostics` in the MCP replies of `see` and `act` a summary and a file
+> **Version history**: 1.0.0 initial · 1.1.0 added the optional `cache` field on primitive envelopes · 1.2.0 added the `list_capabilities` envelope and supporting schemas · 1.3.0 added the `diagnostics` envelope on primitive results (ADR-034) · 1.4.0 added the optional `summary.planned` count on `AuditRun` · 2.0.0 made `DiagnoseResult.overall_health_score` nullable and five `ToolCapability` fields optional, and added the fields the 3.x fixes fill in · 2.1.0 declared `visual_state` and `key_elements` on `SeeResult` · 3.0.0 made `diagnostics` in the MCP replies of `see` and `act` a summary and a file, and added the `JudgementRequest`
 
 This document is the long-form spec for the `RESULT_SCHEMA_VERSION` SemVer string and the rules for evolving it. The TL;DR lives in `result-schema.ts`; everything below is binding.
 
@@ -211,6 +211,31 @@ The parts are `image-part-1.jpg` and so on in the call's `artifacts_dir`. A
 reply that has no image although one was asked for says why and has no
 `inline_image`. The library never sets the field.
 
+### Reviews the caller judges
+
+When no model is to judge (no `ANTHROPIC_API_KEY`, `judge_by: "caller"`, or
+`PIXELCHECK_JUDGE_BY=caller`), the first reply of `judge`, `compare`,
+`diagnose` and `extract` is a `JudgementRequest`, not the tool's result:
+
+- `schema` is `"JudgementRequest"` and `status` is `"awaiting_judgement"`, so a
+  consumer can tell it from a result, whose status is `ok` or `error`.
+- `judgement_id` names it for 24 hours (`expires_at`).
+- `criteria`, `how_to_answer` and `answer_format` (a JSON Schema) say what to
+  judge and what the answer looks like; `images` lists the page's images.
+  `measurements` is there for `diagnose`; `instruction` and `page_text` for
+  `extract`, with `page_text_file` when the text was cut.
+- `url_final` and `title` are left out for `compare`, whose two pages are
+  shown without saying which is which.
+
+The second call, with `judgement_id` and `answer`, replies with the tool's
+own result: `model` is `"caller"` (`engine` for `extract`) and `cost_usd` is
+0. It leaves out the page's text and measurements, which the first reply had
+and the result's file keeps. An answer that cannot be used is an MCP error
+that names each problem; a second answer to the same judgement gets the first
+result again.
+
+A page that cannot be opened is an ordinary result with `status: "error"`.
+
 ### Page text in MCP replies is fenced
 
 In the MCP replies of `see`, `act`, `extract`, `judge`, `compare` and
@@ -322,8 +347,16 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   `diagnostics.network`, `cookies`, `storage` and `performance` are no longer
   there by default; `summary`, `failures` and `file` stand for them (see
   "Diagnostics in the replies of `see` and `act`" above). The published
-  schemas only gained optional fields: these three, `inline_image`,
-  `navigated_to` on an `act` step, and `horizontal_scrollable` in `layout`. The library's results have `diagnostics` as in 2.x.
+  schemas otherwise gained a `JudgementRequest` (see "Reviews the caller
+  judges" above), values and optional fields: `summary`, `failures` and
+  `file` in `diagnostics`, `inline_image` and `goal_for_caller` on
+  `SeeResult`, `navigated_to` on an `act` step, `horizontal_scrollable` in
+  `layout`, `not_scored` on `JudgeResult`, `CompareResult` and visual
+  scoring, `first_side` and the mode `single_pass` on `CompareResult`,
+  `dropped_findings` on `DiagnoseResult`, the engine `caller` on
+  `ExtractResult`, and `optional_api_keys` in a tool's requirements.
+  `CompareResult.overall_winner` is now always the side that won more
+  criteria. The library's results have `diagnostics` as in 2.x.
   **Migration**: a consumer that reads those four fields from
   an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
   in the server's environment, or reads them from the JSON at
@@ -450,5 +483,6 @@ Generated JSON Schemas live at [`docs/schemas/`](../schemas/). Index: [`docs/sch
 | ListScenariosResult       | `list-scenarios-result.schema.json`        | MCP `list_scenarios`                              |
 | HistoryEntry              | `history-entry.schema.json`                | `loadHistory` / MCP `get_last_report`             |
 | PersonaSummary            | `persona-summary.schema.json`              | nested under ListPersonasResult                   |
+| JudgementRequest          | `judgement-request.schema.json`            | MCP `judge`, `compare`, `diagnose`, `extract`, when the caller judges |
 
 When the next schema lands, add a row here.

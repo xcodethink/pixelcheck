@@ -11,7 +11,7 @@
  * and the result no longer names the persona that was not applied.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as os from "node:os";
 
 const state = vi.hoisted(() => ({
@@ -85,6 +85,12 @@ beforeEach(() => {
     [JP.id, JP],
   ]);
   state.loadError = undefined;
+  // The primitives that call a model are the ones replaced here.
+  vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("loadPersonaHints", () => {
@@ -216,12 +222,12 @@ describe("every page tool says when its persona was not found", () => {
       a: { url: "https://example.com", persona: "ghost" },
       b: { url: "https://example.org", persona: JP.id },
     });
-    expect(res.content.at(-1)!.text).toBe(`Side a: ${NOT_FOUND}`);
+    expect(textOf(res.content.at(-1))).toBe(`Side a: ${NOT_FOUND}`);
     const both = await compareTool.handler({
       a: { url: "https://example.com", persona: "ghost" },
       b: { url: "https://example.org", persona: "ghost" },
     });
-    expect(both.content.at(-1)!.text).toBe(`Side a: ${NOT_FOUND}\nSide b: ${NOT_FOUND}`);
+    expect(textOf(both.content.at(-1))).toBe(`Side a: ${NOT_FOUND}\nSide b: ${NOT_FOUND}`);
   });
 });
 

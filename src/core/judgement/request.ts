@@ -6,7 +6,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { screenshotParts } from "../image.js";
+import { REPLY_IMAGE_MAX_BYTES, screenshotParts } from "../image.js";
 import { RESULT_SCHEMA_VERSION, type JudgeCriterionSpec, type JudgementRequest } from "../result-schema.js";
 import { mayAnswerCannotTell } from "./answer.js";
 import { saveJudgement, type JudgementKind } from "./store.js";
@@ -25,12 +25,6 @@ export function whoJudges(judgeBy: unknown): "caller" | "model" {
   }
   return process.env.ANTHROPIC_API_KEY ? "model" : "caller";
 }
-
-/**
- * The largest image a reply holds, in bytes. Claude Code passed images of
- * twice this size on whole.
- */
-export const REPLY_IMAGE_MAX_BYTES = 1_000_000;
 
 export type JudgementImage = JudgementRequest["images"][number];
 

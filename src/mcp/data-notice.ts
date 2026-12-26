@@ -11,7 +11,7 @@
  * `total_cost_usd` for audits and calibration). It is zero when no model
  * was called (`see` without a vision step, `act` with fixed steps only) and
  * on a result-cache hit, which sends nothing. Only tools that declare
- * ANTHROPIC_API_KEY count: `get_last_report` repeats a past audit's cost
+ * ANTHROPIC_API_KEY, needed or optional, count: `get_last_report` repeats a past audit's cost
  * without sending anything.
  */
 
@@ -29,14 +29,16 @@ export const DATA_NOTICE =
 
 /**
  * The tools that can call a model: those whose definition lists
- * ANTHROPIC_API_KEY in `requires.apiKeys`. Read from the definitions so a
+ * ANTHROPIC_API_KEY among the keys it needs or can use. Read from the definitions so a
  * new model-backed tool is covered without editing a list here.
  */
 export function modelToolNames(
   tools: readonly ToolDefinition<ToolContent>[],
 ): ReadonlySet<string> {
   return new Set(
-    tools.filter((t) => t.requires.apiKeys.includes("ANTHROPIC_API_KEY")).map((t) => t.name),
+    tools
+      .filter(({ requires }) => [...requires.apiKeys, ...(requires.optionalApiKeys ?? [])].includes("ANTHROPIC_API_KEY"))
+      .map((t) => t.name),
   );
 }
 

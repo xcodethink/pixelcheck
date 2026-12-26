@@ -508,7 +508,7 @@ export function judgeResult(subject: JudgeSubject, outcome: JudgeOutcome): Judge
             // costUsd is best-effort: it includes any nested capture cost.
             raw: { verdicts, findings, summary, costUsd },
             criteria,
-            notScored: notScored.length,
+            notScored,
             rubrics,
             model,
             durationMs,

@@ -158,6 +158,8 @@ export interface SeeOptions {
   _open?: OpenFn;
   /** Test seam: stub the vision call for note synthesis. */
   _callVision?: typeof callVision;
+  /** For another primitive that captures with `see`: read more of the page before it closes. When it fails, so does the call. */
+  _read?: (page: Page) => Promise<void>;
 }
 
 export interface SeeResult {
@@ -195,6 +197,8 @@ export interface SeeResult {
    *  between its screenshot and the reads that follow it. Absent otherwise. */
   may_still_be_loading?: boolean;
   note: string | null;
+  /** Set only in an MCP reply to a call with a goal that no model answered. */
+  goal_for_caller?: string;
   /** Visual state detected from screenshot (loading / ready / error / empty / partial). */
   visual_state?: "loading" | "ready" | "error" | "empty" | "partial";
   /** Key interactive elements detected from screenshot with approximate positions. */
@@ -434,6 +438,8 @@ async function computeSee(opts: SeeOptions): Promise<SeeResult> {
           );
         }
       }
+
+      await opts._read?.(page);
 
       // Measured after the DOM summary so the summary's page calls keep
       // their order; a measuring failure leaves `layout` absent.

@@ -149,9 +149,12 @@ describe("argProblems on the real tools", () => {
 
   it("offers no argument that the tool does not read", () => {
     // audit_url offered `scenario`, a path to a scenario file, and ignored it.
+    const read = (file: string) => fs.readFileSync(new URL(`../src/mcp/${file}`, import.meta.url), "utf-8");
+    // The tools that take a judgement share the code that reads its arguments.
+    const shared = read("judgement-reply.ts");
     for (const tool of ALL_TOOLS) {
-      const file = new URL(`../src/mcp/tools/${tool.name.replaceAll("_", "-")}.ts`, import.meta.url);
-      const source = fs.readFileSync(file, "utf-8");
+      const own = read(`tools/${tool.name.replaceAll("_", "-")}.ts`);
+      const source = own.includes("judgement-reply.js") ? own + shared : own;
       const offered = Object.keys((tool.inputSchema.properties ?? {}) as Record<string, unknown>);
       expect({ [tool.name]: offered.filter((arg) => !new RegExp(`\\bargs\\.${arg}\\b`).test(source)) }).toEqual({
         [tool.name]: [],

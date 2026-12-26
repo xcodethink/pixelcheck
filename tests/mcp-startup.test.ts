@@ -46,7 +46,7 @@ describe("server instructions", () => {
 
   it("state the limits: a new browser per call, which tools need a key, private addresses", () => {
     expect(SERVER_INSTRUCTIONS).toMatch(/Every call starts a new browser/);
-    expect(SERVER_INSTRUCTIONS).toMatch(/No API key unless you pass goal/);
+    expect(SERVER_INSTRUCTIONS).toMatch(/judge, compare, diagnose, extract: .* No API key: you do the looking\./);
     expect(SERVER_INSTRUCTIONS).toMatch(/Deterministic steps need no API key/);
     expect(SERVER_INSTRUCTIONS).toMatch(/PIXELCHECK_ALLOW_PRIVATE=1/);
     expect(SERVER_INSTRUCTIONS).toMatch(/pixelcheck install --headed/);

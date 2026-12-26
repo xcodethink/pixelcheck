@@ -5,6 +5,11 @@
  * incoming JSON arguments into ExtractOptions, runs the primitive, and
  * returns a stamped JSON ToolResult (envelope).
  *
+ * Who reads the page (`judge_by`): with an API key a model, through
+ * Stagehand; without one the reply is a `JudgementRequest` with the page's
+ * text, and the AI that called sends the data in a second call
+ * (judgement-reply.ts).
+ *
  * Schema input: AI clients hand us a JSON Schema object describing the
  * desired payload shape. The primitive's converter accepts a
  * documented subset (object/array/string/number/integer/boolean/null,
@@ -25,14 +30,29 @@
  * served by this server process see independent per-run counters.
  */
 
+import { whoJudges } from "../../core/judgement/request.js";
+import { openJudgement } from "../../core/judgement/store.js";
 import {
+  answerExtract,
   extract,
+  requestExtract,
+  type ExtractMaterial,
   type ExtractOptions,
+  type ExtractResult,
   type JsonSchemaSubset,
 } from "../../core/primitives/extract.js";
 import type { WaitFor } from "../../core/primitives/see.js";
 import { ExtractResultSchema } from "../../core/result-schema.js";
-import { stampedTextResult, type ToolResult } from "../result.js";
+import {
+  followUpReply,
+  isFollowUp,
+  JUDGEMENT_ARGS,
+  refuseLoneAnswer,
+  requestReply,
+  savedAs,
+  withoutPage,
+} from "../judgement-reply.js";
+import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import { pageStatusNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
@@ -47,19 +67,20 @@ const inputSchema = {
     schema: {
       type: "object",
       description:
-        "JSON Schema describing the desired payload shape. Subset accepted: type (object | array | string | number | integer | boolean | null), properties, required, items, enum, description, nullable. oneOf / anyOf / allOf / not / $ref / const are rejected with a precise error. Root must have type: \"object\". When omitted, Stagehand falls back to a free-form `{ extraction: string }` answer driven by `instruction`.",
+        "JSON Schema of the data. Root type \"object\". Read: type, properties, required, items, enum, description, nullable; oneOf / anyOf / allOf / not / $ref / const are refused. Without it, `data` is `{ extraction: string }`, driven by `instruction`.",
       additionalProperties: true,
     },
     instruction: {
       type: "string",
       description:
-        "Natural-language hint passed to Stagehand's extract LLM. Optional — when absent and a schema is provided, the primitive synthesises one from the schema's top-level field names.",
+        "What to find, in words. Default: made from the schema's top-level fields.",
     },
     selector: {
       type: "string",
       description:
-        "Constrain extraction to a CSS sub-region (e.g. `main`, `section.pricing`). Forwarded to Stagehand. Useful when a page has multiple repeated sections.",
+        "Read only this part of the page (e.g. `main`, `section.pricing`).",
     },
+    ...JUDGEMENT_ARGS,
     persona: {
       type: "string",
       description:
@@ -97,7 +118,7 @@ const inputSchema = {
     model: {
       type: "string",
       description:
-        "LLM model id used by Stagehand. Default 'claude-sonnet-4-6'. Must be a key in the cost-guard PRICING table.",
+        "Model id used with a key. Default 'claude-sonnet-4-6'. Must be a key in the cost-guard PRICING table.",
     },
     cache: {
       type: "boolean",
@@ -115,7 +136,6 @@ const inputSchema = {
         "Per-call cache TTL override (ms). Default: AUDIT_RESULT_CACHE_TTL_MS env or 24h.",
     },
   },
-  required: ["url"],
 };
 
 const KNOWN_WAIT_LITERALS = new Set(["load", "domcontentloaded", "networkidle"]);
@@ -133,7 +153,18 @@ function asObjectOrUndefined(v: unknown): JsonSchemaSubset | undefined {
   return undefined;
 }
 
-async function handler(args: Record<string, unknown>): Promise<ToolResult> {
+/** The reply to an answer: the checked data, without what the caller already has. */
+function answeredReply(result: ExtractResult): ToolResult {
+  const reply = { ...withoutPage(result), schema_used: undefined, instruction_used: undefined };
+  return withNotice(
+    stampedTextResult("ExtractResult", ExtractResultSchema, markPageText(reply)),
+    savedAs(result, "extract.json"),
+  );
+}
+
+async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
+  if (isFollowUp("extract", args)) return followUpReply("extract", args, answerExtract, answeredReply);
+  refuseLoneAnswer("extract", args);
   const url = requireString(args.url, "url");
   const { assertSafeUrlResolved } = await import("../../core/url-guard.js");
   await assertSafeUrlResolved(url);
@@ -174,27 +205,35 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const h = typeof args.viewport_height === "number" ? args.viewport_height : undefined;
   if (w && h) opts.viewport = { width: w, height: h };
 
+  if (whoJudges(args.judge_by) === "caller") {
+    const asked = await requestExtract(opts);
+    if ("judgement_id" in asked) {
+      const { result } = openJudgement<ExtractMaterial>("extract", asked.judgement_id).material;
+      return withNotice(await requestReply(asked, args.image_part), pageStatusNotice(result));
+    }
+    return stampedTextResult("ExtractResult", ExtractResultSchema, markPageText(asked));
+  }
   const result = await extract(opts);
   return withNotice(stampedTextResult("ExtractResult", ExtractResultSchema, markPageText(result)), pageStatusNotice(result));
 }
 
-export const extractTool: ToolDefinition = {
+export const extractTool: ToolDefinition<ToolContent> = {
   name: "extract",
   description:
-    "Schema-bound structured extraction from a URL. Caller hands us a JSON Schema describing the desired payload shape; the tool runs Stagehand's extract() under the hood and returns matching `data` plus DOM summary, console errors, and a screenshot. Single LLM call per invocation. Single engine: Stagehand. When `schema` is omitted, returns Stagehand's free-form `{ extraction: string }` driven by `instruction`. Needs ANTHROPIC_API_KEY.",
+    "Pull data from a page into the shape of a JSON Schema you give. Without an API key you find the data: the reply has status awaiting_judgement, the page's visible text with its links, and an answer_format; use the text directly, or call again with judgement_id and answer to have the data checked against your schema and saved. With ANTHROPIC_API_KEY a model reads the page instead, through the optional component `pixelcheck install agent` adds, and the reply holds `data`, the page summary, console errors and a screenshot.",
   kind: "primitive",
   resultSchema: "ExtractResult",
   cacheable: true,
   costEstimateUsd: {
     typical: 0.02,
-    min: 0.005,
+    min: 0,
     max: 0.1,
     unit: "per_call",
     notes:
-      "1 Stagehand extract call. Cost scales with schema complexity and page DOM size. result cache always engaged (key includes url + schema + instruction).",
+      "Free when the caller reads the page. With a key, 1 Stagehand extract call. Cost scales with schema complexity and page DOM size. result cache always engaged (key includes url + schema + instruction).",
   },
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
-  requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
+  requires: { apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
   handler: withPersonaNotice(handler),
 };

@@ -8,7 +8,7 @@
  *
  * The browser side is covered in tests/integration/persona-network-speed.test.ts.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/core/primitives/see.js", () => ({ see: vi.fn(async () => ({ ok: true })) }));
 vi.mock("../src/core/primitives/act.js", () => ({ act: vi.fn(async () => ({ ok: true })) }));
@@ -54,6 +54,12 @@ const TOOLS: Record<string, { args: Record<string, unknown>; personas: () => unk
 describe("a persona's network speed", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The primitives that call a model are the ones replaced here.
+    vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("is read from every bundled persona, and is one the browser can be given", async () => {

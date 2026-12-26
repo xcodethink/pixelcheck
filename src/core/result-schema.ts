@@ -314,6 +314,13 @@ export const VisualFindingSchema = z.object({
   recommendation: z.string(),
 });
 
+/** A criterion that got no score because the AI judging could not tell, and
+ *  its reason. Only when the caller judged (see `JudgementRequestSchema`). */
+export const NotScoredSchema = z.object({
+  criterion_id: z.string().min(1),
+  reason: z.string(),
+});
+
 /** Visual scoring. Concretized in PR-D: rubric-based AI scoring of the
  *  primitive's final screenshot. Fields mirror a normalized subset of
  *  `JudgeResult` so any downstream consumer that already understands judge
@@ -345,6 +352,9 @@ export const VisualScoringSchema = z.object({
   verdicts: z.array(VisualVerdictSchema).default([]),
   /** High-signal findings called out by the rubric. */
   findings: z.array(VisualFindingSchema).default([]),
+  /** Added in 3.0.0. The criteria that could not be judged. They have no
+   *  verdict and do not count in `overall_score`. */
+  not_scored: z.array(NotScoredSchema).optional(),
   /** Mean of verdict scores (null when no verdicts or scored=false). */
   overall_score: z.number().min(0).max(10).nullable(),
   /** Free-form summary (≤ 2 sentences) of the dominant issue. Null on skip. */
@@ -1070,7 +1080,8 @@ export const ExtractResultSchema = z.object({
   loaded_at: z.string(),
   status: z.enum(["ok", "error"]),
   error: z.string().optional(),
-  engine: z.literal("stagehand"),
+  /** `caller` was added in 3.0.0: the AI that called the tool found the data. */
+  engine: z.enum(["stagehand", "caller"]),
   data: z.unknown().optional(),
   schema_used: z.unknown().optional(),
   instruction_used: z.string().optional(),
@@ -1136,13 +1147,6 @@ export const JudgeFindingSchema = z.object({
   /** Physical location on screen (e.g. "footer column 2", "hero CTA"). */
   location: z.string().optional(),
   recommendation: z.string(),
-});
-
-/** A criterion that got no score because the AI judging could not tell, and
- *  its reason. Only when the caller judged (see `JudgementRequestSchema`). */
-export const NotScoredSchema = z.object({
-  criterion_id: z.string().min(1),
-  reason: z.string(),
 });
 
 export const JudgeResultSchema = z.object({
@@ -1264,7 +1268,9 @@ export const JudgementRequestSchema = z.object({
 // difference between the two pages.
 // ─────────────────────────────────────────────────────────────
 
-export const CompareModeSchema = z.enum(["double_blind", "fast"]);
+/** `single_pass` was added in 3.0.0: the AI that called the tool scored both
+ *  pages at once, in an order picked at random. It is not blind. */
+export const CompareModeSchema = z.enum(["double_blind", "fast", "single_pass"]);
 
 export const CompareWinnerSchema = z.enum(["a", "b", "tie"]);
 
@@ -1300,8 +1306,15 @@ export const CompareResultSchema = z.object({
   error: z.string().optional(),
   side_a: CompareSideSchema,
   side_b: CompareSideSchema,
+  /** Added in 3.0.0. With `mode: "single_pass"`, the side that was shown
+   *  first: "the first page" in a rationale is this side. */
+  first_side: z.enum(["a", "b"]).optional(),
   per_criterion: z.array(CompareCriterionVerdictSchema),
-  /** Overall winner across all criteria. Tie when no clear majority. */
+  /** Added in 3.0.0. The criteria that could not be judged. They have no
+   *  entry in `per_criterion`. */
+  not_scored: z.array(NotScoredSchema).optional(),
+  /** The side that won more criteria. When both won as many, the overall
+   *  winner the judge named, or else a tie. */
   overall_winner: CompareWinnerSchema,
   /** Free-form summary (≤ 3 sentences) of the dominant difference. */
   summary: z.string().nullable(),
@@ -1461,6 +1474,9 @@ export const DiagnoseResultSchema = z.object({
   /** Convenience index: dimension → array of finding ids. Saves
    *  consumers from scanning findings[] when grouping for a UI. */
   findings_by_dimension: z.partialRecord(DiagnoseDimensionSchema, z.array(z.string())),
+  /** Added in 3.0.0. The findings that were left out, and why: they cited
+   *  nothing that was measured, or named a dimension that was not checked. */
+  dropped_findings: z.array(z.object({ title: z.string(), reason: z.string() })).optional(),
   /** Upstream `see`-style metadata so consumers don't need to read the
    *  raw see envelope to get screenshot / dom / console info. */
   screenshot: SeeScreenshotSchema.nullable(),
@@ -1567,8 +1583,11 @@ export const ToolSideEffectSchema = z.enum([
  * dependency get a normal error from the tool body.
  */
 export const ToolRequirementsSchema = z.object({
-  /** Env var names this tool's code path will read (e.g. "ANTHROPIC_API_KEY"). */
+  /** Env var names of the keys this tool does not work without (e.g. "ANTHROPIC_API_KEY"). */
   api_keys: z.array(z.string()),
+  /** Added in 3.0.0. Keys it uses when they are set and works without: the
+   *  AI that called it then does the part a model would have done. */
+  optional_api_keys: z.array(z.string()).optional(),
   /** Whether the handler launches a Chromium instance. */
   browser: z.boolean(),
   /** Whether the project is expected to ship a personas/ directory. */

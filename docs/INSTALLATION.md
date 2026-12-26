@@ -490,7 +490,7 @@ npx pixelcheck doctor --for mcp
 ```
 
 It launches the headless browser and opens a page, starts the MCP server and
-lists its tools. Exit code 0 and `Ready.` under "MCP page tools" mean the
+lists its tools. Exit code 0 and `Ready.` under "MCP page tools and reviews" mean the
 install works. npm 7 and later hide what install scripts print, so this is
 also how you see that the browser download happened.
 
@@ -501,7 +501,7 @@ Then, once the server is registered with your AI client (see the
 
 The answer should be "Example Domain".
 
-To check audits and the tools that call a model, set `ANTHROPIC_API_KEY` and
+Audits are judged by a model. To check that they can run, set `ANTHROPIC_API_KEY` and
 run `npx pixelcheck doctor` without `--for mcp`; the "Audits and model calls"
 part then checks the key with Anthropic (listing models, which costs
 nothing). The [Quick Start in the README](../README.md#quick-start) walks

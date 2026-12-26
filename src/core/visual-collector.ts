@@ -49,6 +49,7 @@ import {
 import type {
   JudgeCriterionSpec,
   JudgeRubricKind,
+  NotScored,
   VisualScoring,
 } from "./result-schema.js";
 
@@ -214,12 +215,13 @@ export function buildVisualScoring(args: {
     raw?: VisionResponse;
   };
   criteria: JudgeCriterionSpec[];
-  /** How many of `criteria` the judge said it could not decide; they do not count in the overall score. */
-  notScored?: number;
+  /** Those of `criteria` the judge could not decide; they do not count in the overall score. */
+  notScored?: NotScored[];
   rubrics: JudgeRubricKind[];
   model: string;
   durationMs: number;
 }): VisualScoring {
+  const { notScored = [] } = args;
   // Index criterion id → spec so we can attach label + kind to each
   // verdict (the diagnostics envelope is self-contained — no need to
   // join back to the rubric to render the report).
@@ -251,7 +253,8 @@ export function buildVisualScoring(args: {
       location: f.location,
       recommendation: f.recommendation,
     })),
-    overall_score: computeOverallScore(args.raw.verdicts, args.criteria.length - (args.notScored ?? 0)),
+    ...(notScored.length > 0 ? { not_scored: notScored } : {}),
+    overall_score: computeOverallScore(args.raw.verdicts, args.criteria.length - notScored.length),
     summary: args.raw.summary,
     model: args.model,
     cost_usd: args.raw.costUsd,

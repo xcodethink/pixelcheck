@@ -1,0 +1,171 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/judgement-request.schema.json",
+  "title": "JudgementRequest",
+  "description": "First reply of `judge`, `compare`, `diagnose` and `extract` when the AI that called judges instead of a model: what to judge, by which criteria, the page's images or text, and the format of the answer to send back with `judgement_id`.",
+  "x-result-schema-version": "3.0.0",
+  "$ref": "#/definitions/JudgementRequest",
+  "definitions": {
+    "JudgementRequest": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "schema": {
+          "type": "string",
+          "const": "JudgementRequest"
+        },
+        "status": {
+          "type": "string",
+          "const": "awaiting_judgement"
+        },
+        "judgement_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "judge",
+            "compare",
+            "diagnose",
+            "extract"
+          ]
+        },
+        "how_to_answer": {
+          "type": "string"
+        },
+        "criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1
+              },
+              "may_answer_cannot_tell": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "description",
+              "may_answer_cannot_tell"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "part": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "of": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "page": {
+                "type": "string",
+                "enum": [
+                  "first",
+                  "second"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "height": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "part",
+              "of",
+              "path",
+              "y",
+              "height"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "answer_format": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "expires_at": {
+          "type": "string"
+        },
+        "url_final": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "instruction": {
+          "type": "string"
+        },
+        "page_text": {
+          "type": "string"
+        },
+        "page_text_file": {
+          "type": "string"
+        },
+        "measurements": {
+          "type": "string"
+        },
+        "may_still_be_loading": {
+          "type": "boolean"
+        },
+        "artifacts_dir": {
+          "type": "string"
+        },
+        "cost_usd": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "schema",
+        "status",
+        "judgement_id",
+        "kind",
+        "how_to_answer",
+        "criteria",
+        "images",
+        "answer_format",
+        "expires_at",
+        "artifacts_dir",
+        "cost_usd"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

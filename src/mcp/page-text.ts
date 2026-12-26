@@ -130,14 +130,18 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
  *     or a model's reply (see {@link markQuotes}); an act result's own
  *     `error` does not quote a covering element, which its step's names.
  * In a compare result, the per-criterion rationale and the summary are
- * marked with both pages' origins. Everything else is left as it is:
+ * marked with both pages' origins. In a request to judge a page, so are its
+ * `page_text` and `measurements`. Everything else is left as it is:
  * addresses (`url_final`, request and popup URLs), `extract`'s `data` and
- * `schema_used` (nothing in them is taken for a page capture),
- * ids and selectors, scores, and PixelCheck's own words.
+ * `schema_used` and a request's `answer_format` (nothing in them is taken
+ * for a page capture), ids and selectors, scores, and PixelCheck's own words.
  */
 export function markPageText<T>(result: T, marker: PageTextMarker = newPageTextMarker()): T {
   return markValue(result, marker) as T;
 }
+
+/** What a capture returns as it was given: extract's data, and the schema the caller gave. */
+const CALLERS_OWN: ReadonlySet<string> = new Set(["data", "schema_used", "answer_format"]);
 
 function markValue(value: unknown, marker: PageTextMarker): unknown {
   if (Array.isArray(value)) return value.map((v) => markValue(v, marker));
@@ -145,10 +149,9 @@ function markValue(value: unknown, marker: PageTextMarker): unknown {
   const out: Record<string, unknown> = {};
   const isCapture = typeof value.url_final === "string";
   for (const [key, v] of Object.entries(value)) {
-    // extract's data is returned as the model gave it, and its schema as the
-    // caller gave it, whatever they hold: an object in them with a
-    // `url_final` is not a page capture.
-    out[key] = isCapture && (key === "data" || key === "schema_used") ? v : markValue(v, marker);
+    // Whatever these hold, an object in them with a `url_final` is not a
+    // page capture.
+    out[key] = isCapture && CALLERS_OWN.has(key) ? v : markValue(v, marker);
   }
   if (isCapture) markCapture(out, value.url_final as string, marker);
   const sides = compareSides(value);
@@ -171,6 +174,10 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   const quotes = (text: unknown): unknown => (typeof text === "string" ? markQuotes(text, (s) => marker.wrap(s, source)) : text);
 
   capture.title = wrap(capture.title);
+  // What a request to judge the page gives to read.
+  for (const key of ["page_text", "measurements"]) {
+    if (typeof capture[key] === "string") capture[key] = wrap(capture[key]);
+  }
 
   const dom = capture.dom;
   if (isObject(dom)) {
@@ -241,6 +248,9 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   // judge
   markVerdicts(capture, wrap);
   if (typeof capture.summary === "string") capture.summary = wrap(capture.summary);
+  if (Array.isArray(capture.dropped_findings)) {
+    for (const finding of capture.dropped_findings) if (isObject(finding)) finding.title = wrap(finding.title);
+  }
   // diagnose: the summary is the model's when the diagnosis ran, and
   // PixelCheck's "Diagnose failed: …" when it did not.
   if (typeof capture.executive_summary === "string") {

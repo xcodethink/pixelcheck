@@ -29,6 +29,10 @@
  * The post-parse validator drops findings that violate this rule rather
  * than emit a fabricated diagnosis.
  *
+ * Without a model, `requestDiagnose` returns the page, what was measured of
+ * it and the visual criteria for the AI that called, and `answerDiagnose`
+ * scores its answer by the same rules.
+ *
  * Cost: 1 LLM cost from `see` (only if `goal` was set, typically 0)
  *     + 1 vision call for visual scoring (visualScoring='eager')
  *     + 1 vision call for the diagnosis itself
@@ -56,8 +60,31 @@ import {
   type DiagnoseResultShape,
   type DiagnoseSeverity,
   type EvidenceRef,
+  type JudgementRequest,
   type StandardsReference,
 } from "../result-schema.js";
+import type { Schema } from "../schema-problems.js";
+import {
+  AnswerError,
+  CANNOT_TELL_RULE,
+  checkedAnswer,
+  criterionEntryFormat,
+  criterionProblems,
+  mayAnswerCannotTell,
+  notScoredIn,
+  verdictsIn,
+} from "../judgement/answer.js";
+import {
+  CALLER_MODEL,
+  lookAtImages,
+  READING_RULES,
+  requestJudgement,
+  sendAnswer,
+  writeImageParts,
+  type BaseMaterial,
+} from "../judgement/request.js";
+import { buildVisualScoring } from "../visual-collector.js";
+import { resolveCriteria } from "./judge.js";
 import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import {
   see,
@@ -394,72 +421,174 @@ export async function diagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
   });
 }
 
-async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
-  const t0 = Date.now();
-  const startedAt = new Date().toISOString();
+/** The page a diagnosis is about. */
+interface DiagnoseSubject {
+  url_input: string;
+  url_final: string;
+  title: string;
+  loaded_at: string;
+  screenshot: DiagnoseResult["screenshot"];
+  may_still_be_loading: boolean;
+  persona_id: string;
+  artifacts_dir: string;
+  diagnostics: DiagnoseResult["diagnostics"];
+}
 
-  const personaId = opts.persona?.id ?? DEFAULT_DIAGNOSE_PERSONA_ID;
-  const model = opts.model ?? DEFAULT_DIAGNOSE_MODEL;
+/** What came of diagnosing a {@link DiagnoseSubject}. */
+interface DiagnoseOutcome {
+  /** Set when the diagnosis failed. */
+  error?: string;
+  findings: DiagnoseFinding[];
+  dropped: DroppedFinding[];
+  executiveSummary: string;
+  model: string;
+  costUsd: number;
+  durationMs: number;
+}
+
+/** The subject of a call, before its page was captured, with a folder for its files. */
+function diagnoseSubject(opts: DiagnoseOptions): DiagnoseSubject {
   const artifactsRoot = opts.artifactsRoot ?? defaultDiagnoseArtifactsRoot();
   fs.mkdirSync(artifactsRoot, { recursive: true, mode: 0o700 });
-  const runDir = makeRunDir(artifactsRoot);
+  return {
+    url_input: opts.url,
+    url_final: opts.url,
+    title: "",
+    loaded_at: new Date().toISOString(),
+    screenshot: null,
+    may_still_be_loading: false,
+    persona_id: opts.persona?.id ?? DEFAULT_DIAGNOSE_PERSONA_ID,
+    artifacts_dir: makeRunDir(artifactsRoot),
+    diagnostics: undefined,
+  };
+}
 
-  let urlFinal = opts.url;
-  let title = "";
-  let screenshot: DiagnoseResult["screenshot"] = null;
-  let mayStillBeLoading = false;
-  let diagnostics: DiagnoseResult["diagnostics"] = undefined;
+/** Open the page and read it into `subject`, with the options of `visual` added. Throws when that fails. */
+async function captureForDiagnosis(
+  subject: DiagnoseSubject,
+  opts: DiagnoseOptions,
+  visual: Partial<SeeOptions>,
+): Promise<{ screenshot: Buffer; costUsd: number }> {
+  const captured: SeeResult = await (opts._see ?? see)({
+    url: opts.url,
+    persona: opts.persona,
+    waitFor: opts.waitFor,
+    viewport: opts.viewport,
+    fullPage: true,
+    includeDom: true,
+    includeConsole: true,
+    timeoutMs: opts.timeoutMs,
+    headless: opts.headless,
+    artifactsRoot: subject.artifacts_dir,
+    ...visual,
+  });
+  // Copied before the status check so a failed capture still reports
+  // the screenshot it took and what it spent.
+  subject.url_final = captured.url_final;
+  subject.title = captured.title;
+  subject.screenshot = captured.screenshot;
+  subject.may_still_be_loading = captured.may_still_be_loading === true;
+  subject.diagnostics = captured.diagnostics;
+  if (captured.status !== "ok") {
+    throw new CaptureError(captured.error ?? "see failed during diagnose capture", captured.cost_usd);
+  }
+  if (!captured.screenshot) {
+    throw new CaptureError("diagnose: see returned no screenshot", captured.cost_usd);
+  }
+  return { screenshot: fs.readFileSync(captured.screenshot.path), costUsd: captured.cost_usd };
+}
+
+/** A capture that failed, and what it had cost by then. */
+class CaptureError extends Error {
+  constructor(message: string, readonly costUsd: number) {
+    super(message);
+    this.name = "CaptureError";
+  }
+}
+
+/** The result of diagnosing `subject`, also written to `diagnose.json` in its folder. */
+function diagnoseResult(subject: DiagnoseSubject, outcome: DiagnoseOutcome): DiagnoseResult {
+  const { error, dropped } = outcome;
+  const { diagnostics } = subject;
+  // Sort findings: severity desc, confidence desc.
+  const findings = [...outcome.findings].sort((a, b) => {
+    const dSev = severityRank(b.severity) - severityRank(a.severity);
+    if (dSev !== 0) return dSev;
+    return b.confidence - a.confidence;
+  });
+
+  // A failed diagnosis evaluated nothing. Scoring it would rate every
+  // dimension with data "No findings — passes" and the page 100, which a
+  // caller reading only the score takes for a clean bill of health.
+  const failed = error !== undefined;
+  const dimensionScores = failed ? [] : buildDimensionScores(findings, diagnostics);
+  const overallHealth = failed ? null : computeOverallHealthScore(dimensionScores, findings);
+
+  const result: DiagnoseResult = {
+    schema_version: RESULT_SCHEMA_VERSION,
+    url_input: subject.url_input,
+    url_final: subject.url_final,
+    title: subject.title,
+    loaded_at: subject.loaded_at,
+    status: failed ? "error" : "ok",
+    error,
+    executive_summary: outcome.executiveSummary,
+    overall_health_score: overallHealth,
+    dimension_scores: dimensionScores,
+    findings,
+    findings_by_dimension: indexFindingsByDimension(findings),
+    ...(dropped.length > 0 ? { dropped_findings: dropped } : {}),
+    screenshot: subject.screenshot,
+    ...(subject.may_still_be_loading ? { may_still_be_loading: true } : {}),
+    persona_id: subject.persona_id,
+    artifacts_dir: subject.artifacts_dir,
+    model: outcome.model,
+    cost_usd: outcome.costUsd,
+    duration_ms: outcome.durationMs,
+    ...(diagnostics ? { diagnostics } : {}),
+  };
+
+  // Sidecar for reproducibility.
+  try {
+    fs.writeFileSync(
+      path.join(subject.artifacts_dir, "diagnose.json"),
+      JSON.stringify(result, null, 2) + "\n",
+      "utf8",
+    );
+  } catch (err) {
+    log.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      "diagnose: failed to write diagnose.json sidecar",
+    );
+  }
+
+  return result;
+}
+
+async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
+  const t0 = Date.now();
+  const model = opts.model ?? DEFAULT_DIAGNOSE_MODEL;
+  const subject = diagnoseSubject(opts);
   let costUsd = 0;
-  let status: DiagnoseResult["status"] = "ok";
-  let errorMsg: string | undefined;
-  let findings: DiagnoseFinding[] = [];
-  let executiveSummary: string;
+  let judged: Pick<DiagnoseOutcome, "error" | "findings" | "dropped" | "executiveSummary">;
 
   try {
-    const seeImpl = opts._see ?? see;
-    const seeOpts: SeeOptions = {
-      url: opts.url,
-      persona: opts.persona,
-      waitFor: opts.waitFor,
-      viewport: opts.viewport,
-      fullPage: true,
-      includeDom: true,
-      includeConsole: true,
-      timeoutMs: opts.timeoutMs,
-      headless: opts.headless,
-      artifactsRoot: runDir,
+    const captured = await captureForDiagnosis(subject, opts, {
       visualScoring: "eager",
       visualRubrics: opts.visualRubrics,
       visualCustomCriteria: opts.visualCustomCriteria,
       visualModel: opts.visualModel ?? model,
       _callVision: opts._callVision,
-    };
-    const captured: SeeResult = await seeImpl(seeOpts);
-    // Copied before the status check so a failed capture still reports
-    // the screenshot it took and what it spent.
-    urlFinal = captured.url_final;
-    title = captured.title;
-    screenshot = captured.screenshot;
-    mayStillBeLoading = captured.may_still_be_loading === true;
-    diagnostics = captured.diagnostics;
-    costUsd += captured.cost_usd;
-    if (captured.status !== "ok") {
-      throw new Error(captured.error ?? "see failed during diagnose capture");
-    }
+    });
+    costUsd += captured.costUsd;
 
-    if (!screenshot) {
-      throw new Error("diagnose: see returned no screenshot");
-    }
-
-    const buf = fs.readFileSync(screenshot.path);
-    const compressed = await compressForVisionMulti(buf);
+    const compressed = await compressForVisionMulti(captured.screenshot);
     const multiImage = compressed.length > 1;
-    const diagnosticsBlock = serializeDiagnosticsForPrompt(diagnostics);
     const systemPrompt = buildDiagnoseSystemPrompt();
     const baseUserPrompt = buildDiagnoseUserPrompt({
-      urlFinal,
-      title,
-      diagnosticsBlock,
+      urlFinal: subject.url_final,
+      title: subject.title,
+      diagnosticsBlock: serializeDiagnosticsForPrompt(subject.diagnostics),
     });
     const userPrompt = multiImage
       ? baseUserPrompt + MULTI_IMAGE_PROMPT_NOTE
@@ -501,86 +630,185 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
         "The vision model's reply has no list of findings. Re-run with cache_bust=true; if it repeats, the model is not following the diagnose prompt.",
       );
     }
-    const parseOut = parseDiagnoseRawJson(parsed, diagnostics);
-    if (listed.length > 0 && parseOut.findings.length === 0) {
+    const { findings, dropped, executiveSummary } = parseDiagnoseRawJson(parsed, subject.diagnostics);
+    if (listed.length > 0 && findings.length === 0) {
       throw new Error(
         `None of the ${listed.length} findings in the vision model's reply could be used. A finding is dropped when it lacks a valid severity, dimension, title or description, when a finding above low severity cites no evidence the page's diagnostics contain, or when it names a dimension that was not checked. Re-run with cache_bust=true.`,
       );
     }
-    findings = parseOut.findings;
-    executiveSummary =
-      parseOut.executiveSummary ||
-      (findings.length > 0 ? "Diagnose produced findings but no executive summary." : "No findings.");
+    judged = {
+      findings,
+      dropped,
+      executiveSummary:
+        executiveSummary ||
+        (findings.length > 0 ? "Diagnose produced findings but no executive summary." : "No findings."),
+    };
   } catch (err) {
-    status = "error";
-    errorMsg = err instanceof Error ? err.message : String(err);
-    log.warn({ err: errorMsg, url: opts.url, runDir }, "diagnose: failed");
-    executiveSummary = `Diagnose failed: ${errorMsg}`;
+    const error = err instanceof Error ? err.message : String(err);
+    if (err instanceof CaptureError) costUsd += err.costUsd;
+    log.warn({ err: error, url: opts.url, runDir: subject.artifacts_dir }, "diagnose: failed");
+    judged = { error, findings: [], dropped: [], executiveSummary: `Diagnose failed: ${error}` };
   }
 
-  // Sort findings: severity desc, confidence desc.
-  findings.sort((a, b) => {
-    const dSev = severityRank(b.severity) - severityRank(a.severity);
-    if (dSev !== 0) return dSev;
-    return b.confidence - a.confidence;
-  });
+  return diagnoseResult(subject, { ...judged, model, costUsd, durationMs: Date.now() - t0 });
+}
 
-  // A failed diagnosis evaluated nothing. Scoring it would rate every
-  // dimension with data "No findings — passes" and the page 100, which a
-  // caller reading only the score takes for a clean bill of health.
-  const failed = status === "error";
-  const dimensionScores = failed ? [] : buildDimensionScores(findings, diagnostics);
-  const overallHealth = failed ? null : computeOverallHealthScore(dimensionScores, findings);
-  const findingsByDimension = indexFindingsByDimension(findings);
+// ─────────────────────────────────────────────────────────────
+// Judged by the AI that called the tool
+// ─────────────────────────────────────────────────────────────
 
-  const durationMs = Date.now() - t0;
+/** What a diagnose call without a model keeps until its answer comes. */
+export interface DiagnoseMaterial extends BaseMaterial {
+  subject: DiagnoseSubject;
+  criteria: JudgeCriterionSpec[];
+  rubrics: JudgeRubricKind[];
+  answer_format: Schema;
+  durationMs: number;
+}
 
-  const result: DiagnoseResult = {
-    schema_version: RESULT_SCHEMA_VERSION,
-    url_input: opts.url,
-    url_final: urlFinal,
-    title,
-    loaded_at: startedAt,
-    status,
-    error: errorMsg,
-    executive_summary: executiveSummary,
-    overall_health_score: overallHealth,
-    dimension_scores: dimensionScores,
-    findings,
-    findings_by_dimension: findingsByDimension,
-    screenshot,
-    ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
-    persona_id: personaId,
-    artifacts_dir: runDir,
-    model,
-    cost_usd: costUsd,
-    duration_ms: durationMs,
-    ...(diagnostics ? { diagnostics } : {}),
+const TEXT: Schema = { type: "string", minLength: 1 };
+
+/** What an answer to a diagnose request looks like. */
+function diagnoseAnswerFormat(criteria: JudgeCriterionSpec[]): Schema {
+  return {
+    type: "object",
+    required: ["executive_summary", "visual_verdicts", "findings"],
+    properties: {
+      executive_summary: TEXT,
+      visual_verdicts: { type: "array", items: criterionEntryFormat(criteria, ["score"]) },
+      findings: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["severity", "dimension", "title", "description", "recommendation"],
+          properties: {
+            id: { type: "string" },
+            severity: { type: "string", enum: VALID_SEVERITIES },
+            dimension: { type: "string", enum: VALID_DIMENSIONS },
+            title: TEXT,
+            description: TEXT,
+            root_cause: { type: "string" },
+            recommendation: TEXT,
+            confidence: { type: "number", minimum: 0, maximum: 1 },
+            evidence_refs: {
+              type: "array",
+              items: { type: "object", required: ["path"], properties: { path: TEXT, value: {}, note: { type: "string" } } },
+            },
+            standards_mapping: {
+              type: "array",
+              items: { type: "object", required: ["framework", "id"], properties: { framework: TEXT, id: TEXT, url: TEXT } },
+            },
+            affected_location: { type: "string" },
+            affected_url: { type: "string" },
+            affected_selector: { type: "string" },
+          },
+        },
+      },
+    },
   };
+}
 
-  // Sidecar for reproducibility.
+/**
+ * Capture the page and return what the calling AI needs to diagnose it.
+ * Calls no model. When the page cannot be captured, returns the same error
+ * result as {@link diagnose}.
+ */
+export async function requestDiagnose(opts: DiagnoseOptions): Promise<JudgementRequest | DiagnoseResult> {
+  const t0 = Date.now();
+  const { criteria, rubrics } = resolveCriteria({ rubrics: opts.visualRubrics, customCriteria: opts.visualCustomCriteria });
+  const subject = diagnoseSubject(opts);
+  const { artifacts_dir } = subject;
   try {
-    fs.writeFileSync(
-      path.join(runDir, "diagnose.json"),
-      JSON.stringify(result, null, 2) + "\n",
-      "utf8",
-    );
+    const { screenshot } = await captureForDiagnosis(subject, opts, {});
+    const images = await writeImageParts(screenshot, artifacts_dir);
+    const answerFormat = diagnoseAnswerFormat(criteria);
+    const material: DiagnoseMaterial = {
+      subject,
+      criteria,
+      rubrics,
+      images,
+      answer_format: answerFormat,
+      durationMs: Date.now() - t0,
+    };
+    return requestJudgement("diagnose", material, criteria, {
+      how_to_answer: [
+        lookAtImages("diagnose", images),
+        "Read measurements. In visual_verdicts, score how the page looks on every criterion from 0 to 10 (10 is best) with a one-sentence rationale.",
+        ...(criteria.some(mayAnswerCannotTell) ? [CANNOT_TELL_RULE] : []),
+        READING_RULES,
+        "In findings, list what is wrong, why, and how to fix it, at most 12. One above low severity must cite in evidence_refs a path from measurements, or /diagnostics/visual/verdicts/<criterion id> for what you scored; without one it is dropped. critical: blocks users or breaches security or privacy; high: severely degraded; medium: noticeable; low: polish. confidence is 0 to 1.",
+        "In executive_summary, tell the main story in at most 3 sentences.",
+        sendAnswer("diagnose", "to get the health score worked out and saved"),
+      ].join(" "),
+      answer_format: answerFormat,
+      url_final: subject.url_final,
+      title: subject.title,
+      measurements: serializeDiagnosticsForPrompt(subject.diagnostics),
+      ...(subject.may_still_be_loading ? { may_still_be_loading: true } : {}),
+      artifacts_dir,
+    });
   } catch (err) {
-    log.warn(
-      { err: err instanceof Error ? err.message : String(err) },
-      "diagnose: failed to write diagnose.json sidecar",
-    );
+    const error = err instanceof Error ? err.message : String(err);
+    log.warn({ err: error, url: opts.url, runDir: artifacts_dir }, "diagnose: could not capture the page to be diagnosed");
+    return diagnoseResult(subject, {
+      error,
+      findings: [],
+      dropped: [],
+      executiveSummary: `Diagnose failed: ${error}`,
+      model: CALLER_MODEL,
+      costUsd: 0,
+      durationMs: Date.now() - t0,
+    });
   }
+}
 
-  return result;
+/**
+ * The result of the diagnosis `material` with the calling AI's `answer`.
+ * Throws `AnswerError`, and writes nothing, when the answer cannot be used:
+ * also when every finding in it would be dropped, which would leave a page
+ * with problems a perfect score.
+ */
+export function answerDiagnose(material: DiagnoseMaterial, answer: unknown): DiagnoseResult {
+  const { subject, criteria, rubrics, durationMs } = material;
+  const given = checkedAnswer("diagnose", answer, material.answer_format, (a) =>
+    criterionProblems(a, "visual_verdicts", criteria, ["score"]),
+  );
+  const visual = buildVisualScoring({
+    raw: { verdicts: verdictsIn(given.visual_verdicts, criteria), findings: [], summary: null, costUsd: 0 },
+    criteria,
+    notScored: notScoredIn(given.visual_verdicts),
+    rubrics,
+    model: CALLER_MODEL,
+    durationMs,
+  });
+  const diagnostics: DiagnoseSubject["diagnostics"] = { collected_at: "always", ...subject.diagnostics, visual };
+  const { findings, dropped, executiveSummary } = parseDiagnoseRawJson(given, diagnostics);
+  if (findings.length === 0 && dropped.length > 0) {
+    throw new AnswerError("diagnose", dropped.map((d) => `${JSON.stringify(d.title)} cannot be used: ${d.reason}`));
+  }
+  return diagnoseResult({ ...subject, diagnostics }, {
+    findings,
+    dropped,
+    executiveSummary,
+    model: CALLER_MODEL,
+    costUsd: 0,
+    durationMs,
+  });
 }
 
 // ─────────────────────────────────────────────────────────────
 // Defensive parse — drop hallucinated entries
 // ─────────────────────────────────────────────────────────────
 
+/** A finding that was left out, and why. */
+export interface DroppedFinding {
+  title: string;
+  reason: string;
+}
+
 export interface ParsedDiagnose {
   findings: DiagnoseFinding[];
+  dropped: DroppedFinding[];
   executiveSummary: string;
 }
 
@@ -598,29 +826,29 @@ export function parseDiagnoseRawJson(
   const findingsIn = Array.isArray(obj.findings) ? (obj.findings as unknown[]) : [];
 
   const findings: DiagnoseFinding[] = [];
+  const dropped: DroppedFinding[] = [];
   for (const f of findingsIn) {
     const parsed = parseFinding(f, diagnostics);
-    if (parsed) findings.push(parsed);
+    if ("reason" in parsed) dropped.push(parsed);
+    else findings.push(parsed);
   }
 
-  return { findings, executiveSummary };
+  return { findings, dropped, executiveSummary };
 }
 
 function parseFinding(
   raw: unknown,
   diagnostics: SeeResult["diagnostics"] | undefined,
-): DiagnoseFinding | null {
-  if (!raw || typeof raw !== "object") return null;
-  const o = raw as Record<string, unknown>;
+): DiagnoseFinding | DroppedFinding {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
 
   const severity = asEnum(o.severity, VALID_SEVERITIES);
-  if (!severity) return null;
   const dimension = asEnum(o.dimension, VALID_DIMENSIONS);
-  if (!dimension) return null;
-
   const title = asNonEmpty(o.title);
   const description = asNonEmpty(o.description);
-  if (!title || !description) return null;
+  if (!severity || !dimension || !title || !description) {
+    return { title: title ?? "(untitled)", reason: "it needs a valid severity and dimension, a title and a description." };
+  }
 
   const id =
     asNonEmpty(o.id) ??
@@ -653,7 +881,7 @@ function parseFinding(
       { id, severity, dimension, title, citedPaths: allRefs.map((r) => r.path) },
       "diagnose: dropped finding without grounded evidence_refs (anti-hallucination)",
     );
-    return null;
+    return { title, reason: `it is ${severity} but its evidence_refs name no path that was measured or scored.` };
   }
 
   // Soft anti-hallucination: drop findings that name dimensions whose
@@ -664,7 +892,7 @@ function parseFinding(
       { id, dimension },
       "diagnose: dropped finding for dimension with no collected data",
     );
-    return null;
+    return { title, reason: `nothing was measured for the dimension ${dimension}.` };
   }
 
   return {

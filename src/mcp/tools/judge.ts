@@ -11,15 +11,23 @@
  * across both sources, and rejects calls that would yield zero
  * criteria (so the tool never silently returns an empty verdict).
  *
+ * Who judges (`judge_by`): with an API key one vision call does; without
+ * one the reply is a `JudgementRequest`, and the AI that called sends its
+ * answer in a second call (judgement-reply.ts).
+ *
  * Cost-guard: the single vision call is recorded into the daily ledger
  * by `callVision`. The MCP dispatcher already wraps every tool call in
  * `withCostRun`, so two parallel `judge` invocations on this
  * server process see independent per-run counters.
  */
 
+import { whoJudges } from "../../core/judgement/request.js";
 import {
+  answerJudge,
   judge,
+  requestJudge,
   type JudgeOptions,
+  type JudgeResult,
   type ExistingCapture,
 } from "../../core/primitives/judge.js";
 import type { WaitFor } from "../../core/primitives/see.js";
@@ -28,7 +36,17 @@ import {
   type JudgeRubricKind,
   type JudgeCriterionSpec,
 } from "../../core/result-schema.js";
-import { stampedTextResult, type ToolResult } from "../result.js";
+import {
+  followUpReply,
+  isFollowUp,
+  JUDGEMENT_ARGS,
+  refuseLoneAnswer,
+  requestReply,
+  savedAs,
+  withoutPage,
+} from "../judgement-reply.js";
+import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
+import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { loadPersonaHints, NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import type { ToolDefinition } from "../registry.js";
@@ -36,23 +54,17 @@ import type { ToolDefinition } from "../registry.js";
 const inputSchema = {
   type: "object",
   properties: {
-    url: {
-      type: "string",
-      description:
-        "The URL to load and judge. Either `url` or `capture` must be provided. If both are provided, `capture` wins (judge will not re-navigate).",
-    },
+    url: { type: "string", description: "The page to judge. Give `url` or `capture`; `capture` wins." },
     capture: {
       type: "object",
-      description:
-        "Pre-captured page snapshot from a prior `see` / `extract` invocation. When provided, judge skips the browser entirely and runs only the vision call.",
+      description: "A page already captured: a prior `see` or `extract` result. No browser is opened.",
       properties: {
         url_input: { type: "string" },
         url_final: { type: "string" },
         title: { type: "string" },
         screenshot_path: {
           type: "string",
-          description:
-            "Path of the screenshot file on disk: a PNG, JPEG or WebP image of at most 64 MiB. Any other file is refused.",
+          description: "A PNG, JPEG or WebP file of at most 64 MiB.",
         },
         loaded_at: { type: "string" },
       },
@@ -61,13 +73,12 @@ const inputSchema = {
     rubrics: {
       type: "array",
       description:
-        "Built-in rubrics to apply. Default: ['aesthetic']. Allowed values: 'aesthetic' (8 criteria covering visual hierarchy, typography, alignment, contrast, spacing, polish, density, brand cohesion), 'dark_pattern' (12 criteria covering forced continuity, hidden costs, pre-selected options, fake urgency, confirmshaming, obstruction, misdirection, trick questions, disguised ads, bait & switch, privacy zuckering, nagging), or 'custom' (used implicitly when custom_criteria is non-empty).",
+        "Default ['aesthetic']: visual hierarchy, typography, alignment, contrast, spacing, polish, density, brand cohesion. 'dark_pattern': 12 tricks such as hidden costs, fake urgency and pre-selected options.",
       items: { type: "string", enum: ["aesthetic", "dark_pattern", "custom"] },
     },
     custom_criteria: {
       type: "array",
-      description:
-        "Caller-supplied custom criteria. Each must include `id` (snake_case), `label`, and `description`. The `kind` field is set to 'custom' automatically.",
+      description: "Your own criteria, scored after the rubrics'. `id` in snake_case.",
       items: {
         type: "object",
         properties: {
@@ -78,6 +89,7 @@ const inputSchema = {
         required: ["id", "label", "description"],
       },
     },
+    ...JUDGEMENT_ARGS,
     persona: {
       type: "string",
       description:
@@ -187,7 +199,16 @@ function asCustomCriteria(
   return out.length > 0 ? out : undefined;
 }
 
-async function handler(args: Record<string, unknown>): Promise<ToolResult> {
+/** The reply to an answer: the checked scores, without what the caller already has. */
+function answeredReply(result: JudgeResult): ToolResult {
+  const { verdicts, findings, summary, ...page } = withoutPage(result);
+  const reply = { ...markPageText(page), criteria: [], verdicts, findings, summary };
+  return withNotice(stampedTextResult("JudgeResult", JudgeResultSchema, reply), savedAs(result, "judge.json"));
+}
+
+async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
+  if (isFollowUp("judge", args)) return followUpReply("judge", args, answerJudge, answeredReply);
+  refuseLoneAnswer("judge", args);
   const url = asString(args.url);
   const capture = asCapture(args.capture);
   if (!url && !capture) {
@@ -224,27 +245,32 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const h = typeof args.viewport_height === "number" ? args.viewport_height : undefined;
   if (w && h) opts.viewport = { width: w, height: h };
 
+  if (whoJudges(args.judge_by) === "caller") {
+    const asked = await requestJudge(opts);
+    if ("judgement_id" in asked) return requestReply(asked, args.image_part);
+    return stampedTextResult("JudgeResult", JudgeResultSchema, markPageText(asked));
+  }
   const result = await judge(opts);
   return stampedTextResult("JudgeResult", JudgeResultSchema, markPageText(result));
 }
 
-export const judgeTool: ToolDefinition = {
+export const judgeTool: ToolDefinition<ToolContent> = {
   name: "judge",
   description:
-    "Single-page rubric-driven critic. Captures a URL (or accepts a pre-captured snapshot) and runs one vision call against the chosen rubric(s). Built-in rubrics: 'aesthetic' (8 criteria — visual hierarchy, typography, alignment, contrast, spacing, polish, density, brand cohesion) and 'dark_pattern' (12 criteria — forced continuity, hidden costs, pre-selected options, fake urgency, confirmshaming, obstruction, misdirection, trick questions, disguised ads, bait & switch, privacy zuckering, nagging). Caller-supplied custom criteria are also supported. Returns per-criterion verdicts (0..10 score + rationale + evidence) plus severity-graded findings with on-screen locations. 1 vision call per invocation. Needs ANTHROPIC_API_KEY.",
+    "Review one page by a rubric: a score from 0 to 10 per criterion with a reason, and the problems found, with where they are. Without an API key you are the judge: the reply has status awaiting_judgement, the page's images, the criteria and an answer_format; look, then tell your user, or call again with judgement_id and answer for a checked, averaged and saved result. With ANTHROPIC_API_KEY one vision call judges instead.",
   kind: "primitive",
   resultSchema: "JudgeResult",
   cacheable: true,
   costEstimateUsd: {
     typical: 0.02,
-    min: 0.01,
+    min: 0,
     max: 0.06,
     unit: "per_call",
     notes:
-      "1 vision call per invocation regardless of rubric count. result cache always engaged (key includes url|capture-bytes + rubrics + criteria + persona + model).",
+      "Free when the caller judges. With a key, 1 vision call per invocation regardless of rubric count, and the result cache is engaged (key includes url|capture-bytes + rubrics + criteria + persona + model).",
   },
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
-  requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
+  requires: { apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
   handler: withPersonaNotice(handler),
 };
