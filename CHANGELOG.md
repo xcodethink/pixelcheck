@@ -65,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   treated as secret.** Those words contain "auth", "pass" and "card", so the
   value of such a field came back as `[redacted]` and was masked in
   screenshots. `author_token`, `authorization` and `passport` still are.
+- **A result no longer names a persona that was not applied.** With an
+  unknown persona id, `see`, `act`, `extract`, `judge` and `diagnose` ran
+  without a persona and said so, but `persona_id` still held the id. It is
+  now the same as in a call without a persona.
 
 ### Known limits
 

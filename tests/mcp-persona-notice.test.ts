@@ -7,7 +7,8 @@
  * viewport, locale and timezone while its reply named the persona as if
  * it had been applied. `audit_url` and `explore_url` fell back to another
  * persona without saying so. The calls still run the same way; the reply
- * now ends with a text block that says what was used and which ids exist.
+ * now ends with a text block that says what was used and which ids exist,
+ * and the result no longer names the persona that was not applied.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -102,8 +103,8 @@ describe("loadPersonaHints", () => {
     });
   });
 
-  it("keeps the bare id hint for an unknown id and says what was used instead", async () => {
-    expect(await loadPersonaHints("ghost")).toEqual({ hints: { id: "ghost" }, notice: NOT_FOUND });
+  it("gives no hints for an unknown id and says what was used instead", async () => {
+    expect(await loadPersonaHints("ghost")).toEqual({ notice: NOT_FOUND });
   });
 
   it("quotes the caller's id and cuts a long one short", async () => {
@@ -116,7 +117,7 @@ describe("loadPersonaHints", () => {
   it("says so when the persona folder does not exist", async () => {
     state.dir = "/nonexistent/personas-folder";
     const r = await loadPersonaHints("ghost");
-    expect(r.hints).toEqual({ id: "ghost" });
+    expect(r.hints).toBeUndefined();
     expect(r.notice).toBe(
       'Persona "ghost" was not found: the persona folder /nonexistent/personas-folder does not exist, ' +
         "so this call used no persona: locale en-US, timezone UTC, and viewport 1280x800 unless the call set one.",
@@ -126,7 +127,7 @@ describe("loadPersonaHints", () => {
   it("says so when the personas cannot be loaded", async () => {
     state.loadError = new Error("Duplicate persona id \"x\" in a.yaml and b.yaml");
     const r = await loadPersonaHints(JP.id);
-    expect(r.hints).toEqual({ id: JP.id });
+    expect(r.hints).toBeUndefined();
     expect(r.notice).toBe(
       `Persona "${JP.id}" could not be loaded (Duplicate persona id "x" in a.yaml and b.yaml), ` +
         "so this call used no persona: locale en-US, timezone UTC, and viewport 1280x800 unless the call set one.",
@@ -139,7 +140,7 @@ describe("loadPersonaHints", () => {
       "Invalid persona broken.yaml:\n  - viewport.width: Expected number, received string\n  - locale: Required",
     );
     const r = await loadPersonaHints(JP.id);
-    expect(r.hints).toEqual({ id: JP.id });
+    expect(r.hints).toBeUndefined();
     expect(r.notice).toBe(
       `Persona "${JP.id}" could not be loaded (Invalid persona broken.yaml: ` +
         "viewport.width: Expected number, received string; locale: Required), " +

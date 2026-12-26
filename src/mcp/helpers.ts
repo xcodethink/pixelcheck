@@ -79,7 +79,7 @@ export function resolvePersonaWithNotice(
 
 /** What a page tool knows about its persona, and a notice when the id is unknown. */
 export interface PersonaHintsResult {
-  /** Undefined when no persona was given. */
+  /** Undefined when no persona was given, or the one given was not applied. */
   hints?: SeePersonaHints;
   /** Set when a persona was given but not applied. */
   notice?: string;
@@ -112,14 +112,15 @@ function loadErrorOnOneLine(message: string, max = 400): string {
  * `compare`, `diagnose`) was given, in the bundled persona folder.
  *
  * An unknown id is not an error: the call goes ahead without a persona, as
- * it always has, and `notice` says so and lists the ids that exist.
+ * it always has, and `notice` says so and lists the ids that exist. No hints
+ * are returned then, not even the id: the result names the persona it was
+ * given, and would name one that was not applied.
  */
 export async function loadPersonaHints(id: string | undefined): Promise<PersonaHintsResult> {
   if (!id) return {};
   const dir = resolvePersonasDir();
   if (!fs.existsSync(dir)) {
     return {
-      hints: { id },
       notice: `Persona ${quoteId(id)} was not found: the persona folder ${dir} does not exist, ${NO_PERSONA}`,
     };
   }
@@ -129,14 +130,12 @@ export async function loadPersonaHints(id: string | undefined): Promise<PersonaH
   } catch (err) {
     const reason = loadErrorOnOneLine(err instanceof Error ? err.message : String(err));
     return {
-      hints: { id },
       notice: `Persona ${quoteId(id)} could not be loaded (${reason}), ${NO_PERSONA}`,
     };
   }
   const p = personas.get(id);
   if (!p) {
     return {
-      hints: { id },
       notice: `Persona ${quoteId(id)} was not found, ${NO_PERSONA} ${knownIdsSentence(personas)}`,
     };
   }
