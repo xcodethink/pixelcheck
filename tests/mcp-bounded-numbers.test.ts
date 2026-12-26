@@ -29,7 +29,7 @@ async function call(name: string, args: Record<string, unknown>): Promise<{ got:
     ...real(name),
     handler: async (a: Record<string, unknown>) => {
       got = a;
-      return textResult({ ok: true });
+      return textResult('{"ok":true}');
     },
   });
   const handle = makeCallToolHandler(registry, () => undefined, () => null, () => null);
