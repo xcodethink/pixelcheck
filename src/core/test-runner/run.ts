@@ -362,7 +362,7 @@ async function runLocked(opts: RunTestsOptions, projectDir: string, record: stri
       ...(files.length > 0 ? [`the files ${files.map((f) => f.file).join(", ")}`] : []),
       ...(opts.grep === undefined ? [] : [`the pattern ${JSON.stringify(opts.grep)}`]),
     ];
-    const where = testDir ? path.relative(projectDir, testDir) || "the project" : "the folders its configuration names";
+    const where = testDir ? path.relative(projectDir, testDir).split(path.sep).join("/") || "the project" : "the folders its configuration names";
     summary.error = `No test was found in ${where}${asked.length > 0 ? ` for ${asked.join(" and ")}` : ""}. Test files are named like login.spec.ts or login.test.ts.`;
   }
   return {
