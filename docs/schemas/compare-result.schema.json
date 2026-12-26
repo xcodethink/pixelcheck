@@ -592,6 +592,10 @@
                                   },
                                   "from_cache": {
                                     "type": "boolean"
+                                  },
+                                  "mocked": {
+                                    "type": "boolean",
+                                    "const": true
                                   }
                                 },
                                 "required": [
@@ -620,6 +624,10 @@
                                   },
                                   "error_text": {
                                     "type": "string"
+                                  },
+                                  "mocked": {
+                                    "type": "boolean",
+                                    "const": true
                                   }
                                 },
                                 "required": [
@@ -1039,6 +1047,10 @@
                               },
                               "error": {
                                 "type": "string"
+                              },
+                              "mocked": {
+                                "type": "boolean",
+                                "const": true
                               }
                             },
                             "required": [
@@ -1670,6 +1682,10 @@
                                   },
                                   "from_cache": {
                                     "type": "boolean"
+                                  },
+                                  "mocked": {
+                                    "type": "boolean",
+                                    "const": true
                                   }
                                 },
                                 "required": [
@@ -1698,6 +1714,10 @@
                                   },
                                   "error_text": {
                                     "type": "string"
+                                  },
+                                  "mocked": {
+                                    "type": "boolean",
+                                    "const": true
                                   }
                                 },
                                 "required": [
@@ -2117,6 +2137,10 @@
                               },
                               "error": {
                                 "type": "string"
+                              },
+                              "mocked": {
+                                "type": "boolean",
+                                "const": true
                               }
                             },
                             "required": [
@@ -2489,6 +2513,10 @@
                       },
                       "from_cache": {
                         "type": "boolean"
+                      },
+                      "mocked": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "required": [
@@ -2517,6 +2545,10 @@
                       },
                       "error_text": {
                         "type": "string"
+                      },
+                      "mocked": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "required": [
@@ -2936,6 +2968,10 @@
                   },
                   "error": {
                     "type": "string"
+                  },
+                  "mocked": {
+                    "type": "boolean",
+                    "const": true
                   }
                 },
                 "required": [

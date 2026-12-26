@@ -30,6 +30,7 @@ export function loadScenarios(dir: string): Map<string, Scenario> {
 export function loadScenarioFile(filePath: string): Scenario {
   const raw = fs.readFileSync(filePath, "utf-8");
   const parsed = parseYaml(raw) as unknown;
+  refuseSimulationIn(parsed, filePath);
   const result = ScenarioSchema.safeParse(parsed);
   if (!result.success) {
     throw new Error(
@@ -40,6 +41,14 @@ export function loadScenarioFile(filePath: string): Scenario {
   }
   refusePrivateEnvIn(result.data, filePath);
   return result.data;
+}
+
+/** A report is about the real site: a scenario cannot simulate the network, as `see` and `act` can. */
+function refuseSimulationIn(scenario: unknown, filePath: string): void {
+  if (typeof scenario !== "object" || scenario === null) return;
+  const field = ["mocks", "offline"].find((name) => name in scenario);
+  if (field === undefined) return;
+  throw new Error(`Invalid scenario ${path.basename(filePath)}: \`${field}\` is not for scenarios; their reports are about the real site.`);
 }
 
 /** Refuse a scenario file that names a private variable before anything runs or is spent. */

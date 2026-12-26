@@ -49,6 +49,8 @@ export interface FailedRequestBrief {
   method?: string;
   status?: number;
   error?: string;
+  /** A rule of the call made it fail. */
+  mocked?: true;
 }
 
 export interface BriefDiagnostics {
@@ -88,8 +90,8 @@ function failedRequests(network: NonNullable<Diagnostics["network"]>): FailedReq
   const all: FailedRequestBrief[] = [
     ...network.requests
       .filter((r) => r.status !== null && r.status >= 400)
-      .map((r) => ({ url: r.url, method: r.method, status: r.status as number })),
-    ...network.failures.map((f) => ({ url: f.url, method: f.method, error: f.error_text })),
+      .map((r) => ({ url: r.url, method: r.method, status: r.status as number, ...(r.mocked && { mocked: r.mocked }) })),
+    ...network.failures.map((f) => ({ url: f.url, method: f.method, error: f.error_text, ...(f.mocked && { mocked: f.mocked }) })),
   ];
   const seen = new Set<string>();
   const out: FailedRequestBrief[] = [];

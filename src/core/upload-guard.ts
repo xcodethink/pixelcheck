@@ -17,7 +17,8 @@ export const MAX_UPLOAD_FILES = 10;
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 export class UploadRefusedError extends Error {
-  constructor(message: string) {
+  /** `why`: the reason alone, for a file that was not to be uploaded. */
+  constructor(message: string, readonly why?: string) {
     super(message);
     this.name = "UploadRefusedError";
   }
@@ -89,7 +90,7 @@ export function checkUploads(files: readonly string[]): UploadFile[] {
 
 function checkUpload(folder: string, given: string): UploadFile {
   const refuse = (why: string): never => {
-    throw new UploadRefusedError(`${JSON.stringify(given)} was not uploaded: ${why}.\nNo file was sent to the page.`);
+    throw new UploadRefusedError(`${JSON.stringify(given)} was not uploaded: ${why}.\nNo file was sent to the page.`, why);
   };
   const asked = path.resolve(folder, given);
   let real: string;

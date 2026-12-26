@@ -30,6 +30,7 @@ import { INLINE_IMAGE_ARGS, inlineImage, wantedPart, withInlineImage } from "../
 import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
 import { NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
 import { runInPlace, SESSION_ARGS, urlArg, withNotices } from "../session-call.js";
+import { SIMULATION_ARGS, simulationArgs, simulationNotice } from "../simulation.js";
 import type { ToolDefinition } from "../registry.js";
 import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 import { ZOOM_MAX_SCALE, type ZoomOptions, type ZoomRegion } from "../../core/zoom.js";
@@ -94,6 +95,7 @@ const inputSchema = {
     },
     ...INLINE_IMAGE_ARGS,
     diagnostics: DIAGNOSTICS_ARG,
+    ...SIMULATION_ARGS,
     timeout_ms: {
       type: "number",
       description: "Per-navigation timeout. Default 30000.",
@@ -152,6 +154,7 @@ function parseZoom(value: unknown): ZoomOptions | undefined {
 
 async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
   const url = await urlArg(args);
+  const simulated = simulationArgs(args);
   const goal = typeof args.goal === "string" && args.goal.length > 0 ? args.goal : undefined;
   const zoom = parseZoom(args.zoom);
 
@@ -174,6 +177,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
   const { result, notices } = await runInPlace("see", args, url, (place) =>
     see({
       ...opts,
+      ...simulated,
       ...place,
       ...(forCaller === undefined ? {} : { goal: undefined }),
       ...(place._open ? { cache: false } : {}),
@@ -189,7 +193,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
   const reply = pageReply(asked, diagnosticsMode(args.diagnostics));
   const text = stampedTextResult("SeeResult", SeeResultSchema, reply.result);
   const stamped = withNotice(withInlineImage(text, image.blocks), reply.notice);
-  return withNotices(withNotice(stamped, pageNotice(result)), notices);
+  const said = withNotice(stamped, simulationNotice(result, args));
+  return withNotices(withNotice(said, pageNotice(result)), notices);
 }
 
 export const seeTool: ToolDefinition<ToolContent> = {
