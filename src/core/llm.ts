@@ -1,7 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { callScopedFetch } from "./call-scope.js";
+import { APIConnectionError, APIConnectionTimeoutError } from "@anthropic-ai/sdk/core/error";
+import { callScopedFetch, isCallCancelled } from "./call-scope.js";
 import { chargedCall } from "./charged-call.js";
 import { getLogger } from "./logger.js";
+import { answerText, whyNoAnswer } from "./model-request.js";
+import { MODEL_PRICES } from "./models.js";
 import { asTokenCount } from "./token-count.js";
 
 let client: Anthropic | null = null;
@@ -23,6 +26,37 @@ export function llmTimeoutMs(): number {
  * request may take this many attempts plus one, each up to `llmTimeoutMs()`.
  */
 export const LLM_MAX_RETRIES = 2;
+
+/** Failures from before a connection was there: the service got nothing. */
+const NEVER_CONNECTED = /^(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENETDOWN|CERT_\w+|\w*SELF_SIGNED\w*|UNABLE_TO_\w+|ERR_TLS_\w+)$/;
+
+/** The error at the bottom of `err`, where Node says what went wrong with the connection. */
+function rootCause(err: Error): Error & { code?: unknown } {
+  let root = err;
+  while (root.cause instanceof Error) root = root.cause;
+  return root;
+}
+
+/**
+ * What a model call that got no answer is reported as. The client says only
+ * "Connection error." or "Request timed out."; this says what to check, and
+ * when the service may have charged for a request PixelCheck saw no answer
+ * to. Its cost is unknown, so it is not in any total. Any other failure, and
+ * one of a call that was cancelled, is returned as it is.
+ */
+export function noAnswerError(err: unknown): unknown {
+  if (!(err instanceof APIConnectionError) || isCallCancelled()) return err;
+  const root = rootCause(err);
+  const unknownCost = "The service may have charged for the request; that is not counted here.";
+  const summary =
+    err instanceof APIConnectionTimeoutError
+      ? // Also a connection that was never made, which the client gives up on sooner and reports the same.
+        `The Anthropic API gave no answer in time, in ${LLM_MAX_RETRIES + 1} tries of up to ${llmTimeoutMs() / 1000} s. Check the network, or raise PIXELCHECK_LLM_TIMEOUT_MS. ${unknownCost}`
+      : typeof root.code === "string" && NEVER_CONNECTED.test(root.code)
+        ? "The Anthropic API could not be reached, so there is no answer. Check the network, the proxy and ANTHROPIC_BASE_URL, then retry."
+        : `The connection to the Anthropic API broke before the answer came. Retry once. ${unknownCost}`;
+  return new Error(`${summary}\nDetail: ${root.message || String(root.code ?? err.message)}`, { cause: err });
+}
 
 /** The message `getAnthropicClient` throws when no key is configured. */
 export const MISSING_API_KEY_MESSAGE = "ANTHROPIC_API_KEY not set";
@@ -72,7 +106,10 @@ export interface VisionRequest {
 }
 
 export interface VisionResponse {
+  /** The model's answer; empty when `noAnswer` is set. */
   text: string;
+  /** Why there is no answer, as a sentence: the model declined, or ran out of room. */
+  noAnswer?: string;
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
@@ -81,7 +118,7 @@ export interface VisionResponse {
 /**
  * Send one or more images + prompt to Claude vision.
  *
- * Pricing: see PRICING below (USD per million tokens).
+ * Pricing: see MODEL_PRICES in ./models.ts (USD per million tokens).
  */
 export async function callVision(req: VisionRequest): Promise<VisionResponse> {
   const c = getAnthropicClient();
@@ -128,66 +165,19 @@ export async function callVision(req: VisionRequest): Promise<VisionResponse> {
     (request) => c.messages.create(request),
   );
 
-  const text = response.content
-    .filter((b): b is Anthropic.Messages.TextBlock => b.type === "text")
-    .map((b) => b.text)
-    .join("\n");
-
+  const noAnswer = whyNoAnswer(response);
   return {
-    text,
+    text: noAnswer ? "" : answerText(response),
+    ...(noAnswer ? { noAnswer } : {}),
     inputTokens: usage.input_tokens,
     outputTokens: usage.output_tokens,
     costUsd,
   };
 }
 
-interface ModelRate {
-  in: number;
-  out: number;
-  /**
-   * Rate for a request whose prompt is over 100,000 tokens, for models
-   * priced by prompt length. Tokens summed over several requests can only
-   * be larger than any one of them, so a summed count may be billed at
-   * this rate when no single request was: an over-count, never an
-   * under-count.
-   */
-  longPrompt?: { in: number; out: number };
-}
-
 const LONG_PROMPT_TOKENS = 100_000;
 
-// USD per million tokens, as Anthropic publishes them (checked 2026-12-24):
-// every model on the price list that is not retired. A dated id and its
-// alias are separate keys because the API accepts both.
-const PRICING: Record<string, ModelRate> = {
-  "claude-fable-5-2": { in: 8, out: 40 },
-  "claude-mythos-5-2": { in: 8, out: 40 },
-  "claude-fable-5-1": { in: 10, out: 50 },
-  "claude-mythos-5-1": { in: 10, out: 50 },
-  "claude-fable-5": { in: 10, out: 50 },
-  "claude-mythos-5": { in: 10, out: 50 },
-  "claude-opus-5-6": { in: 4, out: 20 },
-  "claude-opus-5-5": { in: 4, out: 20 },
-  "claude-opus-5": { in: 5, out: 25 },
-  "claude-opus-4-8": { in: 5, out: 25 },
-  "claude-opus-4-7": { in: 5, out: 25 },
-  "claude-opus-4-6": { in: 5, out: 25 },
-  "claude-opus-4-5": { in: 5, out: 25 },
-  "claude-opus-4-5-20251101": { in: 5, out: 25 },
-  "claude-sonnet-5-6": { in: 2, out: 10 },
-  "claude-sonnet-5-5": { in: 2, out: 10 },
-  "claude-sonnet-5": { in: 2, out: 10 },
-  "claude-sonnet-4-6": { in: 3, out: 15 },
-  "claude-haiku-5-5": {
-    in: 0.1,
-    out: 0.5,
-    longPrompt: { in: 0.5, out: 2.5 },
-  },
-  "claude-haiku-4-5": { in: 1, out: 5 },
-  "claude-haiku-4-5-20251001": { in: 1, out: 5 },
-};
-
-// The rate charged for a model id that is not in PRICING. Under-counting an
+// The rate charged for a model id that is not in MODEL_PRICES. Under-counting an
 // unknown or mistyped model would quietly weaken every budget cap, so the
 // fallback errs high. It is a fixed figure, not the dearest entry in the
 // table, so that a price cut in the table never lowers it. $15 / $75 is at
@@ -208,7 +198,7 @@ export function _resetUnpricedWarningsForTests(): void {
 
 /** Test seam: the model ids the price table covers. */
 export function _pricedModelIdsForTests(): string[] {
-  return Object.keys(PRICING);
+  return Object.keys(MODEL_PRICES);
 }
 
 /** What a call costs in USD: always a number. A token count that is not one counts as 0. */
@@ -218,7 +208,7 @@ export function estimateCost(
   outputTokens: number,
 ): number {
   // Not a plain look-up: `constructor` and `__proto__` are found in every object.
-  const known = Object.hasOwn(PRICING, model) ? PRICING[model] : undefined;
+  const known = Object.hasOwn(MODEL_PRICES, model) ? MODEL_PRICES[model] : undefined;
   const input = asTokenCount(inputTokens) ?? 0;
   const output = asTokenCount(outputTokens) ?? 0;
   if (!known && !warnedUnpricedModels.has(model)) {
@@ -236,7 +226,7 @@ export function estimateCost(
       { model, fallbackRateUsdPerMTokIn: UNPRICED_MODEL_RATE.in },
       "no price for this model in PixelCheck's table; estimating at $15 input / $75 output " +
         "per million tokens, at or above every published rate. " +
-        "Spend figures and budget limits will over-count until it is added to PRICING.",
+        "Spend figures and budget limits will over-count until its price is added.",
     );
   }
   const p =
@@ -341,9 +331,7 @@ function repairTruncatedJson(input: string): string | null {
   // null). We do NOT advance lastSafeEnd over its characters: a bare value
   // is only trustworthy once a delimiter proves it's complete. A number cut
   // mid-digit (e.g. `123` of `12345`) would otherwise close into
-  // structurally-valid-but-WRONG JSON that silently "passes". (Audit
-  // 2026-06-02 D2-M5/D3-M1 — implements the walk-back this function's own
-  // comment always promised but never did.)
+  // structurally-valid-but-WRONG JSON that silently "passes".
   let inBareValue = false;
   // lastSafeEnd as it stood just before the most recently-closed string. A
   // closing quote optimistically marks a safe end (good for a string VALUE),

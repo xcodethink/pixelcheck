@@ -10,12 +10,12 @@
  */
 import { describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isEntryPoint } from "../scripts/lib/is-entry-point.js";
+import { isEntryPoint } from "../src/core/entry-point.js";
 
 const REPO = resolve(__dirname, "..");
 const POSIX = process.platform !== "win32";
@@ -59,6 +59,24 @@ describe("isEntryPoint", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the check for being the program that runs", () => {
+  it("is written once, and everything else calls it", () => {
+    const files = ["src", "scripts"].flatMap((dir) =>
+      readdirSync(join(REPO, dir), { recursive: true, encoding: "utf8" })
+        .filter((name) => /\.(ts|mjs)$/.test(name))
+        .map((name) => join(dir, name).split("\\").join("/")),
+    );
+    const own = files.filter((file) =>
+      readFileSync(join(REPO, file), "utf8")
+        .split("\n")
+        .some((line) => !/^\s*(\*|\/\/)/.test(line) && /process\.argv\[1\]/.test(line) && !/\bisEntryPoint\(import\.meta\.url, process\.argv\[1\]\)/.test(line)),
+    );
+    expect(own).toEqual([]);
+    const copies = files.filter((file) => /function \w+\(moduleUrl/.test(readFileSync(join(REPO, file), "utf8")));
+    expect(copies).toEqual(["src/core/entry-point.ts"]);
   });
 });
 

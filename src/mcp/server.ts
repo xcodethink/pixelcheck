@@ -10,6 +10,7 @@
  * Architecture:
  *   server.ts       — transport lifecycle + dispatcher (this file)
  *   registry.ts     — ToolRegistry + ToolDefinition shape
+ *   tool-groups.ts  — which tools PIXELCHECK_TOOLS leaves on
  *   result.ts       — ToolResult helpers (text / error / stamped)
  *   helpers.ts      — argument coercion + persona resolution
  *   tools/<name>.ts — one file per tool, exports ToolDefinition
@@ -17,15 +18,15 @@
  * Tools registered (kind in parens):
  *   - audit_url         (preset)    — full audit pipeline against a URL
  *   - explore_url       (preset)    — autonomous agent run with a goal
- *   - see               (primitive) — one-shot navigation snapshot (N-1)
- *   - act               (primitive) — execute a sequence of actions (N-2)
+ *   - see               (primitive) — one-shot navigation snapshot
+ *   - act               (primitive) — execute a sequence of actions
  *   - session           (meta)      — the browsers see and act keep open, and their saved sign-ins
  *   - handoff           (meta)      — give a session's browser window to a person
  *   - wait_for_human    (meta)      — wait until that person is done
- *   - extract           (primitive) — schema-bound structured extraction (N-4)
- *   - judge             (primitive) — rubric-driven page critic (N-8)
- *   - compare           (primitive) — A/B page comparison (N-3)
- *   - diagnose          (preset)    — holistic page-health diagnosis (PR-E / ADR-034)
+ *   - extract           (primitive) — schema-bound structured extraction
+ *   - judge             (primitive) — rubric-driven page critic
+ *   - compare           (primitive) — A/B page comparison
+ *   - diagnose          (preset)    — holistic page-health diagnosis (ADR-034)
  *   - list_personas     (meta)      — enumerate installed personas
  *   - list_scenarios    (meta)      — enumerate installed scenarios
  *   - list_capabilities (meta)      — self-describe the MCP server
@@ -37,7 +38,8 @@
  *   - run_tests         (preset)    — run the project's Playwright tests
  *
  * Adding a new tool: drop a file under `src/mcp/tools/<name>.ts` exporting
- * a `ToolDefinition`, then push it into the `ALL_TOOLS` array below.
+ * a `ToolDefinition`, then push it into the `ALL_TOOLS` array below and its
+ * name into a group in tool-groups.ts.
  *
  * Registration example for Claude Code ~/.mcp.json:
  *   {
@@ -48,9 +50,6 @@
  *     }
  *   }
  */
-
-import { realpathSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -76,6 +75,7 @@ import { simulationRefusal } from "./simulation.js";
 import { boundArgs, boundsNotice } from "./bounded-args.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { clipFirstLine, describeError } from "../core/error-text.js";
+import { replyWithoutKnownSecrets } from "../core/known-secrets.js";
 import { markQuotes, newPageTextMarker } from "./page-text.js";
 
 /**
@@ -101,6 +101,7 @@ import { CallerAuditError } from "../core/caller-audit/store.js";
 import { reportStarted } from "../core/jobs/progress.js";
 import { processJobs } from "../core/jobs/runner.js";
 import { JobError } from "../core/jobs/store.js";
+import { isEntryPoint } from "../core/entry-point.js";
 import { getPackageVersion, PACKAGE_JSON_PATH } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
 import { SessionArgumentError, SessionError, stopBrowserSessions, sweepAbandonedSessions } from "../core/session/index.js";
@@ -126,9 +127,10 @@ import { runTestsTool } from "./tools/run-tests.js";
 import { jobCancelTool, jobStatusTool } from "./tools/job.js";
 import { answerInTime, mayBecomeJob, type JobOptions } from "./job-calls.js";
 import { toMcpTool } from "./annotations.js";
+import { toolIsOn, toolOffReply } from "./tool-groups.js";
 import { policyFromEnv } from "../core/net-guard/policy.js";
 import { blockedNotice, closeScope, failedNotice, runWithNetGuard } from "../core/net-guard/scope.js";
-import { SERVER_INSTRUCTIONS } from "./instructions.js";
+import { serverInstructions } from "./instructions.js";
 import { CLIENT_GONE_LIMIT_MS, exitServer, SESSION_CLOSE_GRACE_MS, Shutdown, watchForClient } from "./shutdown.js";
 import { exitOnStopSignals } from "./signal-exit.js";
 import { exitWhenStdoutCloses } from "./stdout-close.js";
@@ -152,7 +154,8 @@ const log = getLogger("mcp.server");
 for (const p of buildRedactPatterns([])) registerSecret(p);
 
 /**
- * The canonical tool catalog. Order is preserved in `tools/list` output.
+ * The canonical tool catalog, whatever PIXELCHECK_TOOLS leaves on. Order is
+ * preserved in `tools/list` output.
  * Exported so unit tests can iterate and assert per-tool invariants
  * without spinning up the transport.
  */
@@ -179,10 +182,10 @@ export const ALL_TOOLS: readonly ToolDefinition<ToolContent>[] = [
   jobCancelTool,
 ];
 
-/** Build a fresh registry containing every shipped tool. */
+/** Build a fresh registry of the tools this server offers: all of them, unless PIXELCHECK_TOOLS leaves groups out. */
 export function buildDefaultRegistry(): ToolRegistry<ToolContent> {
   const registry = new ToolRegistry<ToolContent>();
-  registry.registerAll(ALL_TOOLS);
+  registry.registerAll(ALL_TOOLS.filter((tool) => toolIsOn(tool.name)));
   return registry;
 }
 
@@ -195,7 +198,7 @@ export function buildDefaultRegistry(): ToolRegistry<ToolContent> {
 let processGuardsInstalled = false;
 
 /**
- * Last-resort process-level guards for the long-lived MCP server (D2-L2).
+ * Last-resort process-level guards for the long-lived MCP server.
  *
  * - `unhandledRejection`: under Node's default policy an unhandled
  *   promise rejection terminates the process. For a stdio MCP server the
@@ -246,7 +249,7 @@ export function finishReply<C extends ToolContent>(
   installedVersionNotice: () => string | null,
 ): ToolResult<C | TextContent> {
   const withData = withNotice(result, dataNotice(name, result));
-  return withNotice(withData, installedVersionNotice());
+  return withoutSecrets(withNotice(withData, installedVersionNotice()));
 }
 
 type CallExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
@@ -290,6 +293,15 @@ export function toolCallContext(
     requestId: extra.requestId,
     deadline: Number.POSITIVE_INFINITY,
   };
+}
+
+/** Last of all, whatever tool made it and whatever page it is about: no value of the user's password store is in a reply. */
+function withoutSecrets<C extends ToolContent>(result: ToolResult<C>): ToolResult<C> {
+  const content = result.content.map((block) => {
+    const text = block.type === "text" ? replyWithoutKnownSecrets(block.text) : undefined;
+    return text === undefined || (block as TextContent).text === text ? block : { ...block, text };
+  });
+  return content.every((block, i) => block === result.content[i]) ? result : { ...result, content };
 }
 
 /**
@@ -354,7 +366,7 @@ export function makeCallToolHandler(
               },
               args,
             )
-          : errorResult(`unknown tool: ${name}`);
+          : errorResult(toolOffReply(name) ?? `unknown tool: ${name}`);
       });
       try {
         result = await guard.result;
@@ -373,7 +385,7 @@ export function makeCallToolHandler(
       return finishReply(name, guarded, dataNotice, () => null);
     });
     const ctx = toolCallContext(extra, clientInfo());
-    const reply = mayBecomeJob(name, given) ? await answerInTime(name, ctx, work, jobOptions) : await work(ctx);
+    const reply = registry.get(name) && mayBecomeJob(name, given) ? await answerInTime(name, ctx, work, jobOptions) : await work(ctx);
     // Said about the server as it is when the reply is sent, not when the work ended.
     return withNotice(reply, installedVersionNotice()) as unknown as ServerResult;
   };
@@ -396,7 +408,7 @@ export async function runMcpServer(jobOptions: JobOptions = {}): Promise<void> {
 
   const server = new Server(
     { name: "pixelcheck", version },
-    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
+    { capabilities: { tools: {} }, instructions: serverInstructions() },
   );
 
   // Closing the connection cancels every call in flight and takes no new one.
@@ -471,40 +483,7 @@ export async function runMcpServer(jobOptions: JobOptions = {}): Promise<void> {
 // Entry point (when invoked as a binary)
 // ─────────────────────────────────────────────────────────────
 
-// ESM "is this the main module" check.
-//
-// `import.meta.url` is always a percent-encoded forward-slash URL
-// (`file:///D:/a/.../server.js` on Windows). `process.argv[1]` is
-// the platform-native path (`D:\a\...\server.js` on Windows). The
-// naive `\`file://${process.argv[1]}\`` template only matches on
-// POSIX — on Windows it produces `file://D:\a\...` (backslashes,
-// only two slashes after `file:`) and the comparison ALWAYS fails.
-// Result: the MCP server's entry-point branch never runs on Windows,
-// every stdio MCP client sees the process exit immediately with
-// "MCP error -32000: Connection closed" or a request timeout.
-//
-// `pathToFileURL` is Node's canonical conversion that handles drive
-// letters, backslashes, and percent-encoding consistently across
-// platforms — the standard ESM entry-check pattern.
-//
-// It is not enough on its own. npm installs `pixelcheck-mcp` on macOS
-// and Linux as a symlink (`node_modules/.bin/pixelcheck-mcp` →
-// `../pixelcheck/dist/mcp/server.js`), and so do global installs and
-// `npx -p pixelcheck pixelcheck-mcp`. Node keeps the link path in
-// `process.argv[1]` but names the main module by its real path, so the
-// URLs differ and the process exited 0 without serving. Compare the
-// real path as well.
-export function isMainModule(moduleUrl: string, argv1: string | undefined): boolean {
-  if (argv1 === undefined || argv1 === "") return false;
-  if (moduleUrl === pathToFileURL(argv1).href) return true;
-  try {
-    return moduleUrl === pathToFileURL(realpathSync(argv1)).href;
-  } catch {
-    return false;
-  }
-}
-
-const mode = isMainModule(import.meta.url, process.argv[1])
+const mode = isEntryPoint(import.meta.url, process.argv[1])
   ? parseServerArgs(process.argv.slice(2))
   : null;
 if (mode === "version") {

@@ -143,7 +143,7 @@ it("a request that the page cancels is reported, also when it is left later or o
   const page = webkitPage();
   page.asks(`${PAGE}/a`)("cancelled");
   page.asks(`${PAGE}/frame`, { frame: page.inPage, opens: true });
-  await new Promise((r) => setTimeout(r, 300));
+  await new Promise((r) => setTimeout(r, 1_050));
   page.asks(`${PAGE}/final`, { opens: true });
   expect(page.texts()).toEqual([`cancelled ${PAGE}/a`]);
 });

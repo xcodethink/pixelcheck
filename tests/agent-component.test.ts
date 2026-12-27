@@ -173,10 +173,9 @@ describe("this run of the suite", () => {
 });
 
 describe("the folder it is installed in", () => {
-  const saved = { PIXELCHECK_HOME: process.env.PIXELCHECK_HOME, AUDIT_HOME: process.env.AUDIT_HOME };
+  const saved = { PIXELCHECK_HOME: process.env.PIXELCHECK_HOME };
   beforeEach(() => {
     delete process.env.PIXELCHECK_HOME;
-    delete process.env.AUDIT_HOME;
   });
   afterEach(() => {
     forgetProjectEnvForTests();
@@ -194,11 +193,11 @@ describe("the folder it is installed in", () => {
 
   // The folder holds code PixelCheck runs. A repository's own .env could
   // otherwise point it at a folder in that repository.
-  it.each(["PIXELCHECK_HOME", "AUDIT_HOME"])("does not follow a %s that a project's .env sets", (name) => {
+  it("does not follow a PIXELCHECK_HOME that a project's .env sets", () => {
     const file = path.join(scratch, ".env");
-    fs.writeFileSync(file, `${name}=${path.join(scratch, "in-the-repository")}\n`);
+    fs.writeFileSync(file, `PIXELCHECK_HOME=${path.join(scratch, "in-the-repository")}\n`);
     loadProjectEnvFile(file);
-    expect(process.env[name]).toBe(path.join(scratch, "in-the-repository"));
+    expect(process.env.PIXELCHECK_HOME).toBe(path.join(scratch, "in-the-repository"));
     expect(agentComponentDir()).toBe(path.join(os.homedir(), ".pixelcheck", "agent"));
   });
 });

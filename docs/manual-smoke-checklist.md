@@ -98,8 +98,7 @@ pixelcheck benchmark --tasks benchmarks/local-mini \
 ## Critic calibration smoke (~$0.20)
 
 ```bash
-pixelcheck calibrate --fixtures tests/fixtures/critic-calibration \
-  --model claude-sonnet-4-6
+pixelcheck calibrate --fixtures tests/fixtures/critic-calibration
 ```
 
 - [ ] Exits 0 (gate passes) OR exits 1 with specific violation list
@@ -165,6 +164,6 @@ pixelcheck persona list-countries
 ## Rollback check
 
 - [ ] `git diff main..HEAD -- src/core/types.ts` shows only additive schema changes
-- [ ] Existing v0.2 scenarios still parse (run `pixelcheck validate` on a v0.2 project)
+- [ ] The scenarios of a project made with the last release still parse (`pixelcheck run --dry-run` there)
 - [ ] `tsc --noEmit` clean
 - [ ] `npm test` full suite passes

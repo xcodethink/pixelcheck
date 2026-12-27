@@ -83,7 +83,7 @@ Key fields in `benchmark.json`:
   "avg_cost_usd": 0.103,
   "p50_duration_ms": 8400,
   "p95_duration_ms": 22100,
-  "config_summary": { "cost_mode": "balanced", "planner": "claude-opus-4-6", ... },
+  "config_summary": { "cost_mode": "balanced", "planner": "claude-opus-5-6", ... },
   "tasks": [...]
 }
 ```
@@ -109,7 +109,7 @@ The schema is compatible as-is. Our runner will ignore WebArena's
 
 **Why:** The vision critic gives scores between 0 and 10 across 18
 dimensions. Without a ground-truth check, we can't detect model drift
-(Sonnet 4.6 → Sonnet 4.7 may score differently) or prompt regressions.
+(a new model version may score differently) or prompt regressions.
 This command runs the critic against a frozen set of labeled screenshots
 and gates CI on the agreement rate.
 
@@ -171,7 +171,7 @@ pixelcheck calibrate
 pixelcheck calibrate --min-agreement 0.9 --max-distance 1.0
 
 # Against a different model (e.g., to evaluate a new release)
-pixelcheck calibrate --model claude-sonnet-4-7-2026-08-01 --tag sonnet-4.7-pilot
+pixelcheck calibrate --model <model id> --tag pilot
 ```
 
 ### CI integration

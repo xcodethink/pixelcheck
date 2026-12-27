@@ -108,7 +108,7 @@ describe("getAnthropicClient", () => {
     const c = getAnthropicClient();
     expect(c).toBeDefined();
     // Includes a bounded per-request timeout + retries so a hung Anthropic
-    // call can't stall the agent loop for the SDK's 10-min default. (D2-C2)
+    // call can't stall the agent loop for the SDK's 10-min default.
     // Requests go through the call-scoped fetch, so cancelling a tool call
     // aborts its model requests.
     expect(sdkMock.capture.constructorArgs.at(-1)).toEqual({
@@ -479,7 +479,7 @@ describe("extractJson", () => {
     const { extractJson } = await import("../src/core/llm.js");
     // The final `4` has no delimiter after it, so we can't tell it apart
     // from `4` of a longer `456…` cut mid-digit. The repair drops it rather
-    // than risk a structurally-valid-but-WRONG value (D2-M5/D3-M1).
+    // than risk a structurally-valid-but-WRONG value.
     const text = '{"items":[1, 2, 3, 4';
     const result = extractJson<{ items: number[] }>(text);
     expect(result.items).toEqual([1, 2, 3]);
@@ -493,7 +493,7 @@ describe("extractJson", () => {
     expect(result.items).toEqual([1, 2, 3, 4]);
   });
 
-  it("does not fabricate a wrong number from one cut mid-digit (D2-M5/D3-M1)", async () => {
+  it("does not fabricate a wrong number from one cut mid-digit", async () => {
     const { extractJson } = await import("../src/core/llm.js");
     // `{"n":12345` could be `12345` or the head of `1234567`. The repair
     // must NOT silently emit n:12345; it drops the unverifiable value (here

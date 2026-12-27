@@ -61,6 +61,7 @@ import {
 } from "./core/reporter-diff.js";
 import { normaliseLocale, type Locale } from "./core/i18n.js";
 import { registerSecret } from "./core/logger.js";
+import { DEFAULT_MODELS } from "./core/models.js";
 import { runDoctor, renderDoctorReport } from "./commands/doctor.js";
 import { exitCodeFor } from "./commands/doctor-sections.js";
 import {
@@ -87,13 +88,14 @@ import {
 import { INSTALL_COMPONENTS, installAll, installComponent, type ComponentInstall } from "./commands/install-components.js";
 import { recordCommand, type RecordCommandOptions } from "./commands/record.js";
 import { secretAddCommand, secretListCommand, secretRemoveCommand, terminalPrompt, type SecretAddOptions } from "./commands/secret.js";
+import { addStepCommands, terminalIo } from "./commands/step.js";
 import { testCommand, type TestCommandOptions } from "./commands/test.js";
 import {
   runInitInteractive,
   writeSampleScenario,
 } from "./commands/init-interactive.js";
 import { ensureConsent } from "./core/consent.js";
-import { requireAgentFor } from "./core/needs-agent.js";
+import { MissingKeyError, modelWork, requireAgentFor } from "./core/needs-agent.js";
 import { getPackageVersion } from "./core/version.js";
 
 // Both env files are parsed with dotenv.parse, which writes nothing.
@@ -298,10 +300,8 @@ program
           chalk.gray("  Run `pixelcheck doctor` to verify your environment."),
         );
         process.exit(1);
-      }
-      // Friendly catch for ConsentDeclinedError: user
-      // explicitly said "no" to the consent prompt — exit cleanly.
-      if (err instanceof Error && err.name === "ConsentDeclinedError") {
+      }      // Neither is a fault: someone said no, or the run lacks a key it needs.
+      if (err instanceof Error && ["ConsentDeclinedError", "MissingKeyError"].includes(err.name)) {
         safeError(chalk.yellow("\n[pixelcheck] " + msg));
         process.exit(1);
       }
@@ -750,9 +750,9 @@ function scaffoldProject(args: {
         "default_timeout_ms: 30000",
         "",
         "models:",
-        "  default: claude-sonnet-4-6",
-        "  critic: claude-sonnet-4-6",
-        "  computer_use: claude-opus-4-6",
+        `  default: ${DEFAULT_MODELS.default}`,
+        `  critic: ${DEFAULT_MODELS.critic}`,
+        `  computer_use: ${DEFAULT_MODELS.computer_use}`,
         "",
         "budget_usd: 3.0",
         "",
@@ -942,6 +942,10 @@ program
     process.exit(await testCommand(files, testOpts, { out: console.log, err: console.error }));
   });
 
+// ── open, see, click, ...: one step at a time, in a browser that stays open ──
+
+addStepCommands(program, terminalIo());
+
 // ── record command: a test out of what a person does ────────────────
 
 program
@@ -966,7 +970,7 @@ const secret = program
   .command("secret")
   .description(
     "Passwords PixelCheck may type into the sign-in pages of one site each. They stay in the password store of this system " +
-      "(macOS keychain, Windows Credential Manager, Secret Service on Linux); no AI sees them.",
+      "(macOS keychain, Windows Credential Manager, Secret Service on Linux) or in 1Password. PixelCheck shows them to no AI.",
   );
 
 secret
@@ -975,6 +979,7 @@ secret
   .argument("<name>", "What to call it, such as shop-test")
   .requiredOption("--site <address>", "The site it is for, such as https://test.example.com. It is typed nowhere else")
   .option("--keychain <file>", "macOS: keep it in this keychain file in place of your own keychain")
+  .option("--op <reference>", "Use a login that is in 1Password, such as op://Private/Shop, in place of asking for the password. Needs 1Password's program op")
   .option("--replace", "Put it in the place of the secret of this name")
   .action(async (name: string, addOpts: SecretAddOptions) => {
     process.exit(await secretAddCommand(name, addOpts, secretIo()));
@@ -989,7 +994,7 @@ secret
 
 secret
   .command("remove")
-  .description("Delete a password from the store, and its name here")
+  .description("Delete a password from the store, and its name here. An item in 1Password stays there")
   .argument("<name>", "Its name")
   .action(async (name: string) => {
     process.exit(await secretRemoveCommand(name, secretIo()));
@@ -1445,7 +1450,8 @@ program
       onTaskComplete: (r) => {
         const marker = r.passed ? chalk.green("[OK]") : chalk.red("[FAIL]");
         console.log(
-          `  ${marker} ${r.task_id}  $${r.cost_usd.toFixed(3)}  ${r.duration_ms}ms  ${r.convergence_reason}`,
+          `  ${marker} ${r.task_id}  $${r.cost_usd.toFixed(3)}  ${r.duration_ms}ms  ${r.convergence_reason}` +
+            (r.error ? `: ${r.error.split("\n")[0]}` : ""),
         );
       },
     });
@@ -1455,7 +1461,7 @@ program
     console.log(`  total cost: $${report.total_cost_usd.toFixed(2)}`);
     console.log(`  avg cost:   $${report.avg_cost_usd.toFixed(3)}/task`);
     console.log(`  p50 / p95:  ${report.p50_duration_ms}ms / ${report.p95_duration_ms}ms`);
-    console.log(`  report:     ${path.join(outDir, "benchmark.md")}`);
+    printReport("  report:     ", path.join(outDir, "benchmark"), report.warnings);
     printNetworkGuard(report.network_guard);
     if (guardRefusedSomething(report.network_guard)) process.exitCode = 1;
   });
@@ -1472,7 +1478,7 @@ program
     "Calibration fixtures directory",
     "tests/fixtures/critic-calibration",
   )
-  .option("--model <id>", "Critic model override (default: claude-sonnet-4-6)", "claude-sonnet-4-6")
+  .option("--model <id>", `Critic model override (default: ${DEFAULT_MODELS.critic})`, DEFAULT_MODELS.critic)
   .option("--tag <tag>", "Run label", "calibrate")
   .option("--out <dir>", "Output directory", "reports/calibration")
   .option("--min-agreement <n>", "Minimum mean agreement (0..1)", parseFloatOpt)
@@ -1512,7 +1518,7 @@ program
     console.log(`  mean max distance:   ${gate.computed.mean_max_distance.toFixed(2)}`);
     console.log(`  fully aligned rate:  ${(gate.computed.fully_aligned_rate * 100).toFixed(1)}%`);
     console.log(`  total cost:          $${report.total_cost_usd.toFixed(3)}`);
-    console.log(`  report:              ${path.join(outDir, "calibration.md")}`);
+    printReport("  report:              ", path.join(outDir, "calibration"), report.warnings);
 
     if (!gate.passed) {
       console.log(chalk.red("\n[GATE FAILED]"));
@@ -1580,7 +1586,7 @@ personaCmd
 program
   .command("prune")
   .description(
-    "Delete the call directories of see / act / extract / judge / compare / diagnose that are older than each kind's retention window (default 30 days, configurable via AUDIT_<KIND>_RETENTION_DAYS env vars; set to 0 to disable). Only directories PixelCheck made are deleted; anything else in the folder is left alone.",
+    "Delete what see / act / extract / judge / compare / diagnose kept, requests to judge, audits by the calling AI and long calls (jobs), once older than each kind's retention window (default 30 days, configurable via AUDIT_<KIND>_RETENTION_DAYS env vars; set to 0 to disable). Only directories PixelCheck made are deleted; anything else in the folder is left alone.",
   )
   .action(async () => {
     const { pruneAllArtifacts, renderPruneReport } = await import(
@@ -1670,17 +1676,6 @@ interface RunOpts {
 }
 
 async function runCommand(opts: RunOpts): Promise<void> {
-  // Validate the API key before consent — if there is none, there is no point prompting.
-  // The friendly error catcher above will surface the ANTHROPIC_API_KEY guidance.
-  validateEnv(["ANTHROPIC_API_KEY"]);
-
-  // Consent gate — first run prompts the operator (or auto-consents in
-  // CI / non-TTY / via env / via flag). See PRIVACY.md and ADR-031 (TBD).
-  // Only consent here, NOT before --dry-run (no data leaves the machine).
-  if (!opts.dryRun) {
-    await ensureConsent({ cliAutoConsent: opts.autoConsent });
-  }
-
   // Surface --no-redact-inputs as an env var so deeply-nested handlers
   // (recorder.screenshot / recorder.screenshotSegments) can read it without
   // threading it through every signature. Default is ON; setting "0"
@@ -1725,40 +1720,6 @@ async function runCommand(opts: RunOpts): Promise<void> {
   const personas = loadPersonas(resolvePersonasPath(opts.personas));
   const scenarios = loadScenarios(path.resolve(opts.scenarios));
 
-  // Only require ANTHROPIC_API_KEY if any selected scenario contains a step
-  // that needs an LLM call. Infra smoke tests (visit/wait/screenshot/assert_dom
-  // only) can run with no key.
-  const llmStepTypes = new Set([
-    "act",
-    "extract",
-    "observe",
-    "assert_visual",
-    "computer_use",
-  ]);
-  const selectedScenarioIds = new Set(opts.scenario);
-  const preview = opts.scenario.length > 0
-    ? Array.from(scenarios.values()).filter((s) => selectedScenarioIds.has(s.id))
-    : Array.from(scenarios.values());
-  const needsLlm = preview.some(
-    (s) =>
-      s.mode === "autonomous" ||
-      (s.steps ?? []).some((step) => llmStepTypes.has(step.type)),
-  );
-  if (needsLlm) {
-    validateEnv(["ANTHROPIC_API_KEY"]);
-  } else {
-    // Set a dummy key so Stagehand construction doesn't crash if it validates
-    // the value exists. It won't be called because no LLM steps run.
-    if (!process.env.ANTHROPIC_API_KEY) {
-      process.env.ANTHROPIC_API_KEY = "sk-ant-infra-smoke-no-llm-calls";
-      console.log(
-        chalk.gray(
-          "  [note] No LLM steps detected — running without ANTHROPIC_API_KEY.",
-        ),
-      );
-    }
-  }
-
   // Filter
   let scenarioList = Array.from(scenarios.values());
   if (opts.scenario.length > 0) {
@@ -1782,6 +1743,16 @@ async function runCommand(opts: RunOpts): Promise<void> {
     );
   }
 
+  // A run whose steps need no model needs no key, sends no page anywhere, and
+  // so has nothing to ask consent for. A dry run starts nothing at all.
+  const scenariosToRun = new Set(matrix.map((m) => m.scenario));
+  const needsModel = [...scenariosToRun].some((scenario) => modelWork(scenario).length > 0);
+  validateEnv([]);
+  if (!opts.dryRun && needsModel) {
+    if (!process.env.ANTHROPIC_API_KEY) throw new MissingKeyError(scenariosToRun);
+    await ensureConsent({ cliAutoConsent: opts.autoConsent });
+  }
+
   console.log(chalk.cyan(`\n[pixelcheck] ${config.project_name}`));
   console.log(chalk.gray(`  Config: ${opts.config}`));
   console.log(chalk.gray(`  Personas loaded: ${personas.size}`));
@@ -1789,7 +1760,9 @@ async function runCommand(opts: RunOpts): Promise<void> {
   console.log(chalk.gray(`  Matrix size: ${matrix.length}`));
   console.log(
     chalk.gray(
-      `  Models: default=${config.models.default} critic=${config.models.critic} cu=${config.models.computer_use}`,
+      needsModel
+        ? `  Models: default=${config.models.default} critic=${config.models.critic} cu=${config.models.computer_use}`
+        : "  Models: none, no step of this run uses one",
     ),
   );
 
@@ -2163,6 +2136,16 @@ async function runCommand(opts: RunOpts): Promise<void> {
 /** What `--guard` and `--no-guard` ask for; without either, the guard is on wherever it can be used. */
 function guardMode(flag: boolean | undefined): NetGuardMode {
   return flag === undefined ? "auto" : flag ? "on" : "off";
+}
+
+/**
+ * Say where the report of a finished run is (`base` with .md and .json), and
+ * its warnings. The command fails when one of the two could not be written.
+ */
+function printReport(label: string, base: string, warnings: readonly string[] = []): void {
+  if (fs.existsSync(`${base}.md`)) console.log(`${label}${base}.md`);
+  for (const line of warnings) console.error(chalk.yellow(`  [WARNING] ${line}`));
+  if (![".md", ".json"].every((ext) => fs.existsSync(base + ext))) process.exitCode = 1;
 }
 
 /** Say what the network guard refused, or why it was not used. */

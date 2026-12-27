@@ -16,6 +16,7 @@ import { pixelcheckHome } from "../home-dir.js";
 import { neverShow } from "../known-secrets.js";
 import { VaultError } from "./errors.js";
 import { systemKeychain, VALUE_MAX_BYTES, type SecretField } from "./keychain.js";
+import { isItem, readFrom1Password } from "./onepassword.js";
 
 const FIELD = z.enum(["username", "password"]);
 
@@ -28,6 +29,8 @@ const EntrySchema = z.object({
   source: z.discriminatedUnion("kind", [
     /** The password store of the system; `keychain` is a macOS keychain other than the user's own. */
     z.object({ kind: z.literal("system"), keychain: z.string().refine((file) => path.isAbsolute(file)).optional() }),
+    /** An item in 1Password, by its reference. PixelCheck only reads it. */
+    z.object({ kind: z.literal("1password"), item: z.string().refine(isItem) }),
   ]),
 });
 
@@ -104,17 +107,23 @@ export function hideValue(field: SecretField, value: string): void {
   if (field === "password" || [...value].length >= USERNAME_HIDDEN_FROM) neverShow(value);
 }
 
+/** What the store of `entry` has for one of its parts. */
+async function read({ name, site, source }: SecretEntry, field: SecretField, limitMs: number): Promise<string> {
+  if (source.kind === "1password") return readFrom1Password(source.item, field, limitMs);
+  const keychain = systemKeychain({ file: source.keychain });
+  const value = await keychain.get({ secret: name, site, field }, limitMs);
+  if (value === undefined) throw new VaultError(`${keychain.name} has no ${field} of the secret ${name} for ${site}. Your user can add it again with pixelcheck secret add ${name} --replace.`);
+  return value;
+}
+
 /** The value of a part of `entry`, asked for anew each time, and hidden from here on. */
 export async function fetchValue(entry: SecretEntry, field: SecretField, limitMs: number): Promise<string> {
   if (!entry.fields.includes(field)) {
     throw new VaultError(`The secret ${entry.name} has no ${field}, only a ${entry.fields.join(" and a ")}. Your user can add it with pixelcheck secret add ${entry.name} --replace.`);
   }
-  const { source, name, site } = entry;
-  const keychain = systemKeychain({ file: source.keychain });
-  const value = await keychain.get({ secret: name, site, field }, limitMs);
-  if (value === undefined) throw new VaultError(`${keychain.name} has no ${field} of the secret ${name} for ${site}. Your user can add it again with pixelcheck secret add ${name} --replace.`);
+  const value = await read(entry, field, limitMs);
   const why = whyUnusable(field, value);
-  if (why !== undefined) throw new VaultError(`The ${field} of the secret ${name} cannot be used: ${why}.`);
+  if (why !== undefined) throw new VaultError(`The ${field} of the secret ${entry.name} cannot be used: ${why}.`);
   hideValue(field, value);
   return value;
 }

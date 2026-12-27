@@ -1,5 +1,5 @@
 /**
- * `see` primitive (N-1) — one-shot navigation snapshot for AI clients.
+ * `see` primitive — one-shot navigation snapshot for AI clients.
  *
  * Intent: an AI agent (Claude Code etc.) wants to "look at" a URL and get
  * back a structured observation — DOM summary, console errors, a saved
@@ -28,16 +28,17 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as os from "node:os";
 import type { BrowserContext, Page } from "playwright";
 
+import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
+import { DEFAULT_MODELS } from "../models.js";
 import { launchAndOpenPage } from "../browser/open-page.js";
 import { findPageProblem, type PageProblem } from "../block-page.js";
 import { throwIfCallCancelled } from "../call-scope.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
-import { readDomSummary } from "../../agent/dom-summary.js";
+import { domResult, readDomSummary, type DomResult } from "../../agent/dom-summary.js";
 import {
   captureLayout,
   changedSinceCaptureStart,
@@ -133,11 +134,11 @@ export interface SeeOptions {
   browser?: BrowserName;
   /** Where to write per-call artifacts (one subdir per `see`). Default: `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/`. */
   artifactsRoot?: string;
-  /** Critic model id. Default `"claude-sonnet-4-6"`. */
+  /** Critic model id. Default `DEFAULT_CRITIC_MODEL`. */
   criticModel?: string;
 
   /**
-   * Rubric-based visual scoring (PR-D / ADR-034). Controls whether the
+   * Rubric-based visual scoring (ADR-034). Controls whether the
    * VisualCollector runs after the page is captured, populating
    * `result.diagnostics.visual`.
    *
@@ -228,16 +229,7 @@ export interface SeeResult extends SimulationReport {
   error_code?: string;
   /** The browser the page was opened in. Absent for Chromium. */
   browser?: OtherBrowser;
-  dom: {
-    /** Visible, usable controls on the page. */
-    interactive_count: number;
-    /** Visible `h1`–`h6` headings in page order, at most 20, each `"<tag>: <text>"`: the summary's `[Headings]` list. */
-    headings: string[];
-    /** Headings and controls (links as absolute addresses, credentials redacted). */
-    summary: string;
-    /** Visible text, one block per line; ends with a "(truncated: …)" line when cut. */
-    text_excerpt?: string;
-  } | null;
+  dom: DomResult | null;
   console: { errors_count: number; errors: ConsoleError[] } | null;
   screenshot: {
     path: string;
@@ -278,7 +270,7 @@ export interface SeeResult extends SimulationReport {
   duration_ms: number;
   /** Result-cache annotation. Absent when caching not applicable. */
   cache?: ResultCacheMeta;
-  /** Multi-dimensional audit diagnostics (ADR-034 / Phase 0). Populated
+  /** Multi-dimensional audit diagnostics (ADR-034). Populated
    *  by the WhiteboxCollector when one is attached via defaultOpen.
    *  Test seams that supply a custom `_open` without a collector get
    *  no diagnostics field. */
@@ -288,11 +280,11 @@ export interface SeeResult extends SimulationReport {
     network?: import("../whitebox-collector.js").NetworkLog;
     cookies?: import("../whitebox-collector.js").CookieData[];
     storage?: import("../whitebox-collector.js").StorageSnapshot;
-    /** Core Web Vitals + page-load + resource metrics (PR-C / ADR-034).
+    /** Core Web Vitals + page-load + resource metrics (ADR-034).
      *  Mirrors the PerformanceSignal shape from the existing
      *  PerformanceSignalCollector in src/agent/signals/performance.ts. */
     performance?: import("../../agent/signals/performance.js").PerformanceSignal;
-    /** Rubric-based vision scoring (PR-D / ADR-034). Only populated
+    /** Rubric-based vision scoring (ADR-034). Only populated
      *  when `cfg.visualScoring` opts in (default `'off'`) — this is
      *  the only diagnostics dimension that costs LLM money. */
     visual?: import("../result-schema.js").VisualScoring;
@@ -322,10 +314,10 @@ export type OpenFn = (cfg: {
   settled?: boolean;
   consoleErrors: ConsoleError[];
   /** Optional WhiteboxCollector attached on `defaultOpen`. Test seams
-   *  may omit it; the see primitive then skips diagnostics. (PR-B / ADR-034) */
+   *  may omit it; the see primitive then skips diagnostics. (ADR-034) */
   whitebox?: import("../whitebox-collector.js").WhiteboxCollector;
   /** Optional PerformanceSignalCollector attached on `defaultOpen`.
-   *  Test seams may omit it. (PR-C / ADR-034) */
+   *  Test seams may omit it. (ADR-034) */
   performance?: import("../../agent/signals/performance.js").PerformanceSignalCollector;
   close: () => Promise<void>;
 }>;
@@ -338,17 +330,13 @@ export const DEFAULT_VIEWPORT = { width: 1280, height: 800 } as const;
 export const DEFAULT_LOCALE = "en-US";
 export const DEFAULT_TIMEZONE = "UTC";
 export const DEFAULT_PERSONA_ID = "see-default-desktop";
-export const DEFAULT_CRITIC_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_CRITIC_MODEL: string = DEFAULT_MODELS.critic;
 
 /** Resolve the artifacts root with env override. */
 export function defaultArtifactsRoot(): string {
   const envDir = process.env.AUDIT_SEES_DIR;
   if (envDir && envDir.length > 0) return envDir;
-  const home =
-    process.env.PIXELCHECK_HOME ??
-    process.env.AUDIT_HOME ??
-    path.join(os.homedir(), ".pixelcheck");
-  return path.join(home, "sees");
+  return path.join(pixelcheckHome(), "sees");
 }
 
 function makeRunDir(root: string): string {
@@ -388,7 +376,7 @@ function seeCacheKeyInputs(opts: CheckedSeeOptions): unknown {
     persona_id: persona.id,
     ...browserField(opts.browser),
     critic_model: opts.criticModel ?? DEFAULT_CRITIC_MODEL,
-    // PR-D / ADR-034: visual scoring inputs alter the result envelope
+    // ADR-034: visual scoring inputs alter the result envelope
     // (diagnostics.visual changes verdicts/findings) so they must be
     // part of the cache key.
     visual_scoring: opts.visualScoring ?? "off",
@@ -461,7 +449,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
   let costUsd = 0;
   let status: SeeResult["status"] = "ok";
   let errorMsg: string | undefined;
-  /** ADR-034 Phase 0 — populated from WhiteboxCollector inside the
+  /** ADR-034 — populated from WhiteboxCollector inside the
    *  inner try, surfaced on the result if collection succeeded. */
   let diagnostics: SeeResult["diagnostics"] = undefined;
   let context: BrowserContext | undefined;
@@ -518,12 +506,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
             readDomSummary(page, undefined, undefined, { withoutControls: opts.refs === true }),
             "summarizing its content",
           );
-          dom = {
-            interactive_count: summary.totalInteractive,
-            headings: summary.headings ?? [],
-            summary: summary.outline,
-            text_excerpt: summary.textContent || undefined,
-          };
+          dom = domResult(summary);
         } catch (err) {
           log.warn(
             { err: err instanceof Error ? err.message : String(err) },
@@ -572,7 +555,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
           });
           costUsd += noteResult.costUsd;
           if (noteResult.text.length === 0) {
-            throw new Error("the vision model returned an empty answer");
+            throw new Error(noteResult.noAnswer ?? "the vision model returned an empty answer");
           }
           note = noteResult.text;
         } catch (err) {
@@ -606,7 +589,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
         }
       }
 
-      // ADR-034 Phase 0: collect diagnostics before context.close().
+      // ADR-034: collect diagnostics before context.close().
       // Always-collect, never-skip (see ADR rationale). Test seams that omit
       // a collector simply leave the corresponding sub-field absent.
       const visualMode = opts.visualScoring ?? "off";
@@ -641,7 +624,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
             );
           }
         }
-        // PR-D / ADR-034: rubric-based visual scoring. Only invoked when
+        // ADR-034: rubric-based visual scoring. Only invoked when
         // the caller opts in (`'auto'` with goal, or `'eager'`). On skip
         // we still emit a shaped envelope explaining why no scoring ran.
         if (visualEnabled) {
@@ -760,7 +743,7 @@ async function synthesizeNote(args: {
   goal: string;
   model: string;
   callVisionImpl: typeof callVision;
-}): Promise<{ text: string; costUsd: number }> {
+}): Promise<{ text: string; noAnswer?: string; costUsd: number }> {
   const compressed = await compressForVisionMulti(args.buf);
   const multiImage = compressed.length > 1;
   const resp: VisionResponse = await args.callVisionImpl({
@@ -774,7 +757,7 @@ async function synthesizeNote(args: {
     })),
     maxTokens: 512,
   });
-  return { text: resp.text.trim(), costUsd: resp.costUsd };
+  return { text: resp.text.trim(), noAnswer: resp.noAnswer, costUsd: resp.costUsd };
 }
 
 /**

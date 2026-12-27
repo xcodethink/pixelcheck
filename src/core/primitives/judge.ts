@@ -1,5 +1,5 @@
 /**
- * `judge` primitive (N-8) — single-page rubric-driven critic.
+ * `judge` primitive — single-page rubric-driven critic.
  *
  * Intent: an AI agent (or a human via MCP) hands us a URL and a set of
  * rubrics ("aesthetic", "dark_pattern", or a custom criteria list) and
@@ -25,9 +25,10 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as os from "node:os";
 
+import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
+import { DEFAULT_MODELS } from "../models.js";
 import type { PageProblem } from "../block-page.js";
 import { callVision, extractJson, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti } from "../image.js";
@@ -121,7 +122,7 @@ export interface JudgeOptions {
   /** Where to write per-call artifacts. Default: `$AUDIT_JUDGES_DIR` or `~/.pixelcheck/judges/`. */
   artifactsRoot?: string;
 
-  /** Vision critic model id. Default `"claude-sonnet-4-6"`. */
+  /** Vision critic model id. Default `DEFAULT_JUDGE_MODEL`. */
   model?: string;
 
   /**
@@ -164,17 +165,13 @@ export type JudgeResult = JudgeResultShape;
 // ─────────────────────────────────────────────────────────────
 
 export const DEFAULT_JUDGE_PERSONA_ID = "judge-default-desktop";
-export const DEFAULT_JUDGE_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_JUDGE_MODEL: string = DEFAULT_MODELS.critic;
 export const DEFAULT_RUBRICS: JudgeRubricKind[] = ["aesthetic"];
 
 export function defaultJudgeArtifactsRoot(): string {
   const envDir = process.env.AUDIT_JUDGES_DIR;
   if (envDir && envDir.length > 0) return envDir;
-  const home =
-    process.env.PIXELCHECK_HOME ??
-    process.env.AUDIT_HOME ??
-    path.join(os.homedir(), ".pixelcheck");
-  return path.join(home, "judges");
+  return path.join(pixelcheckHome(), "judges");
 }
 
 function makeRunDir(root: string): string {
@@ -499,7 +496,7 @@ export function judgeResult(subject: JudgeSubject, outcome: JudgeOutcome): Judge
     }
   }
 
-  // PR-D / ADR-034: judge IS visual scoring, so always emit a normalized
+  // ADR-034: judge IS visual scoring, so always emit a normalized
   // mirror under `diagnostics.visual` so consumers reading any primitive
   // get a uniform shape. On error (`status === "error"` and verdicts
   // empty) we emit a `scored: false / vision_error` envelope.
@@ -731,6 +728,8 @@ export async function runJudgeVision(args: {
     })),
     maxTokens: 4096,
   });
+
+  if (resp.noAnswer) throw new JudgeReplyError(`The vision model gave no judgment. ${resp.noAnswer}`, resp.costUsd);
 
   // A reply that cannot be read says nothing about the page: the judgment
   // failed. It is not reported as a finding, which a caller reads as a

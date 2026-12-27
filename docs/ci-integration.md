@@ -24,10 +24,10 @@ Set these in your GitHub repo Settings → Secrets and variables → Actions:
 
 | Secret | Purpose |
 |---|---|
-| `ANTHROPIC_API_KEY` | LLM access for natural-language steps, critic, Computer Use |
+| `ANTHROPIC_API_KEY` | For the steps a model does: `act`, `extract`, `observe`, `assert_visual`, `computer_use`. Leave it out when your scenarios have none |
 | `TEST_GOOGLE_US`, `TEST_GOOGLE_US_PASSWORD` | Dedicated Google OAuth test account for `01-google-oauth-signup` (US persona) |
 | `TEST_GOOGLE_JP`, `TEST_GOOGLE_JP_PASSWORD` | Same for JP persona |
-| `AUDIT_SLACK_WEBHOOK` | Optional, for completion notifications |
+| `SLACK_WEBHOOK` | Optional, for completion notifications |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional Telegram alerts |
 
 If your scenarios depend on app-specific secrets (admin session cookies, Stripe test keys, etc.), add them to the secret list and reference them in your scenario YAMLs.
@@ -107,9 +107,13 @@ For preview deployments, you can run a smaller subset on every PR. Add a job tha
 
 ## Cost management
 
-Default `budget_usd: 3.0` covers a full 27-unit run with several Computer Use escalations. Override with `--budget` per run.
+A scenario without model steps costs nothing. For the others, run one scenario
+with one persona and read the cost in the terminal or in `audit.json`, then
+multiply by the number of units.
 
-To predict cost without running: each unit averages ~$0.08 (Sonnet 4.6 only) to ~$0.40 (with Opus 4.6 critical_review escalations). Multiply by matrix size.
+`budget_usd` in `config.yaml` (default 3) or `--budget` keeps new units from
+starting once a run has spent that much. `AUDIT_COST_MAX_RUN_USD` (default 5)
+and `AUDIT_COST_MAX_DAILY_USD` (default 50) stop the model calls themselves.
 
 ## Slack / Telegram notifications
 
@@ -124,7 +128,8 @@ Total cost: $1.342
 Duration: 487.2s
 ```
 
-Failure summaries include the minimum repro command for each failing unit so on-call can rerun locally.
+To run a failing unit again on your machine, use its scenario and persona:
+`pixelcheck run --scenario <id> --persona <id>`.
 
 ## Troubleshooting
 
@@ -135,4 +140,3 @@ Failure summaries include the minimum repro command for each failing unit so on-
 | Localization scenario reports false English mixins | Brand names like your product name should be in the critic's exempt list — verify the prompt template |
 | Budget exhausted before all units run | Increase `--budget` or use `--scenario` to filter |
 | Same scenario flaky across runs | Increase `retry` on the unstable step, or add `wait_for` before it |
-| Console errors flood the report | The auditor records ALL console errors; if your app is noisy, set per-step `expected_console_noise` (TODO) |

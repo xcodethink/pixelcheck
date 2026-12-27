@@ -27,13 +27,11 @@ const inputSchema = {
   properties: {
     fix: {
       type: "boolean",
-      description:
-        "Attempt to self-heal a missing browser binary by downloading it directly (bypasses Playwright's extractor).",
     },
     skip_network: {
       type: "boolean",
       description:
-        "Skip the network check: whether the Anthropic API accepts the key, or is reachable (offline / air-gapped).",
+        "Do not check the key online.",
     },
   },
 };
@@ -66,10 +64,9 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const doctorTool: ToolDefinition = {
   name: "doctor",
   description:
-    "Check what PixelCheck needs, in two parts: the page tools, reviews and audits (Node, the browser, a real launch; no API key needed) " +
-    "and calls to a model (ANTHROPIC_API_KEY, checked with the Anthropic API at no cost; project config). " +
-    "The reply is an error only when the page tools are not ready. Pass { fix: true } to download a missing browser. " +
-    "Call it when a browser tool fails to launch; it is not needed before other calls.",
+    "Check the page tools (Node, the browser, a real launch; no API key needed) and calls to a model (ANTHROPIC_API_KEY, checked at no cost; project config). " +
+    "The reply is an error only when the page tools are not ready. " +
+    "Call it when a browser tool fails to launch, with fix: true to download a missing browser; not needed before other calls.",
   kind: "meta",
   cacheable: false,
   costEstimateUsd: { typical: 0, min: 0, max: 0, unit: "per_call" },

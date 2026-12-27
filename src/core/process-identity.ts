@@ -194,7 +194,21 @@ export async function killTree(pid: number): Promise<void> {
   });
 }
 
-/** The command lines of all running processes, or null where they cannot be listed. */
+/**
+ * The variable that holds the switches PixelCheck names a browser's process
+ * by, for one that does not start with a switch it does not know: WebKit on
+ * Linux.
+ */
+export const PROCESS_MARKS = "PIXELCHECK_PROCESS_MARKS";
+
+/** Those of a running process on Linux; empty for one that has none, or is someone else's. */
+export async function processMarks(pid: number | string): Promise<string> {
+  const environment = await fs.promises.readFile(`/proc/${pid}/environ`, "utf-8").catch(() => "");
+  const own = environment.split("\0").find((variable) => variable.startsWith(`${PROCESS_MARKS}=`));
+  return own?.slice(PROCESS_MARKS.length + 1) ?? "";
+}
+
+/** The command lines of all running processes with their marks, or null where they cannot be listed. */
 export async function commandLines(): Promise<string[] | null> {
   if (process.platform === "win32") return null;
   try {
@@ -204,7 +218,7 @@ export async function commandLines(): Promise<string[] | null> {
       for (const name of await fs.promises.readdir("/proc")) {
         if (!/^\d+$/.test(name)) continue;
         const raw = await fs.promises.readFile(`/proc/${name}/cmdline`, "utf-8").catch(() => "");
-        if (raw) lines.push(raw.split("\0").join(" ").trim());
+        if (raw) lines.push(`${raw.split("\0").join(" ").trim()} ${await processMarks(name)}`.trim());
       }
       return lines;
     }

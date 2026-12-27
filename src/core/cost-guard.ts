@@ -397,18 +397,28 @@ function writeLedgerAtomic(filePath: string, ledger: LedgerSnapshot): void {
   const tmp = `${filePath}.${process.pid}.tmp`;
   const fd = fs.openSync(tmp, "w", 0o600);
   try {
-    fs.writeFileSync(fd, JSON.stringify(ledger, null, 2), "utf-8");
-    // Flush the data before the rename puts the file in place: the rename
-    // can reach the disk first, and a power loss would then leave an
-    // empty ledger.
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(ledger, null, 2), "utf-8");
+      // Flush the data before the rename puts the file in place: the rename
+      // can reach the disk first, and a power loss would then leave an
+      // empty ledger.
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    // `mode` only applies when the file is created; a leftover temp file keeps
+    // its old permissions, and the rename below carries them to the ledger.
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    // On a full disk, what was written of it takes room for nothing.
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      // The next write replaces it.
+    }
+    throw err;
   }
-  // `mode` only applies when the file is created; a leftover temp file keeps
-  // its old permissions, and the rename below carries them to the ledger.
-  fs.chmodSync(tmp, 0o600);
-  fs.renameSync(tmp, filePath);
 }
 
 /**
@@ -454,11 +464,11 @@ export class CostGuard {
   private disabled: boolean;
   private fallbackRun: RunSnapshot;
   /**
-   * Spend this process made on `date` that could not be written to the
-   * ledger. It counts toward the daily cap here, on top of what the
-   * ledger holds; other processes do not see it.
+   * Spend of this process, by day, that could not be written to the ledger.
+   * It counts toward the daily cap here, on top of what the ledger holds;
+   * other processes do not see it until the ledger can be written again.
    */
-  private unwritten: DayEntry & { date: string } = { date: "", ...emptyDay() };
+  private readonly unwritten = new Map<string, DayEntry>();
   private warnedUnwritten = false;
   private warnedUnreadable = false;
   /** Held by this process's running calls: all of them, and by run. */
@@ -685,26 +695,30 @@ export class CostGuard {
       try {
         this.addToLedger(call.day, call);
       } catch (err) {
-        if (call.day === todayKey(this.now())) this.addUnwritten(call.day, call);
+        this.addUnwritten(call.day, call);
         this.warnUnwritten(err);
       }
     }
   }
 
   /**
-   * Add `spend` to a day of the ledger and return the day. The caller holds
-   * the ledger's lock for the whole read-modify-write, so that concurrent
-   * processes never lose updates.
+   * Add `spend` to a day of the ledger, with what could not be written
+   * before, and return the day. The caller holds the ledger's lock for the
+   * whole read-modify-write, so that concurrent processes never lose updates.
    */
   private addToLedger(dayKey: string, spend: DayEntry): { day: DayEntry } | { unreadable: LedgerFailure } {
     const read = loadLedger(this.ledgerPath);
     // Never write over a ledger that cannot be read.
     if (!read.ok) return { unreadable: read };
     const ledger = pruneLedger(read.ledger, this.now());
-    const day = { ...ledger.days[dayKey], ...addDays(dayTotals(ledger.days[dayKey]), spend) };
-    ledger.days[dayKey] = day;
+    const add = (key: string, more: DayEntry): DayEntry =>
+      (ledger.days[key] = { ...ledger.days[key], ...addDays(dayTotals(ledger.days[key]), more) });
+    for (const [key, missing] of this.unwritten) add(key, missing);
+    const day = add(dayKey, spend);
     ledger.schema_version = COST_LEDGER_SCHEMA_VERSION;
     writeLedgerAtomic(this.ledgerPath, ledger);
+    this.unwritten.clear();
+    this.warnedUnwritten = false;
     return { day };
   }
 
@@ -851,14 +865,11 @@ export class CostGuard {
   }
 
   private unwrittenOn(dayKey: string): DayEntry {
-    if (this.unwritten.date !== dayKey) return emptyDay();
-    const { input_tokens, output_tokens, usd } = this.unwritten;
-    return { input_tokens, output_tokens, usd };
+    return this.unwritten.get(dayKey) ?? emptyDay();
   }
 
   private addUnwritten(dayKey: string, spend: DayEntry): void {
-    const before = this.unwrittenOn(dayKey);
-    this.unwritten = { date: dayKey, ...addDays(before, spend) };
+    this.unwritten.set(dayKey, addDays(this.unwrittenOn(dayKey), spend));
   }
 
   /** Warn once that other processes do not see what this one is running. */
@@ -876,7 +887,7 @@ export class CostGuard {
     const fields = {
       filePath: this.ledgerPath,
       err: errorText(err),
-      unwrittenUsd: this.unwritten.usd,
+      unwrittenUsd: [...this.unwritten.values()].reduce((sum, day) => sum + day.usd, 0),
     };
     if (this.warnedUnwritten) {
       log.debug(fields, "ledger write failed again");
@@ -886,7 +897,8 @@ export class CostGuard {
     log.warn(
       fields,
       "ledger write failed — spend that is not in the ledger counts toward " +
-        "the daily cap in this process only; other processes do not see it",
+        "the daily cap in this process only; other processes do not see it " +
+        "until the ledger can be written again",
     );
   }
 

@@ -54,7 +54,7 @@ These need human eyes + a screenshot. We re-verify when:
    git add docs/integration/diff-pr-comment-verified.md
    git commit -m "chore: trigger PR for diff render verification"
    git push -u origin diff-render-verify
-   gh pr create --title "[draft] Diff render verification" --body "Test PR for T7c"
+   gh pr create --title "[draft] Diff render verification" --body "Test PR for the rendering of the diff comment"
    ```
 
 3. **Post the fixture as a PR comment**:
@@ -105,7 +105,7 @@ These need human eyes + a screenshot. We re-verify when:
    # Save the screenshot at:
    # docs/screenshots/diff-pr-comment.png
    git add docs/screenshots/diff-pr-comment.png
-   git commit -m "docs: PR diff render screenshot (T7c manual verification)"
+   git commit -m "docs: PR diff render screenshot (manual verification)"
    ```
 
 7. **Update this doc** with the verification date + reviewer + GitHub
@@ -128,7 +128,7 @@ These need human eyes + a screenshot. We re-verify when:
 
 | Date | Reviewer | Browser | Outcome | Notes |
 |---|---|---|---|---|
-| 2026-05-01 | (pending v1.0-rc1) | — | — | T7c SOP committed; awaits human reviewer |
+| 2026-05-01 | (pending v1.0-rc1) | — | — | Procedure committed; awaits human reviewer |
 
 When v1.0-rc1 ships, fill in the row. Subsequent rows are added on
 re-verification triggers (renderDiffMarkdown change / GitHub UI redesign).
@@ -152,19 +152,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - run: npm ci
       - run: npm run build
       - name: Run audit on baseline (main)
-        run: npx ai-audit run --tag baseline-${{ github.sha }}
+        run: npx pixelcheck run --tag baseline-${{ github.sha }}
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       - name: Run audit on PR
-        run: npx ai-audit run --tag pr-${{ github.event.pull_request.number }}
+        run: npx pixelcheck run --tag pr-${{ github.event.pull_request.number }}
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       - name: Generate diff
-        run: npx ai-audit diff baseline-${{ github.sha }} pr-${{ github.event.pull_request.number }} --format markdown --output diff.md
+        run: npx pixelcheck diff baseline-${{ github.sha }} pr-${{ github.event.pull_request.number }} --format markdown --output diff.md
       - uses: marocchino/sticky-pull-request-comment@v2
         with:
           header: pixelcheck-diff

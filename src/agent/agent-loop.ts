@@ -59,6 +59,7 @@ import { PerformanceSignalCollector } from "./signals/performance.js";
 import { ErrorSignalCollector } from "./signals/errors.js";
 import { takeSnapshot, type PageSnapshot } from "./signals/interaction.js";
 import { getLogger } from "../core/logger.js";
+import { DEFAULT_MODELS } from "../core/models.js";
 import { describeError } from "../core/error-text.js";
 import { visitFromModel } from "../core/model-text.js";
 import { reportProgress } from "../core/jobs/progress.js";
@@ -106,9 +107,9 @@ export async function runAutonomousLoop(
   // Resolve agent config (scenario overrides > project defaults > hardcoded defaults)
   const agentConfig = resolveAgentConfig(scenario.agent_config, opts.config.agent);
   const models = {
-    planner: opts.config.models.planner ?? "claude-opus-4-6",
-    navigator: opts.config.models.navigator ?? "claude-sonnet-4-6",
-    replan: opts.config.models.replan ?? "claude-sonnet-4-6",
+    planner: opts.config.models.planner ?? DEFAULT_MODELS.planner,
+    navigator: opts.config.models.navigator ?? DEFAULT_MODELS.navigator,
+    replan: opts.config.models.replan ?? DEFAULT_MODELS.replan,
     critic: opts.config.models.critic,
   };
   const budgetCap = opts.config.budget_usd;
@@ -360,7 +361,7 @@ export async function runAutonomousLoop(
         });
 
         if (signal.type === "no_progress") {
-          // Terminal: page never advanced — replanning won't help, stop. (D2-C1)
+          // Terminal: page never advanced — replanning won't help, stop.
           convergenceReason = "no_progress";
           break;
         }
@@ -466,7 +467,7 @@ export async function runAutonomousLoop(
       if (signal.type === "no_progress") {
         // Terminal: the page has not advanced for N consecutive actions — the
         // agent is stuck (e.g. a login wall that never navigates). Stop rather
-        // than burn the full action/budget cap making no progress. (D2-C1)
+        // than burn the full action/budget cap making no progress.
         eventBus.emitEvent("convergence:no_progress", {
           actions: (signal as { actions: number }).actions,
         });
@@ -501,7 +502,7 @@ export async function runAutonomousLoop(
         if (microReplanAttempts < MAX_MICRO_REPLAN_ATTEMPTS) {
           const economyNav = (opts.config.cost_mode ?? "balanced") !== "max";
           const microModel = economyNav
-            ? (opts.config.models.navigator_economy ?? "claude-haiku-4-5-20251001")
+            ? (opts.config.models.navigator_economy ?? DEFAULT_MODELS.navigator_economy)
             : models.replan;
           const microResult = await microReplan(
             {
@@ -622,6 +623,7 @@ export async function runAutonomousLoop(
       // Non-fatal — critic failure doesn't invalidate the run. An
       // unreadable reply was still paid for.
       if (err instanceof CriticReplyError) cost.value += err.costUsd;
+      log.warn({ err: err instanceof Error ? err.message : String(err) }, "the final state was not scored");
     }
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
@@ -816,7 +818,7 @@ async function runNavigator(
   const envMode = process.env.AUDIT_COST_MODE as "max" | "balanced" | "economy" | undefined;
   const mode = envMode ?? config.cost_mode ?? "balanced";
   const strong = config.models.navigator;
-  const cheap = config.models.navigator_economy ?? "claude-haiku-4-5-20251001";
+  const cheap = config.models.navigator_economy ?? DEFAULT_MODELS.navigator_economy;
 
   if (mode === "max") {
     return navigatorDecide(input, strong, cost);

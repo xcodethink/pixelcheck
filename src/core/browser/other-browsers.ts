@@ -18,7 +18,7 @@ import { browsersRoot, launchWithBrowserAutoInstall, runPlaywrightInstall, type 
 import { settlesWithin } from "../call-scope.js";
 import { deleteAtExit } from "../delete-at-exit.js";
 import { currentNetGuard } from "../net-guard/scope.js";
-import { pidInUse } from "../process-identity.js";
+import { pidInUse, PROCESS_MARKS } from "../process-identity.js";
 import { deleteHome, environmentIn, newHome } from "./browser-home.js";
 import { BROWSER_TITLE, type OtherBrowser } from "./browser-name.js";
 import { launchedPid } from "./close-on-cancel.js";
@@ -133,12 +133,14 @@ const ENDS_SOON = {
 
 /** WebRTC and WebTransport send UDP, which goes past the network guard's proxy. */
 const NO_UDP = { "media.peerconnection.enabled": false, "network.webtransport.enabled": false };
-const WEBKIT_NO_UDP = `--webkit-settings=${JSON.stringify({ PeerConnectionEnabled: false, WebTransportEnabled: false })}`;
+/** WebKit does not start when told of a setting it does not have. On Windows it has no WebRTC, nor the setting for it. */
+const webkitNoUdp = (): string =>
+  `--webkit-settings=${JSON.stringify({ ...(process.platform === "win32" ? {} : { PeerConnectionEnabled: false }), WebTransportEnabled: false })}`;
 
 /** What `name` is told when it starts, in the way each browser takes it. */
 function settingsOf(name: OtherBrowser): { args: string[]; firefoxUserPrefs?: LaunchOptions["firefoxUserPrefs"] } {
   const guarded = currentNetGuard() !== undefined;
-  if (name === "webkit") return { args: guarded ? [WEBKIT_NO_UDP] : [] };
+  if (name === "webkit") return { args: guarded ? [webkitNoUdp()] : [] };
   return { args: [], firefoxUserPrefs: { ...ENDS_SOON, ...(guarded ? NO_UDP : {}) } };
 }
 
@@ -158,15 +160,17 @@ export async function launchOther<T extends playwright.Browser | playwright.Brow
   const home = newHome();
   const mark = `--pixelcheck-home=${path.basename(home)}`;
   const settings = settingsOf(name);
+  // There WebKit does not start with a switch it does not know.
+  const marksInEnvironment = name === "webkit" && process.platform === "linux";
   let launched: T;
   try {
     launched = await launchWithBrowserAutoInstall(
-      (args) =>
+      (marks) =>
         launch(type, {
           ...options,
           ...settings,
-          args: [...args, ...settings.args, mark],
-          env: environmentIn(home),
+          args: [...settings.args, ...(marksInEnvironment ? [] : [...marks, mark])],
+          env: { ...environmentIn(home), ...(marksInEnvironment ? { [PROCESS_MARKS]: [...marks, mark].join(" ") } : {}) },
           // Playwright's own look for it also checks that the system has the
           // libraries it needs, and says which are missing.
           ...(found.executablePath === type.executablePath() ? {} : { executablePath: found.executablePath }),

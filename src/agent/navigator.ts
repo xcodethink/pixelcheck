@@ -10,6 +10,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { getAnthropicClient, extractJson } from "../core/llm.js";
 import { chargedCall } from "../core/charged-call.js";
+import { answerText } from "../core/model-request.js";
 import { urlForModel } from "../core/model-text.js";
 import type { Persona, Hint, Step } from "../core/types.js";
 import type { PlannedStep } from "./planner.js";
@@ -113,10 +114,7 @@ export async function navigatorDecide(
   );
   cost.value += costUsd;
 
-  const text = response.content
-    .filter((b) => b.type === "text")
-    .map((b) => (b as { type: "text"; text: string }).text)
-    .join("\n");
+  const text = answerText(response);
 
   const parsed = extractJson<{
     action_type?: string;

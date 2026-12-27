@@ -44,6 +44,7 @@ steps:
 | `wait_for` | Wait for selector / text / time | Playwright | no |
 | `assert_visual` | Vision critic scores screenshot | Claude vision | yes |
 | `assert_dom` | Deterministic DOM check | Playwright | no |
+| `assert_a11y` | Accessibility check against WCAG | axe-core | no |
 | `check_email` | Wait for an email in the temp inbox | mail.tm | no |
 | `screenshot` | Explicit checkpoint capture | Playwright | no |
 | `computer_use` | Full Computer Use task | Computer Use API | yes |
@@ -118,7 +119,9 @@ an account name. A credential whose name ends in a word for the account
 has no word such as `password`, `pw`, `pin`, `code`, `key` or `session` in
 it is filled in; every other one, such as `google_password`, `user_pw`,
 `otp_code`, `session_id` or a name PixelCheck does not know, is held back,
-and its value is also removed from the run's HAR.
+and its value is also removed from the run's HAR. A credential that says
+`secret: true` or `secret: false` in the [persona file](writing-personas.md)
+goes by that, whatever its name.
 The model sees the placeholder `%VAR_NAME%` (or
 `%persona.test_credentials.<name>%`); an `act` or `computer_use` step fills
 in the value on this machine as it types it into the page. A `visit` URL and
@@ -148,7 +151,8 @@ result can go into a URL, an `act` instruction, an email assertion or a
 `computer_use` task. A step declaring
 
 ```yaml
-- action: visit
+- id: open
+  type: visit
   url: https://example.test/?k=${env.AWS_SECRET_ACCESS_KEY}
 ```
 
@@ -266,7 +270,7 @@ The point is that Stagehand looks at the accessibility tree and figures out the 
 
 ### 2. Use `critical_review` sparingly
 
-Each `critical_review: true` step potentially adds an Opus 4.6 + Computer Use call (~$0.30-1.00). Use it for the 1-2 most important moments per scenario, not every screenshot.
+Each `critical_review: true` step potentially adds an Opus + Computer Use call (~$0.30-1.00). Use it for the 1-2 most important moments per scenario, not every screenshot.
 
 ### 3. Use `wait_for` instead of fixed sleeps
 

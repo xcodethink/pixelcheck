@@ -289,7 +289,7 @@ describe("ProjectConfigSchema", () => {
       expect(result.data.models.navigator).toBe("claude-sonnet-4-6");
       // Defaults for non-specified fields
       expect(result.data.models.default).toBe("claude-sonnet-4-6");
-      expect(result.data.models.critic).toBe("claude-sonnet-4-6");
+      expect(result.data.models.critic).toBe("claude-sonnet-5-6");
     }
   });
 
@@ -333,7 +333,7 @@ describe("ProjectConfigSchema", () => {
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.models.planner).toBe("claude-opus-4-6");
+      expect(result.data.models.planner).toBe("claude-opus-5-6");
       expect(result.data.agent).toBeUndefined();
       expect(result.data.observer).toBeUndefined();
     }

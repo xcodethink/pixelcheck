@@ -1,11 +1,10 @@
 /**
- * `act` primitive (N-2) — execute a sequence of actions on a URL.
+ * `act` primitive — execute a sequence of actions on a URL.
  *
  * Intent: an AI agent (Claude Code etc.) wants to "do" something on a page —
  * click, type, screenshot, ask the page a natural-language question — and
  * get back a structured per-step record plus a final DOM summary, console
- * errors, and a final screenshot. This is the second AI primitive in the
- * v1 catalog, following `see` (N-1).
+ * errors, and a final screenshot.
  *
  * Engine selection (auto):
  *   - If any step is `{ type: "act" }`, the session runs on Stagehand
@@ -21,9 +20,9 @@
  *
  * Cost-guard: every LLM-bearing step (`act` via Stagehand, `note` via
  * `callVision`) flows through `callVision` / Stagehand's own LLM client.
- * `callVision` is wired to the cost ledger and per-run AsyncLocalStorage
- *. MCP-side dispatch wraps every tool call in `withCostRun`
- * so two parallel `act` invocations get independent run snapshots.
+ * `callVision` is wired to the cost ledger and per-run AsyncLocalStorage.
+ * MCP-side dispatch wraps every tool call in `withCostRun`, so two parallel
+ * `act` invocations get independent run snapshots.
  *
  * Failure semantics: `stop_on_error: true` (default) breaks the loop on
  * first failure and marks subsequent steps as `skipped`. `false` keeps
@@ -32,11 +31,11 @@
 
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { type BrowserContext, type JSHandle, type Page } from "playwright";
 
 import { requireAgentComponent } from "../agent-component.js";
+import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
 import { findPageProblem, type PageProblem } from "../block-page.js";
 import { sentBeforeClosing, sentBeforeTimeout, TIMEOUT_MAYBE_APPLIED, UnconfirmedKeyError } from "../action-timeout.js";
@@ -53,9 +52,10 @@ import { checkSaveTest, saveTest, type SavedTest, type SaveTest } from "../codeg
 import type { FieldFacts } from "../codegen/redact-values.js";
 import { givenTexts, type RecordedRun, type StepFacts } from "../codegen/playwright-test.js";
 import { FIELD_TERMS, headingsToCheck, readFieldInPage, RunTrace, type ReadField } from "../codegen/run-trace.js";
+import { DEFAULT_MODELS } from "../models.js";
 import { checkMocks, rulesOf, setOffline, takeSimulation, type CheckedMocks, type MockRule, type SimulationReport } from "../mocks.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
-import { readDomSummary } from "../../agent/dom-summary.js";
+import { domResult, readDomSummary, type DomResult } from "../../agent/dom-summary.js";
 import {
   captureLayout,
   changedSinceCaptureStart,
@@ -108,6 +108,10 @@ import { maskingSettled, screenshotMasked } from "../masked-screenshot.js";
 import { settleAfterStep } from "../page-settle.js";
 import { Tabs, type TabNews } from "../tabs.js";
 import { redactUrl } from "../url-redaction.js";
+import { VaultError } from "../vault/errors.js";
+import type { FilledSecret, SecretToFill } from "../vault/fill.js";
+import type { SecretField } from "../vault/keychain.js";
+import { refuseReadingOut } from "../vault/read-out.js";
 
 export { dialogWarning } from "../dialogs.js";
 export { strictViolationCount } from "../first-match.js";
@@ -132,6 +136,8 @@ type ActStepAction<On, PerhapsOn, End> =
   | { type: "goto"; url: string; wait_for?: WaitFor; timeout_ms?: number }
   | ({ type: "click"; timeout_ms?: number } & On)
   | ({ type: "fill"; value: string; timeout_ms?: number } & On)
+  /** Type a password, or the user name with it, that the caller knows only by its name. */
+  | ({ type: "fill_secret"; secret: string; field: SecretField; timeout_ms?: number } & On)
   | ({ type: "press"; key: string; timeout_ms?: number } & PerhapsOn)
   /** Put the pointer over an element, and give what that opens a moment. */
   | ({ type: "hover"; timeout_ms?: number } & On)
@@ -195,7 +201,7 @@ export interface ActOptions {
   stopOnError?: boolean;
   /** Where to write per-call artifacts. Default `$AUDIT_ACTS_DIR` or `~/.pixelcheck/acts/`. */
   artifactsRoot?: string;
-  /** Critic model for `note` steps. Default `"claude-sonnet-4-6"`. */
+  /** Critic model for `note` steps. Default {@link DEFAULT_CRITIC_MODEL}. */
   criticModel?: string;
   /** Force the engine. Default: auto (stagehand if any `act` step, else playwright). */
   engine?: ActEngine;
@@ -207,7 +213,7 @@ export interface ActOptions {
   saveTest?: SaveTest;
 
   /**
-   * Rubric-based visual scoring (PR-D / ADR-034). See `SeeOptions.visualScoring`
+   * Rubric-based visual scoring (ADR-034). See `SeeOptions.visualScoring`
    * for the full mode semantics. `'auto'` mode invokes when any step in the
    * sequence supplies a `goal` (e.g. a `note` step). Default `'off'`.
    */
@@ -225,6 +231,8 @@ export interface ActOptions {
   _settings?: { locale: string; timezone: string; userAgent?: string };
   /** Told what a `fill` step typed and into which field, undefined when that could not be read: what is typed is a secret then. */
   _typed?: (value: string, field: FieldFacts | undefined) => void;
+  /** Carries out a `fill_secret` step. Only a browser session with a saved profile has it, and without it such a step is refused. */
+  _fillSecret?: FillSecret;
   /** Set in a browser session, whose pages keep the numbers `see` gave. `mayWorkIn` says in frames of which addresses a step may do something. */
   _session?: { mayWorkIn?: (url: string) => boolean };
   /** Told which elements a step works on, in words, when it named them by number or by role and name. */
@@ -235,6 +243,8 @@ export interface ActOptions {
   /** Replace the vision call used by `note` steps. */
   _callVision?: typeof callVision;
 }
+
+export type FillSecret = (page: Page, step: SecretToFill, limitMs: number) => Promise<FilledSecret>;
 
 export type ActEngine = "playwright" | "stagehand";
 
@@ -283,16 +293,7 @@ export interface ActResult extends SimulationReport {
   browser?: OtherBrowser;
   engine: ActEngine;
   steps: ActStepResult[];
-  dom: {
-    /** Visible, usable controls on the page. */
-    interactive_count: number;
-    /** Visible `h1`–`h6` headings in page order, at most 20, each `"<tag>: <text>"`: the summary's `[Headings]` list. */
-    headings: string[];
-    /** Headings and controls (links as absolute addresses, credentials redacted). */
-    summary: string;
-    /** Visible text, one block per line; ends with a "(truncated: …)" line when cut. */
-    text_excerpt?: string;
-  } | null;
+  dom: DomResult | null;
   console: { errors_count: number; errors: ConsoleError[] } | null;
   screenshot: { path: string; sha256: string; bytes?: number; width?: number; height?: number } | null;
   /** Page width against the viewport at the end; absent when it could not be measured. */
@@ -313,7 +314,7 @@ export interface ActResult extends SimulationReport {
   artifacts_dir: string;
   cost_usd: number;
   duration_ms: number;
-  /** Multi-dimensional audit diagnostics (ADR-034 / Phase 0). Populated
+  /** Multi-dimensional audit diagnostics (ADR-034). Populated
    *  by WhiteboxCollector when default open paths are used. */
   diagnostics?: {
     collected_at: "always" | "on_failure";
@@ -321,9 +322,9 @@ export interface ActResult extends SimulationReport {
     network?: import("../whitebox-collector.js").NetworkLog;
     cookies?: import("../whitebox-collector.js").CookieData[];
     storage?: import("../whitebox-collector.js").StorageSnapshot;
-    /** Core Web Vitals + page-load + resource metrics (PR-C / ADR-034). */
+    /** Core Web Vitals + page-load + resource metrics (ADR-034). */
     performance?: import("../../agent/signals/performance.js").PerformanceSignal;
-    /** Rubric-based vision scoring (PR-D / ADR-034). Only populated
+    /** Rubric-based vision scoring (ADR-034). Only populated
      *  when `cfg.visualScoring` opts in (default `'off'`). */
     visual?: import("../result-schema.js").VisualScoring;
   };
@@ -340,10 +341,10 @@ export interface OpenedPlaywright {
   settled?: boolean;
   consoleErrors: ConsoleError[];
   /** Optional WhiteboxCollector attached on default open paths. Test
-   *  seams may omit it; act then skips diagnostics. (PR-B / ADR-034) */
+   *  seams may omit it; act then skips diagnostics (ADR-034). */
   whitebox?: import("../whitebox-collector.js").WhiteboxCollector;
   /** Optional PerformanceSignalCollector attached on default open paths.
-   *  Test seams may omit it. (PR-C / ADR-034) */
+   *  Test seams may omit it (ADR-034). */
   performance?: import("../../agent/signals/performance.js").PerformanceSignalCollector;
   close: () => Promise<void>;
   /** Told when the call goes on in another tab: a browser session keeps it for its next call. */
@@ -389,17 +390,13 @@ export interface OpenConfig {
 // ─────────────────────────────────────────────────────────────
 
 export const DEFAULT_PERSONA_ID = "act-default-desktop";
-export const DEFAULT_CRITIC_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_CRITIC_MODEL: string = DEFAULT_MODELS.critic;
 
 /** Resolve the artifacts root with env override. */
 export function defaultArtifactsRoot(): string {
   const envDir = process.env.AUDIT_ACTS_DIR;
   if (envDir && envDir.length > 0) return envDir;
-  const home =
-    process.env.PIXELCHECK_HOME ??
-    process.env.AUDIT_HOME ??
-    path.join(os.homedir(), ".pixelcheck");
-  return path.join(home, "acts");
+  return path.join(pixelcheckHome(), "acts");
 }
 
 /** Pick the engine for a given step list. */
@@ -441,6 +438,12 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   const engine: ActEngine = opts.engine ?? pickEngine(opts.steps);
   const mocks = opts.mocks && checkMocks(opts.mocks);
   if (opts.saveTest) checkSaveTest(opts.saveTest, opts.steps);
+  if (!opts._fillSecret && opts.steps.some((step) => step.type === "fill_secret")) {
+    throw new VaultError(
+      "A fill_secret step works only in a browser session that was opened with a `profile` and `sites`. Nothing was run.\n" +
+        "Pass a new `session` name with both. The sign-in is then saved, and the password is needed only once.",
+    );
+  }
   checkTargets(opts.steps, { inSession: opts._session !== undefined });
 
   const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot();
@@ -462,7 +465,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   let status: ActResult["status"] = "ok";
   let errorMsg: string | undefined;
   let errorCode: string | undefined;
-  /** ADR-034 Phase 0 — populated from WhiteboxCollector when default open
+  /** ADR-034 — populated from WhiteboxCollector when default open
    *  paths are used. Test seams that omit `whitebox` get no diagnostics. */
   let diagnostics: ActResult["diagnostics"] = undefined;
   // Set once the guard refused where the page went: while it opened, during
@@ -566,6 +569,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
                 refused = true;
               },
               typed: opts._typed,
+              fillSecret: opts._fillSecret,
             });
         if (result.status === "ok") {
           const settled = tabs.requests && changesPage(step) && isCapturedNext(opts.steps, i)
@@ -650,12 +654,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         if (includeDom) {
           try {
             const summary = await withinReadLimit(readDomSummary(page), "summarizing its content");
-            dom = {
-              interactive_count: summary.totalInteractive,
-              headings: summary.headings ?? [],
-              summary: summary.outline,
-              text_excerpt: summary.textContent || undefined,
-            };
+            dom = domResult(summary);
           } catch (err) {
             log.warn(
               { err: err instanceof Error ? err.message : String(err) },
@@ -687,7 +686,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         errorCode = firstErr.error_code;
       }
 
-      // ADR-034 Phase 0: collect diagnostics before context.close().
+      // ADR-034: collect diagnostics before context.close().
       const visualMode = opts.visualScoring ?? "off";
       // act has no top-level `goal`; `'auto'` triggers if any step is a `note`
       // step (which itself makes a vision call, so bundling visual scoring
@@ -892,6 +891,8 @@ async function lookUp(step: ActStep, index: number, page: Page, { defaultTimeout
   const options = { limitMs: own ?? defaultTimeoutMs, findMs: own ?? Math.min(defaultTimeoutMs, FIND_WAIT_MS), mayWorkIn, forTest, inSession: session !== undefined };
   const asOne = async (given: DragEnd | ElementTarget): Promise<Located> => locate(page, typeof given === "string" ? { selector: given } : given, options);
   try {
+    // Looking for what a selector matches is an answer already.
+    await refuseReadingOut(page, selectorsOf(step));
     if (step.type === "drag") {
       if (typeof step.from !== "string" || typeof step.to !== "string" || mayWorkIn) await maskingSettled(page);
       const from = await asOne(step.from);
@@ -967,6 +968,7 @@ interface RunStepCtx {
    *  goto step finds that itself), which also left the page. */
   onGuardStop: () => void;
   typed: ActOptions["_typed"];
+  fillSecret: FillSecret | undefined;
 }
 
 /** A failed step as the whole call's error: which step, and its own error. */
@@ -979,7 +981,7 @@ function changesPage(step: ActStep): boolean {
   return step.type === "tab" ? step.do !== "list" : CHANGES_PAGE.has(step.type);
 }
 
-const CHANGES_PAGE: ReadonlySet<ActStepKind> = new Set(["click", "fill", "press", "select", "upload", "drag", "back", "offline", "act"]);
+const CHANGES_PAGE: ReadonlySet<ActStepKind> = new Set(["click", "fill", "fill_secret", "press", "select", "upload", "drag", "back", "offline", "act"]);
 
 /** How long a step with `on_dialog` waits for a dialog that has not opened when it is done. */
 const DIALOG_WAIT_MS = 1_000;
@@ -1187,6 +1189,13 @@ function answerLimitMs(step: { timeout_ms?: number }): number {
   return Math.min(step.timeout_ms ?? PAGE_READ_LIMIT_MS, PAGE_READ_LIMIT_MS);
 }
 
+/** Every selector the caller gives with a step. */
+function selectorsOf(step: ActStep): Array<string | undefined> {
+  if (step.type === "drag") return [step.from, step.to].map((end) => (typeof end === "string" ? end : (end as PossibleTarget).selector));
+  if (step.type === "goto") return [typeof step.wait_for === "object" ? step.wait_for.selector : undefined];
+  return ["selector" in step ? step.selector : undefined];
+}
+
 async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
   const t0 = ctx.began;
   const base = {
@@ -1267,6 +1276,16 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
           ctx.typed?.(value, field);
           await root?.handle.dispose().catch(() => undefined);
         }
+      }
+      case "fill_secret": {
+        const { value, field, matched, changed } = await ctx.fillSecret!(ctx.page, ctx.step, limitMs(ctx.step));
+        ctx.typed?.(value, field);
+        if (ctx.facts) Object.assign(ctx.facts, { matched: [matched], field, typed: value });
+        const warning = [
+          ...(matched > 1 ? [severalMatched(matched, "filled")] : []),
+          ...(changed ? ["The field holds a different value than the one filled: the page cut, rewrote or refused it."] : []),
+        ].join(" ");
+        return done(warning === "" ? undefined : { ...(matched > 1 ? { matched } : {}), warning });
       }
       case "press": {
         if (ctx.step.selector) {
@@ -1437,12 +1456,10 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
           })),
           maxTokens: 512,
         });
-        return {
-          ...base,
-          duration_ms: Date.now() - t0,
-          note: resp.text.trim(),
-          cost_usd: resp.costUsd,
-        };
+        spentUsd = resp.costUsd;
+        const note = resp.text.trim();
+        if (note === "") throw new Error(resp.noAnswer ?? "the vision model returned an empty answer");
+        return { ...base, duration_ms: Date.now() - t0, note, cost_usd: spentUsd };
       }
     }
   } catch (caught) {

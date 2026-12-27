@@ -33,6 +33,8 @@ export interface StepFacts {
   onLabel?: boolean;
   /** The field a `fill` or `press` typed into; left out when it could not be looked at. */
   field?: FieldFacts;
+  /** What a `fill_secret` typed: the step itself does not say it. */
+  typed?: string;
   /** Set when an `upload` clicked a button that asked for files. */
   chooser?: boolean;
   dialogs?: SeenDialog[];
@@ -136,6 +138,7 @@ class TestWriter {
       const what = `steps[${i}]`;
       if (step.type === "goto") this.secrets.addFrom(step.url, addressOf(what));
       if (step.type === "fill" && isSecretField(facts[i]!.field)) this.secrets.add(step.value, calledIn(step.selector, facts[i]!), typedBy(what, step.selector, facts[i]!));
+      if (step.type === "fill_secret") this.secrets.add(facts[i]!.typed ?? "", calledIn(step.selector, facts[i]!), typedBy(what, step.selector, facts[i]!));
       if (step.prompt_text !== undefined && this.promptIsSecret(facts[i]!)) this.secrets.add(step.prompt_text, "prompt", promptOf(what));
     });
   }
@@ -242,7 +245,8 @@ class TestWriter {
   private data(value: unknown, what: string, name = ""): string {
     if (typeof value === "string") return this.named(name, value, what);
     if (Array.isArray(value)) return `[${value.map((v) => this.data(v, what, name)).join(", ")}]`;
-    if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+    if (typeof value === "boolean" || Number.isFinite(value)) return String(value);
+    if (value === null || typeof value !== "object") return "null";
     return objectCode(
       Object.entries(value).flatMap(([key, v]) => {
         if (v === undefined) return [];
@@ -394,6 +398,12 @@ class TestWriter {
       case "fill": {
         const field = element(step.selector);
         return call(field, "fill", [this.typed(step.value, step.selector, facts, page, field, typedBy(what, step.selector, facts))]);
+      }
+      case "fill_secret": {
+        // Neither the value nor the name it has in the user's store.
+        const field = element(step.selector);
+        this.secretFields.push({ page, code: field });
+        return call(field, "fill", [this.secrets.variable(facts.typed ?? "", calledIn(step.selector, facts), typedBy(what, step.selector, facts))]);
       }
       case "press": {
         // One character is typed; a named key, or one with a modifier, is not a value.

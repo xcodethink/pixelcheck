@@ -21,6 +21,8 @@
 import type { Page } from "playwright";
 import { getAnthropicClient } from "./llm.js";
 import { chargedCall } from "./charged-call.js";
+import { answerText } from "./model-request.js";
+import { DEFAULT_MODELS } from "./models.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 
 /**
@@ -245,7 +247,7 @@ async function llmRewrite(
     const client = getAnthropicClient();
     const { response, costUsd } = await chargedCall(
       {
-        model: "claude-haiku-4-5-20251001",
+        model: DEFAULT_MODELS.navigator_economy,
         max_tokens: 256,
         system:
           "You are a browser automation expert. A Stagehand semantic action failed. " +
@@ -262,11 +264,7 @@ async function llmRewrite(
     );
     cost.value += costUsd;
 
-    const text = response.content
-      .filter((b) => b.type === "text")
-      .map((b) => (b as { type: "text"; text: string }).text)
-      .join("")
-      .trim();
+    const text = answerText(response).trim();
 
     if (text && text !== original) {
       return { type: "rephrase", instructions: [text] };

@@ -69,7 +69,7 @@ describe("withRetry", () => {
     expect(sleepFn).toHaveBeenCalledTimes(3);
   });
 
-  it("fires onRetry once per actual retry with a 1-based retry number (D2-H1)", async () => {
+  it("fires onRetry once per actual retry with a 1-based retry number", async () => {
     const fn = vi
       .fn()
       .mockRejectedValueOnce(new Error("fail-1"))

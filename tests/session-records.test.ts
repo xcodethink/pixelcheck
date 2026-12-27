@@ -220,7 +220,7 @@ describe("a saved profile", () => {
     const saved = path.join(path.dirname(dir), "saved");
     const browser = spawn(
       process.execPath,
-      ["-e", `process.stdout.write("x"); process.stdin.on("end", () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(saved)}, ""); process.exit(); }, 150)).resume();`],
+      ["-e", `process.stdout.write("x"); process.stdin.on("end", () => setTimeout(() => { fs.writeFileSync(process.argv[1], ""); process.exit(); }, 150)).resume();`, saved],
       { detached: true, stdio: ["pipe", "pipe", "ignore"] },
     );
     started.push(browser);

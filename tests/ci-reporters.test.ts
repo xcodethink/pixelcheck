@@ -125,7 +125,7 @@ function makeAudit(over: Partial<AuditRun> = {}): AuditRun {
 // SEVERITY_LEVELS table sanity
 // ─────────────────────────────────────────────────────────────
 
-describe("resolveCiFormats (H7)", () => {
+describe("resolveCiFormats", () => {
   const noCi: NodeJS.ProcessEnv = {}; // no CI vars set
 
   it("returns a comma-separated subset verbatim", () => {

@@ -32,7 +32,7 @@ export const FIRST_REPLY_MS = 45_000;
 export const WAIT_ARG = {
   wait: {
     type: "boolean",
-    description: `true: no reply before it is done. Default: after ${FIRST_REPLY_MS / 1000} s, a job_id for job_status.`,
+    description: `true: reply only when done. Default: after ${FIRST_REPLY_MS / 1000} s with a job_id for job_status.`,
   },
 } as const;
 

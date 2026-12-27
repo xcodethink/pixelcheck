@@ -16,6 +16,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A run without any test, or without complete results, never counts as
   passed. Interrupting a run ends its browsers and its web server. See
   [docs/running-tests.md](docs/running-tests.md).
+- **Commands that do one thing in a browser that stays open**, for assistants
+  and scripts with a shell and no MCP client: `pixelcheck open`, `see`,
+  `click`, `fill`, `select`, `press`, `hover`, `upload`, `scroll`, `wait`,
+  `back`, `tab`, `act`, `sessions` and `close`, and `call` for any other MCP
+  tool. They print what the MCP tools reply, or one JSON object with `--json`,
+  and exit with 0 (done), 1 (not done) or 2 (the command or its surroundings
+  were wrong). `fill --secret <name>` types a password that you keep in your
+  password store, without showing it. A background program for each project
+  keeps the browser. It listens on a local socket only its user can open. No
+  browser is left when it is killed, when the terminal is closed, or after 30
+  minutes without a command; `pixelcheck close --all` closes all at once.
+  `pixelcheck skills get` prints the guide of the installed version, and
+  `skills/pixelcheck` is a skill that tells an assistant to read it. Not tried
+  on Windows yet.
 - **`run_tests`**, a tool for AI agents, does the same over MCP: counts, up to
   ten failures with file, line, message, trace and screenshot, and a note when
   the test files have fewer assertions than at the last run. It has no way to
@@ -101,7 +115,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   password store of your system (macOS keychain, Windows Credential Manager,
   Secret Service on Linux) for PixelCheck to use on that one site. It asks
   for it at the terminal. PixelCheck itself keeps only the name and the site.
-  `secret list` and `secret remove` do the rest.
+  `secret list` and `secret remove` do the rest. With `--op op://<vault>/<item>`
+  the login stays in 1Password, and PixelCheck asks its program `op` each time.
+  Not tried with a real 1Password account yet.
+- **A credential of a persona can say whether it is secret.** In
+  `test_credentials`, write a `value` with `secret: true` or `secret: false` in
+  place of the text, when the name does not tell: a secret one is kept from
+  models and out of reports. Without it, the name decides, as before.
+- **`fill_secret`, a step of `act`, fills in such a password** without
+  showing it to the AI. It works in a `session` with a `profile`, only on the site the
+  password is for, down to protocol and port and also inside frames, and only
+  in a password, code or user name field. The value is taken out of every
+  reply, log and file from then on, also in encoded forms, and the field is
+  masked in screenshots. A test saved with `save_test` reads it from an
+  environment variable.
 - **The interactive report shows the picture next to each issue**, of the step
   it was seen at, and opens it at full size. A run with one unit is shown
   expanded. A report by the calling AI says so at the top, gives the reason
@@ -249,13 +276,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   set, and reaches directly the hosts those settings except. A proxy chosen
   by a PAC file is not supported, and the error says so. Without the switch,
   nothing changes. Not tried on a Windows machine with a proxy yet.
+- **`PIXELCHECK_TOOLS` chooses which groups of tools the MCP server offers**:
+  `core`, `review`, `test` and `audit`, for example `core,test`. All are on by
+  default, and `core` always is. `list_capabilities` lists the groups that are
+  off, a call of a tool that is off says how to turn it on, and the server's
+  instructions name only the tools that are on. A name that is no group is
+  reported and does not stop the server.
 
 ### Changed
 
+- **The default models are of the current generation.** With an API key, and
+  no model named by you, `claude-sonnet-5-6` now judges, scores, compares,
+  diagnoses and chooses the next action, `claude-opus-5-6` plans and does
+  computer use on critical steps, and `claude-haiku-5-5` does the economy
+  tier. They think before they answer, so a request gives them room for it,
+  and PixelCheck asks them for low effort. Natural-language steps and
+  `extract` stay on `claude-sonnet-4-6`, because the installed Stagehand does
+  not list `claude-sonnet-5-6`. A model you name in `config.yaml`, on the
+  command line or in a call is used as before. See
+  [MIGRATION.md](MIGRATION.md) for how to keep the old ones.
 - **`audit_url`, `explore_url` and `diagnose` with an API key can reply before
   they are done**, after 45 seconds, with `status: "running"` and a `job_id`.
   A script that calls them must ask `job_status` for the result, or pass
   `wait: true`.
+- **Breaking: `AUDIT_HOME` is no longer read.** It was the name of
+  `PIXELCHECK_HOME` before 1.0 and warned at every use. Set `PIXELCHECK_HOME`
+  to the same folder; when only the old name is set, PixelCheck says so once
+  and uses `~/.pixelcheck`.
+- **`pixelcheck run` needs an API key only when a model has work to do.** A
+  run without `act`, `extract`, `observe`, `assert_visual` and `computer_use`
+  steps, and without an autonomous scenario, stopped for want of a key it
+  never used. It now runs, asks for no consent, and says that no model was
+  used. A run that does need a key stops before a browser opens and names the
+  scenarios and steps.
 - **PixelCheck needs Playwright 1.66.1 or later** in the 1.x line, instead of
   1.49. In a project with an older one npm installs a second copy for
   PixelCheck and leaves the project's own as it is.
@@ -340,6 +393,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PIXELCHECK_REPLY=v4` in the server's environment brings all of it back,
   with full page diagnostics; it goes away in 6.0. The library's results and
   report files are unchanged. [MIGRATION.md](MIGRATION.md) names every field.
+- **The descriptions of the MCP tools are shorter**: 28,600 characters for the
+  20 tools, where the 14 tools of 4.0.1 took 30,500; `core` alone takes 14,200.
+  Arguments that several tools take are described once, in `see`, `judge` or
+  `audit_url`; the other tools say which. The descriptions also say now that
+  steps in words, `audit_url` and `explore_url` with a model need
+  `pixelcheck install agent`.
+- **`run_tests`, called while the project's tests are running, names
+  `job_status`** as the way to know when they have ended.
 - **Replies are JSON without indentation**, for every tool.
 - **A cookie path such as `/` or `/app` is no longer fenced** as page text
   in a reply. Longer paths, and paths with other characters, still are.
@@ -363,11 +424,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which carries out instructions such as "Click Save", is no longer installed
   with PixelCheck. Run `pixelcheck install agent` once if you use scenario
   steps `act`, `extract` or `observe`, autonomous scenarios,
-  `pixelcheck explore`, `pixelcheck benchmark`, or the MCP tools `audit_url`,
-  `explore_url`, `extract` and `act` with an `act` step. Without it they stop
-  before any browser opens, with a message that names the command. Everything
-  else works as before. A fresh install is about 105 MB instead of 200 MB. See
-  [MIGRATION.md](MIGRATION.md#v4x--v500).
+  `pixelcheck explore`, `pixelcheck benchmark`, or, with an API key, the MCP
+  tools `audit_url`, `explore_url`, `extract` and `act` with an `act` step.
+  Without it they stop before any browser opens, with a message that names the
+  command. Everything else works as before. A fresh install is about 105 MB
+  instead of 200 MB. See [MIGRATION.md](MIGRATION.md#v4x--v500).
 - **Spending limits: a paid result is delivered, and calls running at the
   same time cannot pass a limit together.** A model call that crossed a
   limit was charged and its result thrown away. The result is now
@@ -400,6 +461,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`assert_a11y` works on sites with a strict content security policy.** The
+  checker was added to the page as a script, which such a site refuses, so the
+  step failed there.
+- **Saved plans and site facts are deleted when they expire.** Autonomous
+  audits stopped using them on time, but they stayed in `~/.pixelcheck` for
+  good.
+- **When the browser cannot start, the error quotes what it wrote**, such as
+  the name of a library the system lacks. Only "Target page, context or
+  browser has been closed" was passed on.
+- **The documents match the program.** They named commands, options, settings
+  and step types that do not exist, an example scenario that did not load, and
+  a container recipe that could not work. A test now compares them with the
+  code.
+- **A full disk no longer loses a result that was paid for.** `audit_url` and
+  `explore_url` with a model, `calibrate_critic`, `pixelcheck calibrate` and
+  `pixelcheck benchmark` failed when their report could not be written, and
+  what they had found and cost was gone. They now give both, and a warning
+  names each missing file. In `pixelcheck run`, a unit whose folder cannot be
+  made ends as failed, and the other units keep their results; the whole run
+  used to end. Other calls say that the disk is full and what to do.
+- **A model call without a network says what is wrong.** The error was only
+  `Connection error.` or `Request timed out.` It now names the network, the
+  proxy and `ANTHROPIC_BASE_URL`, or the time limit and its setting, and says
+  when the service may have charged for a request that got no answer.
+  `calibrate_critic` says when samples got no score, instead of reporting
+  that the model disagrees.
+- **Spend that could not be written to the cost ledger is added later.** It
+  counted toward the daily limit of the same process only and never reached
+  the file. The next write that works now adds it, to the day it was spent
+  on, so other processes and later runs count it too.
+- A benchmark task that ran, but whose page could not be evaluated, keeps its
+  cost. It was reported as $0.
+- **A model that declines a request is reported as that.** The reason and its
+  category are now in the error. Before, a computer-use step passed without
+  having done its task, a `note` step passed with an empty note, `compare`
+  called the two pages a tie, and other tools said that the reply broke the
+  format. The same goes for a reply cut off before its first word. The cost
+  of the call is counted as before.
+- **Computer use works with the models that need the computer toolset** (Opus,
+  Sonnet and Haiku 5.5 and later, Fable and Mythos 5.2). They refused the
+  tool PixelCheck sent. With every model, a drag now ends where the model
+  says, a click with two modifier keys holds both, and keys such as `alt+Tab`
+  and `BackSpace` are known.
 - A key that closes the tab it was sent to counts as done, as a click did.
   The step failed with "The browser closed during the call".
 - **PDF reports no longer claim an accuracy that was not measured.** The
@@ -444,6 +548,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and three or more placeholder blocks, so such a page was captured
   unfinished and not flagged. It is now waited for within the same 3
   seconds, and flagged `may_still_be_loading` when that is not enough.
+- **The page summary includes frames and open shadow roots.** A sign-in or
+  payment form in a frame, and what web components show, used to be counted
+  under `[Not Read]` only. Now shadow roots are read as a part of the page,
+  and each frame that is shown has a section of its own, with its controls and
+  text. Where another site's frame is among them, `dom.frames` lists its
+  origin, and so does the page-text fence. A frame that does not answer within
+  2 seconds is counted as not read, as closed shadow roots still are.
 - **A `<select>` in the page summary is named by the option it shows.** Its
   options' texts were run together ("Label OneLabel Two"), with nothing to
   say which was selected. The line now reads
@@ -553,6 +664,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   addresses in a page's text took time that grew with the square of its
   length: 300,000 letters without a space, in a console message for
   instance, kept a call busy for minutes. It now takes milliseconds.
+- The package's files no longer end with a comment that names a source map.
+  The maps were never in the package, so debuggers and error trackers looked
+  for 298 files that do not exist.
 
 ### Security
 
@@ -576,6 +690,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out of addresses, and at most 60 characters of a page's text are kept.
   Reload the extension from this version's folder, and look through
   scenarios you recorded with an earlier one before you share them.
+
+- **Password fields in closed shadow roots are masked in screenshots** in
+  Chromium. The masking worked through the page's DOM, which cannot get into
+  one; those fields are now found through the browser's developer protocol.
 
 ### Known limits
 

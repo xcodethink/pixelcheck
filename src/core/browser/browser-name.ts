@@ -71,6 +71,9 @@ const DOCUMENT_LIMIT_MS = 1_000;
 /** What {@link errorPageOf} reads of a page; a stand-in in a test may lack some of it. */
 type ShownPage = Partial<Pick<Page, "url" | "evaluate" | "context">>;
 
+/** The address a document says it has when it is the browser's own page for one that did not load. */
+export const ERROR_DOCUMENT = /^(chrome-error:|about:(neterror|certerror|httpsonlyerror)\b)/;
+
 /**
  * The address of the browser's own page for one that did not load, when the
  * tab shows that. In Chromium it is the tab's address. In Firefox the tab
@@ -86,7 +89,7 @@ export async function errorPageOf(page: ShownPage): Promise<string | undefined> 
     shown = uri;
   });
   await settlesWithin(reading, DOCUMENT_LIMIT_MS);
-  return /^about:(neterror|certerror|httpsonlyerror)\b/.test(shown) ? shown : undefined;
+  return ERROR_DOCUMENT.test(shown) ? shown : undefined;
 }
 
 /** What a call wants of its browser that not every browser can do. */

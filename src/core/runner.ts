@@ -27,9 +27,8 @@ import { readInterpolatedEnvKeys } from "./scenario.js";
 import { RunGuard, type NetGuardMode } from "./net-guard/run-guard.js";
 import { writtenUrls } from "./written-urls.js";
 import { handlersNotLoaded } from "./custom-handlers.js";
-import { resolvePersonaSecrets } from "./persona.js";
+import { isSecretCredential, resolvePersonaSecrets } from "./persona.js";
 import { ensureReportsGitignore } from "./report-dir.js";
-import { isSecretCredentialName } from "./url-redaction.js";
 import { createTempInbox } from "./email.js";
 import { OriginThrottle, originOf } from "./throttle.js";
 import {
@@ -385,15 +384,15 @@ function withInterpolatedEnvValues(patterns: readonly string[]): string[] {
 }
 
 /**
- * The persona's resolved test credentials that are secret (every one but an
- * account name, such as `google_password` or `pin`; see
- * `isSecretCredentialName`). A value still holding its `${VAR}` placeholder
+ * The persona's resolved test credentials that are secret (as its file says,
+ * else every one but an account name, such as `google_password` or `pin`; see
+ * `isSecretCredential`). A value still holding its `${VAR}` placeholder
  * was never resolved and is skipped.
  */
 function personaSecretValues(persona: Persona): string[] {
   const out: string[] = [];
   for (const [key, value] of Object.entries(persona.test_credentials ?? {})) {
-    if (isSecretCredentialName(key) && value.length >= 4 && !/\$\{[A-Z0-9_]+\}/.test(value)) {
+    if (isSecretCredential(persona, key) && value.length >= 4 && !/\$\{[A-Z0-9_]+\}/.test(value)) {
       out.push(value);
     }
   }
@@ -449,7 +448,6 @@ async function runOne(
     opts.runDir,
     `${opts.persona.id}__${opts.scenario.id}`,
   );
-  fs.mkdirSync(unitDir, { recursive: true, mode: 0o700 });
 
   const startedAt = new Date().toISOString();
   const startMs = Date.now();
@@ -532,6 +530,10 @@ async function runOne(
 
   const work = runInCallScope(unitSignal, async (): Promise<void> => {
   try {
+    // In here, so that a full disk fails this unit and not the whole run
+    // with what its other units have found and cost.
+    fs.mkdirSync(unitDir, { recursive: true, mode: 0o700 });
+
     // Build admin/session cookies only when the scenario targets admin AND an
     // explicit admin_url is configured whose host matches the audit target.
     // Never inject a (possibly global, ADMIN_COOKIE) session cookie

@@ -69,6 +69,7 @@ export default defineConfig({
       "tests/integration/lazy-load-scroll-bound.test.ts",
       "tests/integration/dom-summary-content.test.ts",
       "tests/integration/dom-summary-controls.test.ts",
+      "tests/integration/dom-summary-frames.test.ts",
       "tests/integration/dom-summary-unread.test.ts",
       "tests/integration/dom-summary-under-tsx.test.ts",
       "tests/integration/act-fill-readback.test.ts",
@@ -103,6 +104,7 @@ export default defineConfig({
       "tests/integration/net-guard-command-line.test.ts",
       "tests/integration/net-guard-local-setups.test.ts",
       "tests/integration/cli-network-guard.test.ts",
+      "tests/integration/run-without-key.test.ts",
       "tests/integration/mcp-page-text.test.ts",
       "tests/integration/cancel-browser.test.ts",
       "tests/integration/unit-deadline-launch.test.ts",
@@ -123,11 +125,13 @@ export default defineConfig({
       "tests/integration/mcp-client-gone.test.ts",
       "tests/integration/browser-sessions.test.ts",
       "tests/integration/session-process-end.test.ts",
+      "tests/integration/step-commands.test.ts",
       "tests/integration/mcp-sessions.test.ts",
       "tests/integration/session-sites.test.ts",
       "tests/integration/saved-login.test.ts",
       "tests/integration/handoff.test.ts",
       "tests/integration/evidence-export.test.ts",
+      "tests/integration/fill-secret.test.ts",
       "tests/integration/tool-screenshot-masking.test.ts",
       "tests/integration/dom-summary-shown.test.ts",
       "tests/integration/scripted-without-agent.test.ts",
@@ -209,7 +213,7 @@ export default defineConfig({
         //     (agent-loop +8 tests for criterion verification dispatcher /
         //      screenshot catch / micro-replan escalate; agent-loop 77.35→88.46%;
         //      vendor exclude per ADR-032 keeps coverage signal focused)
-        //   Audit 2026-06-02 (D6-M1/M2): the floor had drifted to ~13-15pts
+        //   2026-06-02: the floor had drifted to ~13-15pts
         //     below the actual baseline (79.1 / 67.64 / 80.67 / 80.59), so a
         //     large regression wouldn't trip it — defeating the gate. Re-set
         //     to ~5pts below actual, restoring ADR-017's "a few points below"

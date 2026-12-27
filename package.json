@@ -7,7 +7,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "bin": {
-    "pixelcheck": "dist/cli.js",
+    "pixelcheck": "dist/bin.js",
     "pixelcheck-mcp": "dist/mcp/server.js"
   },
   "engines": {
@@ -29,6 +29,7 @@
     "scripts/postinstall.mjs",
     "scripts/chmod-bins.mjs",
     "agent-component/",
+    "skills/",
     "docs/schemas/",
     "!docs/schemas/archive/**",
     "personas/",

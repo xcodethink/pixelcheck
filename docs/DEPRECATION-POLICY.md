@@ -151,9 +151,8 @@ migrating one call site.
 
 ### Level 4 — Throws (last release before removal)
 
-In the final minor before removal, optionally bump the warning to a
-**`throw` if `AI_BROWSER_AUDITOR_STRICT_DEPRECATIONS=1`** env var is
-set. Lets early adopters CI-fail on deprecated paths before v2.0.
+In the final minor before removal, the warning can become an error, so that
+nobody finds out with the major version. The CHANGELOG says so.
 
 ---
 

@@ -8,6 +8,7 @@ import type { DeviceFingerprint } from "../vendor/stealth-core/index.js";
 import { AGENT_INSTALL_COMMAND, findAgentComponent, requireAgentComponent } from "./agent-component.js";
 import { meterStagehandCall } from "./stagehand-spend.js";
 import { getLogger } from "./logger.js";
+import { DEFAULT_STAGEHAND_MODEL } from "./models.js";
 import { waitAtMost } from "./browser/close-on-cancel.js";
 import { reserveDebuggingPort, waitForCdpWsEndpoint } from "./browser/debugging-port.js";
 import { launchContext, type LaunchContextOptions } from "./browser/launch-context.js";
@@ -191,8 +192,7 @@ export type StagehandCtor = new (
   cfg: Record<string, unknown>,
 ) => StagehandV3Instance;
 
-/** The model Stagehand uses when the caller names none. */
-export const DEFAULT_STAGEHAND_MODEL = "claude-sonnet-4-6";
+export { DEFAULT_STAGEHAND_MODEL };
 
 /**
  * Build the Stagehand v3 constructor config for attaching to a browser we
@@ -208,8 +208,8 @@ export function buildStagehandConfig(
 ): Record<string, unknown> {
   // Stagehand v3 ModelConfiguration: nested object form. Unlike v2.5's
   // static modelToProviderMap, v3 routes through @ai-sdk/anthropic when
-  // we prefix with "anthropic/" — works for newer models like
-  // claude-sonnet-4-6 that the legacy map didn't list.
+  // we prefix with "anthropic/" — works for newer models that
+  // the legacy map didn't list.
   const baseModel = modelName ?? DEFAULT_STAGEHAND_MODEL;
   const stagehandModel = baseModel.includes("/")
     ? baseModel
@@ -402,8 +402,8 @@ function stagehandAdapter(
 function noAgent(page: Page, context: BrowserContext): StagehandLike {
   const refuse = (method: string) => async (): Promise<never> => {
     throw new Error(
-      `stagehand.${method}() needs the natural-language component, and this browser was opened without it. ` +
-        `Install it with \`${AGENT_INSTALL_COMMAND}\`, then run the scenario again.`,
+      `stagehand.${method}() needs the natural-language component and ANTHROPIC_API_KEY, and this browser was opened without one of them. ` +
+        `Install the component with \`${AGENT_INSTALL_COMMAND}\`, set the key, then run the scenario again.`,
     );
   };
   return {
@@ -417,8 +417,9 @@ function noAgent(page: Page, context: BrowserContext): StagehandLike {
 }
 
 /** Stagehand's class when the run needs it, or may use it and it is there. Null otherwise. */
-async function stagehandFor(need: AgentNeed): Promise<StagehandCtor | null> {
-  if (need === "none") return null;
+async function stagehandFor(need: AgentNeed, apiKey: string | undefined): Promise<StagehandCtor | null> {
+  // Without a key it can do nothing, so there is no reason to open a debugging port for it.
+  if (need === "none" || (need === "if-installed" && !apiKey)) return null;
   if (need === "required") return requireAgentComponent("This scenario");
   const found = await findAgentComponent();
   return found.found ? found.Stagehand : null;
@@ -435,7 +436,7 @@ export async function createStagehandWrapper(
 
   // Checked BEFORE launching Chromium: a missing package used to throw after
   // launch and leave the browser running.
-  const Stagehand = await stagehandFor(agent);
+  const Stagehand = await stagehandFor(agent, apiKey);
 
   const browser = await launchContext({ ...launch, debuggingPort: Stagehand !== null });
   const session = {

@@ -36,12 +36,19 @@ it("reads the page when loaded through tsx", async () => {
       <button aria-pressed="true">Monthly</button>
       <input name="seats" value="12">
       <iframe srcdoc="<p>Terms</p>" style="width:300px;height:120px"></iframe>
+      <x-open>Yearly</x-open><x-closed></x-closed>
+      <script>
+        document.querySelector("x-open").attachShadow({ mode: "open" }).innerHTML = "<button><slot></slot></button>";
+        document.querySelector("x-closed").attachShadow({ mode: "closed" }).innerHTML = "<p>closed</p>";
+      </script>
     `);
     const summary = mod.formatDomSummary(await mod.extractDomSummary(page));
     expect(summary).not.toContain("(unable to read page)");
     expect(summary).toContain("Plans");
     expect(summary).toContain("Pick the plan that fits your team.");
     expect(summary).toContain("Monthly");
+    expect(summary).toContain("[Frame]\nTerms");
+    expect(summary).toContain('<button> "Yearly"');
     expect(summary).toContain("[Not Read]");
   } finally {
     await page.close();

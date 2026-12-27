@@ -468,12 +468,12 @@
             "models": {
               "default": {
                 "default": "claude-sonnet-4-6",
-                "critic": "claude-sonnet-4-6",
-                "computer_use": "claude-opus-4-6",
-                "planner": "claude-opus-4-6",
-                "navigator": "claude-sonnet-4-6",
-                "replan": "claude-sonnet-4-6",
-                "navigator_economy": "claude-haiku-4-5-20251001"
+                "critic": "claude-sonnet-5-6",
+                "computer_use": "claude-opus-5-6",
+                "planner": "claude-opus-5-6",
+                "navigator": "claude-sonnet-5-6",
+                "replan": "claude-sonnet-5-6",
+                "navigator_economy": "claude-haiku-5-5"
               },
               "type": "object",
               "properties": {
@@ -482,27 +482,27 @@
                   "type": "string"
                 },
                 "critic": {
-                  "default": "claude-sonnet-4-6",
+                  "default": "claude-sonnet-5-6",
                   "type": "string"
                 },
                 "computer_use": {
-                  "default": "claude-opus-4-6",
+                  "default": "claude-opus-5-6",
                   "type": "string"
                 },
                 "planner": {
-                  "default": "claude-opus-4-6",
+                  "default": "claude-opus-5-6",
                   "type": "string"
                 },
                 "navigator": {
-                  "default": "claude-sonnet-4-6",
+                  "default": "claude-sonnet-5-6",
                   "type": "string"
                 },
                 "replan": {
-                  "default": "claude-sonnet-4-6",
+                  "default": "claude-sonnet-5-6",
                   "type": "string"
                 },
                 "navigator_economy": {
-                  "default": "claude-haiku-4-5-20251001",
+                  "default": "claude-haiku-5-5",
                   "type": "string"
                 }
               },

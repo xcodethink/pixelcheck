@@ -1,7 +1,10 @@
 /** Every way a password can be written is found, and little else is. */
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { _forgetKnownSecretsForTests, neverShow, withoutKnownSecrets, withoutKnownSecretsDeep } from "../src/core/known-secrets.js";
+import { _forgetKnownSecretsForTests, neverShow, replyWithoutKnownSecrets, withoutKnownSecrets, withoutKnownSecretsDeep } from "../src/core/known-secrets.js";
 import { redactText, redactUrl } from "../src/core/url-redaction.js";
 import { PASSWORD } from "./helpers/find-secret.js";
 
@@ -90,6 +93,47 @@ it("goes through lists and objects, and leaves numbers, dates and buffers alone"
     b: { c: "[REDACTED]", d: 3, e: null },
     when,
     picture,
+  });
+});
+
+it("takes the value out of the names in an object too", () => {
+  neverShow("correct-horse");
+
+  expect(withoutKnownSecretsDeep({ "field correct-horse": 1 })).toEqual({ "field [REDACTED]": 1 });
+});
+
+it("leaves the name of a file that is there, and no other path", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "known-secrets-"));
+  const file = path.join(dir, "test", "shot.png");
+  try {
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, "");
+    neverShow("test");
+
+    expect(withoutKnownSecretsDeep({ path: file, other: path.join(dir, "test", "none.png"), text: `see ${file}` })).toEqual({
+      path: file,
+      other: path.join(dir, "[REDACTED]", "none.png"),
+      text: `see ${path.join(dir, "[REDACTED]", "shot.png")}`,
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("the text of a reply", () => {
+  it("that is JSON can still be read, with its numbers as they were", () => {
+    neverShow("20481024");
+    const text = JSON.stringify({ size: 20481024, title: 'say "20481024"', at: ["x20481024x"] });
+
+    expect(JSON.parse(replyWithoutKnownSecrets(text))).toEqual({ size: 20481024, title: 'say "[REDACTED]"', at: ["x[REDACTED]x"] });
+  });
+
+  it("that is no JSON is cleaned as it stands, and one without a value is left as it is", () => {
+    neverShow(PASSWORD);
+    const pretty = '{\n  "a": 1\n}';
+
+    expect(replyWithoutKnownSecrets(`note: ${PASSWORD}`)).toBe("note: [REDACTED]");
+    expect(replyWithoutKnownSecrets(pretty)).toBe(pretty);
   });
 });
 

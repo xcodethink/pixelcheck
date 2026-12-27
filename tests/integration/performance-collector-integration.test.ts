@@ -1,9 +1,9 @@
 /**
- * PerformanceSignalCollector — integration test verifying PR-C wiring.
+ * PerformanceSignalCollector — integration test of its wiring.
  *
  * The collector class itself is exercised by existing tests in
- * tests/signals/. PR-C's contribution is wiring it into the see / act /
- * extract default-open paths so primitive results carry
+ * tests/signals/. It is wired into the see / act /
+ * extract default-open paths, so primitive results carry
  * `diagnostics.performance` automatically. These tests prove that
  * end-to-end against a real Chromium instance.
  *

@@ -3,9 +3,8 @@
  *
  * Composed `preset` tool. Lighter than `audit_url`: no scenario YAML,
  * just goal + URL → agent loop → convergence summary, plus the same JSON
- * and HTML reports `audit_url` writes. Once N-1 (`see`) and N-2 (`act`)
- * primitives ship, AI clients can either keep using this preset or wire
- * their own loop.
+ * and HTML reports `audit_url` writes. AI clients can use
+ * this preset or build their own loop from `see` and `act`.
  *
  * Without an API key (`judge_by`) the calling AI explores itself, as with
  * `audit_url` (caller-audit.ts).
@@ -16,7 +15,8 @@ import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
 import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { ExploreUrlResultSchema } from "../../core/result-schema.js";
 import { whoJudges } from "../../core/judgement/request.js";
-import { AUDIT_ARGS, auditFollowUp, isAuditFollowUp, startAudit, type CallerReport } from "../caller-audit.js";
+import { DESCRIBED_IN, undescribedArgs } from "../page-args.js";
+import { AUDIT_ARGS, BUDGET_ARG, auditFollowUp, isAuditFollowUp, startAudit, type CallerReport } from "../caller-audit.js";
 import { WAIT_ARG } from "../job-calls.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import { presetFailureFields } from "../preset-failure.js";
@@ -24,7 +24,7 @@ import { requireString, resolvePersonaWithNotice } from "../helpers.js";
 import { withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 import { throwIfCallCancelled } from "../../core/call-scope.js";
-import { saveMcpAuditToHistory } from "../history-save.js";
+import { saveModelReport } from "../model-report.js";
 
 /**
  * The most actions one exploration may take. Each action is a model call;
@@ -35,28 +35,21 @@ export const MAX_EXPLORE_ACTIONS = 100;
 const inputSchema = {
   type: "object",
   properties: {
-    url: { type: "string", description: "The start URL. Not needed with audit_id, nor is goal." },
-    goal: { type: "string", description: "The exploration goal, in natural language" },
+    url: { type: "string", description: "Not needed with audit_id, nor is goal." },
+    goal: { type: "string", description: "In your own words." },
     success_criteria: {
       type: "array",
       items: { type: "string" },
       description:
-        "One or more human-language success criteria the agent must satisfy.",
-    },
-    persona: { type: "string", description: "Persona id from list_personas. Optional." },
-    budget_usd: {
-      type: "number",
-      description:
-        "USD this run should spend at most. Once it is spent no new unit or step starts, so the one under way can go past it; AUDIT_COST_MAX_RUN_USD in the server's environment is the hard limit per call. Default: 2.0.",
+        "What must hold for the goal to be met, in words.",
     },
     max_actions: {
       type: "integer",
       minimum: 1,
       maximum: MAX_EXPLORE_ACTIONS,
-      description: `Hard cap on agent actions, 1 to ${MAX_EXPLORE_ACTIONS}. Default: 30.`,
+      description: "The most actions. Default 30.",
     },
-    ...AUDIT_ARGS,
-    ...WAIT_ARG,
+    ...undescribedArgs({ persona: { type: "string" }, budget_usd: BUDGET_ARG, ...AUDIT_ARGS, ...WAIT_ARG }),
   },
 };
 
@@ -110,8 +103,6 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   }
 
   const { runAudit } = await import("../../core/runner.js");
-  const { writeSpaReport } = await import("../../core/reporter-spa.js");
-  const { writeJsonReport } = await import("../../core/reporter.js");
 
   const successCriteria =
     criteriaInput.length > 0
@@ -159,11 +150,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   // finished one that found little. Write none; the reply is not sent
   // either.
   throwIfCallCancelled();
-  const runDir = path.join(outRoot, audit.run_id);
-  const jsonPath = writeJsonReport(audit, runDir);
-  const spaPath = writeSpaReport(audit, runDir, { warnings });
-  // The reply has no warnings field; a failure to save is logged.
-  await saveMcpAuditToHistory(audit);
+  const { reports, notSaved } = await saveModelReport(audit, path.join(outRoot, audit.run_id), warnings);
   const r = audit.results[0];
   return withNotice(
     stampedTextResult("ExploreUrlResult", ExploreUrlResultSchema, {
@@ -173,9 +160,9 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
       criteria_missed: r?.agent_summary?.criteria_missed,
       total_actions: r?.agent_summary?.total_actions,
       cost_usd: audit.summary.total_cost_usd,
-      report_json: jsonPath,
-      report_html: spaPath,
+      ...reports,
       ...presetFailureFields({ label: "exploration", url, audit, executionFailures }),
+      ...(notSaved.length > 0 ? { warnings: notSaved } : {}),
     }),
     personaNotice ?? null,
   );
@@ -184,7 +171,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const exploreUrlTool: ToolDefinition = {
   name: "explore_url",
   description:
-    "Explore a site with a goal in your own words, and report what was met. No API key: you do it, in the same steps as audit_url. With ANTHROPIC_API_KEY a model does it in one call.",
+    "Explore a site with a goal in your own words, and report what was met. No API key: you do it, in the same steps as audit_url. With ANTHROPIC_API_KEY, and `pixelcheck install agent`, a model does it in one call." +
+    DESCRIBED_IN("audit_url"),
   kind: "preset",
   resultSchema: "ExploreUrlResult",
   cacheable: false,

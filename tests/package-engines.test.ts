@@ -27,7 +27,7 @@ function ciNodeMatrix(): number[] {
     .filter((n) => !Number.isNaN(n));
 }
 
-describe("package engines accuracy (F6)", () => {
+describe("package engines accuracy", () => {
   it("declares Node >= 20 (the toolchain needs 20+; >=18 was a false claim)", () => {
     const node = readPkg().engines?.node;
     expect(node).toBeDefined();

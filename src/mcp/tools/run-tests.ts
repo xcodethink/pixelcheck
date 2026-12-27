@@ -140,6 +140,7 @@ async function handler(args: Record<string, unknown>, ctx?: ToolCallContext): Pr
     retries: typeof args.retries === "number" ? args.retries : undefined,
     timeLimitMs: typeof args.timeout_ms === "number" ? args.timeout_ms : undefined,
     signal: ctx?.signal,
+    whenRunning: "If run_tests started it, job_status with its job_id says when it has ended; then retry.",
     // Standard output is the connection to the client.
     output: "file",
     ...(maskSoFar ? { onProgress: (progress) => reportProgress(progressReport(progress, maskSoFar)) } : {}),
@@ -155,10 +156,10 @@ const inputSchema = {
     files: {
       type: "array",
       items: { type: "string" },
-      description: "Files or folders; file:12 for the test on line 12. Default all.",
+      description: "Files or folders; file:12 for the test on line 12.",
     },
     grep: { type: "string", description: "Title regex." },
-    browser: { type: "string", enum: BROWSER_NAMES },
+    browser: { type: "string", enum: BROWSER_NAMES, description: "Default: as configured." },
     workers: { type: "integer", minimum: 1, maximum: 64 },
     retries: { type: "integer", minimum: 0, maximum: 10 },
     timeout_ms: {
@@ -175,9 +176,9 @@ export const runTestsTool: ToolDefinition = {
   name: "run_tests",
   description:
     "Run this project's Playwright tests; returns counts and each failure's file, line, error, trace and screenshot. No API key. " +
-    "When one fails, first find out whether the page is broken or the test is out of date. " +
-    "Never delete an assertion, add skip or loosen a limit to make it pass. " +
-    "Tests are the user's code, run with the user's rights: the network guard does not apply.",
+    "When one fails, first find out whether the page is broken or the test is out of date; " +
+    "never delete an assertion, add skip or loosen a limit to make it pass. " +
+    "Tests run with the user's rights: the network guard does not apply.",
   kind: "preset",
   resultSchema: "RunTestsResult",
   cacheable: false,

@@ -1,26 +1,10 @@
 /**
- * Resolve the PixelCheck data home directory with backward-compat
- * support for the v0.x `AUDIT_HOME` env var.
+ * Where PixelCheck keeps its data: `PIXELCHECK_HOME`, or `~/.pixelcheck/`.
  *
- * Why this module exists (E1 — closes the deprecation-cycle gap left
- * by ADR-033):
- *
- * The PixelCheck rebrand promised that v0.x users with explicit
- * `AUDIT_HOME` set would NOT break (ADR-033 §Backwards-compat). To make
- * good on that promise programmatically we:
- *
- *   1. Read `PIXELCHECK_HOME` first (the v1+ canonical env var).
- *   2. Fall back to `AUDIT_HOME` (silent compat) — but emit a one-shot
- *      deprecation warning to stderr so v0.x users see it once per
- *      process and have a chance to migrate.
- *   3. Otherwise default to `~/.pixelcheck/`.
- *
- * Sunset: the target was v2.0, and `AUDIT_HOME` is still read in 4.x.
- * Removing it is a breaking change, so it goes in a future major release,
- * not a patch or minor (per docs/DEPRECATION-POLICY.md).
- *
- * The warning is emitted at most once per Node process to avoid
- * flooding logs in long-running MCP server sessions.
+ * `AUDIT_HOME`, the name used before 1.0, was still read up to 4.x. It is
+ * not read any more. Someone who sets only that one would find an empty
+ * folder where their spend history and saved logins used to be, so
+ * PixelCheck says so once per process.
  */
 
 import * as fs from "node:fs";
@@ -34,48 +18,23 @@ const DEFAULT_DIR = ".pixelcheck";
 
 let warned = false;
 
-/**
- * Resolve the PixelCheck data home directory.
- *
- * Order of precedence:
- *   1. `PIXELCHECK_HOME` env var (v1+ canonical)
- *   2. `AUDIT_HOME` env var (v0.x legacy — emits a one-shot deprecation warning)
- *   3. `~/.pixelcheck/`
- */
+/** PixelCheck's data directory: `PIXELCHECK_HOME`, or `~/.pixelcheck/` when it is unset or empty. */
 export function pixelcheckHome(): string {
-  const v1 = process.env.PIXELCHECK_HOME;
-  if (v1 && v1.length > 0) return v1;
-
-  const v0 = process.env.AUDIT_HOME;
-  if (v0 && v0.length > 0) {
-    if (!warned) {
-      warned = true;
-      log.warn(
-        {
-          env_var: "AUDIT_HOME",
-          replacement: "PIXELCHECK_HOME",
-          sunset_release: "a future major release (was v2.0)",
-          policy: "docs/DEPRECATION-POLICY.md",
-        },
-        "AUDIT_HOME is deprecated. It was due to be removed in v2.0 and is " +
-          "still read; it will be removed in a future major release. " +
-          "Migrate by setting PIXELCHECK_HOME=$AUDIT_HOME (or unsetting " +
-          "AUDIT_HOME to use the default ~/.pixelcheck/).",
-      );
-    }
-    return v0;
+  if (process.env.PIXELCHECK_HOME) return process.env.PIXELCHECK_HOME;
+  const home = path.join(os.homedir(), DEFAULT_DIR);
+  if (process.env.AUDIT_HOME && !warned) {
+    warned = true;
+    log.warn(
+      { env_var: "AUDIT_HOME", replacement: "PIXELCHECK_HOME" },
+      `AUDIT_HOME is no longer read, so PixelCheck uses ${home}. ` +
+        "Set PIXELCHECK_HOME to the same folder to keep using it, or unset AUDIT_HOME.",
+    );
   }
-
-  return path.join(os.homedir(), DEFAULT_DIR);
+  return home;
 }
 
-/**
- * Test seam — reset the once-per-process warning latch so unit tests
- * that exercise the deprecation path can verify it fires correctly.
- * Intentionally NOT exported via src/index.ts so it's not part of the
- * public API.
- */
-export function _resetDeprecationWarningForTests(): void {
+/** For tests: let the warning be given again. */
+export function _resetHomeWarningForTests(): void {
   warned = false;
 }
 
@@ -89,11 +48,11 @@ const PRIVATE_FILE = /^(?:(?:result-cache|plan-cache|memory)\.db(?:-wal|-shm)?|c
 const PRIVATE_DIRS = new Set(["sees", "acts", "extracts", "judges", "compares", "diagnoses", "judgements", "audits", "jobs"]);
 
 /**
- * True when neither `PIXELCHECK_HOME` nor `AUDIT_HOME` is set, so the data
- * directory is the one PixelCheck chose and owns outright.
+ * True when `PIXELCHECK_HOME` is not set, so the data directory is the one
+ * PixelCheck chose and owns outright.
  */
 export function isDefaultPixelcheckHome(): boolean {
-  return !process.env.PIXELCHECK_HOME && !process.env.AUDIT_HOME;
+  return !process.env.PIXELCHECK_HOME;
 }
 
 export interface SecureHomeOptions {

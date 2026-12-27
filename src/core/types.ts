@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { UnitIdSchema } from "./unit-id.js";
+import { DEFAULT_MODELS } from "./models.js";
 
 // ─────────────────────────────────────────────────────────────
 // Persona
@@ -29,6 +30,11 @@ export const PersonaSchema = z.object({
   mental_model: z.string(),
   critical_concerns: z.array(z.string()).default([]),
   test_credentials: z.record(z.string(), z.string()).optional(),
+  /**
+   * For each credential whose persona file says so, whether it is secret; the
+   * others go by their name. A file has this at the credential (persona.ts).
+   */
+  secret_credentials: z.record(z.string(), z.boolean()).optional(),
 });
 
 export type Persona = z.infer<typeof PersonaSchema>;
@@ -392,27 +398,19 @@ export const ProjectConfigSchema = z.object({
     .default("en"),
   models: z
     .object({
-      default: z.string().default("claude-sonnet-4-6"),
-      critic: z.string().default("claude-sonnet-4-6"),
-      computer_use: z.string().default("claude-opus-4-6"),
+      default: z.string().default(DEFAULT_MODELS.default),
+      critic: z.string().default(DEFAULT_MODELS.critic),
+      computer_use: z.string().default(DEFAULT_MODELS.computer_use),
       /** Model for initial autonomous plan generation */
-      planner: z.string().default("claude-opus-4-6"),
+      planner: z.string().default(DEFAULT_MODELS.planner),
       /** Model for per-action navigator decisions (strong/fallback tier) */
-      navigator: z.string().default("claude-sonnet-4-6"),
+      navigator: z.string().default(DEFAULT_MODELS.navigator),
       /** Model for plan revisions (cheaper than initial plan) */
-      replan: z.string().default("claude-sonnet-4-6"),
+      replan: z.string().default(DEFAULT_MODELS.replan),
       /** Economy-tier navigator — used as primary when cost_mode='balanced'|'economy' */
-      navigator_economy: z.string().default("claude-haiku-4-5-20251001"),
+      navigator_economy: z.string().default(DEFAULT_MODELS.navigator_economy),
     })
-    .default({
-      default: "claude-sonnet-4-6",
-      critic: "claude-sonnet-4-6",
-      computer_use: "claude-opus-4-6",
-      planner: "claude-opus-4-6",
-      navigator: "claude-sonnet-4-6",
-      replan: "claude-sonnet-4-6",
-      navigator_economy: "claude-haiku-4-5-20251001",
-    }),
+    .default({ ...DEFAULT_MODELS }),
   /**
    * Cost/quality tradeoff profile:
    *   'max'       — Sonnet navigator on every action, Opus initial plan (v0.2 behavior)

@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isMainModule } from "../src/mcp/server.js";
+import { isEntryPoint } from "../src/core/entry-point.js";
 
 const SERVER = resolve(__dirname, "../src/mcp/server.ts");
 const POSIX = process.platform !== "win32";
@@ -53,18 +53,18 @@ function expectInitialized(r: ReturnType<typeof spawnSync>): void {
   expect(String(r.stdout), detail).toContain('"name":"pixelcheck"');
 }
 
-describe("isMainModule", () => {
+describe("isEntryPoint", () => {
   const url = pathToFileURL(SERVER).href;
 
   it("matches the module's own path", () => {
-    expect(isMainModule(url, SERVER)).toBe(true);
+    expect(isEntryPoint(url, SERVER)).toBe(true);
   });
 
   it("does not match another file, a missing file, or no path", () => {
-    expect(isMainModule(url, resolve(__dirname, "../src/cli.ts"))).toBe(false);
-    expect(isMainModule(url, resolve(__dirname, "no-such-file.ts"))).toBe(false);
-    expect(isMainModule(url, undefined)).toBe(false);
-    expect(isMainModule(url, "")).toBe(false);
+    expect(isEntryPoint(url, resolve(__dirname, "../src/cli.ts"))).toBe(false);
+    expect(isEntryPoint(url, resolve(__dirname, "no-such-file.ts"))).toBe(false);
+    expect(isEntryPoint(url, undefined)).toBe(false);
+    expect(isEntryPoint(url, "")).toBe(false);
   });
 
   it.skipIf(!POSIX)("matches a symlink to the module, as npm installs the command", () => {
@@ -72,7 +72,7 @@ describe("isMainModule", () => {
     try {
       const link = join(dir, "pixelcheck-mcp");
       symlinkSync(SERVER, link);
-      expect(isMainModule(url, link)).toBe(true);
+      expect(isEntryPoint(url, link)).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

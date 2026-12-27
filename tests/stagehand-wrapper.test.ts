@@ -796,7 +796,7 @@ describe("createStagehandWrapper — failure modes", () => {
     expect(mockState.capture.stagehandInitCalls).toBe(1);
   });
 
-  it("times out a hung stagehand.init() and tears down the browser (D2-M3)", async () => {
+  it("times out a hung stagehand.init() and tears down the browser", async () => {
     mockState.capture.stagehandInitShouldHang = true;
     process.env.PIXELCHECK_STAGEHAND_INIT_TIMEOUT_MS = "20";
     await expect(

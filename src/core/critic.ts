@@ -117,6 +117,8 @@ export async function runCritic(opts: CriticOptions): Promise<CriticResult> {
     maxTokens: 4096,
   });
 
+  if (response.noAnswer) throw new CriticReplyError(`The vision critic gave no verdict. ${response.noAnswer}`, response.costUsd);
+
   // A reply that cannot be read says nothing about the page. Returning no
   // scores and a "low" issue let the step count as passed; it is now an
   // error the step reports, with the cost of the call it already made.

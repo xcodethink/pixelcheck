@@ -234,7 +234,7 @@ describe("writeMarkdownSummary", () => {
     expect(md).toContain("| visual_polish | 7.5 |");
   });
 
-  it("escapes pipes / backticks / newlines so audit-derived text can't corrupt tables (H9)", () => {
+  it("escapes pipes / backticks / newlines so audit-derived text can't corrupt tables", () => {
     const audit = mkAudit();
     audit.results[0] = makeUnit({
       scenario_name: "Check|out",

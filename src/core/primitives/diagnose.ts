@@ -1,5 +1,5 @@
 /**
- * `diagnose` primitive (PR-E / ADR-034) — holistic page-health diagnosis.
+ * `diagnose` primitive (ADR-034) — holistic page-health diagnosis.
  *
  * Where `judge` answers "score this page against a rubric" and `compare`
  * answers "which of A vs B is better", `diagnose` answers
@@ -45,9 +45,10 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as os from "node:os";
 
+import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
+import { DEFAULT_MODELS } from "../models.js";
 import type { PageProblem } from "../block-page.js";
 import type { PerformanceSignal } from "../../agent/signals/performance.js";
 import { fenceUntrusted, UNTRUSTED_CONTENT_RULES } from "../../agent/untrusted-content.js";
@@ -136,7 +137,7 @@ export interface DiagnoseOptions {
   /** Where to write per-call artifacts. Default `$AUDIT_DIAGNOSE_DIR`
    *  or `~/.pixelcheck/diagnoses/`. */
   artifactsRoot?: string;
-  /** Diagnosis vision model id. Default `"claude-sonnet-4-6"`. */
+  /** Diagnosis vision model id. Default `DEFAULT_DIAGNOSE_MODEL`. */
   model?: string;
   /** Visual rubrics for the upstream visualScoring='eager' call. */
   visualRubrics?: JudgeRubricKind[];
@@ -165,7 +166,7 @@ export type DiagnoseResult = DiagnoseResultShape;
 // ─────────────────────────────────────────────────────────────
 
 export const DEFAULT_DIAGNOSE_PERSONA_ID = "diagnose-default-desktop";
-export const DEFAULT_DIAGNOSE_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_DIAGNOSE_MODEL: string = DEFAULT_MODELS.critic;
 const DEFAULT_LOADS = 3;
 const MAX_LOADS = 5;
 /** The loads after the first may take this long together; a tool call that waits longer may time out at its client. */
@@ -174,11 +175,7 @@ const MORE_LOADS_LIMIT_MS = 20_000;
 export function defaultDiagnoseArtifactsRoot(): string {
   const envDir = process.env.AUDIT_DIAGNOSE_DIR;
   if (envDir && envDir.length > 0) return envDir;
-  const home =
-    process.env.PIXELCHECK_HOME ??
-    process.env.AUDIT_HOME ??
-    path.join(os.homedir(), ".pixelcheck");
-  return path.join(home, "diagnoses");
+  return path.join(pixelcheckHome(), "diagnoses");
 }
 
 function makeRunDir(root: string): string {
@@ -275,7 +272,7 @@ export function serializeDiagnosticsForPrompt(
     lines.push("");
   }
 
-  // Visual (PR-D)
+  // Visual
   const visual = diagnostics.visual;
   if (visual) {
     lines.push("# visual (rubric-based scoring)");
@@ -739,6 +736,8 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
       maxTokens: 6144,
     });
     costUsd += resp.costUsd;
+
+    if (resp.noAnswer) throw new Error(`The vision model gave no diagnosis. ${resp.noAnswer}`);
 
     // A reply that cannot be read, or that has no list of findings, says
     // nothing about the page: the diagnosis failed. Scoring it would rate

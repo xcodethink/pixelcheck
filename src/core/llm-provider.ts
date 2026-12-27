@@ -25,6 +25,8 @@ import { callVision, type VisionRequest, type VisionResponse } from "./llm.js";
 import { getAnthropicClient } from "./llm.js";
 import { chargedCall } from "./charged-call.js";
 import { BudgetExceededError } from "./cost-guard.js";
+import { answerText } from "./model-request.js";
+import { DEFAULT_MODELS } from "./models.js";
 import { getLogger } from "./logger.js";
 import { CallCancelledError, callScopedFetch, throwIfCallCancelled } from "./call-scope.js";
 
@@ -101,9 +103,6 @@ export interface LLMProviderConfig {
 // Anthropic provider — wraps existing callVision / messages.create
 // ─────────────────────────────────────────────────────────────
 
-const DEFAULT_ANTHROPIC_CHAT_MODEL = "claude-sonnet-4-6";
-const DEFAULT_ANTHROPIC_VISION_MODEL = "claude-sonnet-4-6";
-
 export class AnthropicProvider implements LLMProvider {
   readonly name: LLMProviderName = "anthropic";
 
@@ -111,7 +110,7 @@ export class AnthropicProvider implements LLMProvider {
     messages: ChatMessage[],
     opts?: ChatOptions,
   ): Promise<ChatResponse> {
-    const model = opts?.model ?? DEFAULT_ANTHROPIC_CHAT_MODEL;
+    const model = opts?.model ?? DEFAULT_MODELS.critic;
     const maxTokens = opts?.maxTokens ?? 2048;
     const client = getAnthropicClient();
 
@@ -135,10 +134,7 @@ export class AnthropicProvider implements LLMProvider {
       (request) => client.messages.create(request),
     );
 
-    const text = response.content
-      .filter((b) => b.type === "text")
-      .map((b) => (b as { type: "text"; text: string }).text)
-      .join("\n");
+    const text = answerText(response);
 
     return {
       text,
@@ -155,7 +151,7 @@ export class AnthropicProvider implements LLMProvider {
     opts?: VisionOptions,
   ): Promise<VisionProviderResponse> {
     const req: VisionRequest = {
-      model: opts?.model ?? DEFAULT_ANTHROPIC_VISION_MODEL,
+      model: opts?.model ?? DEFAULT_MODELS.critic,
       systemPrompt: opts?.systemPrompt,
       userPrompt: prompt,
       imageBase64,
@@ -163,6 +159,7 @@ export class AnthropicProvider implements LLMProvider {
       maxTokens: opts?.maxTokens,
     };
     const resp: VisionResponse = await callVision(req);
+    if (resp.noAnswer) throw new Error(resp.noAnswer);
     return {
       ...resp,
       provider: "anthropic",

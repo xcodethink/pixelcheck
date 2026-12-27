@@ -1,5 +1,5 @@
 /**
- * Tests for the `compare` primitive (N-3).
+ * Tests for the `compare` primitive.
  *
  * Layers:
  *   1. Prompt construction — system + user prompts embed every criterion id
@@ -213,7 +213,7 @@ describe("compare — parseCompareRawJson", () => {
     expect(out.perCriterion[1]!.score_b).toBeNull();
   });
 
-  it("reconciles a winner that contradicts its numeric scores (E6)", () => {
+  it("reconciles a winner that contradicts its numeric scores", () => {
     const raw = {
       per_criterion: [
         // Stated winner "a" but b scored higher — derive from scores → "b".
@@ -364,6 +364,19 @@ describe("compare — double_blind mode (default)", () => {
     });
     expect(r.mode).toBe(DEFAULT_COMPARE_MODE);
     expect(r.mode).toBe("double_blind");
+  });
+
+  it("fails with the reason and every cost when the model gives no answer", async () => {
+    const r = await compare({
+      a: { url: "https://a.example.com" },
+      b: { url: "https://b.example.com" },
+      artifactsRoot: workspace,
+      _judge: fakeJudge({ screenshotPath: path.join(workspace, "a.png") }),
+      _callVision: async () => ({ ...(await visionStub("")()), noAnswer: "The model declined this request." }),
+    });
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/gave no comparison\. The model declined/);
+    expect(r.cost_usd).toBeCloseTo(0.005 + 0.005 + 0.006, 5);
   });
 
   it("side A judge failure surfaces as compare-level error with cost from both judges retained", async () => {

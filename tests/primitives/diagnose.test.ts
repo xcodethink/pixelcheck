@@ -1,5 +1,5 @@
 /**
- * Tests for the `diagnose` primitive (PR-E / ADR-034).
+ * Tests for the `diagnose` primitive (ADR-034).
  *
  * Layers:
  *   1. serializeDiagnosticsForPrompt — every dimension is rendered with
@@ -290,7 +290,7 @@ describe("parseDiagnoseRawJson", () => {
     expect(out.findings).toHaveLength(0);
   });
 
-  it("DROPS a finding whose only evidence_ref cites a fabricated path (E7)", () => {
+  it("DROPS a finding whose only evidence_ref cites a fabricated path", () => {
     const out = parseDiagnoseRawJson(
       {
         executive_summary: "x",
@@ -317,7 +317,7 @@ describe("parseDiagnoseRawJson", () => {
     expect(out.findings).toHaveLength(0);
   });
 
-  it("keeps a finding when at least one evidence_ref is grounded, dropping the fabricated one (E7)", () => {
+  it("keeps a finding when at least one evidence_ref is grounded, dropping the fabricated one", () => {
     const out = parseDiagnoseRawJson(
       {
         executive_summary: "x",
@@ -607,6 +607,19 @@ describe("diagnose — primitive plumbing", () => {
     expect(r.diagnostics?.performance?.lcp_ms).toBe(4200);
   });
 
+  it("fails with the reason and the cost when the model gives no answer", async () => {
+    const r = await diagnose({
+      url: "https://target.example/",
+      artifactsRoot: workspace,
+      _see: fakeSee({ screenshot_path: path.join(workspace, "stub.png"), diagnostics: richDiagnostics() }),
+      _callVision: async () => ({ ...(await visionStub("", 0.005)()), inputTokens: 1, outputTokens: 1, noAnswer: "The model declined this request." }),
+    });
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/gave no diagnosis\. The model declined/);
+    expect(r.overall_health_score).toBeNull();
+    expect(r.cost_usd).toBeGreaterThanOrEqual(0.005);
+  });
+
   it("fails when vision returns malformed JSON, with no health score", async () => {
     const screenshotPath = path.join(workspace, "stub.png");
     const r = await diagnose({
@@ -701,7 +714,7 @@ describe("diagnose — primitive plumbing", () => {
   });
 
   it("default model + persona id are exported as constants", () => {
-    expect(DEFAULT_DIAGNOSE_MODEL).toBe("claude-sonnet-4-6");
+    expect(DEFAULT_DIAGNOSE_MODEL).toBe("claude-sonnet-5-6");
     expect(DEFAULT_DIAGNOSE_PERSONA_ID).toBe("diagnose-default-desktop");
     expect(defaultDiagnoseArtifactsRoot()).toMatch(/diagnoses$|diagnoses\//);
   });

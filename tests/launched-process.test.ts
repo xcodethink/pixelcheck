@@ -7,14 +7,16 @@ import { once } from "node:events";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { killProcessGroup, launchedPid, launchMarkerArg } from "../src/core/browser/close-on-cancel.js";
+import { commandLines, PROCESS_MARKS } from "../src/core/process-identity.js";
 
 const children: ChildProcess[] = [];
 
-/** A process that waits, with `marker` among its arguments. */
-async function waiting(marker: string, detached: boolean): Promise<ChildProcess> {
-  const child = spawn(process.execPath, ["-e", "console.log('up'); setTimeout(() => {}, 30_000)", "--", marker], {
+/** A process that waits, with `marker` among its arguments or in its environment. */
+async function waiting(marker: string, detached: boolean, inEnvironment = false): Promise<ChildProcess> {
+  const child = spawn(process.execPath, ["-e", "console.log('up'); setTimeout(() => {}, 30_000)", "--", ...(inEnvironment ? [] : [marker])], {
     detached,
     stdio: ["ignore", "pipe", "ignore"],
+    env: { ...process.env, ...(inEnvironment ? { [PROCESS_MARKS]: `${marker} --pixelcheck-home=x` } : {}) },
   });
   children.push(child);
   await once(child.stdout!, "data");
@@ -34,6 +36,17 @@ describe.skipIf(process.platform === "win32")("the process a browser was launche
     expect(await launchedPid(marker)).toBeNull();
     const browser = await waiting(marker, true);
     expect(await launchedPid(marker)).toBe(browser.pid);
+  });
+
+  // WebKit on Linux, which does not start with a switch it does not know.
+  it.runIf(process.platform === "linux")("is found by the mark in its environment", async () => {
+    const marker = launchMarkerArg();
+    await waiting(marker, false, true);
+    expect(await launchedPid(marker)).toBeNull();
+    const browser = await waiting(marker, true, true);
+    expect(await launchedPid(marker)).toBe(browser.pid);
+    // So does a later process, which leaves the folder of a running browser alone.
+    expect((await commandLines())!.some((line) => line.includes(marker) && line.includes("--pixelcheck-home=x"))).toBe(true);
   });
 
   it("is killed with its group, once", async () => {

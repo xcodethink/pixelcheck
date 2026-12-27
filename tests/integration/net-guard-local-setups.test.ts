@@ -29,6 +29,7 @@ import { runAudit } from "../../src/core/runner.js";
 import { loadScenarios } from "../../src/core/scenario.js";
 import { ProjectConfigSchema, ScenarioSchema, type NetworkGuardSummary, type Scenario } from "../../src/core/types.js";
 import { startFixtureServer, type FixtureServer } from "../fixtures/test-site/server.js";
+import { redirectOf, redirectTo } from "../helpers/redirects.js";
 
 vi.mock("../../src/core/email.js", async (load) => {
   const mail = { id: "m", from: { address: "a@b.test" }, subject: "Welcome", intro: "", text: "Welcome", html: [], receivedAt: "2026-01-01T00:00:00Z" };
@@ -96,7 +97,7 @@ beforeAll(async () => {
       };
       const other = url.searchParams.get("other");
       const type = url.pathname.endsWith(".svg") ? "image/svg+xml" : url.pathname.endsWith(".css") ? "text/css" : url.pathname.endsWith(".js") ? "text/javascript" : url.pathname.endsWith("/events") ? "text/event-stream" : "text/html";
-      if (url.pathname.endsWith("/go")) return void res.writeHead(302, { ...headers, location: other! }).end();
+      if (url.pathname.endsWith("/go")) return void res.writeHead(302, { ...headers, location: redirectOf(req.url, "other")! }).end();
       const link = `<title>Links</title><a id="link" href="${other}">Next</a><form method="post" action="${other}"><button id="send">Send</button></form>`;
       res.writeHead(200, { ...headers, "content-type": type }).end(
         type === "image/svg+xml"
@@ -238,7 +239,7 @@ it("lets a page on this machine load from a second local server, under another n
       scripted(
         `${page}-${other}`,
         VARIANTS.flatMap((variant, i) => {
-          const to = encodeURIComponent(`http://${other}:${API}/${page}-${other}-${i}`);
+          const to = redirectTo(`http://${other}:${API}/${page}-${other}-${i}`);
           return [
             { id: `open${i}`, type: "visit", url: `http://${page}:${APP}/app?other=${to}${variant}` },
             { id: `wait${i}`, type: "wait_for", ms: 1000 },
@@ -275,7 +276,7 @@ it("lets a page on this machine lead to a second local server, by a redirect, a 
       scripted(
         `${page}-${other}`,
         VARIANTS.flatMap((variant, i) => {
-          const to = encodeURIComponent(`http://${other}:${API}/${page}-${other}-${i}/arrived`);
+          const to = redirectTo(`http://${other}:${API}/${page}-${other}-${i}/arrived`);
           const links = `http://${page}:${APP}/links?other=${to}${variant}`;
           return [
             { id: `redirect${i}`, type: "visit", url: `http://${page}:${APP}/go?other=${to}${variant}` },

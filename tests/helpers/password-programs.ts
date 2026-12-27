@@ -65,7 +65,22 @@ const SECRET_TOOL = `
   end(0, items[key]);
 `;
 
-const BODIES = { security: SECURITY, "powershell.exe": POWERSHELL, "secret-tool": SECRET_TOOL };
+/** `op` of 1Password: the value of a field by its reference. A test gives it the items. */
+const OP = `
+  const no = (why) => end(1, "", "[ERROR] 2026/01/31 09:30:00 " + why + "\\n");
+  if (args[0] !== "read" || args[1] !== "--no-newline") no("unknown command");
+  const [vault, item, field] = args[2].replace("op://", "").split("/");
+  const fields = items[vault + "/" + item];
+  if (!fields) no('"' + item + '" isn\\'t an item in the "' + vault + '" vault. Specify the item with its UUID, name, or domain.');
+  if (!(field in fields)) no("item '" + vault + "/" + item + "' does not have a field '" + field + "'");
+  end(0, fields[field]);
+`;
+
+const BODIES = { security: SECURITY, "powershell.exe": POWERSHELL, "secret-tool": SECRET_TOOL, op: OP };
+
+/** Give the stand-in for `op` in `dir` these items: `vault/item`, with the value of each field. */
+export const has1PasswordItems = (dir: string, items: Record<string, Record<string, string>>): void =>
+  fs.writeFileSync(path.join(dir, ".op-items.json"), JSON.stringify(items));
 
 /** Put the stand-in for `name` into `dir`. */
 export function standIn(dir: string, name: keyof typeof BODIES): StandIn {

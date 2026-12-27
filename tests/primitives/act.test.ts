@@ -1,5 +1,5 @@
 /**
- * Tests for the `act` primitive (N-2).
+ * Tests for the `act` primitive.
  *
  * Three layers (mirrors see.test.ts):
  *   1. Unit tests with the `_open` / `_openStagehand` test seams. Fast, no
@@ -36,6 +36,7 @@ import type { ConsoleError } from "../../src/core/types.js";
 import { RESULT_SCHEMA_VERSION } from "../../src/core/result-schema.js";
 import { CostGuard, _setCostGuardForTests } from "../../src/core/cost-guard.js";
 import { estimateCost } from "../../src/core/llm.js";
+import { DEFAULT_MODELS } from "../../src/core/models.js";
 import { meterStagehandCall } from "../../src/core/stagehand-spend.js";
 
 // ─────────────────────────────────────────────────────────────
@@ -439,7 +440,7 @@ describe("act — per-step dispatch (deterministic kinds)", () => {
     expect(state.calls.evaluate).toBeGreaterThan(0);
   });
 
-  it("press with selector forwards the per-step timeout (E9)", async () => {
+  it("press with selector forwards the per-step timeout", async () => {
     const { open, state } = fakeOpen({});
     const r = await act({
       url: "https://x/",
@@ -453,7 +454,7 @@ describe("act — per-step dispatch (deterministic kinds)", () => {
     ]);
   });
 
-  it("scroll with no target fails instead of silently passing (E9)", async () => {
+  it("scroll with no target fails instead of silently passing", async () => {
     const { open } = fakeOpen({});
     const r = await act({
       url: "https://x/",
@@ -470,6 +471,7 @@ describe("act — note step", () => {
   it("calls _callVision seam, returns the note text, and accumulates cost_usd", async () => {
     const { open } = fakeOpen({});
     const visionCalls: string[] = [];
+    const models: string[] = [];
     const r = await act({
       url: "https://x/",
       steps: [{ type: "note", goal: "Is the sign-up button visible?" }],
@@ -477,6 +479,7 @@ describe("act — note step", () => {
       _open: open,
       _callVision: async (req) => {
         visionCalls.push(req.userPrompt);
+        models.push(req.model);
         return {
           text: "Yes, a centred 'Sign up' button under the email input.",
           inputTokens: 200,
@@ -486,10 +489,30 @@ describe("act — note step", () => {
       },
     });
     expect(visionCalls).toEqual(["Is the sign-up button visible?"]);
+    // The default of the library too, not only of the MCP tool.
+    expect(models).toEqual([DEFAULT_MODELS.critic]);
     expect(r.steps[0]!.status).toBe("ok");
     expect(r.steps[0]!.note).toBe("Yes, a centred 'Sign up' button under the email input.");
     expect(r.steps[0]!.cost_usd).toBeCloseTo(0.0042, 6);
     expect(r.cost_usd).toBeCloseTo(0.0042, 6);
+  });
+
+  it.each([
+    ["declines", "The model declined this request.", /The model declined this request\./],
+    ["answers nothing", undefined, /empty answer/],
+  ])("fails, and counts the cost, when the model %s", async (_, noAnswer, error) => {
+    const { open } = fakeOpen({});
+    const r = await act({
+      url: "https://x/",
+      steps: [{ type: "note", goal: "anything?" }],
+      artifactsRoot: workspace,
+      _open: open,
+      _callVision: async () => ({ text: "", ...(noAnswer ? { noAnswer } : {}), inputTokens: 200, outputTokens: 0, costUsd: 0.002 }),
+    });
+    expect(r.steps[0]!.status).toBe("error");
+    expect(r.steps[0]!.error).toMatch(error);
+    expect(r.steps[0]!.note).toBeUndefined();
+    expect(r.cost_usd).toBeCloseTo(0.002, 6);
   });
 
   it("captures vision failure into status='error' on the note step", async () => {
@@ -745,17 +768,14 @@ describe("act — artifacts directory", () => {
   it("falls back to ~/.pixelcheck/acts when no env override is set", () => {
     const prev = process.env.AUDIT_ACTS_DIR;
     const prevHome = process.env.PIXELCHECK_HOME;
-    const prevLegacyHome = process.env.AUDIT_HOME;
     try {
       delete process.env.AUDIT_ACTS_DIR;
       delete process.env.PIXELCHECK_HOME;
-      delete process.env.AUDIT_HOME;
       const root = defaultArtifactsRoot();
       expect(root.endsWith(path.join(".pixelcheck", "acts"))).toBe(true);
     } finally {
       if (prev !== undefined) process.env.AUDIT_ACTS_DIR = prev;
       if (prevHome !== undefined) process.env.PIXELCHECK_HOME = prevHome;
-      if (prevLegacyHome !== undefined) process.env.AUDIT_HOME = prevLegacyHome;
     }
   });
 });

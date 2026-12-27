@@ -70,7 +70,7 @@ export class AgentEventBus extends EventEmitter {
   // concurrently (e.g. agent loop + a sub-task both at a checkpoint), so
   // we hold every waiter, not just the last one. A single-slot resolver
   // would orphan all but the most-recent waiter on resume — a permanent
-  // hang (D2-M1).
+  // hang.
   private _pauseResolvers: Array<() => void> = [];
   private _takeoverResolvers: Array<() => void> = [];
 

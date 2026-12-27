@@ -8,6 +8,8 @@
  * since a page can show what was typed into it, put it in an address, or
  * send it to the console.
  */
+import * as fs from "node:fs";
+import * as path from "node:path";
 
 /** A value shorter than this counts only where it stands alone, so the password `test` leaves `tests/e2e` readable. */
 const WHOLE_WORD_BELOW = 8;
@@ -28,6 +30,9 @@ function base64Forms(value: string): string[] {
 
 const NAMED: Record<string, string> = { "&": "amp", "<": "lt", ">": "gt", '"': "quot", "'": "apos", " ": "nbsp" };
 
+/** `text` as a pattern that matches it and nothing else. */
+const forPattern = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
+
 const anyCase = (hex: string): string => hex.replace(/[a-f]/gi, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
 
 /**
@@ -42,7 +47,7 @@ function writings(char: string): string {
   const units = Array.from({ length: char.length }, (_, i) => char.charCodeAt(i).toString(16).padStart(4, "0"));
   const forms = [
     // A backslash is doubled in JSON, and a quote or a slash can have one before it.
-    char === "\\" ? "\\\\{1,8}" : `\\\\{0,8}${char.replace(/[.*+?^${}()|[\]/-]/g, "\\$&")}`,
+    char === "\\" ? "\\\\{1,8}" : `\\\\{0,8}${forPattern(char)}`,
     [...Buffer.from(char)].map((byte) => `%(?:25){0,2}${anyCase(byte.toString(16).padStart(2, "0"))}`).join(""),
     units.map((unit) => `\\\\{1,8}u${anyCase(unit)}`).join(""),
     `&#0*${code};`,
@@ -66,7 +71,7 @@ export function secretPattern(values: Iterable<string>): RegExp | null {
     .sort((a, b) => b.length - a.length)
     .flatMap((value) => {
       const written = [...value].map(writings).join("");
-      return [value.length < WHOLE_WORD_BELOW ? WORD_START + written + WORD_END : written, ...base64Forms(value).filter((form) => form.length >= WHOLE_WORD_BELOW).map((form) => form.replace(/\+/g, "\\+"))];
+      return [value.length < WHOLE_WORD_BELOW ? WORD_START + written + WORD_END : written, ...base64Forms(value).filter((form) => form.length >= WHOLE_WORD_BELOW).map(forPattern)];
     });
   return all.length > 0 ? new RegExp(all.join("|"), "g") : null;
 }
@@ -86,13 +91,30 @@ export function withoutKnownSecrets(text: string): string {
   return pattern ? text.replace(pattern, "[REDACTED]") : text;
 }
 
+/** The name of a file that is there is no secret of a page, though `/home/test` has a password in it that is `test`. */
+const isFile = (text: string): boolean => path.isAbsolute(text) && fs.existsSync(text);
+
 /** `value` with {@link withoutKnownSecrets} applied to every text in it. */
 export function withoutKnownSecretsDeep<T>(value: T): T {
   if (!pattern) return value;
-  if (typeof value === "string") return withoutKnownSecrets(value) as T;
+  if (typeof value === "string") {
+    const left = withoutKnownSecrets(value);
+    return (left !== value && isFile(value) ? value : left) as T;
+  }
   if (Array.isArray(value)) return value.map((v) => withoutKnownSecretsDeep<unknown>(v)) as T;
   if (value === null || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) return value;
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutKnownSecretsDeep<unknown>(v)])) as T;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [withoutKnownSecrets(k), withoutKnownSecretsDeep<unknown>(v)])) as T;
+}
+
+/** The text of a reply without them. In one that is JSON only its texts are changed, so that it can still be read. */
+export function replyWithoutKnownSecrets(text: string): string {
+  const left = withoutKnownSecrets(text);
+  if (left === text) return text;
+  try {
+    return JSON.stringify(withoutKnownSecretsDeep(JSON.parse(text) as unknown));
+  } catch {
+    return left;
+  }
 }
 
 /** For tests: forget them. */

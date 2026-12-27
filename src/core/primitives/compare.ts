@@ -1,5 +1,5 @@
 /**
- * `compare` primitive (N-3) — A/B page comparison primitive.
+ * `compare` primitive — A/B page comparison primitive.
  *
  * With a vision model, two modes:
  *   - `double_blind` (default): judges each side independently with the
@@ -34,9 +34,10 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as os from "node:os";
 
+import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
+import { DEFAULT_MODELS } from "../models.js";
 import { explainProblem, type PageProblem } from "../block-page.js";
 import { callVision, extractJson } from "../llm.js";
 import { compressForVision } from "../image.js";
@@ -124,7 +125,7 @@ export interface CompareOptions {
   /** Per-call artifacts root. Default: `$AUDIT_COMPARES_DIR` or `~/.pixelcheck/compares/`. */
   artifactsRoot?: string;
 
-  /** Vision model. Default `"claude-sonnet-4-6"`. */
+  /** Vision model. Default `DEFAULT_COMPARE_MODEL`. */
   model?: string;
 
   /** Test seams. */
@@ -139,16 +140,12 @@ export type CompareResult = CompareResultShape;
 // ─────────────────────────────────────────────────────────────
 
 export const DEFAULT_COMPARE_MODE: CompareMode = "double_blind";
-export const DEFAULT_COMPARE_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_COMPARE_MODEL: string = DEFAULT_MODELS.critic;
 
 export function defaultCompareArtifactsRoot(): string {
   const envDir = process.env.AUDIT_COMPARES_DIR;
   if (envDir && envDir.length > 0) return envDir;
-  const home =
-    process.env.PIXELCHECK_HOME ??
-    process.env.AUDIT_HOME ??
-    path.join(os.homedir(), ".pixelcheck");
-  return path.join(home, "compares");
+  return path.join(pixelcheckHome(), "compares");
 }
 
 function makeRunDir(root: string): string {
@@ -738,6 +735,8 @@ async function ensureCapture(
 }
 
 interface CompareSynthesisRaw {
+  /** Set when the call gave no comparison; the rest then says nothing. */
+  error?: string;
   perCriterion: CompareCriterionVerdict[];
   overallWinner: CompareWinner;
   summary: string | null;
@@ -786,6 +785,9 @@ export async function runCompareSynthesis(args: {
     ],
     maxTokens: 4096,
   });
+
+  // Sides nobody compared are not a tie.
+  if (resp.noAnswer) return { error: `The vision model gave no comparison. ${resp.noAnswer}`, ...FAILED, perCriterion: [], costUsd: resp.costUsd };
 
   let parsed: unknown;
   try {

@@ -26,11 +26,11 @@ export const INLINE_IMAGE_ARGS = {
   inline_image: {
     type: "boolean",
     description:
-      "Put the screenshot in the reply as an image. A tall page comes in parts: one in the reply, the files of all of them named. Default false.",
+      "The screenshot as an image in the reply; of a tall page one part, and the files of all. Default false.",
   },
   image_part: {
     type: "number",
-    description: "Which part, from 1 at the top. Implies inline_image.",
+    description: "Show this part, from 1 at the top.",
   },
 } as const;
 

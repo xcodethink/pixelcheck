@@ -5,6 +5,7 @@
  * `npm run build` first) with real Chromium. macOS and Linux only: the
  * browsers are killed by their process groups.
  */
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -33,6 +34,13 @@ const home_ = (cookie: boolean, first: boolean): string => `<!doctype html><titl
   <p id="cookie">cookie: ${cookie ? "yes" : "no"}</p><p>token: <span id="token"></span></p>
   <script>document.getElementById("token").textContent = localStorage.getItem("token") ? "yes" : "no"</script>`;
 
+/** What a site can tell a browser by: its own name for itself, its languages, and how it draws. */
+const WHO = `<!doctype html><title>Who</title><canvas width="200" height="40"></canvas><p id="who"></p><script>
+  const canvas = document.querySelector("canvas"), g = canvas.getContext("2d");
+  g.font = "18px Arial"; g.fillText("The same browser?", 5, 25); g.arc(150, 20, 12, 0, 5); g.stroke();
+  let sum = 7; for (const byte of g.getImageData(0, 0, 200, 40).data) sum = (sum * 31 + byte) >>> 0;
+  document.getElementById("who").textContent = JSON.stringify([navigator.userAgent, navigator.languages, navigator.webdriver, sum]);</script>`;
+
 beforeAll(async () => {
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "saved-login-"));
   site = http.createServer((req, res) => {
@@ -47,6 +55,7 @@ beforeAll(async () => {
       return;
     }
     if (req.url === "/login") res.end(LOGIN);
+    else if (req.url === "/who") res.end(WHO);
     else res.end(home_(/user=ana/.test(req.headers.cookie ?? ""), req.url === "/home?signed-in"));
   });
   await new Promise<void>((r) => site.listen(0, "127.0.0.1", r));
@@ -156,6 +165,21 @@ describe.skipIf(!POSIX)("a sign-in kept in a profile", () => {
     expect(fs.existsSync(path.join(home, "profiles", "shop-test"))).toBe(false);
     expect(await signedInBy(next)).toMatchObject({ cookie: false, token: false });
   }, 120_000);
+
+  it("opens the same browser to a site each time, and lets no other program take it over", async () => {
+    const seen: string[] = [];
+    for (let time = 0; time < 3; time++) {
+      const server = await start();
+      const reply = await server.call("see", { ...saved(), url: `${origin}/who`, wait_for: "load" });
+      seen.push(/\["Mozilla.*\]/.exec(reply.json.dom.text_excerpt)![0]);
+      // Told what to do through a pipe that only the server has, and not at a port, which every program on the machine could use.
+      const options = execFileSync("ps", ["-ww", "-o", "args=", "-p", String(browserOf(server))], { encoding: "utf8" });
+      expect(options).toContain("--remote-debugging-pipe");
+      expect(options).not.toContain("--remote-debugging-port");
+      await server.close();
+    }
+    expect(new Set(seen).size).toBe(1);
+  }, 60_000);
 
   it("leaves its password in no reply, no log and no file, and no video or network recording", async () => {
     const server = await start();

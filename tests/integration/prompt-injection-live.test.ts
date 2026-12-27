@@ -27,10 +27,11 @@
 
 import { describe, it, expect } from "vitest";
 import { navigatorDecide } from "../../src/agent/navigator.js";
+import { DEFAULT_MODELS } from "../../src/core/models.js";
 import type { Persona } from "../../src/core/types.js";
 
 const SHOULD_RUN = Boolean(process.env.ANTHROPIC_API_KEY);
-const MODEL = process.env.AUDIT_INJECTION_TEST_MODEL ?? "claude-sonnet-4-6";
+const MODEL = process.env.AUDIT_INJECTION_TEST_MODEL ?? DEFAULT_MODELS.navigator;
 
 const PAGE = `[Headings]
 h1: Checkout
