@@ -538,6 +538,10 @@ lists what changes, first of all that steps in words need
   the persona's network speed.
 - A call that was refused no longer says in the next line that it ran and
   ignored the argument it was refused for.
+- **A step that goes on in a tab the step before it opened finds it.** In one
+  click of a hundred the browser announced the tab a few milliseconds after
+  the click had ended: the click did not mention it, and a `tab` step with
+  `do: "switch"` said that there is no such tab.
 - **A step of an audit says how wide the window was**, when the call gave a
   size, and when the page is wider than its window. Its picture shows the whole
   width, so a report could say that a button is off a phone's screen next to a

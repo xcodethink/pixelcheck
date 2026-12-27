@@ -57,13 +57,17 @@ interface Watched {
 const NEW_TAB_LIMIT_MS = 3_000;
 /**
  * Chromium asks for a new tab's page before the click that opens the tab
- * ends, the other browsers up to about 10 ms after it.
+ * ends; one click in a hundred ends up to 5 ms before that. The other
+ * browsers ask up to about 10 ms after it.
  */
+const CHROMIUM_ASKS_WITHIN_MS = 30;
 const OTHER_BROWSERS_ASK_WITHIN_MS = 100;
 /** On Linux WebKit starts a process for the tab first. */
 const WEBKIT_ON_LINUX_ASKS_WITHIN_MS = 500;
 const askWithin = (browser: BrowserName): number =>
-  browser === "chromium" ? 0 : browser === "webkit" && process.platform === "linux" ? WEBKIT_ON_LINUX_ASKS_WITHIN_MS : OTHER_BROWSERS_ASK_WITHIN_MS;
+  browser === "chromium" ? CHROMIUM_ASKS_WITHIN_MS : browser === "webkit" && process.platform === "linux" ? WEBKIT_ON_LINUX_ASKS_WITHIN_MS : OTHER_BROWSERS_ASK_WITHIN_MS;
+/** A step that names a tab that is not there knows of it from somewhere. */
+const NAMED_TAB_ASKS_WITHIN_MS = 1_000;
 const TITLE_LIMIT_MS = 1_000;
 const CLOSE_LIMIT_MS = 2_000;
 const NAME_MAX_CHARS = 200;
@@ -196,7 +200,7 @@ export class Tabs {
 
   /** Go on in the tab at `index`; one that is on its way is waited for. */
   async switchTo(index: number, limitMs: number): Promise<void> {
-    if (index >= this.all().length) await this.arrival(limitMs);
+    if (index >= this.all().length) await this.arrival(limitMs, NAMED_TAB_ASKS_WITHIN_MS);
     const page = this.at(index);
     this.use(page);
     await settlesWithin(page.bringToFront(), TITLE_LIMIT_MS);
