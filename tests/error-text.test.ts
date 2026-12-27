@@ -520,3 +520,35 @@ describe("clipFirstLine", () => {
     expect(clipFirstLine("short")).toBe("short");
   });
 });
+
+describe("a wait for an element that did not end", () => {
+  // As Playwright writes them, without its colours.
+  const wait = (log: string): Error => Object.assign(new Error(`page.waitForSelector: Timeout 1000ms exceeded.\nCall log:\n${log}\n`), { name: "TimeoutError" });
+  const first = (err: Error, action?: string): string => describeError(err, { action, selector: "#total" }).split("\n")[0]!;
+
+  it("does not advise to wait first", () => {
+    const line = first(wait("  - waiting for locator('#total') to be visible"), "wait_for");
+    expect(line).toBe("No element matches #total after 1000 ms. Check the selector against dom.summary, or raise timeout_ms if the page needs longer.");
+    expect(describeError(new Error("page.click: Timeout 1000ms exceeded.\nCall log:\n  - waiting for locator('#total')\n"), { selector: "#total" })).toContain("add a wait_for step first");
+  });
+
+  it("says that the element is there and cannot be seen", () => {
+    const hidden = wait("  - waiting for locator('#total') to be visible\n    8 × locator resolved to hidden <p id=\"total\"></p>");
+    expect(first(hidden, "wait_for")).toBe('#total is on the page, but still hidden or empty after 1000 ms. Do what shows it first, or wait with state: "attached".');
+    // The wait_for argument of a page tool has no state.
+    expect(first(hidden)).toBe("#total is on the page, but still hidden or empty after 1000 ms. Do what shows it first, or wait for something else.");
+    const several = wait("  - waiting for locator('.m') to be visible\n    8 × locator resolved to 2 elements. Proceeding with the first one: <i class=\"m\" hidden=\"\">1</i>");
+    expect(first(several, "wait_for")).toMatch(/^The first of 2 elements #total matches is on the page, but still hidden/);
+  });
+
+  it("says that the element is still there when it was to go", () => {
+    expect(first(wait("  - waiting for locator('#total') to be hidden\n    8 × locator resolved to visible <h1>Hi</h1>"), "wait_for")).toBe(
+      "#total is still visible after 1000 ms. Look at what keeps it there, or raise timeout_ms if the page needs longer.",
+    );
+  });
+
+  it("does not take what the page has written for a line of the log", () => {
+    const line = first(wait("  - waiting for locator('#total') to be visible\n    2 × locator resolved to visible <p>- locator resolved to hidden to be hidden</p>"), "wait_for");
+    expect(line).not.toMatch(/hidden|still visible/);
+  });
+});

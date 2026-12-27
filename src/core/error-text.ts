@@ -351,6 +351,17 @@ function summarize(message: string, log: string, ctx: ErrorContext, sent: boolea
     if (/element is not editable/.test(log)) {
       return `${sel} is read-only, so it cannot be typed into. Do what makes it editable first, if the page has such a step; otherwise target another field.`;
     }
+    if (method === "waitForSelector") {
+      const found = /^\s*(?:- |\d+ × )locator resolved to (hidden|visible|(\d+) elements)\b/m.exec(log);
+      const longer = "raise timeout_ms if the page needs longer.";
+      if (!found) return `No element matches ${sel} after ${ms} ms. Check the selector against dom.summary, or ${longer}`;
+      if (/^\s*- waiting for .* to be hidden$/m.test(log)) return `${sel} is still visible after ${ms} ms. Look at what keeps it there, or ${longer}`;
+      if (found[1] !== "visible") {
+        const which = found[2] ? `The first of ${found[2]} elements ${sel} matches` : sel;
+        const other = ctx.action ? 'wait with state: "attached"' : "wait for something else";
+        return `${which} is on the page, but still hidden or empty after ${ms} ms. Do what shows it first, or ${other}.`;
+      }
+    }
     if (!/locator resolved to/.test(log) && /waiting for/.test(log)) {
       return `No element matches ${sel} after ${ms} ms. Check the selector against dom.summary; if the element appears later, add a wait_for step first.`;
     }

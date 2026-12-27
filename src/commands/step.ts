@@ -16,6 +16,7 @@ import { Option, type Command } from "commander";
 
 import { BROWSER_NAMES } from "../core/browser/browser-name.js";
 import { ELEMENT_NAMES } from "../core/element-names.js";
+import { wordedForRun } from "../core/net-guard/settings-text.js";
 import { loadProjectEnvFile } from "../core/project-env.js";
 import { callDaemon, DaemonError, stopDaemons } from "../daemon/client.js";
 import { daemonPlace } from "../daemon/place.js";
@@ -36,6 +37,8 @@ export interface StepIo {
 export interface Step {
   tool: string;
   args: Record<string, unknown>;
+  /** The caller wrote the arguments itself, as JSON, so advice may name them. */
+  written?: true;
   /** What to do when no browser is open: open one, or say this and stop. */
   without: "open one" | { say: string; exit: 0 | 1 };
 }
@@ -99,31 +102,64 @@ function given(args: Record<string, unknown>): Record<string, unknown> {
 const NOT_THE_PAGE = /was not run: its arguments|failed: (?:Invalid arguments|steps\[)|^unknown tool: |is turned off in this server|browser(?: \([^)]*\))? is not installed|The browser cannot start/;
 
 const AS_COMMANDS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\bPass url\b/, "pixelcheck open <url>"],
+  [/`offline: false`/, `pixelcheck call see '{"session":"<session>","url":"<url>","offline":false}'`],
   [/\bPass a new `session` name with both\b/, "pixelcheck open <url> --site <site> --profile <name> --session <new name>"],
+  [/\bneeds a browser of its own\b/, `pixelcheck call act '{"url":"<url>","steps":[…]}'`],
+  [/\bPass url\b/, "pixelcheck open <url>"],
 ];
+
+/** What the tools say to a caller with a server to restart, for one at a shell. The settings are in settings-text.ts. */
+const AT_A_SHELL: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bCall the doctor tool with fix: true(?: \(or run `pixelcheck install` in a terminal\)|, or run `pixelcheck install` in a terminal)?/g, "Run `pixelcheck install`"],
+  [/\bCall the doctor tool\b/g, "Run `pixelcheck doctor`"],
+  [/\bcall the doctor tool\b/g, "run `pixelcheck doctor`"],
+  [/\bwhere PixelCheck runs \(for MCP, the server's env in the client config\)/g, "in the environment or the project's .env file"],
+  [/ and restart PixelCheck\b/g, ""],
+];
+/** The same for arguments that a command has as options. */
+const AS_OPTIONS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\badd a wait_for step first\b/g, "run `pixelcheck wait <selector>` first"],
+  [/\bset wait_for to "domcontentloaded"/g, "pass --wait-for domcontentloaded"],
+  [/\bwith state: "attached"/g, "with --state attached"],
+  [/\b([Rr]aise|larger) timeout_ms\b/g, "$1 --timeout"],
+  [/\bpass network_profile: "none"/g, "open the page without --persona"],
+  [/\bretry with headless: true/g, "retry without --headed"],
+];
+
+/** `reply` as someone at a shell has to read it. The text of the page in a result stays as it is. */
+function atAShell([first = "", ...notes]: string[], { written }: Pick<Step, "written">): { texts: string[]; result: unknown; ours: string[] } {
+  const worded = (text: string): string => [...AT_A_SHELL, ...(written ? [] : AS_OPTIONS)].reduce((t, [from, to]) => t.replace(from, to), wordedForRun(text));
+  const rest = notes.map(worded);
+  let result: unknown;
+  try {
+    result = JSON.parse(first);
+  } catch {
+    return { texts: [worded(first), ...rest], result: null, ours: [worded(first), ...rest] };
+  }
+  const { error, steps } = (result ?? {}) as { error?: unknown; steps?: unknown };
+  if (typeof error !== "string") return { texts: [first, ...rest], result, ours: rest };
+  const told = { ...(result as object), error: worded(error) } as Record<string, unknown>;
+  if (Array.isArray(steps)) told.steps = steps.map((step) => (typeof step?.error === "string" ? { ...step, error: worded(step.error) } : step));
+  return { texts: [JSON.stringify(told), ...rest], result: told, ours: [worded(error), ...rest] };
+}
 
 export function exitCodeOf(reply: ToolResult<ToolContent>): 0 | 1 | 2 {
   if (!reply.isError) return 0;
   return reply.content.some((block) => block.type === "text" && NOT_THE_PAGE.test(block.text)) ? 2 : 1;
 }
 
-function printReply(reply: ToolResult<ToolContent>, notices: string[], asJson: boolean, io: StepIo): number {
+function printReply(reply: ToolResult<ToolContent>, step: Step, notices: string[], asJson: boolean, io: StepIo): number {
   const exit = exitCodeOf(reply);
-  const texts = reply.content.map((block) => (block.type === "text" ? block.text : "An image was left out. It is in the file the reply names."));
+  const blocks = reply.content.map((block) => (block.type === "text" ? block.text : "An image was left out. It is in the file the reply names."));
+  const { texts, result, ours } = atAShell(blocks, step);
   // What the tools say to a caller that passes arguments.
-  if (reply.isError) for (const [said, command] of AS_COMMANDS) if (texts.some((text) => said.test(text))) texts.push(`As a command: ${command}`);
+  const command = reply.isError && AS_COMMANDS.find(([said]) => ours.some((text) => said.test(text)))?.[1];
+  if (command) texts.push(`As a command: ${command.replace("<session>", () => String(step.args.session ?? "default"))}`);
   if (!asJson) {
     io.out([...notices, ...texts].join("\n"));
     return exit;
   }
-  let result: unknown;
-  try {
-    result = JSON.parse(texts[0] ?? "");
-    texts.shift();
-  } catch {
-    result = null;
-  }
+  if (result !== null) texts.shift();
   io.out(JSON.stringify({ ok: exit === 0, exit_code: exit, result, notes: [...notices, ...texts] }));
   return exit;
 }
@@ -142,7 +178,7 @@ export async function runStep(make: () => Step | Promise<Step>, asJson: boolean,
     // The settings of a project are the same in each of its folders.
     if (place.root !== path.resolve(io.cwd)) loadProjectEnvFile(path.join(place.root, ".env"));
     const { reply, lost } = await callDaemon(place, step.tool, step.args, { start: step.without === "open one" });
-    if (reply) return printReply(reply, lost ? ["The background program that kept the browser had crashed or been killed; this is a new browser."] : [], asJson, io);
+    if (reply) return printReply(reply, step, lost ? ["The background program that kept the browser had crashed or been killed; this is a new browser."] : [], asJson, io);
     const { say, exit } = step.without as Exclude<Step["without"], string>;
     return printText(lost && exit !== 0 ? LOST : say, exit, asJson, io);
   } catch (err) {
@@ -359,6 +395,7 @@ export function addStepCommands(program: Command, io: StepIo): void {
       call(async (steps: string, o: Common & { url?: string }) => ({
         tool: "act",
         args: given({ session: o.session, url: o.url, steps: await json(steps, io), timeout_ms: numberOf("--timeout", o.timeout) }),
+        written: true,
         without: o.url === undefined ? NO_PAGE : "open one",
       })),
     );
@@ -386,7 +423,7 @@ export function addStepCommands(program: Command, io: StepIo): void {
       call<[string, string], Common>(async (tool, args) => {
         const object = await json(args, io);
         if (object === null || typeof object !== "object" || Array.isArray(object)) throw new UsageError(`The arguments of a tool are a JSON object, such as '{"url":"http://localhost:3000"}'.`);
-        return { tool, args: object as Record<string, unknown>, without: "open one" };
+        return { tool, args: object as Record<string, unknown>, written: true, without: "open one" };
       }),
     );
 
@@ -400,7 +437,7 @@ export function addStepCommands(program: Command, io: StepIo): void {
       const tools = buildDefaultRegistry().list();
       const one = tools.find((tool) => tool.name === name);
       if (one) io.out(`${one.description}\n\n${JSON.stringify(one.inputSchema, null, 2)}`);
-      else if (name === undefined) io.out(tools.map((tool) => `${tool.name}: ${tool.description.split(/(?<=[.:]) /)[0]}`).join("\n"));
+      else if (name === undefined) io.out(tools.map((tool) => `${tool.name}: ${tool.description.split(/(?<=\.) /)[0]}`).join("\n"));
       else io.err(`There is no tool ${JSON.stringify(name)}. The tools are: ${tools.map((tool) => tool.name).join(", ")}.`);
       process.exitCode = one || name === undefined ? 0 : 2;
     });

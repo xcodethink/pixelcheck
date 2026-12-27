@@ -218,11 +218,61 @@ describe("what is printed", () => {
 
   it("of tools is a line for each, or what one takes", async () => {
     expect(await give("tools")).toBe(0);
-    expect(out[0]!.split("\n")).toHaveLength(ALL_TOOLS.length);
+    const lines = out[0]!.split("\n");
+    expect(lines).toHaveLength(ALL_TOOLS.length);
+    // The first sentence of what it does, whole.
+    expect(lines.filter((line) => !line.endsWith("."))).toEqual([]);
     await give("tools", "see");
     expect(out[1]).toContain('"wait_for"');
     expect(await give("tools", "sea")).toBe(2);
     expect(err[0]).toMatch(/^There is no tool "sea"\. The tools are: /);
+  });
+});
+
+describe("what a tool advises", () => {
+  const advice = async (text: string): Promise<string> => {
+    callDaemon.mockResolvedValue(replies(text, true));
+    await give("see");
+    return out.pop()!;
+  };
+
+  it("is said for a shell: a variable, a command or an option, and no server to restart", async () => {
+    const blocked = "see failed: Unsafe URL blocked: http://10.0.0.5/\nTo allow it, set PIXELCHECK_ALLOW_PRIVATE=1 in the PixelCheck MCP server's environment, then restart the MCP client (or the server) so the setting takes effect; this allows every private network.";
+    expect(await advice(blocked)).toBe(
+      "see failed: Unsafe URL blocked: http://10.0.0.5/\nTo allow it, set PIXELCHECK_ALLOW_PRIVATE=1 in the environment or the project's .env file; this allows every private network.",
+    );
+    for (const [said, shell] of [
+      ["The browser is not installed. Call the doctor tool with fix: true (or run `pixelcheck install` in a terminal), then retry.", "The browser is not installed. Run `pixelcheck install`, then retry."],
+      ["Call the doctor tool with fix: true, or run `pixelcheck install` in a terminal, then retry.", "Run `pixelcheck install`, then retry."],
+      ["Retry once; if it happens again, call the doctor tool.", "Retry once; if it happens again, run `pixelcheck doctor`."],
+      ["ANTHROPIC_API_KEY is not set. Set it where PixelCheck runs (for MCP, the server's env in the client config), then retry.", "ANTHROPIC_API_KEY is not set. Set it in the environment or the project's .env file, then retry."],
+      ["Set a valid key and restart PixelCheck; retrying", "Set a valid key; retrying"],
+      ['Do what shows it first, or wait with state: "attached".', "Do what shows it first, or wait with --state attached."],
+      ["if the element appears later, add a wait_for step first.", "if the element appears later, run `pixelcheck wait <selector>` first."],
+      ['Retry with a larger timeout_ms; if the page keeps loading in the background, set wait_for to "domcontentloaded".', "Retry with a larger --timeout; if the page keeps loading in the background, pass --wait-for domcontentloaded."],
+    ] as const) {
+      expect(await advice(said), said).toBe(shell);
+    }
+  });
+
+  it("is put in those words in the result too, where the text of the page stays as it is", async () => {
+    const page = "Raise timeout_ms in the PixelCheck MCP server's environment. Call the doctor tool.";
+    const result = { error: "step 0 (wait_for): raise timeout_ms.", steps: [{ error: "raise timeout_ms." }], title: page, dom: { text_excerpt: page } };
+    expect(JSON.parse(await advice(JSON.stringify(result)))).toEqual({ ...result, error: "step 0 (wait_for): raise --timeout.", steps: [{ error: "raise --timeout." }] });
+  });
+
+  it("names the command for a page that did not load offline", async () => {
+    expect(await advice('{"error":"Could not open http://shop.example/: the browser is offline as asked, so the site is not the cause. `offline: false` ends that."}')).toContain(
+      `As a command: pixelcheck call see '{"session":"default","url":"<url>","offline":false}'`,
+    );
+    // Opening another address would fail as well.
+    expect(await advice('{"error":"There is no page to go on with. Pass url to open one, and `offline: false`: the session is offline."}')).not.toContain("pixelcheck open");
+  });
+
+  it("names the command for a step that needs a browser of its own", async () => {
+    expect(await advice("act failed: steps[0] does not work in a session: it needs a browser of its own. Nothing was run.")).toMatch(
+      /\nAs a command: pixelcheck call act '\{"url":"<url>","steps":\[…\]\}'$/,
+    );
   });
 });
 
