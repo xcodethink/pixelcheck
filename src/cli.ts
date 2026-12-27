@@ -1445,7 +1445,8 @@ program
       onTaskComplete: (r) => {
         const marker = r.passed ? chalk.green("[OK]") : chalk.red("[FAIL]");
         console.log(
-          `  ${marker} ${r.task_id}  $${r.cost_usd.toFixed(3)}  ${r.duration_ms}ms  ${r.convergence_reason}`,
+          `  ${marker} ${r.task_id}  $${r.cost_usd.toFixed(3)}  ${r.duration_ms}ms  ${r.convergence_reason}` +
+            (r.error ? `: ${r.error.split("\n")[0]}` : ""),
         );
       },
     });
@@ -1455,7 +1456,7 @@ program
     console.log(`  total cost: $${report.total_cost_usd.toFixed(2)}`);
     console.log(`  avg cost:   $${report.avg_cost_usd.toFixed(3)}/task`);
     console.log(`  p50 / p95:  ${report.p50_duration_ms}ms / ${report.p95_duration_ms}ms`);
-    console.log(`  report:     ${path.join(outDir, "benchmark.md")}`);
+    printReport("  report:     ", path.join(outDir, "benchmark"), report.warnings);
     printNetworkGuard(report.network_guard);
     if (guardRefusedSomething(report.network_guard)) process.exitCode = 1;
   });
@@ -1512,7 +1513,7 @@ program
     console.log(`  mean max distance:   ${gate.computed.mean_max_distance.toFixed(2)}`);
     console.log(`  fully aligned rate:  ${(gate.computed.fully_aligned_rate * 100).toFixed(1)}%`);
     console.log(`  total cost:          $${report.total_cost_usd.toFixed(3)}`);
-    console.log(`  report:              ${path.join(outDir, "calibration.md")}`);
+    printReport("  report:              ", path.join(outDir, "calibration"), report.warnings);
 
     if (!gate.passed) {
       console.log(chalk.red("\n[GATE FAILED]"));
@@ -2163,6 +2164,16 @@ async function runCommand(opts: RunOpts): Promise<void> {
 /** What `--guard` and `--no-guard` ask for; without either, the guard is on wherever it can be used. */
 function guardMode(flag: boolean | undefined): NetGuardMode {
   return flag === undefined ? "auto" : flag ? "on" : "off";
+}
+
+/**
+ * Say where the report of a finished run is (`base` with .md and .json), and
+ * its warnings. The command fails when one of the two could not be written.
+ */
+function printReport(label: string, base: string, warnings: readonly string[] = []): void {
+  if (fs.existsSync(`${base}.md`)) console.log(`${label}${base}.md`);
+  for (const line of warnings) console.error(chalk.yellow(`  [WARNING] ${line}`));
+  if (![".md", ".json"].every((ext) => fs.existsSync(base + ext))) process.exitCode = 1;
 }
 
 /** Say what the network guard refused, or why it was not used. */

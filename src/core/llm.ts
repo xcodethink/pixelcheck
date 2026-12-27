@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { callScopedFetch } from "./call-scope.js";
+import { APIConnectionError, APIConnectionTimeoutError } from "@anthropic-ai/sdk/core/error";
+import { callScopedFetch, isCallCancelled } from "./call-scope.js";
 import { chargedCall } from "./charged-call.js";
 import { getLogger } from "./logger.js";
 import { answerText, whyNoAnswer } from "./model-request.js";
@@ -25,6 +26,37 @@ export function llmTimeoutMs(): number {
  * request may take this many attempts plus one, each up to `llmTimeoutMs()`.
  */
 export const LLM_MAX_RETRIES = 2;
+
+/** Failures from before a connection was there: the service got nothing. */
+const NEVER_CONNECTED = /^(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENETDOWN|CERT_\w+|\w*SELF_SIGNED\w*|UNABLE_TO_\w+|ERR_TLS_\w+)$/;
+
+/** The error at the bottom of `err`, where Node says what went wrong with the connection. */
+function rootCause(err: Error): Error & { code?: unknown } {
+  let root = err;
+  while (root.cause instanceof Error) root = root.cause;
+  return root;
+}
+
+/**
+ * What a model call that got no answer is reported as. The client says only
+ * "Connection error." or "Request timed out."; this says what to check, and
+ * when the service may have charged for a request PixelCheck saw no answer
+ * to. Its cost is unknown, so it is not in any total. Any other failure, and
+ * one of a call that was cancelled, is returned as it is.
+ */
+export function noAnswerError(err: unknown): unknown {
+  if (!(err instanceof APIConnectionError) || isCallCancelled()) return err;
+  const root = rootCause(err);
+  const unknownCost = "The service may have charged for the request; that is not counted here.";
+  const summary =
+    err instanceof APIConnectionTimeoutError
+      ? // Also a connection that was never made, which the client gives up on sooner and reports the same.
+        `The Anthropic API gave no answer in time, in ${LLM_MAX_RETRIES + 1} tries of up to ${llmTimeoutMs() / 1000} s. Check the network, or raise PIXELCHECK_LLM_TIMEOUT_MS. ${unknownCost}`
+      : typeof root.code === "string" && NEVER_CONNECTED.test(root.code)
+        ? "The Anthropic API could not be reached, so there is no answer. Check the network, the proxy and ANTHROPIC_BASE_URL, then retry."
+        : `The connection to the Anthropic API broke before the answer came. Retry once. ${unknownCost}`;
+  return new Error(`${summary}\nDetail: ${root.message || String(root.code ?? err.message)}`, { cause: err });
+}
 
 /** The message `getAnthropicClient` throws when no key is configured. */
 export const MISSING_API_KEY_MESSAGE = "ANTHROPIC_API_KEY not set";

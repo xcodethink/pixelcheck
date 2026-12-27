@@ -29,6 +29,7 @@ import type { Persona, Scenario } from "../core/types.js";
 import { CriticReplyError, runCritic } from "../core/critic.js";
 import { RESULT_SCHEMA_VERSION } from "../core/result-schema.js";
 import { ensureReportsGitignore } from "../core/report-dir.js";
+import { writeReports } from "../core/report-files.js";
 import { readScreenshotFile } from "../core/screenshot-file.js";
 
 export interface CalibrationRunOpts {
@@ -348,18 +349,23 @@ export async function runCalibration(opts: CalibrationRunOpts): Promise<Calibrat
     }
   }
 
-  const report = aggregateReport(perSample, opts.tag, opts.model, startedAt, new Date());
-  fs.writeFileSync(
-    path.join(opts.outputDir, "calibration.json"),
-    JSON.stringify(report, null, 2),
-    "utf8",
-  );
-  fs.writeFileSync(
-    path.join(opts.outputDir, "calibration.md"),
-    renderCalibrationMarkdown(report),
-    "utf8",
-  );
-  return report;
+  const unscored = notScored(perSample);
+  const report: CalibrationReport = {
+    ...aggregateReport(perSample, opts.tag, opts.model, startedAt, new Date()),
+    ...(unscored.length > 0 ? { warnings: unscored } : {}),
+  };
+  const notWritten = writeReports(opts.outputDir, {
+    "calibration.json": JSON.stringify(report, null, 2),
+    "calibration.md": renderCalibrationMarkdown(report),
+  });
+  return notWritten.length > 0 ? { ...report, warnings: [...unscored, ...notWritten] } : report;
+}
+
+/** Says when samples got no score: the numbers then say little about the model. */
+function notScored(samples: readonly SampleAgreement[]): string[] {
+  const errors = samples.flatMap((s) => s.error ?? []);
+  if (errors.length === 0) return [];
+  return [`${errors.length} of ${samples.length} samples got no score, which counts as disagreement: ${errors[0]!.split("\n")[0]}`];
 }
 
 export function renderCalibrationMarkdown(report: CalibrationReport): string {

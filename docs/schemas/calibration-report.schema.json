@@ -186,6 +186,12 @@
         "total_cost_usd": {
           "type": "number",
           "minimum": 0
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

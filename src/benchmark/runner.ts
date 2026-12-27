@@ -17,6 +17,7 @@ import { DEFAULT_MODELS } from "../core/models.js";
 import { defaultPersona } from "../core/persona.js";
 import { RESULT_SCHEMA_VERSION } from "../core/result-schema.js";
 import { ensureReportsGitignore } from "../core/report-dir.js";
+import { writeReports } from "../core/report-files.js";
 import { networkGuardLines, RunGuard, type NetGuardMode } from "../core/net-guard/run-guard.js";
 import type { NetworkGuardSummary } from "../core/types.js";
 
@@ -107,6 +108,8 @@ export interface BenchmarkReport {
   };
   /** What the network guard did, when `netGuard` was given. */
   network_guard?: NetworkGuardSummary;
+  /** Report files that could not be written, and why. The result is complete without them. */
+  warnings?: string[];
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -173,16 +176,11 @@ export async function runBenchmark(opts: BenchmarkRunOpts): Promise<BenchmarkRep
   const report = summarize(taskResults, opts.tag, opts.config, startedAt, finishedAt);
   const guardSummary = opts.netGuard === undefined ? undefined : guard.summary();
   if (guardSummary) report.network_guard = guardSummary;
-  fs.writeFileSync(
-    path.join(opts.outputDir, "benchmark.json"),
-    JSON.stringify(report, null, 2),
-    "utf8",
-  );
-  fs.writeFileSync(
-    path.join(opts.outputDir, "benchmark.md"),
-    renderMarkdown(report),
-    "utf8",
-  );
+  const warnings = writeReports(opts.outputDir, {
+    "benchmark.json": JSON.stringify(report, null, 2),
+    "benchmark.md": renderMarkdown(report),
+  });
+  if (warnings.length > 0) report.warnings = warnings;
   return report;
 }
 
@@ -219,7 +217,8 @@ async function runTask(
     };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
-    return { ...makeErrorResult(task, errMsg), duration_ms: Date.now() - started };
+    // The task ran, and was paid for, also when its page could not be evaluated.
+    return { ...makeErrorResult(task, errMsg), cost_usd: exec?.cost_usd ?? 0, duration_ms: Date.now() - started };
   } finally {
     if (exec) await exec.cleanup().catch(() => {});
   }

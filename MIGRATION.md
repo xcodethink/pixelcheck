@@ -108,6 +108,10 @@ breaking changes only land in major version bumps.
   The replies tell an AI agent what to do. A script that calls these tools
   must do the same, or pass `wait: true` to get one reply at the end, as
   before.
+- **`report_json` and `report_html` can be missing from an `audit_url`
+  reply.** When the disk is full, the reply has the result and its cost, and
+  `warnings` names the file that could not be written. The call used to fail
+  instead, and what it had cost was not said.
 - **MCP replies are JSON without indentation.** Code that parses them needs
   no change.
 - **MCP replies leave out fields that an AI does not use.** If a script of

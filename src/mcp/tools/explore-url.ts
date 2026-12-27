@@ -24,7 +24,7 @@ import { requireString, resolvePersonaWithNotice } from "../helpers.js";
 import { withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 import { throwIfCallCancelled } from "../../core/call-scope.js";
-import { saveMcpAuditToHistory } from "../history-save.js";
+import { saveModelReport } from "../model-report.js";
 
 /**
  * The most actions one exploration may take. Each action is a model call;
@@ -103,8 +103,6 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   }
 
   const { runAudit } = await import("../../core/runner.js");
-  const { writeSpaReport } = await import("../../core/reporter-spa.js");
-  const { writeJsonReport } = await import("../../core/reporter.js");
 
   const successCriteria =
     criteriaInput.length > 0
@@ -152,11 +150,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   // finished one that found little. Write none; the reply is not sent
   // either.
   throwIfCallCancelled();
-  const runDir = path.join(outRoot, audit.run_id);
-  const jsonPath = writeJsonReport(audit, runDir);
-  const spaPath = writeSpaReport(audit, runDir, { warnings });
-  // The reply has no warnings field; a failure to save is logged.
-  await saveMcpAuditToHistory(audit);
+  const { reports, notSaved } = await saveModelReport(audit, path.join(outRoot, audit.run_id), warnings);
   const r = audit.results[0];
   return withNotice(
     stampedTextResult("ExploreUrlResult", ExploreUrlResultSchema, {
@@ -166,9 +160,9 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
       criteria_missed: r?.agent_summary?.criteria_missed,
       total_actions: r?.agent_summary?.total_actions,
       cost_usd: audit.summary.total_cost_usd,
-      report_json: jsonPath,
-      report_html: spaPath,
+      ...reports,
       ...presetFailureFields({ label: "exploration", url, audit, executionFailures }),
+      ...(notSaved.length > 0 ? { warnings: notSaved } : {}),
     }),
     personaNotice ?? null,
   );

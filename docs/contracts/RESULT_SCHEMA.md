@@ -608,6 +608,11 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   `ExtractResult`, `mocks`, `offline` and `mocked` (see "Simulated answers"
   above), `saved_test` on `ActResult` (see "Saved tests" above), and `optional_api_keys` in a tool's requirements. `EnvVarDoc.required` is
   optional: a row without it is an optional variable, and one without `default` has none.
+  `AuditUrlResult.report_json` and `report_html` are optional: a file that
+  could not be written, for example on a full disk, is left out and named in
+  `warnings`. `CalibrationReport`, `BenchmarkReport` and
+  `CalibrateCriticResult` have `warnings` for that too, and for samples that
+  got no score.
   `CompareResult.overall_winner` is now always the side that won more
   criteria. The library's results have `diagnostics` as in 2.x.
   MCP replies leave out the fields listed in "What an MCP reply leaves out"

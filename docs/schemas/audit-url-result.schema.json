@@ -89,9 +89,7 @@
       "required": [
         "cost_usd",
         "issues",
-        "critical_issues",
-        "report_json",
-        "report_html"
+        "critical_issues"
       ],
       "additionalProperties": false
     }

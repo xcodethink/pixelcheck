@@ -15,7 +15,7 @@
 import { callSignal } from "./call-scope.js";
 import { BudgetExceededError, getCostGuard, type PlannedCall } from "./cost-guard.js";
 import { reportSpent } from "./jobs/progress.js";
-import { estimateCost } from "./llm.js";
+import { estimateCost, noAnswerError } from "./llm.js";
 import { shapedForModel } from "./model-request.js";
 import { asTokenCount } from "./token-count.js";
 
@@ -120,7 +120,7 @@ function usageOf(response: { usage?: Partial<TokenUsage> | null }, planned: Plan
  * Send `request`, shaped for its model, with `send` under the cost guard, and
  * charge what the response says it used. `onUsage` gets that before it is
  * recorded, for a caller whose own total must hold the call whatever happens
- * next.
+ * next. When no answer comes, the error says so (see `noAnswerError`).
  */
 export async function chargedCall<Q extends CostedRequest, R extends { usage: TokenUsage }>(
   request: Q,
@@ -130,7 +130,12 @@ export async function chargedCall<Q extends CostedRequest, R extends { usage: To
   const shaped = shapedForModel(request);
   const planned = mostItCanUse(shaped);
   return withBudgetHeld(planned, async () => {
-    const response = await send(shaped);
+    let response: R;
+    try {
+      response = await send(shaped);
+    } catch (err) {
+      throw noAnswerError(err);
+    }
     const usage = usageOf(response, planned);
     onUsage?.(usage);
     const costUsd = chargeCompleted(request.model, usage.input_tokens, usage.output_tokens);

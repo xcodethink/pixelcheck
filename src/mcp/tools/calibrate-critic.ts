@@ -83,6 +83,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     fully_aligned_rate: gate.computed.fully_aligned_rate,
     total_cost_usd: report.total_cost_usd,
     report_dir: outDir,
+    ...(report.warnings ? { warnings: report.warnings } : {}),
   });
 }
 

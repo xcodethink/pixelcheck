@@ -412,6 +412,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A full disk no longer loses a result that was paid for.** `audit_url` and
+  `explore_url` with a model, `calibrate_critic`, `pixelcheck calibrate` and
+  `pixelcheck benchmark` failed when their report could not be written, and
+  what they had found and cost was gone. They now give both, and a warning
+  names each missing file. In `pixelcheck run`, a unit whose folder cannot be
+  made ends as failed, and the other units keep their results; the whole run
+  used to end. Other calls say that the disk is full and what to do.
+- **A model call without a network says what is wrong.** The error was only
+  `Connection error.` or `Request timed out.` It now names the network, the
+  proxy and `ANTHROPIC_BASE_URL`, or the time limit and its setting, and says
+  when the service may have charged for a request that got no answer.
+  `calibrate_critic` says when samples got no score, instead of reporting
+  that the model disagrees.
+- **Spend that could not be written to the cost ledger is added later.** It
+  counted toward the daily limit of the same process only and never reached
+  the file. The next write that works now adds it, to the day it was spent
+  on, so other processes and later runs count it too.
+- A benchmark task that ran, but whose page could not be evaluated, keeps its
+  cost. It was reported as $0.
 - **A model that declines a request is reported as that.** The reason and its
   category are now in the error. Before, a computer-use step passed without
   having done its task, `compare` called the two pages a tie, and other

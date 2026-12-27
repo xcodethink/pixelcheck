@@ -98,4 +98,6 @@ export interface CalibrationReport {
   >;
   samples: SampleAgreement[];
   total_cost_usd: number;
+  /** Samples that got no score, and report files that could not be written, with the reason. */
+  warnings?: string[];
 }
