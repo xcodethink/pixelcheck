@@ -417,8 +417,9 @@ takes neither `sites` nor `profile`.
 
 **The project's own tests.** `pixelcheck test` runs the project's own
 Playwright tests. So does the MCP tool `run_tests`, the one tool whose
-browser is not behind the guard: test files are code that runs with your
-user's rights, and a guard on their browser would not contain them. The tool
+browser, Chromium or another, is not behind the guard: test files are code
+that runs with your user's rights, and a guard on their browser would not
+contain them. The tool
 runs only tests of the folder the server was started in, and its annotations
 tell the client that it can change things, so that the client can ask you
 first. Read the tests of a project you did not write before you let anything

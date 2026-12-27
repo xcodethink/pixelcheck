@@ -12,11 +12,22 @@ import * as fs from "node:fs";
 /** The variable that names the file to write to. */
 export const PROGRESS_FILE_VARIABLE = "PIXELCHECK_TEST_PROGRESS";
 
+/** A project of the configuration. One without projects has a single one, whose name is empty. */
+export interface ProjectBrowser {
+  name: string;
+  browser: string;
+}
+
 export type ProgressLine =
-  | { total: number; projects: number }
+  | { total: number; projects: ProjectBrowser[] }
   | { outcome: string; project: string; file: string; line: number; titles: string[]; error: string | null };
 
 /** The parts of Playwright's reporter interface used here. */
+interface Project {
+  name?: string;
+  /** A device of Playwright's list names its browser as `defaultBrowserType`. */
+  use?: { browserName?: string; defaultBrowserType?: string };
+}
 interface TestCase {
   retries: number;
   location: { file: string; line: number };
@@ -38,8 +49,12 @@ export default class ProgressReporter {
     return false;
   }
 
-  onBegin(config: { projects: unknown[] }, suite: { allTests(): unknown[] }): void {
-    this.write({ total: suite.allTests().length, projects: config.projects.length });
+  onBegin(config: { projects: Project[] }, suite: { allTests(): unknown[] }): void {
+    const projects = config.projects.map(({ name = "", use }) => ({
+      name,
+      browser: use?.browserName ?? use?.defaultBrowserType ?? "chromium",
+    }));
+    this.write({ total: suite.allTests().length, projects });
   }
 
   onTestEnd(test: TestCase, result: TestResult): void {

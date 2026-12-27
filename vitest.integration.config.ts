@@ -111,6 +111,7 @@ export default defineConfig({
         "tests/integration/act-step-once.test.ts",
         "tests/integration/mcp-sessions.test.ts",
         "tests/integration/test-runner.test.ts",
+        "tests/integration/test-runner-browsers.test.ts",
         "tests/integration/mcp-run-tests.test.ts",
         "tests/integration/session-sites.test.ts",
         "tests/integration/saved-login.test.ts",

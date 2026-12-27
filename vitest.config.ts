@@ -133,6 +133,7 @@ export default defineConfig({
       "tests/integration/scripted-without-agent.test.ts",
       "tests/integration/act-step-once.test.ts",
       "tests/integration/test-runner.test.ts",
+      "tests/integration/test-runner-browsers.test.ts",
       "tests/integration/mcp-run-tests.test.ts",
       "tests/integration/mocks.test.ts",
       "tests/integration/record.test.ts",

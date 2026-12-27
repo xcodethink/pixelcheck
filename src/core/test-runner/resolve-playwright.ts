@@ -47,9 +47,9 @@ function readPackage(dir: string): Package | null {
   }
 }
 
-/** The package a file in `projectDir` would import as `name`: the nearest `node_modules` that has it. */
-function installedIn(projectDir: string, name: string): Package | null {
-  for (let dir = projectDir; ; dir = path.dirname(dir)) {
+/** The package a file in `folder` would import as `name`: the nearest `node_modules` that has it. */
+function installedIn(folder: string, name: string): Package | null {
+  for (let dir = folder; ; dir = path.dirname(dir)) {
     const found = readPackage(path.join(dir, "node_modules", name));
     if (found) return found;
     if (dir === path.dirname(dir)) return null;
@@ -97,4 +97,12 @@ export function resolvePlaywright(projectDir: string): PlaywrightCopy {
   const copy = (shared ? null : asRunner(library, "project")) ?? asRunner(readPackage(shippedDir), "pixelcheck");
   if (!copy) throw new Error(`The Playwright in ${shippedDir} has no test runner. Reinstall PixelCheck.`);
   return copy;
+}
+
+/** The `playwright-core` that `copy` drives its browsers with: its folder, or null when it is not where an import looks. */
+export function coreOf(copy: PlaywrightCopy): string | null {
+  const from = path.dirname(copy.cli);
+  // `@playwright/test` has it through `playwright`, and in old versions by itself.
+  const library = installedIn(from, "playwright");
+  return ((library && installedIn(library.dir, "playwright-core")) ?? installedIn(from, "playwright-core"))?.dir ?? null;
 }

@@ -32,12 +32,26 @@ Without one, tests are looked for in the first of these folders that exists: `te
 |---|---|
 | `tests/e2e/login.spec.ts` | Only this file, or the files in this folder. `:12` after a file runs the test on that line. The name is an exact path from the project's folder, not a pattern, and must be in the project. |
 | `--grep <pattern>` | Only tests whose title matches this regular expression. |
+| `--browser <name>` | Run in `chromium`, `firefox` or `webkit`: see [below](#which-browser). |
 | `--workers <n>` | How many tests run at the same time, 1 to 64. |
 | `--retries <n>` | Run a failed test again, up to 10 times. |
 | `--time-limit <minutes>` | Stop the whole run after this long. 10 by default, at most 30. |
 | `--update-baselines` | Accept what the pages look like now as the new baseline images. |
 
 One run at a time is allowed in a project, because two would share its web server, its test data and its baseline images.
+
+## Which browser
+
+Tests run in Chromium unless the configuration or `--browser` says otherwise. `pixelcheck install firefox` and `pixelcheck install webkit` install the others, once. WebKit is the engine of Safari, but not the same as Safari on a real iPhone. A run never downloads a browser: when it is missing, the run ends at once, with exit code 2 and the command to install it. For a project with its own Playwright that is `npx playwright install firefox`, because each version of Playwright needs a build of its own.
+
+The project's configuration decides how its tests run, and that holds for browsers too:
+
+- **It lists `projects`**: `--browser firefox` runs those that use Firefox, with their settings and the projects they depend on. When none does, nothing runs, and the message lists what there is.
+- **It has no `projects`**: `--browser` takes the place of a `browserName` in it. The other settings stay, so one that only Chromium knows, such as `channel`, makes the tests fail.
+
+The results name the browser unless it is Chromium. Images differ between browsers, so tests with `--browser firefox` have [baseline images](#baseline-images) of their own.
+
+Firefox and WebKit get an empty home folder for each start, so your own settings of them have no part in a test. Your tests and the web server keep your home folder, and so does a browser that the project gives a `HOME` itself.
 
 ## Results
 
@@ -74,7 +88,7 @@ PixelCheck counts the assertions (`expect(...)`) and the `skip` and `fixme` mark
 
 ## Letting an AI agent run them
 
-The MCP tool `run_tests` runs the same tests with the same rules, in the folder the MCP server was started in. It takes `files`, `grep`, `workers`, `retries` and `timeout_ms`, and it has no way to update baseline images. Its reply has at most ten failures and 6,000 characters; what Playwright said is marked as text that may come from a page, and passwords, tokens and card numbers from the environment and the project's `.env` files are taken out.
+The MCP tool `run_tests` runs the same tests with the same rules, in the folder the MCP server was started in. It takes `files`, `grep`, `browser`, `workers`, `retries` and `timeout_ms`, and it has no way to update baseline images. Its reply has at most ten failures and 6,000 characters; what Playwright said is marked as text that may come from a page, and passwords, tokens and card numbers from the environment and the project's `.env` files are taken out.
 
 A run that takes longer than 45 seconds replies with a `job_id` and goes on. The tool `job_status` then says how many tests have finished and which failed, and has the reply at the end; `job_cancel` stops the run. The tests stop when the MCP server ends. See [the README](../README.md#long-calls-job_status-and-job_cancel).
 
@@ -110,8 +124,8 @@ The MCP tool `act` writes its steps to a test file when it gets `save_test`: see
 
 ## What a test may do
 
-The test files are your own code. They run with your user's rights, like any script in the project: they can read files, start processes and reach any address, and the network guard of the MCP tools does not apply to them. Read tests you did not write before you run them.
+The test files are your own code. They run with your user's rights, like any script in the project: they can read files, start processes and reach any address, and the network guard of the MCP tools does not apply to them, in any browser. Read tests you did not write before you run them.
 
 The test process gets your environment and the variables of the project's `.env`, without the ones that belong to PixelCheck itself: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ADMIN_COOKIE`, `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. A test that needs one of these values needs it under another name.
 
-When a run is interrupted or reaches its time limit, its browsers, its workers and the web server it started are ended. If PixelCheck itself is killed, the run notices within a second or so and ends too.
+When a run is interrupted or reaches its time limit, its browsers, its workers and the web server it started are ended, and the browsers' temporary folders are deleted. If PixelCheck itself is killed, the run notices within a second or so and ends too.

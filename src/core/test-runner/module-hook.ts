@@ -4,17 +4,20 @@
  * processes Playwright starts, and to nothing else, so a dev server that the
  * tests start does not get it.
  *
- * It does two things:
+ * It does three things:
  *
  * - leads the names in `aliases` to the chosen copy of Playwright. The
  *   alternative, a temporary tsconfig with `paths`, replaces the tsconfig
  *   lookup of every file, so the project's own path aliases stop working
  *   unless all its tsconfig files are found and merged, and it leaves a file
  *   in the project when the run is killed;
+ * - gives Firefox and WebKit a home folder of their own, and writes down the
+ *   folders of every browser (browser-folders.ts);
  * - ends the run when the process that started it is gone. A PixelCheck that
  *   is killed outright cannot stop the run it started, which has a process
  *   group of its own.
  */
+import { folderSource } from "./browser-folders.js";
 import type { ModuleAlias } from "./resolve-playwright.js";
 
 /** How often the runner looks whether its starter is still there. */
@@ -88,7 +91,11 @@ if (!process.send) {
 }
 `;
 
-/** The value for `--import`. */
-export function runnerPreload(aliases: Record<string, ModuleAlias>): string {
-  return asModule((Object.keys(aliases).length > 0 ? aliasSource(aliases) : "") + ORPHAN_WATCH_SOURCE);
+/** The value for `--import`. `browserFolders` is where the run's browsers get their home folders. */
+export function runnerPreload(aliases: Record<string, ModuleAlias>, browserFolders?: string): string {
+  return asModule(
+    (Object.keys(aliases).length > 0 ? aliasSource(aliases) : "") +
+      (browserFolders === undefined ? "" : folderSource(browserFolders)) +
+      ORPHAN_WATCH_SOURCE,
+  );
 }

@@ -8,8 +8,8 @@
  * from what it printed.
  *
  * The test files are the project's own code and run with the user's rights:
- * the network guard of the page tools does not apply to them. PixelCheck's
- * own keys are taken out of their environment.
+ * the network guard of the page tools does not apply to them, in any
+ * browser. PixelCheck's own keys are taken out of their environment.
  */
 import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -17,15 +17,19 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
+import { newHome } from "../browser/browser-home.js";
+import { browserField, type BrowserName, type OtherBrowser } from "../browser/browser-name.js";
 import { CallCancelledError } from "../call-scope.js";
 import { FileLockTimeout, withFileLock } from "../file-lock.js";
 import { pixelcheckHome } from "../home-dir.js";
 import { PRIVATE_ENV_KEYS } from "../private-env.js";
 import { loadProjectEnvFile } from "../project-env.js";
 import { ensureReportsGitignore } from "../report-dir.js";
+import { browserAt, installAdvice, missingBrowser, NO_PROJECTS, noProjectIn, projectsIn } from "./browser-choice.js";
+import { deleteFolders } from "./browser-folders.js";
 import { runnerPreload } from "./module-hook.js";
 import { endRun } from "./process-tree.js";
-import { followProgress, progressReporter, type TestProgress } from "./progress.js";
+import { followProgress, progressReporter, readProjects, type TestProgress } from "./progress.js";
 import { PROGRESS_FILE_VARIABLE } from "./progress-reporter.js";
 import { parseReport, summarize, withoutColours, type TestRunStatus, type TestSummary } from "./report-summary.js";
 import { resolvePlaywright, type PlaywrightCopy } from "./resolve-playwright.js";
@@ -57,6 +61,8 @@ export interface RunTestsOptions {
   files?: readonly string[];
   /** Run only tests whose title matches this regular expression. */
   grep?: string;
+  /** The browser to run in: Chromium, or what the project's configuration says, unless one is named. */
+  browser?: BrowserName;
   workers?: number;
   retries?: number;
   timeLimitMs?: number;
@@ -72,6 +78,8 @@ export interface RunTestsOptions {
 
 export interface TestRun extends Omit<TestSummary, "status" | "files" | "missing_browser"> {
   status: TestRunStatus;
+  /** The browser that was named, unless it is Chromium. */
+  browser?: OtherBrowser;
   /** The assertions written in the test files of this run. */
   assertions: number;
   /** Things worth knowing that do not change the status. */
@@ -170,11 +178,19 @@ function writeOwnConfig(runDir: string, testDir: string): string {
   return file;
 }
 
-function runnerArgs(opts: RunTestsOptions, files: readonly TestFile[], config: string, runDir: string, reporter: string | null): string[] {
+function runnerArgs(
+  opts: RunTestsOptions,
+  files: readonly TestFile[],
+  config: string,
+  browserArgs: readonly string[],
+  runDir: string,
+  reporter: string | null,
+): string[] {
   return [
     "test",
     ...files.map((f) => f.filter),
     `--config=${config}`,
+    ...browserArgs,
     // Its value is optional, so another option has to follow it.
     ...(opts.updateBaselines ? ["--update-snapshots"] : []),
     `--reporter=list,json,html${reporter === null ? "" : `,${reporter}`}`,
@@ -232,6 +248,29 @@ async function waitForRunner(runner: ChildProcess, timeLimitMs: number, signal: 
   }
 }
 
+/** Starts Playwright with these arguments and waits until it has ended. A cancelled one throws. */
+type Start = (args: string[], env: NodeJS.ProcessEnv, stdio: StdioOptions) => Promise<RunnerEnd>;
+
+/** What starts `playwright` for a run in `projectDir`. The time limit is for all it starts, together. */
+function starter(playwright: PlaywrightCopy, projectDir: string, homes: string, timeLimitMs: number, signal: AbortSignal | undefined): Start {
+  const endsAt = performance.now() + timeLimitMs;
+  const preload = runnerPreload(playwright.aliases, homes);
+  return async (args, env, stdio) => {
+    const runner = spawn(process.execPath, ["--import", preload, playwright.cli, ...args], {
+      cwd: projectDir,
+      env: { ...testEnvironment(projectDir), ...env },
+      stdio,
+      // A process group of its own, so that all of it can be ended. On
+      // Windows that would open a window, and a tree is ended by its root.
+      detached: process.platform !== "win32",
+      windowsHide: true,
+    });
+    const end = await waitForRunner(runner, Math.max(0, endsAt - performance.now()), signal);
+    if (end.stoppedBy === "cancel") throw new CallCancelledError(signal?.reason);
+    return end;
+  };
+}
+
 /** `file` with forward slashes, as the tests' own names have it. */
 function slashes(file: string): string {
   return file.split(path.sep).join("/");
@@ -257,16 +296,6 @@ const NOTHING_RAN = {
   new_baselines: 0,
 };
 
-/** What to do about a browser that is not there, for the copy of Playwright that looked for it. */
-function installAdvice(playwright: PlaywrightCopy, executable: string): string {
-  if (playwright.from === "project") {
-    return `This project uses its own Playwright ${playwright.version}: run \`npx playwright install\` in it.`;
-  }
-  if (executable.includes("headless_shell")) return "Run `pixelcheck install`.";
-  if (/chromium-\d/.test(executable)) return "Run `pixelcheck install chromium`.";
-  return `Run \`npx playwright@${playwright.version} install\`.`;
-}
-
 const minutes = (ms: number): string => {
   const n = Number((ms / 60_000).toFixed(1));
   return `${n} minute${n === 1 ? "" : "s"}`;
@@ -279,14 +308,41 @@ function projectRecord(projectDir: string): string {
   return path.join(dir, createHash("sha256").update(projectDir).digest("hex").slice(0, 16));
 }
 
-/** Run with the project's lock held. */
-async function runLocked(opts: RunTestsOptions, projectDir: string, record: string): Promise<TestRun> {
+/** A pattern for test files that no path matches: only the configuration is read then. */
+const NO_FILE = "(?!)";
+
+/**
+ * What Playwright is told so that the tests run in `browser`. With a
+ * configuration of the project's, `config`, it is first asked which
+ * projects that has, which opens no browser and runs no test. The answer
+ * goes into `file`.
+ */
+async function argsForBrowser(browser: BrowserName, config: string | undefined, file: string, start: Start): Promise<string[]> {
+  if (config === undefined) return projectsIn(browser, NO_PROJECTS)!;
+  const reporter = progressReporter();
+  if (reporter !== null) {
+    const args = ["test", NO_FILE, `--config=${config}`, `--reporter=${reporter}`, "--list", "--pass-with-no-tests"];
+    await start(args, { [PROGRESS_FILE_VARIABLE]: file }, "ignore");
+  }
+  const projects = readProjects(file);
+  const args = projectsIn(browser, projects);
+  if (args === null) throw new CannotRun("error", noProjectIn(browser, projects!));
+  return args;
+}
+
+/** Run with the project's lock held. `homes` is a folder for the browsers' home folders. */
+async function runLocked(opts: RunTestsOptions, projectDir: string, record: string, homes: string): Promise<TestRun> {
   // It may have been cancelled while it waited for the lock.
   if (opts.signal?.aborted) throw new CallCancelledError(opts.signal.reason);
   const files = (opts.files ?? []).map((f) => locateFile(projectDir, f));
   const own = CONFIG_FILES.map((name) => path.join(projectDir, name)).find((file) => fs.existsSync(file));
   const testDir = own ? null : testFolder(projectDir, files);
   const playwright = resolvePlaywright(projectDir);
+  const missing = opts.browser && missingBrowser(playwright, opts.browser, projectDir);
+  if (missing) throw new CannotRun("error", missing);
+  const timeLimitMs = Math.min(MAX_TIME_LIMIT_MS, opts.timeLimitMs ?? DEFAULT_TIME_LIMIT_MS);
+  const start = starter(playwright, projectDir, homes, timeLimitMs, opts.signal);
+  const browserArgs = opts.browser === undefined ? [] : await argsForBrowser(opts.browser, own, path.join(homes, "projects.jsonl"), start);
 
   const testsDir = path.join(projectDir, "reports", "tests");
   const id = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}`;
@@ -299,44 +355,25 @@ async function runLocked(opts: RunTestsOptions, projectDir: string, record: stri
   const outputFile = path.join(runDir, "output.log");
   const output = opts.output === "file" ? fs.openSync(outputFile, "w", 0o600) : null;
   const stdio: StdioOptions = output === null ? ["ignore", "inherit", "inherit"] : ["ignore", output, output];
-  const timeLimitMs = Math.min(MAX_TIME_LIMIT_MS, opts.timeLimitMs ?? DEFAULT_TIME_LIMIT_MS);
   const reporter = opts.onProgress ? progressReporter() : null;
   const progressFile = path.join(runDir, "progress.jsonl");
   const stopFollowing = reporter === null ? undefined : followProgress(progressFile, projectDir, opts.onProgress!);
   let end: RunnerEnd;
   try {
-    const runner = spawn(
-      process.execPath,
-      [
-        "--import",
-        runnerPreload(playwright.aliases),
-        playwright.cli,
-        ...runnerArgs(opts, files, own ?? writeOwnConfig(runDir, testDir!), runDir, reporter),
-      ],
-      {
-        cwd: projectDir,
-        env: {
-          ...testEnvironment(projectDir),
-          ...reporterEnv(runDir),
-          ...(reporter === null ? {} : { [PROGRESS_FILE_VARIABLE]: progressFile }),
-        },
-        stdio,
-        // A process group of its own, so that all of it can be ended. On
-        // Windows that would open a window, and a tree is ended by its root.
-        detached: process.platform !== "win32",
-        windowsHide: true,
-      },
+    end = await start(
+      runnerArgs(opts, files, own ?? writeOwnConfig(runDir, testDir!), browserArgs, runDir, reporter),
+      { ...reporterEnv(runDir), ...(reporter === null ? {} : { [PROGRESS_FILE_VARIABLE]: progressFile }) },
+      stdio,
     );
-    end = await waitForRunner(runner, timeLimitMs, opts.signal);
   } finally {
     stopFollowing?.();
     if (output !== null) fs.closeSync(output);
   }
-  if (end.stoppedBy === "cancel") throw new CallCancelledError(opts.signal?.reason);
 
   const results = readText(path.join(runDir, "results.json"));
   const report = results === null ? null : parseReport(results);
   const about = {
+    ...browserField(opts.browser),
     playwright: { version: playwright.version, from: playwright.from },
     report: fromProject("report/index.html"),
     results: fromProject("results.json"),
@@ -373,7 +410,7 @@ async function runLocked(opts: RunTestsOptions, projectDir: string, record: stri
         "Look at the images before you commit them; the next run compares with them.",
     );
   }
-  if (missing_browser) summary.error += ` ${installAdvice(playwright, missing_browser)}`;
+  if (missing_browser) summary.error += ` ${installAdvice(playwright, browserAt(missing_browser))}`;
   if (summary.status === "no_tests" && summary.skipped === 0) {
     const asked = [
       ...(files.length > 0 ? [`the files ${files.map((f) => slashes(f.file)).join(", ")}`] : []),
@@ -400,11 +437,19 @@ export async function runTests(opts: RunTestsOptions): Promise<TestRun> {
   const projectDir = fs.realpathSync(opts.projectDir);
   const record = projectRecord(projectDir);
   const refused = (status: "no_tests" | "error", error: string): TestRun => ({
-    ...NOTHING_RAN, status, error, assertions: 0, notes: [], playwright: null, report: null, results: null,
+    ...NOTHING_RAN, ...browserField(opts.browser), status, error, assertions: 0, notes: [], playwright: null, report: null, results: null,
   });
   try {
     // Two runs at once would share the web server, the test data and the baseline images.
-    return await withFileLock(`${record}.lock`, () => runLocked(opts, projectDir, record), {
+    const locked = async (): Promise<TestRun> => {
+      const homes = newHome();
+      try {
+        return await runLocked(opts, projectDir, record, homes);
+      } finally {
+        await deleteFolders(homes);
+      }
+    };
+    return await withFileLock(`${record}.lock`, locked, {
       timeoutMs: PREVIOUS_RUN_WAIT_MS,
       staleAfterMs: 60_000,
       refreshMs: 10_000,
