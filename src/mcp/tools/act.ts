@@ -288,12 +288,18 @@ function tabNumber(s: Record<string, unknown>, i: number): number | undefined {
   throw new Error(`steps[${i}].index must be the number of a tab, from 0`);
 }
 
+/** A selector as it was given. An element's number would be looked for as a tag, for as long as the step may wait. */
+function notANumber(selector: string, at: string, instead: string): string {
+  if (!/^(?:f\d+)?e\d+$/.test(selector)) return selector;
+  throw new Error(`${at} is ${selector}, the number of an element in a list, not a CSS selector: give ${instead} in its place.`);
+}
+
 /** How a step, or one end of a drag, names its element. That it does so in one way is checked with the whole list ({@link checkTargets}). */
 function target(s: Record<string, unknown>, at: string): PossibleTarget {
   // Some callers fill in every field: an empty one says nothing.
   const given = (value: unknown): boolean => value !== undefined && value !== null && value !== "";
   return {
-    ...(given(s.selector) ? { selector: requireString(s.selector, `${at}.selector`) } : {}),
+    ...(given(s.selector) ? { selector: notANumber(requireString(s.selector, `${at}.selector`), `${at}.selector`, `"ref": ${JSON.stringify(s.selector)}`) } : {}),
     ...(given(s.ref) ? { ref: requireString(s.ref, `${at}.ref`) } : {}),
     ...(given(s.find) ? { find: findBy(s.find, `${at}.find`) } : {}),
   };
@@ -307,7 +313,7 @@ function findBy(value: unknown, at: string): FindBy {
 
 function dragEnd(value: unknown, at: string): DragEnd {
   const end = asObject(value);
-  return end ? (target(end, at) as Exclude<DragEnd, string>) : requireString(value, at);
+  return end ? (target(end, at) as Exclude<DragEnd, string>) : notANumber(requireString(value, at), at, `{"ref": ${JSON.stringify(value)}}`);
 }
 
 function coerceStep(s: Record<string, unknown>, i: number): ActStep {

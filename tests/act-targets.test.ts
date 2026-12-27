@@ -66,6 +66,18 @@ describe("the steps a call may give", () => {
     expect(await run({ type: "click", ref: "e8" })).toContain("only holds in a session");
   });
 
+  it("refuses a number given as a selector at once, and says where it goes", async () => {
+    const run = async (step: object): Promise<string> => {
+      captured.steps = [];
+      return actTool.handler({ url: "http://8.8.8.8/", steps: [step] }).then(() => "taken", String);
+    };
+    expect(await run({ type: "click", selector: "e5" })).toContain('steps[0].selector is e5, the number of an element in a list, not a CSS selector: give "ref": "e5" in its place.');
+    expect(await run({ type: "fill", selector: "f1e5", value: "x" })).toContain('give "ref": "f1e5" in its place');
+    expect(await run({ type: "drag", from: "e5", to: "#b" })).toContain('steps[0].from is e5, the number of an element in a list, not a CSS selector: give {"ref": "e5"} in its place.');
+    expect(await run({ type: "drag", from: "#a", to: { selector: "e5" } })).toContain('steps[0].to.selector is e5');
+    for (const selector of ["#e5", ".e5", "em", "e5 > a", "e5-card", "text=e5"]) expect(await run({ type: "click", selector }), selector).toBe("taken");
+  });
+
   it("gives a call the time its steps may look for an element", () => {
     const wait = (...steps: object[]): number => callTimeLimit(actTool, { url: "http://8.8.8.8/", steps })!.pageWaitMs - 30_000;
     expect(wait({ type: "click", selector: "#a" })).toBe(30_000);
