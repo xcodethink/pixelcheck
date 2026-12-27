@@ -116,5 +116,9 @@ With \`--json\` every command prints one object: \`ok\`, \`exit_code\`, \`result
   a command, and when the terminal is closed.
 - Use test accounts. To keep a sign-in for later: \`pixelcheck open <url> --site
   <site> --profile <name>\`.
+- In a browser opened that way, \`pixelcheck fill <element> --secret <name>\` types
+  a password without showing it to you, and with \`--username\` the user name kept
+  with it. Only your user can add one, in a terminal of their own: \`pixelcheck
+  secret add <name> --site <address of the sign-in page>\`.
 `;
 }

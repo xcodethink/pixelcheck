@@ -98,6 +98,11 @@ function given(args: Record<string, unknown>): Record<string, unknown> {
 /** What a tool says when the call, or the machine, is at fault and not the page. */
 const NOT_THE_PAGE = /was not run: its arguments|failed: (?:Invalid arguments|steps\[)|^unknown tool: |is turned off in this server|browser(?: \([^)]*\))? is not installed|The browser cannot start/;
 
+const AS_COMMANDS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bPass url\b/, "pixelcheck open <url>"],
+  [/\bPass a new `session` name with both\b/, "pixelcheck open <url> --site <site> --profile <name> --session <new name>"],
+];
+
 export function exitCodeOf(reply: ToolResult<ToolContent>): 0 | 1 | 2 {
   if (!reply.isError) return 0;
   return reply.content.some((block) => block.type === "text" && NOT_THE_PAGE.test(block.text)) ? 2 : 1;
@@ -106,8 +111,8 @@ export function exitCodeOf(reply: ToolResult<ToolContent>): 0 | 1 | 2 {
 function printReply(reply: ToolResult<ToolContent>, notices: string[], asJson: boolean, io: StepIo): number {
   const exit = exitCodeOf(reply);
   const texts = reply.content.map((block) => (block.type === "text" ? block.text : "An image was left out. It is in the file the reply names."));
-  // What the tools say to a caller that passes `url`.
-  if (reply.isError && texts.some((text) => /\bPass url\b/.test(text))) texts.push("As a command: pixelcheck open <url>");
+  // What the tools say to a caller that passes arguments.
+  if (reply.isError) for (const [said, command] of AS_COMMANDS) if (texts.some((text) => said.test(text))) texts.push(`As a command: ${command}`);
   if (!asJson) {
     io.out([...notices, ...texts].join("\n"));
     return exit;
@@ -275,9 +280,18 @@ export function addStepCommands(program: Command, io: StepIo): void {
 
   add("fill", "Put text into a field, in place of what is in it")
     .argument("<element>", ELEMENT)
-    .argument("<text>", "The text")
+    .argument("[text]", "The text")
+    .option("--secret <name>", "In place of a text: the password your user added with `pixelcheck secret add`. You are not shown it. Needs a browser opened with --profile")
+    .option("--username", "With --secret: the user name that is kept with the password")
     .option(...LIMIT)
-    .action(call((on: string, value: string, o: Common) => act(o, { type: "fill", ...element(on), value })));
+    .action(
+      call((on: string, value: string | undefined, o: Common & { secret?: string; username?: boolean }) => {
+        if ((value === undefined) === (o.secret === undefined)) throw new UsageError("fill takes a text, or --secret <name>.");
+        if (o.username && o.secret === undefined) throw new UsageError("--username goes with --secret <name>.");
+        if (o.secret === undefined) return act(o, { type: "fill", ...element(on), value });
+        return act(o, { type: "fill_secret", ...element(on), secret: o.secret, field: o.username ? "username" : "password" });
+      }),
+    );
 
   add("select", "Choose an option of a select element by its text")
     .argument("<element>", ELEMENT)

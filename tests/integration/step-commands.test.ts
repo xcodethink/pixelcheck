@@ -25,6 +25,7 @@ import { startRealServer, waitUntil } from "../helpers/real-server.js";
 
 const PIXELCHECK = path.resolve("dist/bin.js");
 const POSIX = process.platform !== "win32";
+const PASSWORD = "hunter2-secret";
 /** No browser may be left longer than this. */
 const GONE_WITHIN_MS = 5_000;
 
@@ -35,6 +36,8 @@ const PAGES: Record<string, string> = {
     <button onclick="document.title = confirm('Sure?') ? 'deleted' : 'kept'">Delete</button>
     <p id="total" style="margin-top:1500px">Total 12</p><a href="/terms">Terms</a>`,
   "/terms": "<title>Terms</title><h1>Terms</h1>",
+  "/login": `<title>Sign in</title><h1>Sign in</h1><label>Email <input id="user" type="email"></label>
+    <label>Password <input id="pw" type="password" oninput="document.title = this.value.length + ' characters'"></label>`,
 };
 
 let site: http.Server;
@@ -176,6 +179,33 @@ describe("a command", () => {
     expect(await title()).toBe("saved Riga");
     expect(daemons()).toHaveLength(1);
   }, 60_000);
+
+  it.runIf(POSIX)("types a password without showing it", async () => {
+    // Stands in for 1Password's program.
+    const programs = path.join(home, "programs");
+    fs.mkdirSync(programs, { recursive: true });
+    fs.writeFileSync(path.join(programs, "op"), `#!/bin/sh\ncase "$3" in */password) printf %s '${PASSWORD}' ;; *) printf %s ana@shop.example ;; esac\n`, { mode: 0o700 });
+    const secret = { name: "shop", site: origin, fields: ["username", "password"], source: { kind: "1password", item: "op://Private/Shop" } };
+    fs.writeFileSync(path.join(home, "secrets.json"), JSON.stringify({ version: 1, secrets: [secret] }));
+    const env = { PATH: `${programs}${path.delimiter}${process.env.PATH}` };
+
+    await pixelcheck(["open", `${origin}/login`], { env });
+    const refused = await pixelcheck(["fill", "#pw", "--secret", "shop"], { env });
+    expect(refused.code).toBe(1);
+    expect(refused.out).toMatch(/As a command: pixelcheck open <url> --site <site> --profile <name>/);
+
+    const named = ["--session", "signed-in"];
+    await pixelcheck(["open", `${origin}/login`, "--site", new URL(origin).host, "--profile", "shop", ...named], { env });
+    const replies = [
+      await pixelcheck(["fill", "#user", "--secret", "shop", "--username", ...named], { env }),
+      await pixelcheck(["fill", 'textbox "Password"', "--secret", "shop", ...named], { env }),
+      await pixelcheck(["see", ...named], { env }),
+    ];
+    expect(replies.map((r) => [r.code, r.err])).toEqual([[0, ""], [0, ""], [0, ""]]);
+    // It is in the field.
+    expect(replies[2]!.out).toContain(`${PASSWORD.length} characters`);
+    expect(JSON.stringify(replies)).not.toContain(PASSWORD);
+  }, 90_000);
 
   it("replies as the MCP server does", async () => {
     const server = await startRealServer(path.join(home, "mcp"), {}, project);

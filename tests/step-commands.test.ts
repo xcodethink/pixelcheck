@@ -87,6 +87,8 @@ describe("the call of a command", () => {
     [["click", "e3"], { type: "click", ref: "e3" }],
     [["click", "e3", "--on-dialog", "accept", "--prompt-text", "x"], { type: "click", ref: "e3", on_dialog: "accept", prompt_text: "x" }],
     [["fill", "#a", ""], { type: "fill", selector: "#a", value: "" }],
+    [["fill", "e3", "--secret", "shop"], { type: "fill_secret", ref: "e3", secret: "shop", field: "password" }],
+    [["fill", "e3", "--secret", "shop", "--username"], { type: "fill_secret", ref: "e3", secret: "shop", field: "username" }],
     [["select", "e3", "One"], { type: "select", ref: "e3", label: "One" }],
     [["select", "e3", "One", "Two"], { type: "select", ref: "e3", label: ["One", "Two"] }],
     [["press", "Enter"], { type: "press", key: "Enter" }],
@@ -133,7 +135,7 @@ describe("the call of a command", () => {
   it("is one the tool accepts", async () => {
     const commands = [
       "open http://a.test --headed --browser webkit --viewport 390x844 --persona ana --locale vi-VN --timezone Asia/Tokyo --site a.test --profile p --full-page --wait-for #x --timeout 500 --goal x",
-      "see --zoom #a", "click e3 --on-dialog accept --prompt-text x --timeout 5", "fill e3 x", "select e3 a b", "press Enter e3", "hover e3", "upload e3 a.png",
+      "see --zoom #a", "click e3 --on-dialog accept --prompt-text x --timeout 5", "fill e3 x", "fill e3 --secret shop --username", "select e3 a b", "press Enter e3", "hover e3", "upload e3 a.png",
       "scroll e3 --by 5", "wait 5", "wait #a --state hidden", "back", "tab 1", "sessions", "close",
     ];
     for (const command of commands) {
@@ -148,6 +150,9 @@ describe("a command that is wrong", () => {
   it.each([
     [["wait", "e3"], /CSS selector, or milliseconds/],
     [["click", "Sign in"], /names no element/],
+    [["fill", "e3"], /a text, or --secret/],
+    [["fill", "e3", "x", "--secret", "shop"], /a text, or --secret/],
+    [["fill", "e3", "x", "--username"], /goes with --secret/],
     [["open", "http://a.test", "--viewport", "390"], /such as 390x844/],
     [["scroll", "--by", "far"], /--by takes a number/],
     [["act", "nope"], /This is not JSON/],

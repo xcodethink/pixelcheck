@@ -22,7 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `back`, `tab`, `act`, `sessions` and `close`, and `call` for any other MCP
   tool. They print what the MCP tools reply, or one JSON object with `--json`,
   and exit with 0 (done), 1 (not done) or 2 (the command or its surroundings
-  were wrong). A background program for each project keeps the browser. It
+  were wrong). `fill --secret <name>` types a password that you keep in your
+  password store, without showing it. A background program for each project keeps the browser. It
   listens on a local socket only its user can open. No browser is left when it
   is killed, when the terminal is closed, or after 30 minutes without a
   command; `pixelcheck close --all` closes all at once. `pixelcheck skills get`

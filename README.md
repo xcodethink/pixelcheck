@@ -1158,6 +1158,8 @@ Your agent then fills it in by its name, with the step `fill_secret`, and is not
 }
 ```
 
+From a shell the same is `pixelcheck fill <element> --secret shop-test`, with `--username` for the user name, in a browser opened with `--site` and `--profile`.
+
 - **Only on its site.** Right before it types, PixelCheck checks the address of the page or frame the field is in: protocol, name and port have to be those of `--site`. On any other page, or when the page goes on to another one meanwhile, nothing is typed. No option changes that.
 - **Only into a field for it**: a password into a password field or a field for a code, a user name into a field for a user name, an email address or a phone number.
 - **Only in a `session` with a `profile`** and its `sites`, so that the sign-in is saved and the password is seldom needed.
