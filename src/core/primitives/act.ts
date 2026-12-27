@@ -31,11 +31,11 @@
 
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { type BrowserContext, type JSHandle, type Page } from "playwright";
 
 import { requireAgentComponent } from "../agent-component.js";
+import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
 import { findPageProblem, type PageProblem } from "../block-page.js";
 import { sentBeforeClosing, sentBeforeTimeout, TIMEOUT_MAYBE_APPLIED, UnconfirmedKeyError } from "../action-timeout.js";
@@ -396,11 +396,7 @@ export const DEFAULT_CRITIC_MODEL: string = DEFAULT_MODELS.critic;
 export function defaultArtifactsRoot(): string {
   const envDir = process.env.AUDIT_ACTS_DIR;
   if (envDir && envDir.length > 0) return envDir;
-  const home =
-    process.env.PIXELCHECK_HOME ??
-    process.env.AUDIT_HOME ??
-    path.join(os.homedir(), ".pixelcheck");
-  return path.join(home, "acts");
+  return path.join(pixelcheckHome(), "acts");
 }
 
 /** Pick the engine for a given step list. */

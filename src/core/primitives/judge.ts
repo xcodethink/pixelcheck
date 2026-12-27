@@ -25,8 +25,8 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as os from "node:os";
 
+import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
 import { DEFAULT_MODELS } from "../models.js";
 import type { PageProblem } from "../block-page.js";
@@ -171,11 +171,7 @@ export const DEFAULT_RUBRICS: JudgeRubricKind[] = ["aesthetic"];
 export function defaultJudgeArtifactsRoot(): string {
   const envDir = process.env.AUDIT_JUDGES_DIR;
   if (envDir && envDir.length > 0) return envDir;
-  const home =
-    process.env.PIXELCHECK_HOME ??
-    process.env.AUDIT_HOME ??
-    path.join(os.homedir(), ".pixelcheck");
-  return path.join(home, "judges");
+  return path.join(pixelcheckHome(), "judges");
 }
 
 function makeRunDir(root: string): string {

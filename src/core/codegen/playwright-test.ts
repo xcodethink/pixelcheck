@@ -245,7 +245,8 @@ class TestWriter {
   private data(value: unknown, what: string, name = ""): string {
     if (typeof value === "string") return this.named(name, value, what);
     if (Array.isArray(value)) return `[${value.map((v) => this.data(v, what, name)).join(", ")}]`;
-    if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+    if (typeof value === "boolean" || Number.isFinite(value)) return String(value);
+    if (value === null || typeof value !== "object") return "null";
     return objectCode(
       Object.entries(value).flatMap(([key, v]) => {
         if (v === undefined) return [];

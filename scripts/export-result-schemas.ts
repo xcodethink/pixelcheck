@@ -377,7 +377,7 @@ function main(): void {
 
   const index = {
     $schema: "http://json-schema.org/draft-07/schema#",
-    title: "AI Browser Auditor — result schemas index",
+    title: "PixelCheck result schemas",
     "x-result-schema-version": RESULT_SCHEMA_VERSION,
     description:
       "Index of every public result schema. Generated from src/core/result-schema.ts; do not edit by hand. See docs/contracts/RESULT_SCHEMA.md for the SemVer policy.",

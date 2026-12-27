@@ -44,6 +44,7 @@ steps:
 | `wait_for` | Wait for selector / text / time | Playwright | no |
 | `assert_visual` | Vision critic scores screenshot | Claude vision | yes |
 | `assert_dom` | Deterministic DOM check | Playwright | no |
+| `assert_a11y` | Accessibility check against WCAG | axe-core | no |
 | `check_email` | Wait for an email in the temp inbox | mail.tm | no |
 | `screenshot` | Explicit checkpoint capture | Playwright | no |
 | `computer_use` | Full Computer Use task | Computer Use API | yes |
@@ -150,7 +151,8 @@ result can go into a URL, an `act` instruction, an email assertion or a
 `computer_use` task. A step declaring
 
 ```yaml
-- action: visit
+- id: open
+  type: visit
   url: https://example.test/?k=${env.AWS_SECRET_ACCESS_KEY}
 ```
 

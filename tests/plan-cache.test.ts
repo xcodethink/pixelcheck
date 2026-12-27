@@ -143,6 +143,18 @@ describe("PlanCache", () => {
     c2.close();
   });
 
+  it("storing a plan deletes the expired ones of every site", () => {
+    const file = path.join(tmpDir, "expiring.db");
+    const old = new PlanCache({ dbPath: file, ttlSeconds: -1 });
+    old.store({ ...baseInput, start_url: "https://other.example/" }, mkPlan("expired"));
+    old.close();
+    const now = new PlanCache({ dbPath: file });
+    now.store(baseInput, mkPlan("fresh"));
+    expect(now.size()).toBe(1);
+    expect(now.lookup(baseInput)?.plan.id).toBe("fresh");
+    now.close();
+  });
+
   it("disabled cache is a no-op", () => {
     const disabled = new PlanCache({ dbPath: path.join(tmpDir, "disabled.db"), disabled: true });
     disabled.store(baseInput, mkPlan());

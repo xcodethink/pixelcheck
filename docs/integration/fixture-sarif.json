@@ -114,10 +114,16 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "audit/a11y-fixture/us-desktop"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
           ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "b74c91c970d47719:1"
+          },
           "properties": {
             "severity": "high",
             "scenario_id": "a11y-fixture",
@@ -140,10 +146,16 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "audit/a11y-fixture/us-desktop"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
           ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "1f9080e9977aac4f:1"
+          },
           "properties": {
             "severity": "high",
             "scenario_id": "a11y-fixture",
@@ -166,10 +178,16 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "audit/a11y-fixture/us-desktop"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
           ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e845c8256a89dda6:1"
+          },
           "properties": {
             "severity": "medium",
             "scenario_id": "a11y-fixture",
@@ -192,10 +210,16 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "audit/a11y-fixture/us-desktop"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
           ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "8cfe09fef874a887:1"
+          },
           "properties": {
             "severity": "high",
             "scenario_id": "a11y-fixture",
@@ -218,10 +242,16 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "audit/a11y-fixture/us-desktop"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
           ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "50bdc856fd8c5f84:1"
+          },
           "properties": {
             "severity": "high",
             "scenario_id": "a11y-fixture",
@@ -244,10 +274,16 @@
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "audit/a11y-fixture/us-desktop"
+                },
+                "region": {
+                  "startLine": 1
                 }
               }
             }
           ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "3ff1a0632daa39e7:1"
+          },
           "properties": {
             "severity": "medium",
             "scenario_id": "a11y-fixture",
@@ -265,6 +301,7 @@
         "project_name": "wcag-fixture",
         "base_url": "file:///tests/fixtures/a11y-broken-page.html",
         "summary": {
+          "planned": 1,
           "total": 1,
           "pass": 0,
           "pass_with_issues": 0,

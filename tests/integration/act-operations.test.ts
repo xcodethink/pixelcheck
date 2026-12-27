@@ -62,6 +62,7 @@ const PAGES: Record<string, string> = {
   "/links": `<title>Links</title><h1>Links</h1>
     <a id="report" href="/report" target="_blank">Open report</a>
     <a id="slow" href="/slow-report" target="_blank">Slow report</a>
+    <button id="gone" onclick="const tab = window.open('/half'); setTimeout(() => tab.close(), 150)">Gone</button>
     <a id="file" href="/export.csv">Export</a>
     <a id="file-tab" href="/export.csv" target="_blank">Export in a tab</a>
     <a id="next" href="/next">Next</a>
@@ -89,6 +90,12 @@ beforeAll(async () => {
     if (req.url === "/export.csv") {
       res.writeHead(200, { "content-type": "text/csv", "content-disposition": 'attachment; filename="sales-2026.csv"' });
       res.end("a,b\n1,2\n");
+      return;
+    }
+    if (req.url === "/half") {
+      // A page that never ends, so that its tab is closed while it is still coming.
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.write("<!doctype html><title>Half</title><p>The first half</p>");
       return;
     }
     const answer = (): void => {
@@ -310,6 +317,18 @@ describe("tabs", () => {
     const r = await run("/links", [{ type: "click", selector: "#slow" }, { type: "wait", ms: 1 }]);
     expect(output(r).opened_tabs).toEqual([{ index: 1, title: "Slow report", url: `${base}/slow-report` }]);
     expect(output(r, 1)).toBeUndefined();
+  });
+
+  it("does not go on waiting for a tab that was closed while its page was coming", async () => {
+    const asked = hits;
+    const began = performance.now();
+    const r = await run("/links", [{ type: "click", selector: "#gone" }, { type: "wait", ms: 1 }, { type: "wait", ms: 1 }, { type: "wait", ms: 1 }]);
+    const took = performance.now() - began;
+    expect(r.status).toBe("ok");
+    expect(hits - asked).toBeGreaterThanOrEqual(2); // the page, and the tab it opened
+    expect(r.steps.map((s) => s.output)).toEqual([undefined, undefined, undefined, undefined]);
+    // Waiting its full 3 s after each step, the call takes over 12 s.
+    expect(took).toBeLessThan(8_000);
   });
 
   it("after a switch the steps, the page fields and the console are the new tab's", async () => {

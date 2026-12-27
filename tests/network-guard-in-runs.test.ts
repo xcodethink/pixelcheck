@@ -29,6 +29,7 @@ import { AuditRunSchema } from "../src/core/result-schema.js";
 import { ProjectConfigSchema, ScenarioSchema, type AuditRun, type NetworkGuardSummary, type Scenario } from "../src/core/types.js";
 import { preflightUrls } from "../src/core/url-preflight.js";
 import { hostIsOpen, writtenUrls } from "../src/core/written-urls.js";
+import { redirectOf, redirectTo } from "./helpers/redirects.js";
 
 const personas = loadPersonas(resolveBundledPersonasDir()!);
 const persona = defaultPersona(personas);
@@ -64,7 +65,7 @@ beforeEach(async () => {
   hits = [];
   server = http.createServer((req, res) => {
     hits.push(req.url!);
-    const to = new URL(req.url!, "http://x").searchParams.get("to");
+    const to = redirectOf(req.url);
     if (to) res.writeHead(302, { location: to }).end();
     else res.end("ok");
   });
@@ -135,8 +136,8 @@ describe("the address check before a run", () => {
   };
 
   it("asks for the addresses written, and follows a redirect between them", async () => {
-    expect(await check(scenario([{ type: "visit", url: `${base}/a` }, { type: "visit", url: `${base}/?to=/b` }]))).toEqual([]);
-    expect(hits.sort()).toEqual(["/?to=/b", "/a", "/b"]);
+    expect(await check(scenario([{ type: "visit", url: `${base}/a` }, { type: "visit", url: `${base}/?to=${redirectTo("/b")}` }]))).toEqual([]);
+    expect(hits.sort()).toEqual(["/?to=%2Fb", "/a", "/b"]);
   });
 
   it("stops at a redirect to an address nobody wrote, once, and says how to allow it", async () => {
@@ -147,7 +148,7 @@ describe("the address check before a run", () => {
     await new Promise<void>((r) => inner.listen(0, "127.0.0.1", r));
     const port = (inner.address() as net.AddressInfo).port;
     try {
-      const url = `${base}/?to=${encodeURIComponent(`http://localhost:${port}/`)}`;
+      const url = `${base}/?to=${redirectTo(`http://localhost:${port}/`)}`;
       const issues = await check(scenario([{ type: "visit", url }]));
       expect(issues).toHaveLength(1);
       expect(issues[0]).toMatchObject({ url, status: "error" });
@@ -162,11 +163,11 @@ describe("the address check before a run", () => {
 
   it("goes where it went before without a guard", async () => {
     const run = await RunGuard.prepare("off", [persona]);
-    const issues = await preflightUrls([{ scenario: scenario([{ type: "visit", url: `${base}/?to=/b` }]), persona }], {
+    const issues = await preflightUrls([{ scenario: scenario([{ type: "visit", url: `${base}/?to=${redirectTo("/b")}` }]), persona }], {
       guard: { run, urls: () => [] },
     });
     expect(issues).toEqual([]);
-    expect(hits).toEqual(["/?to=/b", "/b"]);
+    expect(hits).toEqual(["/?to=%2Fb", "/b"]);
   });
 });
 

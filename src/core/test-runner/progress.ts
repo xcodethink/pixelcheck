@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { ProgressLine } from "./progress-reporter.js";
+import type { ProgressLine, ProjectBrowser } from "./progress-reporter.js";
 import { plainError } from "./report-summary.js";
 
 /** How often the file is looked at. */
@@ -31,6 +31,16 @@ export function progressReporter(): string | null {
   return file.includes(",") || !fs.existsSync(file) ? null : file;
 }
 
+/** The projects the reporter wrote to `file` first, or null when it did not. */
+export function readProjects(file: string): ProjectBrowser[] | null {
+  try {
+    const first = JSON.parse(fs.readFileSync(file, "utf8").split("\n", 1)[0]!) as Partial<Extract<ProgressLine, { total: number }>>;
+    return Array.isArray(first.projects) ? first.projects : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Follow the lines written to `file`, and call `onProgress` when there are
  * new ones. Returns a function that reads the last of them, stops, and
@@ -44,7 +54,7 @@ export function followProgress(file: string, projectDir: string, onProgress: (pr
   const add = (line: ProgressLine): void => {
     if ("total" in line) {
       progress.total = line.total;
-      manyProjects = line.projects > 1;
+      manyProjects = line.projects.length > 1;
       return;
     }
     if (line.outcome === "expected") progress.passed++;

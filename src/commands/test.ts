@@ -6,6 +6,7 @@
  * test failed, 2 the tests could not be run or none was found, 130 the run
  * was interrupted.
  */
+import { BROWSER_NAMES, BROWSER_TITLE, checkBrowser, type BrowserName } from "../core/browser/browser-name.js";
 import { CallCancelledError } from "../core/call-scope.js";
 import { initTests } from "../core/test-runner/init.js";
 import { MAX_TIME_LIMIT_MS, runTests, type TestRun } from "../core/test-runner/run.js";
@@ -13,6 +14,7 @@ import { MAX_TIME_LIMIT_MS, runTests, type TestRun } from "../core/test-runner/r
 export interface TestCommandOptions {
   init?: boolean;
   grep?: string;
+  browser?: string;
   workers?: string;
   retries?: string;
   timeLimit?: string;
@@ -43,6 +45,16 @@ function numberOption(flag: string, value: string | undefined, min: number, max:
   return n;
 }
 
+/** The browser an option names, or a sentence saying what it takes. */
+function browserOption(value: string | undefined): { browser?: BrowserName } | string {
+  try {
+    return { browser: checkBrowser(value) };
+  } catch {
+    const [last, ...others] = [...BROWSER_NAMES].reverse();
+    return `--browser takes ${others.reverse().join(", ")} or ${last}, not ${JSON.stringify(value)}.`;
+  }
+}
+
 function init(projectDir: string, io: TestCommandIo): number {
   const { created, kept } = initTests(projectDir);
   for (const file of created) io.out(`Created ${file}`);
@@ -60,7 +72,7 @@ export function runLines(run: TestRun): string[] {
   const counts = [`${passed} passed`, `${failed} failed`, `${flaky} flaky`, `${skipped} skipped`];
   if (did_not_run > 0) counts.push(`${did_not_run} did not run`);
   const by = run.playwright
-    ? ` (Playwright ${run.playwright.version}, ${run.playwright.from === "project" ? "the project's own" : "PixelCheck's"})`
+    ? `${run.browser ? ` in ${BROWSER_TITLE[run.browser]}` : ""} (Playwright ${run.playwright.version}, ${run.playwright.from === "project" ? "the project's own" : "PixelCheck's"})`
     : "";
   return [
     ...(run.playwright ? [`${counts.join(", ")}${by}`] : []),
@@ -83,7 +95,8 @@ export async function testCommand(
   const workers = numberOption("--workers", opts.workers, 1, 64);
   const retries = numberOption("--retries", opts.retries, 0, 10);
   const limit = numberOption("--time-limit", opts.timeLimit, 0.1, MAX_TIME_LIMIT_MS / 60_000, false);
-  for (const wrong of [workers, retries, limit]) {
+  const browser = browserOption(opts.browser);
+  for (const wrong of [workers, retries, limit, browser]) {
     if (typeof wrong !== "string") continue;
     io.err(wrong);
     return 2;
@@ -99,6 +112,7 @@ export async function testCommand(
       projectDir,
       files,
       grep: opts.grep,
+      ...(browser as Exclude<typeof browser, string>),
       workers: workers as number | undefined,
       retries: retries as number | undefined,
       timeLimitMs: limit === undefined ? undefined : Math.round((limit as number) * 60_000),

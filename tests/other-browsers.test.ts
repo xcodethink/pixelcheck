@@ -203,7 +203,10 @@ describe("launchOther", () => {
 
     const guarded = runWithNetGuard(policyFromEnv(), () => start({}, undefined, "webkit"));
     const { given, browser } = await guarded.result;
-    expect(JSON.parse(settings(given)!.split("=")[1]!)).toEqual({ PeerConnectionEnabled: false, WebTransportEnabled: false });
+    // It does not start when told of a setting it lacks, as it lacks the one for WebRTC on Windows.
+    expect(JSON.parse(settings(given)!.split("=")[1]!)).toEqual(
+      process.platform === "win32" ? { WebTransportEnabled: false } : { PeerConnectionEnabled: false, WebTransportEnabled: false },
+    );
     expect(given.firefoxUserPrefs).toBeUndefined();
     expect(given.env!.HOME).toContain("pixelcheck-home-");
     await browser.close();
@@ -215,5 +218,21 @@ describe("launchOther", () => {
     const { given, browser } = await runInCallScope(new AbortController().signal, () => start());
     expect(given.args!.some((a) => a.startsWith("--pixelcheck-launch-id="))).toBe(true);
     await browser.close();
+  });
+
+  it("carries its marks in the environment where WebKit does not start with a switch it does not know", async () => {
+    plant("webkit");
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    try {
+      const { given, browser } = await runInCallScope(new AbortController().signal, () => start({}, undefined, "webkit"));
+      expect(given.args).toEqual([]);
+      const marks = given.env!.PIXELCHECK_PROCESS_MARKS!;
+      expect(marks).toMatch(/^--pixelcheck-launch-id=[0-9a-f]{16} --pixelcheck-home=\S+$/);
+      expect(marks).toContain(path.basename(given.env!.HOME!));
+      await browser.close();
+      await homeCleared(browser);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

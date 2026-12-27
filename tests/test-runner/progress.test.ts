@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { reportProgress } from "../../src/core/jobs/progress.js";
 import { Jobs } from "../../src/core/jobs/runner.js";
-import { followProgress, type TestProgress } from "../../src/core/test-runner/progress.js";
+import { followProgress, readProjects, type TestProgress } from "../../src/core/test-runner/progress.js";
 import ProgressReporter, { PROGRESS_FILE_VARIABLE } from "../../src/core/test-runner/progress-reporter.js";
 import { secretMask } from "../../src/core/test-runner/secret-values.js";
 import { progressReport } from "../../src/mcp/tools/run-tests.js";
@@ -91,6 +91,23 @@ describe("the progress of a run", () => {
   it("names the browser of a failure when there are several", () => {
     run(2, 2).onTestEnd(test("pays", "unexpected", { project: "firefox" }), { retry: 0, status: "failed" });
     expect(readAll()!.failures[0]!.title).toBe("[firefox] the cart › pays");
+  });
+
+  it("begins with the projects of the configuration, each with its browser", () => {
+    const projects = [
+      { name: "desk", use: { browserName: "firefox", defaultBrowserType: "chromium" } },
+      { name: "phone", use: { defaultBrowserType: "webkit" } },
+      { name: "", use: {} },
+    ];
+    new ProgressReporter().onBegin({ projects }, { allTests: () => [] });
+    expect(readProjects(file)).toEqual([
+      { name: "desk", browser: "firefox" },
+      { name: "phone", browser: "webkit" },
+      { name: "", browser: "chromium" },
+    ]);
+    expect(readProjects(path.join(dir, "none"))).toBeNull();
+    fs.writeFileSync(file, "not ours\n");
+    expect(readProjects(file)).toBeNull();
   });
 
   it("keeps the first ten failures and counts the rest", () => {

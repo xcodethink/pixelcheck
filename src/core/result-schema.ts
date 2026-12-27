@@ -2153,6 +2153,8 @@ export const RunTestsResultSchema = z.object({
    * had finished. `error`: the tests could not be run.
    */
   status: z.enum(["passed", "passed_with_flaky", "failed", "no_tests", "timed_out", "error"]),
+  /** The browser the call named. Absent for Chromium, and when it named none. */
+  browser: BrowserField,
   /** Why there is no usable result, or why a run without a failed test failed. */
   error: z.string().nullable(),
   /** What Playwright said about the run as a whole, fenced. */

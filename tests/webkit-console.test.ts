@@ -3,7 +3,8 @@
  * (src/core/webkit-console.ts): each problem once, with its address.
  *
  * The events below are what a real WebKit gives, in its order;
- * tests/integration/other-browsers.test.ts drives a real one.
+ * tests/integration/other-browsers.test.ts drives a real one. Why a request
+ * failed is in the words of its network library, another on each system.
  */
 import type { Page } from "playwright";
 import { expect, it } from "vitest";
@@ -14,6 +15,11 @@ import { consoleErrorCount, failedAddressOf } from "../src/core/console-errors.j
 const PAGE = "http://127.0.0.1:47831";
 const OTHER = "http://127.0.0.1:47832";
 const NOT_ALLOWED = `Origin ${PAGE} is not allowed by Access-Control-Allow-Origin. Status code: 200`;
+
+/** On macOS, on Linux and on Windows. */
+const NOT_CONNECTED = ["Could not connect to the server.", "Could not connect to 127.0.0.1: Connection refused", "Could not connect to server"];
+/** On macOS, and on the other two. */
+const CANCELLED = ["cancelled", "Load request cancelled"];
 
 function webkitPage() {
   const handlers = new Map<string, Array<(arg: unknown) => void>>();
@@ -42,7 +48,7 @@ function webkitPage() {
     return (why: string): void => {
       errorText = why;
       fire("requestfailed", request);
-      if (why === "cancelled") return;
+      if (CANCELLED.includes(why)) return;
       says(`Failed to load resource: ${why}`, url);
     };
   };
@@ -58,10 +64,10 @@ function stopped({ says, asks }: ReturnType<typeof webkitPage>, url: string, why
   fails(why);
 }
 
-it("a request that did not connect is reported once, and says which it was", () => {
+it.each(NOT_CONNECTED)("a request that did not connect is reported once, and says which it was: %s", (why) => {
   const page = webkitPage();
-  page.asks(`${OTHER}/a`)("Could not connect to the server.");
-  expect(page.texts()).toEqual([`Could not connect to the server. ${OTHER}/a`]);
+  page.asks(`${OTHER}/a`)(why);
+  expect(page.texts()).toEqual([`${why} ${OTHER}/a`]);
   expect(failedAddressOf(page.list[0]!)).toBe(`${OTHER}/a`);
 });
 
@@ -96,11 +102,11 @@ it("a module script has no message of its own kind, and the next request keeps i
   expect(page.texts()).toEqual([`${NOT_ALLOWED} ${OTHER}/m.js`, `${NOT_ALLOWED} ${OTHER}/s.js`]);
 });
 
-it("a beacon that did not arrive is reported once", () => {
+it.each(NOT_CONNECTED)("a beacon that did not arrive is reported once: %s", (why) => {
   const page = webkitPage();
   const beacon = page.asks(`${OTHER}/b`);
-  page.says(`Beacon API cannot load ${OTHER}/b. Could not connect to the server.`);
-  beacon("Could not connect to the server.");
+  page.says(`Beacon API cannot load ${OTHER}/b. ${why}`);
+  beacon(why);
   expect(page.list).toHaveLength(1);
   expect(consoleErrorCount(page.list)).toBe(1);
 });
@@ -118,18 +124,18 @@ it("a message that no failed request follows is kept", () => {
   ]);
 });
 
-it("requests that are cancelled because the page is left are none of its problems", () => {
+it.each(CANCELLED)("requests that are cancelled because the page is left are none of its problems: %s", (why) => {
   // It cancels them first, and then says where the page goes.
   const page = webkitPage();
   const [picture, data] = [page.asks(`${PAGE}/slow.png`), page.asks(`${PAGE}/slow.json`, { frame: page.inPage })];
-  picture("cancelled");
-  data("cancelled");
+  picture(why);
+  data(why);
   page.asks(`${PAGE}/final`, { opens: true });
   expect(page.texts()).toEqual([]);
   expect(consoleErrorCount(page.list)).toBe(0);
   // The next page has the same address cancelled, and stays.
-  page.asks(`${PAGE}/slow.png`)("cancelled");
-  expect(page.texts()).toEqual([`cancelled ${PAGE}/slow.png`]);
+  page.asks(`${PAGE}/slow.png`)(why);
+  expect(page.texts()).toEqual([`${why} ${PAGE}/slow.png`]);
   expect(consoleErrorCount(page.list)).toBe(1);
 });
 
@@ -137,7 +143,7 @@ it("a request that the page cancels is reported, also when it is left later or o
   const page = webkitPage();
   page.asks(`${PAGE}/a`)("cancelled");
   page.asks(`${PAGE}/frame`, { frame: page.inPage, opens: true });
-  await new Promise((r) => setTimeout(r, 300));
+  await new Promise((r) => setTimeout(r, 1_050));
   page.asks(`${PAGE}/final`, { opens: true });
   expect(page.texts()).toEqual([`cancelled ${PAGE}/a`]);
 });

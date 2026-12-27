@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import type { Frame, Page, Response } from "playwright";
 import { gotoChecked, throwIfGuardRefused } from "../core/net-guard/navigation.js";
@@ -803,17 +804,11 @@ async function handleAssertDom(
  *   - axe-core catches WCAG rule violations (ARIA, contrast, labels, etc.)
  *   - Vision Critic catches visual accessibility issues (layout, readability)
  */
-/**
- * Resolve axe-core path using createRequire (ESM-safe).
- * Cached after first call.
- */
-let _axeCorePath: string | undefined;
-function resolveAxeCorePath(): string {
-  if (!_axeCorePath) {
-    const esmRequire = createRequire(import.meta.url);
-    _axeCorePath = esmRequire.resolve("axe-core/axe.min.js");
-  }
-  return _axeCorePath;
+/** The code that puts axe-core into a page that does not have it yet, read once. */
+let axeCoreCode: string | undefined;
+function axeCore(): string {
+  axeCoreCode ??= `if (typeof window.axe === "undefined") {\n${fs.readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8")}\n}\nvoid 0;`;
+  return axeCoreCode;
 }
 
 async function handleAssertA11y(
@@ -827,8 +822,6 @@ async function handleAssertA11y(
   const exclude = step.exclude ?? [];
   const impactFilter = step.impact_filter;
 
-  // Inject axe-core using Playwright's addScriptTag (CSP-safe — uses
-  // Playwright's CDP protocol injection, bypasses page CSP restrictions).
   let axeResults: {
     violations: Array<{
       id: string;
@@ -844,14 +837,9 @@ async function handleAssertA11y(
   };
 
   try {
-    // Inject axe-core via Playwright (not eval — CSP-safe)
-    const axeCorePath = resolveAxeCorePath();
-    const alreadyInjected = await ctx.page.evaluate(
-      () => typeof (window as any).axe !== "undefined",
-    );
-    if (!alreadyInjected) {
-      await ctx.page.addScriptTag({ path: axeCorePath });
-    }
+    // Not with a script tag: a page whose content security policy names the
+    // scripts it allows, as many production sites do, refuses that one.
+    await ctx.page.evaluate(axeCore());
 
     // Run axe analysis.
     //

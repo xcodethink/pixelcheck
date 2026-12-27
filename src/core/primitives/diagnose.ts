@@ -45,8 +45,8 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as os from "node:os";
 
+import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
 import { DEFAULT_MODELS } from "../models.js";
 import type { PageProblem } from "../block-page.js";
@@ -175,11 +175,7 @@ const MORE_LOADS_LIMIT_MS = 20_000;
 export function defaultDiagnoseArtifactsRoot(): string {
   const envDir = process.env.AUDIT_DIAGNOSE_DIR;
   if (envDir && envDir.length > 0) return envDir;
-  const home =
-    process.env.PIXELCHECK_HOME ??
-    process.env.AUDIT_HOME ??
-    path.join(os.homedir(), ".pixelcheck");
-  return path.join(home, "diagnoses");
+  return path.join(pixelcheckHome(), "diagnoses");
 }
 
 function makeRunDir(root: string): string {

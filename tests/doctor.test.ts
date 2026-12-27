@@ -22,6 +22,8 @@ import {
 } from "../src/commands/doctor.js";
 
 let tmpRoot: string;
+/** The folder the shared setup gives every test run. */
+const SHARED_HOME = process.env.PIXELCHECK_HOME;
 
 beforeEach(() => {
   tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-test-"));
@@ -31,12 +33,7 @@ beforeEach(() => {
   delete process.env.NO_PROXY;
   delete process.env.no_proxy;
   delete process.env.NODE_EXTRA_CA_CERTS;
-  // Override AUDIT_HOME (legacy alias for PIXELCHECK_HOME, still
-  // backward-compat-resolved) so we don't touch the user's real
-  // ~/.pixelcheck/ during tests. PIXELCHECK_HOME, which the shared setup
-  // sets, would win over it.
-  delete process.env.PIXELCHECK_HOME;
-  process.env.AUDIT_HOME = path.join(tmpRoot, "audit-home");
+  process.env.PIXELCHECK_HOME = path.join(tmpRoot, "home");
 });
 
 afterEach(() => {
@@ -45,7 +42,8 @@ afterEach(() => {
   } catch {
     // ignore
   }
-  delete process.env.AUDIT_HOME;
+  // Not deleted: without it, PixelCheck's folder is the user's own.
+  process.env.PIXELCHECK_HOME = SHARED_HOME;
 });
 
 function findCheck(report: DoctorReport, name: string): DoctorCheck {
@@ -56,7 +54,7 @@ function findCheck(report: DoctorReport, name: string): DoctorCheck {
 
 /** A report with a failed check: PixelCheck's folder is a file, so nothing can be written in it. */
 async function failingDoctor(): Promise<DoctorReport> {
-  fs.writeFileSync(process.env.AUDIT_HOME!, "a file, not a folder");
+  fs.writeFileSync(process.env.PIXELCHECK_HOME!, "a file, not a folder");
   const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
   expect(findCheck(r, "Data directory writable").status).toBe("fail");
   return r;
@@ -177,7 +175,7 @@ describe("runDoctor — individual checks", () => {
     expect(c.message).toContain("HTTPS_PROXY");
   });
 
-  it("Data directory writable: ok when AUDIT_HOME is writable", async () => {
+  it("Data directory writable: ok when PIXELCHECK_HOME is writable", async () => {
     const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
     const c = findCheck(r, "Data directory writable");
     expect(c.status).toBe("ok");
@@ -454,31 +452,26 @@ describe("runDoctor — edge cases", () => {
     expect(scenarios.message).toMatch(/no \*\.yaml/);
   });
 
-  it("AUDIT_HOME: respects override (data directory writable check uses it)", async () => {
-    const auditHome = path.join(tmpRoot, "custom-audit-home");
-    process.env.AUDIT_HOME = auditHome;
-    try {
-      const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
-      const dataDir = r.checks.find((c) => c.name === "Data directory writable")!;
-      expect(dataDir.status).toBe("ok");
-      expect(dataDir.message).toContain(auditHome);
-    } finally {
-      delete process.env.AUDIT_HOME;
-    }
+  it("PIXELCHECK_HOME: respects override (data directory writable check uses it)", async () => {
+    const home = path.join(tmpRoot, "custom-home");
+    process.env.PIXELCHECK_HOME = home;
+    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
+    const dataDir = r.checks.find((c) => c.name === "Data directory writable")!;
+    expect(dataDir.status).toBe("ok");
+    expect(dataDir.message).toContain(home);
   });
 
-  it("Data directory writable: fails gracefully when AUDIT_HOME is unwritable", async () => {
-    // Create a read-only file at the AUDIT_HOME path so mkdir fails
+  it("Data directory writable: fails gracefully when PIXELCHECK_HOME is unwritable", async () => {
+    // Create a read-only file at the PIXELCHECK_HOME path so mkdir fails
     const blocker = path.join(tmpRoot, "blocker-file");
     fs.writeFileSync(blocker, "x");
-    process.env.AUDIT_HOME = blocker; // file in place of dir → mkdir fails
+    process.env.PIXELCHECK_HOME = blocker; // file in place of dir → mkdir fails
     try {
       const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
       const dataDir = r.checks.find((c) => c.name === "Data directory writable")!;
       expect(dataDir.status).toBe("fail");
-      expect(dataDir.remedy).toMatch(/AUDIT_HOME|writable path|permissions/);
+      expect(dataDir.remedy).toMatch(/PIXELCHECK_HOME|writable path|permissions/);
     } finally {
-      delete process.env.AUDIT_HOME;
       fs.unlinkSync(blocker);
     }
   });

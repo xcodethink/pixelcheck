@@ -30,6 +30,9 @@ function base64Forms(value: string): string[] {
 
 const NAMED: Record<string, string> = { "&": "amp", "<": "lt", ">": "gt", '"': "quot", "'": "apos", " ": "nbsp" };
 
+/** `text` as a pattern that matches it and nothing else. */
+const forPattern = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
+
 const anyCase = (hex: string): string => hex.replace(/[a-f]/gi, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
 
 /**
@@ -44,7 +47,7 @@ function writings(char: string): string {
   const units = Array.from({ length: char.length }, (_, i) => char.charCodeAt(i).toString(16).padStart(4, "0"));
   const forms = [
     // A backslash is doubled in JSON, and a quote or a slash can have one before it.
-    char === "\\" ? "\\\\{1,8}" : `\\\\{0,8}${char.replace(/[.*+?^${}()|[\]/-]/g, "\\$&")}`,
+    char === "\\" ? "\\\\{1,8}" : `\\\\{0,8}${forPattern(char)}`,
     [...Buffer.from(char)].map((byte) => `%(?:25){0,2}${anyCase(byte.toString(16).padStart(2, "0"))}`).join(""),
     units.map((unit) => `\\\\{1,8}u${anyCase(unit)}`).join(""),
     `&#0*${code};`,
@@ -68,7 +71,7 @@ export function secretPattern(values: Iterable<string>): RegExp | null {
     .sort((a, b) => b.length - a.length)
     .flatMap((value) => {
       const written = [...value].map(writings).join("");
-      return [value.length < WHOLE_WORD_BELOW ? WORD_START + written + WORD_END : written, ...base64Forms(value).filter((form) => form.length >= WHOLE_WORD_BELOW).map((form) => form.replace(/\+/g, "\\+"))];
+      return [value.length < WHOLE_WORD_BELOW ? WORD_START + written + WORD_END : written, ...base64Forms(value).filter((form) => form.length >= WHOLE_WORD_BELOW).map(forPattern)];
     });
   return all.length > 0 ? new RegExp(all.join("|"), "g") : null;
 }

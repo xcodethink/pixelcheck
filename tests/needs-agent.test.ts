@@ -80,7 +80,7 @@ vi.mock("../src/core/logger.js", async (importOriginal) => {
   };
 });
 
-import { agentNeed } from "../src/core/needs-agent.js";
+import { agentNeed, MissingKeyError, modelWork } from "../src/core/needs-agent.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
 
 function step(fields: Record<string, unknown>): Step {
@@ -145,6 +145,30 @@ describe("agentNeed", () => {
     });
     expect(agentNeed(autonomous)).toBe("required");
     expect(agentNeed({ ...autonomous, steps: [STEPS.visit] })).toBe("required");
+  });
+});
+
+describe("what a run needs a key for", () => {
+  it("is the steps a model does or judges, each named once", () => {
+    expect(modelWork(scripted(...Object.values(STEPS), STEPS.act))).toEqual(["act", "extract", "observe", "assert_visual", "computer_use"]);
+    expect(modelWork({ mode: "autonomous", steps: undefined })).toEqual(["autonomous"]);
+  });
+
+  it("is nothing when the steps are fixed ones", () => {
+    const fixed = Object.values(STEPS).filter((s) => !["act", "extract", "observe", "assert_visual", "computer_use"].includes(s.type));
+    expect(fixed).toHaveLength(7);
+    expect(modelWork(scripted(...fixed))).toEqual([]);
+  });
+
+  it("is named in the error, with a way on that needs no key", () => {
+    const run = (name: string, ...steps: Step[]): Scenario => ({ ...scripted(...steps), name });
+    const one = new MissingKeyError([run("Smoke", STEPS.visit), run("Signup", STEPS.act, STEPS.assert_visual)]).message;
+    expect(one).toContain('needs a model for "Signup" (act, assert_visual).');
+    expect(one).not.toContain("Smoke");
+    expect(one).toContain("--scenario");
+    expect(one).toContain("audit_url");
+    const many = new MissingKeyError(["A", "B", "C", "D", "E"].map((name) => run(name, STEPS.act))).message;
+    expect(many).toContain('"C" (act) and 2 more.');
   });
 });
 
@@ -226,14 +250,21 @@ describe("the session a run gets", () => {
   });
 
   it("if-installed: attached when the component is there, opened without it when it is not", async () => {
-    await createStagehandWrapper({ persona, artifactsDir: dir, agent: "if-installed" });
+    await createStagehandWrapper({ persona, artifactsDir: dir, agent: "if-installed", apiKey: "not-a-key" });
     expect(opensPort()).toBe(true);
     expect(seen.attached).toBe(1);
 
     Object.assign(seen, { args: [], attached: 0, installed: false });
-    const w = await createStagehandWrapper({ persona, artifactsDir: dir, agent: "if-installed" });
+    const w = await createStagehandWrapper({ persona, artifactsDir: dir, agent: "if-installed", apiKey: "not-a-key" });
     expect(opensPort()).toBe(false);
     expect(seen.attached).toBe(0);
     await expect(w.stagehand.act("Click Save")).rejects.toThrow(/pixelcheck install agent/);
+  });
+
+  it("if-installed without a key: not attached, since it could do nothing, and a call says so", async () => {
+    const w = await createStagehandWrapper({ persona, artifactsDir: dir, agent: "if-installed" });
+    expect(opensPort()).toBe(false);
+    expect(seen.attached).toBe(0);
+    await expect(w.stagehand.act("Click Save")).rejects.toThrow(/ANTHROPIC_API_KEY/);
   });
 });

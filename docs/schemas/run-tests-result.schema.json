@@ -24,6 +24,13 @@
             "error"
           ]
         },
+        "browser": {
+          "type": "string",
+          "enum": [
+            "firefox",
+            "webkit"
+          ]
+        },
         "error": {
           "type": [
             "string",

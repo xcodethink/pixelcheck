@@ -88,13 +88,14 @@ import {
 import { INSTALL_COMPONENTS, installAll, installComponent, type ComponentInstall } from "./commands/install-components.js";
 import { recordCommand, type RecordCommandOptions } from "./commands/record.js";
 import { secretAddCommand, secretListCommand, secretRemoveCommand, terminalPrompt, type SecretAddOptions } from "./commands/secret.js";
+import { addStepCommands, terminalIo } from "./commands/step.js";
 import { testCommand, type TestCommandOptions } from "./commands/test.js";
 import {
   runInitInteractive,
   writeSampleScenario,
 } from "./commands/init-interactive.js";
 import { ensureConsent } from "./core/consent.js";
-import { requireAgentFor } from "./core/needs-agent.js";
+import { MissingKeyError, modelWork, requireAgentFor } from "./core/needs-agent.js";
 import { getPackageVersion } from "./core/version.js";
 
 // Both env files are parsed with dotenv.parse, which writes nothing.
@@ -299,10 +300,8 @@ program
           chalk.gray("  Run `pixelcheck doctor` to verify your environment."),
         );
         process.exit(1);
-      }
-      // Friendly catch for ConsentDeclinedError: user
-      // explicitly said "no" to the consent prompt — exit cleanly.
-      if (err instanceof Error && err.name === "ConsentDeclinedError") {
+      }      // Neither is a fault: someone said no, or the run lacks a key it needs.
+      if (err instanceof Error && ["ConsentDeclinedError", "MissingKeyError"].includes(err.name)) {
         safeError(chalk.yellow("\n[pixelcheck] " + msg));
         process.exit(1);
       }
@@ -934,6 +933,7 @@ program
   .argument("[files...]", "Test files or folders to run, such as tests/e2e/login.spec.ts, or tests/e2e/login.spec.ts:12 for one test (default: all)")
   .option("--init", "Write a configuration and an example test, then stop")
   .option("--grep <pattern>", "Run only tests whose title matches this regular expression")
+  .option("--browser <name>", "Run in chromium, firefox or webkit (default: chromium, or what the project's configuration says)")
   .option("--workers <n>", "How many tests run at once (default: the project's setting, or half the processor cores, at most 4)")
   .option("--retries <n>", "Run a failed test again up to this often")
   .option("--time-limit <minutes>", "Stop the whole run after this long: 10 by default, at most 30")
@@ -941,6 +941,10 @@ program
   .action(async (files: string[], testOpts: TestCommandOptions) => {
     process.exit(await testCommand(files, testOpts, { out: console.log, err: console.error }));
   });
+
+// ── open, see, click, ...: one step at a time, in a browser that stays open ──
+
+addStepCommands(program, terminalIo());
 
 // ── record command: a test out of what a person does ────────────────
 
@@ -1582,7 +1586,7 @@ personaCmd
 program
   .command("prune")
   .description(
-    "Delete the call directories of see / act / extract / judge / compare / diagnose that are older than each kind's retention window (default 30 days, configurable via AUDIT_<KIND>_RETENTION_DAYS env vars; set to 0 to disable). Only directories PixelCheck made are deleted; anything else in the folder is left alone.",
+    "Delete what see / act / extract / judge / compare / diagnose kept, requests to judge, audits by the calling AI and long calls (jobs), once older than each kind's retention window (default 30 days, configurable via AUDIT_<KIND>_RETENTION_DAYS env vars; set to 0 to disable). Only directories PixelCheck made are deleted; anything else in the folder is left alone.",
   )
   .action(async () => {
     const { pruneAllArtifacts, renderPruneReport } = await import(
@@ -1672,17 +1676,6 @@ interface RunOpts {
 }
 
 async function runCommand(opts: RunOpts): Promise<void> {
-  // Validate the API key before consent — if there is none, there is no point prompting.
-  // The friendly error catcher above will surface the ANTHROPIC_API_KEY guidance.
-  validateEnv(["ANTHROPIC_API_KEY"]);
-
-  // Consent gate — first run prompts the operator (or auto-consents in
-  // CI / non-TTY / via env / via flag). See PRIVACY.md and ADR-031 (TBD).
-  // Only consent here, NOT before --dry-run (no data leaves the machine).
-  if (!opts.dryRun) {
-    await ensureConsent({ cliAutoConsent: opts.autoConsent });
-  }
-
   // Surface --no-redact-inputs as an env var so deeply-nested handlers
   // (recorder.screenshot / recorder.screenshotSegments) can read it without
   // threading it through every signature. Default is ON; setting "0"
@@ -1727,40 +1720,6 @@ async function runCommand(opts: RunOpts): Promise<void> {
   const personas = loadPersonas(resolvePersonasPath(opts.personas));
   const scenarios = loadScenarios(path.resolve(opts.scenarios));
 
-  // Only require ANTHROPIC_API_KEY if any selected scenario contains a step
-  // that needs an LLM call. Infra smoke tests (visit/wait/screenshot/assert_dom
-  // only) can run with no key.
-  const llmStepTypes = new Set([
-    "act",
-    "extract",
-    "observe",
-    "assert_visual",
-    "computer_use",
-  ]);
-  const selectedScenarioIds = new Set(opts.scenario);
-  const preview = opts.scenario.length > 0
-    ? Array.from(scenarios.values()).filter((s) => selectedScenarioIds.has(s.id))
-    : Array.from(scenarios.values());
-  const needsLlm = preview.some(
-    (s) =>
-      s.mode === "autonomous" ||
-      (s.steps ?? []).some((step) => llmStepTypes.has(step.type)),
-  );
-  if (needsLlm) {
-    validateEnv(["ANTHROPIC_API_KEY"]);
-  } else {
-    // Set a dummy key so Stagehand construction doesn't crash if it validates
-    // the value exists. It won't be called because no LLM steps run.
-    if (!process.env.ANTHROPIC_API_KEY) {
-      process.env.ANTHROPIC_API_KEY = "sk-ant-infra-smoke-no-llm-calls";
-      console.log(
-        chalk.gray(
-          "  [note] No LLM steps detected — running without ANTHROPIC_API_KEY.",
-        ),
-      );
-    }
-  }
-
   // Filter
   let scenarioList = Array.from(scenarios.values());
   if (opts.scenario.length > 0) {
@@ -1784,6 +1743,16 @@ async function runCommand(opts: RunOpts): Promise<void> {
     );
   }
 
+  // A run whose steps need no model needs no key, sends no page anywhere, and
+  // so has nothing to ask consent for. A dry run starts nothing at all.
+  const scenariosToRun = new Set(matrix.map((m) => m.scenario));
+  const needsModel = [...scenariosToRun].some((scenario) => modelWork(scenario).length > 0);
+  validateEnv([]);
+  if (!opts.dryRun && needsModel) {
+    if (!process.env.ANTHROPIC_API_KEY) throw new MissingKeyError(scenariosToRun);
+    await ensureConsent({ cliAutoConsent: opts.autoConsent });
+  }
+
   console.log(chalk.cyan(`\n[pixelcheck] ${config.project_name}`));
   console.log(chalk.gray(`  Config: ${opts.config}`));
   console.log(chalk.gray(`  Personas loaded: ${personas.size}`));
@@ -1791,7 +1760,9 @@ async function runCommand(opts: RunOpts): Promise<void> {
   console.log(chalk.gray(`  Matrix size: ${matrix.length}`));
   console.log(
     chalk.gray(
-      `  Models: default=${config.models.default} critic=${config.models.critic} cu=${config.models.computer_use}`,
+      needsModel
+        ? `  Models: default=${config.models.default} critic=${config.models.critic} cu=${config.models.computer_use}`
+        : "  Models: none, no step of this run uses one",
     ),
   );
 

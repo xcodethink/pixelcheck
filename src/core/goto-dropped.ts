@@ -1,6 +1,7 @@
 /**
  * `page.goto` that also ends when the connection is lost in the middle of
- * the page, or when WebKit does not open the port.
+ * the page, when the page is stopped on its way elsewhere before it has
+ * loaded, or when WebKit does not open the port.
  *
  * When a site closes the connection before it has answered, the browser
  * fails the navigation and `page.goto` throws at once. When it closes it
@@ -8,6 +9,11 @@
  * the request as failed and never fires the page's load events, and
  * `page.goto` waits for them until its timeout. The half of the page that
  * arrived is not the page, so this is a failure, and it is known at once.
+ *
+ * A page that goes elsewhere before it has loaded gives up the rest of
+ * itself. When PixelCheck keeps it from going there, it stays as it is, and
+ * no browser fires its load events any more, not even once its images have
+ * failed. Only the network is still reported idle.
  *
  * A port that browsers keep pages from, WebKit refuses with nothing but a
  * console message, and `page.goto` would wait until its timeout again.
@@ -31,12 +37,14 @@ type OpeningPage = Pick<Page, "goto"> & Partial<Pick<Page, "on" | "off" | "mainF
  * `page.goto(url, options)`, rejecting with `page.goto: net::ERR_… at <url>`
  * when the document's own request fails after its answer has begun. Only
  * the page's top-level document counts, never one in a frame, and not one
- * the page itself gave up to go somewhere else.
+ * the page itself gave up to go somewhere else. `isStopped` tells whether
+ * PixelCheck keeps the page from going to an address.
  */
 export async function gotoUnlessDropped(
   page: OpeningPage,
   url: string,
   options?: Parameters<Page["goto"]>[1],
+  isStopped: (url: string) => boolean = () => false,
 ): Promise<Response | null> {
   const { on, off, mainFrame } = page;
   if (!on || !off || !mainFrame) return page.goto(url, options);
@@ -72,6 +80,11 @@ export async function gotoUnlessDropped(
   const onFailed = (req: Request): void => {
     if (!isDocument(req)) return;
     const reason = req.failure()?.errorText ?? "";
+    if (options?.waitUntil !== "networkidle" && isStopped(req.url())) {
+      clearTimeout(timer);
+      timer = setTimeout(() => fail(new Error(`page.goto: stopped at ${req.url()}`)), GRACE_MS);
+      return;
+    }
     if (reason === "" || isAborted(reason)) return;
     clearTimeout(timer);
     // WebKit's words are the same as for a connection closed without a page.

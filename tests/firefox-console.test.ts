@@ -159,8 +159,8 @@ describe("a request that fails", () => {
     const slow = send(`${PAGE}/slow`);
     const stopped = send(`${PAGE}/stopped`);
     stopped.fails("NS_BINDING_ABORTED");
-    // Right after it, the navigation would be why.
-    await new Promise((r) => setTimeout(r, 300));
+    // Within a second of it, the navigation would be why.
+    await new Promise((r) => setTimeout(r, 1_050));
     send(`${PAGE}/next`, { navigation: true });
     slow.fails("NS_BINDING_ABORTED");
     expect(texts()).toEqual([`NS_BINDING_ABORTED ${PAGE}/stopped`]);
@@ -232,9 +232,11 @@ describe("an object the page logs", () => {
 });
 
 describe("a request that is cancelled", () => {
-  it("is none of the page's problems when the page is left, which Firefox reports after it", () => {
+  // A busy machine takes its time to say so.
+  it.each([0, 600])("is none of the page's problems when the page is left, which Firefox reports %i ms after it", async (later) => {
     const { send, list, texts } = firefoxPage();
     send(`${PAGE}/slow.json`).fails("NS_BINDING_ABORTED");
+    if (later > 0) await new Promise((r) => setTimeout(r, later));
     send(`${PAGE}/next`, { navigation: true });
     expect(texts()).toEqual([]);
     expect(consoleErrorCount(list)).toBe(0);

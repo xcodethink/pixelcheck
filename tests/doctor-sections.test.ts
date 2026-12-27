@@ -20,17 +20,19 @@ import {
 import { SECTION_TITLES, auditsReady, exitCodeFor, sectionFailures } from "../src/commands/doctor-sections.js";
 
 let tmpRoot: string;
+/** The folder the shared setup gives every test run. */
+const SHARED_HOME = process.env.PIXELCHECK_HOME;
 const savedKey = process.env.ANTHROPIC_API_KEY;
 
 beforeEach(() => {
   tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-sections-"));
   delete process.env.ANTHROPIC_API_KEY;
-  process.env.AUDIT_HOME = path.join(tmpRoot, "home");
+  process.env.PIXELCHECK_HOME = path.join(tmpRoot, "home");
 });
 
 afterEach(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
-  delete process.env.AUDIT_HOME;
+  process.env.PIXELCHECK_HOME = SHARED_HOME;
   if (savedKey === undefined) delete process.env.ANTHROPIC_API_KEY;
   else process.env.ANTHROPIC_API_KEY = savedKey;
 });
@@ -89,7 +91,7 @@ describe("two sections", () => {
     expect(auditAt).toBeGreaterThan(mcpAt);
     expect(lines.slice(mcpAt, auditAt)).toContain("  Ready.");
     expect(lines.slice(auditAt)).toContain("  Not ready: ANTHROPIC_API_KEY is not set.");
-    expect(lines.at(-1)).toMatch(/The MCP tools are ready, audits and reviews by your AI included; `pixelcheck run` needs ANTHROPIC_API_KEY\.$/);
+    expect(lines.at(-1)).toMatch(/The MCP tools are ready, audits and reviews by your AI included; `pixelcheck run` needs ANTHROPIC_API_KEY for the steps a model does\.$/);
   });
 
   it("counts the failures of a section that has any", async () => {

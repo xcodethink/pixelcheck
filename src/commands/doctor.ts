@@ -221,7 +221,7 @@ function checkApiKey(): DoctorCheck {
       status: "skip",
       message:
         "not set, and most uses do not need it: the AI that calls PixelCheck does the reviews and the audits. " +
-        "The command line needs it for run, explore, benchmark and calibrate, and the MCP tools for " +
+        "The command line needs it for explore, benchmark, calibrate and the steps of run that a model does, and the MCP tools for " +
         "calibrate_critic and the act and note steps of act.",
     };
   }
@@ -1187,7 +1187,7 @@ export function renderDoctorReport(
   const failCount = report.checks.filter((c) => c.status === "fail").length;
   const warnCount = report.checks.filter((c) => c.status === "warn").length;
   const readyFor = keyMissing(report.checks)
-    ? "The MCP tools are ready, audits and reviews by your AI included; `pixelcheck run` needs ANTHROPIC_API_KEY."
+    ? "The MCP tools are ready, audits and reviews by your AI included; `pixelcheck run` needs ANTHROPIC_API_KEY for the steps a model does."
     : undefined;
   lines.push("");
   if (failCount === 0 && warnCount === 0) {

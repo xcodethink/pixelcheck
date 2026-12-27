@@ -12,6 +12,7 @@ import { currentNetGuard, runWithNetGuard, startScopedGuardProxy } from "../src/
 import { networkGuardLines, NetGuardUnavailableError, RunGuard } from "../src/core/net-guard/run-guard.js";
 import { probeThroughGuard } from "../src/core/net-guard/probe.js";
 import { _setSystemProxyForTests, parseGnomeProxy, parseScutil, parseWindowsProxy } from "../src/core/net-guard/system-proxy.js";
+import { redirectOf, redirectTo } from "./helpers/redirects.js";
 
 const PERSONA = { id: "p1" };
 const unit = (urls: string[], persona: { id: string; proxy_env?: string } = PERSONA) => ({ persona, urls: () => urls, scenarioId: "s1" });
@@ -161,8 +162,9 @@ describe("what a run opens and reports", () => {
   let port: number;
   beforeEach(async () => {
     server = http.createServer((req, res) => {
-      const to = new URL(req.url!, "http://x").searchParams.get("to");
+      const to = redirectOf(req.url);
       if (to) res.writeHead(302, { location: to }).end();
+      else if (req.url === "/loop") res.writeHead(302, { location: "/loop" }).end();
       else if (req.url === "/missing") res.writeHead(404).end("no");
       else res.end("ok");
     });
@@ -187,7 +189,7 @@ describe("what a run opens and reports", () => {
   it("follows redirects and judges each address on the way", async () => {
     const guard = await RunGuard.prepare("auto", [PERSONA]);
     const start = `http://localhost:${port}/`;
-    const go = (to: string) => guard.run(unit([start]), () => probe(`${start}?to=${encodeURIComponent(to)}`));
+    const go = (to: string) => guard.run(unit([start]), () => probe(`${start}?to=${redirectTo(to)}`));
     expect(await go("/")).toEqual({ status: 200 });
     expect(await go("/missing")).toEqual({ status: 404 });
     for (const to of ["http://169.254.169.254/latest/meta-data/", "http://10.0.0.5/", "http://lan.test/", "https://10.0.0.5/", "http://localhost:1/", "https://localhost:1/"]) {
@@ -201,8 +203,8 @@ describe("what a run opens and reports", () => {
     const guard = await RunGuard.prepare("auto", [PERSONA]);
     await expect(guard.run(unit(["http://localhost:1/"]), () => probe("http://localhost:1/"))).rejects.toThrow(/localhost:1/);
     await expect(guard.run(unit(["http://nowhere.test/"]), () => probe("http://nowhere.test/"))).rejects.toThrow(/resolve/);
-    const loop = `http://localhost:${port}/?to=`;
-    await expect(guard.run(unit([loop]), () => probe(`${loop}${encodeURIComponent("?to=%3Fto%3D")}`))).resolves.toBeDefined();
+    const loop = `http://localhost:${port}/loop`;
+    await expect(guard.run(unit([loop]), () => probe(loop))).rejects.toThrow(`localhost:${port} redirected more than 20 times`);
   });
 
   it("names each refused address once per unit, with what it is, how often, where, and how to allow it", async () => {

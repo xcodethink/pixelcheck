@@ -22,7 +22,7 @@ The extension icon appears in the toolbar. Pin it for easy access.
 5. Click **Stop** when the flow is done
 6. Click **Export YAML** — downloads `{scenario_id}.yaml`
 7. Move the file to your project's `scenarios/` directory
-8. Run: `ai-audit run --scenario {scenario_id}`
+8. Run: `pixelcheck run --scenario {scenario_id}`
 
 ## What it captures
 

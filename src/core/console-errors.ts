@@ -507,8 +507,11 @@ class Navigations {
   }
 }
 
-/** How soon after them the navigation is reported: about 1 ms in WebKit, up to 50 ms in Firefox. */
-const NAVIGATION_FOLLOWS_MS = 250;
+/**
+ * How soon after them the navigation is reported: about 1 ms in WebKit, up to
+ * 50 ms in Firefox, and more than 250 ms in Firefox on a busy Windows machine.
+ */
+const NAVIGATION_FOLLOWS_MS = 1_000;
 const CANCELLED_KEPT = 1000;
 
 /**

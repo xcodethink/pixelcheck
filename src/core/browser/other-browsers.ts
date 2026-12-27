@@ -5,29 +5,23 @@
  * download it: `pixelcheck install <name>` does. One that is missing is said
  * at once, with that command.
  *
- * They keep files for all their profiles in the user's own folders, whatever
- * profile they are started with, so each gets a home folder of its own that
- * is deleted when it has ended. A process that is killed leaves the
- * folder to the next one (temp-dir.ts).
+ * Each gets a home folder of its own (browser-home.ts), deleted when it has
+ * ended.
  */
 import type { ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import * as playwright from "playwright";
 import type { BrowserType, LaunchOptions } from "playwright";
 
 import { browsersRoot, launchWithBrowserAutoInstall, runPlaywrightInstall, type HealResult } from "../browser-install.js";
 import { settlesWithin } from "../call-scope.js";
-import { deleteAtExit, keepAtExit } from "../delete-at-exit.js";
-import { getLogger } from "../logger.js";
+import { deleteAtExit } from "../delete-at-exit.js";
 import { currentNetGuard } from "../net-guard/scope.js";
-import { createOwnedTempDir } from "../temp-dir.js";
-import { pidInUse } from "../process-identity.js";
+import { pidInUse, PROCESS_MARKS } from "../process-identity.js";
+import { deleteHome, environmentIn, newHome } from "./browser-home.js";
 import { BROWSER_TITLE, type OtherBrowser } from "./browser-name.js";
 import { launchedPid } from "./close-on-cancel.js";
-
-const log = getLogger("browser.other");
 
 export interface FoundBrowser {
   /** Where its executable is, or would be. */
@@ -75,55 +69,6 @@ export function installOtherBrowser(name: OtherBrowser, opts: { onProgress?: (li
   }
   if (before.present) return { status: "already-present", message: `${title} is already installed.` };
   return { status: "installed", message: `${title} installed at ${after.executablePath}` };
-}
-
-/**
- * The folders macOS puts in a home folder that lacks them, some of them so
- * that they cannot be deleted. It leaves alone the ones that are there.
- */
-const MAC_HOME_FOLDERS = [
-  "Desktop",
-  "Documents",
-  "Downloads",
-  "Movies",
-  "Music",
-  "Pictures",
-  "Public",
-  "Library/Application Support",
-  "Library/Caches",
-  "Library/Preferences",
-];
-
-function newHome(): string {
-  const dir = createOwnedTempDir("pixelcheck-home-");
-  deleteAtExit(dir);
-  if (process.platform === "darwin") {
-    for (const folder of MAC_HOME_FOLDERS) fs.mkdirSync(path.join(dir, folder), { recursive: true, mode: 0o700 });
-  }
-  return dir;
-}
-
-/** The environment of a browser whose home folder is `home`. */
-function environmentIn(home: string): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env, HOME: home, CFFIXED_USER_HOME: home };
-  // Set, they would lead back out of it.
-  for (const name of ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]) delete env[name];
-  if (process.platform === "linux") {
-    // The user's own fonts, and the permission to open a window, stay where they are.
-    env.XDG_DATA_HOME ??= path.join(os.homedir(), ".local", "share");
-    env.XAUTHORITY ??= path.join(os.homedir(), ".Xauthority");
-  }
-  return env;
-}
-
-async function deleteHome(dir: string): Promise<void> {
-  try {
-    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 20 });
-    keepAtExit(dir);
-  } catch (err) {
-    // Still written to: deleted at exit, or by the next process.
-    log.debug({ dir, err: err instanceof Error ? err.message : String(err) }, "could not delete a browser's home folder");
-  }
 }
 
 /** The browser's main process as Playwright keeps it, which has no public way to tell it. */
@@ -188,12 +133,14 @@ const ENDS_SOON = {
 
 /** WebRTC and WebTransport send UDP, which goes past the network guard's proxy. */
 const NO_UDP = { "media.peerconnection.enabled": false, "network.webtransport.enabled": false };
-const WEBKIT_NO_UDP = `--webkit-settings=${JSON.stringify({ PeerConnectionEnabled: false, WebTransportEnabled: false })}`;
+/** WebKit does not start when told of a setting it does not have. On Windows it has no WebRTC, nor the setting for it. */
+const webkitNoUdp = (): string =>
+  `--webkit-settings=${JSON.stringify({ ...(process.platform === "win32" ? {} : { PeerConnectionEnabled: false }), WebTransportEnabled: false })}`;
 
 /** What `name` is told when it starts, in the way each browser takes it. */
 function settingsOf(name: OtherBrowser): { args: string[]; firefoxUserPrefs?: LaunchOptions["firefoxUserPrefs"] } {
   const guarded = currentNetGuard() !== undefined;
-  if (name === "webkit") return { args: guarded ? [WEBKIT_NO_UDP] : [] };
+  if (name === "webkit") return { args: guarded ? [webkitNoUdp()] : [] };
   return { args: [], firefoxUserPrefs: { ...ENDS_SOON, ...(guarded ? NO_UDP : {}) } };
 }
 
@@ -213,15 +160,17 @@ export async function launchOther<T extends playwright.Browser | playwright.Brow
   const home = newHome();
   const mark = `--pixelcheck-home=${path.basename(home)}`;
   const settings = settingsOf(name);
+  // There WebKit does not start with a switch it does not know.
+  const marksInEnvironment = name === "webkit" && process.platform === "linux";
   let launched: T;
   try {
     launched = await launchWithBrowserAutoInstall(
-      (args) =>
+      (marks) =>
         launch(type, {
           ...options,
           ...settings,
-          args: [...args, ...settings.args, mark],
-          env: environmentIn(home),
+          args: [...settings.args, ...(marksInEnvironment ? [] : [...marks, mark])],
+          env: { ...environmentIn(home), ...(marksInEnvironment ? { [PROCESS_MARKS]: [...marks, mark].join(" ") } : {}) },
           // Playwright's own look for it also checks that the system has the
           // libraries it needs, and says which are missing.
           ...(found.executablePath === type.executablePath() ? {} : { executablePath: found.executablePath }),

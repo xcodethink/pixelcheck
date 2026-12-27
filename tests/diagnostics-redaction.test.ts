@@ -56,7 +56,7 @@ describe("shownProxySetting", () => {
 describe("doctor's Network proxy check", () => {
   let tmpRoot: string;
   const saved: Record<string, string | undefined> = {};
-  const KEYS = ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "AUDIT_HOME"];
+  const KEYS = ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "PIXELCHECK_HOME"];
 
   beforeEach(() => {
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "diag-redaction-"));
@@ -64,7 +64,7 @@ describe("doctor's Network proxy check", () => {
       saved[k] = process.env[k];
       delete process.env[k];
     }
-    process.env.AUDIT_HOME = path.join(tmpRoot, "audit-home");
+    process.env.PIXELCHECK_HOME = path.join(tmpRoot, "home");
   });
 
   afterEach(() => {

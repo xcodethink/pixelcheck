@@ -256,6 +256,17 @@ describe("the arguments", () => {
     expect(args.filter((a) => a.endsWith(":3"))).toHaveLength(1);
   });
 
+  it("name the browser, which the reply then has unless it is Chromium", async () => {
+    project.plan({ results: results({ title: "a", outcome: "passed" }) });
+    const { json } = await call({ browser: "webkit" });
+    expect(project.started()!.args).toContain("--browser=webkit");
+    expect(json).toMatchObject({ status: "passed", browser: "webkit" });
+    expect(RunTestsResultSchema.safeParse(json).success).toBe(true);
+    expect((await call({ browser: "chromium" })).json).not.toHaveProperty("browser");
+    const { text, isError } = await call({ browser: "safari" });
+    expect([isError, text]).toEqual([true, expect.stringMatching(/run_tests was not run[\s\S]*chromium[\s\S]*firefox[\s\S]*webkit/)]);
+  });
+
   it("have no way to update the baseline images or to name another folder", async () => {
     project.plan({ results: results({ title: "a", outcome: "passed" }) });
     for (const args of [{ update_baselines: true }, { updateBaselines: true }, { project_dir: "/" }, { config: "/tmp/x.ts" }, { files: "a" }, { workers: 0 }]) {

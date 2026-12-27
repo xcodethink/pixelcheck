@@ -16,11 +16,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A run without any test, or without complete results, never counts as
   passed. Interrupting a run ends its browsers and its web server. See
   [docs/running-tests.md](docs/running-tests.md).
+- **Commands that do one thing in a browser that stays open**, for assistants
+  and scripts with a shell and no MCP client: `pixelcheck open`, `see`,
+  `click`, `fill`, `select`, `press`, `hover`, `upload`, `scroll`, `wait`,
+  `back`, `tab`, `act`, `sessions` and `close`, and `call` for any other MCP
+  tool. They print what the MCP tools reply, or one JSON object with `--json`,
+  and exit with 0 (done), 1 (not done) or 2 (the command or its surroundings
+  were wrong). `fill --secret <name>` types a password that you keep in your
+  password store, without showing it. A background program for each project
+  keeps the browser. It listens on a local socket only its user can open. No
+  browser is left when it is killed, when the terminal is closed, or after 30
+  minutes without a command; `pixelcheck close --all` closes all at once.
+  `pixelcheck skills get` prints the guide of the installed version, and
+  `skills/pixelcheck` is a skill that tells an assistant to read it. Not tried
+  on Windows yet.
 - **`run_tests`**, a tool for AI agents, does the same over MCP: counts, up to
   ten failures with file, line, message, trace and screenshot, and a note when
   the test files have fewer assertions than at the last run. It has no way to
   change a test or a baseline image. It runs the project's own code, to which
   the network guard does not apply.
+- **Tests can run in Firefox or WebKit**: `pixelcheck test --browser firefox`,
+  and `browser` in `run_tests`. A Playwright configuration that lists
+  `projects` keeps their settings, and the option runs those that use the
+  browser. A browser that is not installed is never downloaded: the run ends
+  at once and says which command installs it. Both browsers get a home folder
+  of their own, which is deleted with the run.
 - **`see` and `act` can open a page in Firefox or WebKit**, with
   `browser: "firefox"` or `browser: "webkit"`, to find what differs there. The
   result has the same fields, and names a page's problems in the same words,
@@ -256,7 +276,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   set, and reaches directly the hosts those settings except. A proxy chosen
   by a PAC file is not supported, and the error says so. Without the switch,
   nothing changes. Not tried on a Windows machine with a proxy yet.
-
 - **`PIXELCHECK_TOOLS` chooses which groups of tools the MCP server offers**:
   `core`, `review`, `test` and `audit`, for example `core,test`. All are on by
   default, and `core` always is. `list_capabilities` lists the groups that are
@@ -280,6 +299,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they are done**, after 45 seconds, with `status: "running"` and a `job_id`.
   A script that calls them must ask `job_status` for the result, or pass
   `wait: true`.
+- **Breaking: `AUDIT_HOME` is no longer read.** It was the name of
+  `PIXELCHECK_HOME` before 1.0 and warned at every use. Set `PIXELCHECK_HOME`
+  to the same folder; when only the old name is set, PixelCheck says so once
+  and uses `~/.pixelcheck`.
+- **`pixelcheck run` needs an API key only when a model has work to do.** A
+  run without `act`, `extract`, `observe`, `assert_visual` and `computer_use`
+  steps, and without an autonomous scenario, stopped for want of a key it
+  never used. It now runs, asks for no consent, and says that no model was
+  used. A run that does need a key stops before a browser opens and names the
+  scenarios and steps.
 - **PixelCheck needs Playwright 1.66.1 or later** in the 1.x line, instead of
   1.49. In a project with an older one npm installs a second copy for
   PixelCheck and leaves the project's own as it is.
@@ -395,11 +424,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which carries out instructions such as "Click Save", is no longer installed
   with PixelCheck. Run `pixelcheck install agent` once if you use scenario
   steps `act`, `extract` or `observe`, autonomous scenarios,
-  `pixelcheck explore`, `pixelcheck benchmark`, or the MCP tools `audit_url`,
-  `explore_url`, `extract` and `act` with an `act` step. Without it they stop
-  before any browser opens, with a message that names the command. Everything
-  else works as before. A fresh install is about 105 MB instead of 200 MB. See
-  [MIGRATION.md](MIGRATION.md#v4x--v500).
+  `pixelcheck explore`, `pixelcheck benchmark`, or, with an API key, the MCP
+  tools `audit_url`, `explore_url`, `extract` and `act` with an `act` step.
+  Without it they stop before any browser opens, with a message that names the
+  command. Everything else works as before. A fresh install is about 105 MB
+  instead of 200 MB. See [MIGRATION.md](MIGRATION.md#v4x--v500).
 - **Spending limits: a paid result is delivered, and calls running at the
   same time cannot pass a limit together.** A model call that crossed a
   limit was charged and its result thrown away. The result is now
@@ -432,6 +461,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`assert_a11y` works on sites with a strict content security policy.** The
+  checker was added to the page as a script, which such a site refuses, so the
+  step failed there.
+- **Saved plans and site facts are deleted when they expire.** Autonomous
+  audits stopped using them on time, but they stayed in `~/.pixelcheck` for
+  good.
+- **When the browser cannot start, the error quotes what it wrote**, such as
+  the name of a library the system lacks. Only "Target page, context or
+  browser has been closed" was passed on.
+- **GitHub knows a finding again in the next upload of `audit.sarif`.** The
+  file had neither the fingerprint nor the line that GitHub requires, so every
+  run could list the same findings as new alerts. Findings of earlier uploads
+  are closed once and come back under their new fingerprint.
+- The hint after a failed audit unit names a command that works:
+  `pixelcheck run --scenario … --persona … --headed`.
+- **SECURITY.md is about the versions in use.** It still named 1.x as the
+  supported version. It now says which versions get fixes and until when, and
+  what saved sign-ins, `fill_secret` and the background program protect against
+  and what they do not. Closed advisories of earlier versions moved to its end.
+- **The documents match the program.** They named commands, options, settings
+  and step types that do not exist, an example scenario that did not load, and
+  a container recipe that could not work. A test now compares them with the
+  code.
 - **A full disk no longer loses a result that was paid for.** `audit_url` and
   `explore_url` with a model, `calibrate_critic`, `pixelcheck calibrate` and
   `pixelcheck benchmark` failed when their report could not be written, and

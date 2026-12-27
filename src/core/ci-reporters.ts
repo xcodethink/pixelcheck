@@ -26,6 +26,7 @@
  * never leak through alternate serialisations.
  */
 
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AuditRun, Issue, ScenarioRunResult } from "./types.js";
@@ -264,9 +265,10 @@ interface SarifResult {
   locations?: Array<{
     physicalLocation: {
       artifactLocation: { uri: string };
-      region?: { startLine: number };
+      region: { startLine: number };
     };
   }>;
+  partialFingerprints: { primaryLocationLineHash: string };
   properties: {
     severity: string;
     scenario_id: string;
@@ -317,9 +319,24 @@ interface SarifDocument {
   }>;
 }
 
+/**
+ * What GitHub knows a finding by from one upload to the next. Without it,
+ * each run's findings are new alerts next to the old ones. The upload action
+ * makes one from the source file, and a page has none.
+ *
+ * `seen` numbers findings that are the same in everything, as GitHub's own do.
+ */
+function fingerprint(ruleId: string, uri: string, description: string, seen: Map<string, number>): string {
+  const hash = createHash("sha256").update(JSON.stringify([ruleId, uri, description])).digest("hex").slice(0, 16);
+  const count = (seen.get(hash) ?? 0) + 1;
+  seen.set(hash, count);
+  return `${hash}:${count}`;
+}
+
 export function renderSarif(audit: AuditRun, tool: SarifToolDriver = defaultTool()): SarifDocument {
   const results: SarifResult[] = [];
   const ruleMap = new Map<string, SarifRule>();
+  const seen = new Map<string, number>();
 
   for (const r of audit.results) {
     const locUri = `audit/${r.scenario_id}/${r.persona_id}`;
@@ -336,9 +353,14 @@ export function renderSarif(audit: AuditRun, tool: SarifToolDriver = defaultTool
           {
             physicalLocation: {
               artifactLocation: { uri: locUri },
+              // GitHub requires a line, and a page has none.
+              region: { startLine: 1 },
             },
           },
         ],
+        partialFingerprints: {
+          primaryLocationLineHash: fingerprint(ruleId, locUri, issue.description, seen),
+        },
         properties: {
           severity: issue.severity,
           scenario_id: r.scenario_id,
@@ -416,7 +438,7 @@ function buildRule(ruleId: string, issue: Issue): SarifRule {
         },
         // Top-level helpUri + help.markdown render in GitHub Code
         // Scanning's issue detail panel as a "View documentation" link +
-        // an inline expandable help section. Verified manually via
+        // an inline expandable help section. How to look at it there:
         // docs/integration/sarif-upload-verified.md.
         helpUri,
         help: {

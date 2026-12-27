@@ -96,6 +96,18 @@ describe("AgentMemory", () => {
     short.close();
   });
 
+  it("recording a fact deletes the expired ones of every site", () => {
+    const file = path.join(tmp, "expiring.db");
+    const old = new AgentMemory({ dbPath: file, ttlSeconds: -1 });
+    old.record({ host: "other.example", persona_class: pclass, fact: "expired" });
+    old.close();
+    const now = new AgentMemory({ dbPath: file });
+    now.record({ host, persona_class: pclass, fact: "fresh" });
+    expect(now.size()).toBe(1);
+    expect(now.lookup({ host, persona_class: pclass }).map((f) => f.fact)).toEqual(["fresh"]);
+    now.close();
+  });
+
   it("disabled memory is a no-op", () => {
     const off = new AgentMemory({ dbPath: path.join(tmp, "off.db"), disabled: true });
     off.record({ host, persona_class: pclass, fact: "x" });

@@ -57,12 +57,12 @@
 
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { type BrowserContext, type Page } from "playwright";
 import { z } from "zod";
 
 import { requireAgentComponent } from "../agent-component.js";
+import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
 import { DEFAULT_STAGEHAND_MODEL } from "../models.js";
 import { findPageProblem, type PageProblem } from "../block-page.js";
@@ -328,11 +328,7 @@ export const DEFAULT_MODEL: string = DEFAULT_STAGEHAND_MODEL;
 export function defaultArtifactsRoot(): string {
   const envDir = process.env.AUDIT_EXTRACTS_DIR;
   if (envDir && envDir.length > 0) return envDir;
-  const home =
-    process.env.PIXELCHECK_HOME ??
-    process.env.AUDIT_HOME ??
-    path.join(os.homedir(), ".pixelcheck");
-  return path.join(home, "extracts");
+  return path.join(pixelcheckHome(), "extracts");
 }
 
 function makeRunDir(root: string): string {
