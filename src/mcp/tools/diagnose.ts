@@ -66,7 +66,7 @@ const inputSchema = {
     headless: HEADLESS_ARG,
     visual_rubrics: {
       type: "array",
-      description: "For its looks: `rubrics` as in `judge`. Default aesthetic.",
+      description: "For its looks: as `rubrics` in `judge`.",
       items: { type: "string", enum: ["aesthetic", "dark_pattern", "custom"] },
     },
     visual_custom_criteria: { type: "array", description: "For its looks: your own criteria, as in `judge`.", items: CRITERIA_ITEMS },

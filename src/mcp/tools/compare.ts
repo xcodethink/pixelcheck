@@ -58,8 +58,7 @@ const SIDE = {
   description: "One page. Give `url` or `capture`; `capture` wins.",
   properties: {
     url: { type: "string" },
-    capture: CAPTURE_ARG,
-    ...undescribedArgs({ persona: VIEWER_ARGS.persona, viewport_width: VIEWER_ARGS.viewport_width, viewport_height: VIEWER_ARGS.viewport_height }),
+    ...undescribedArgs({ capture: CAPTURE_ARG, persona: VIEWER_ARGS.persona, viewport_width: VIEWER_ARGS.viewport_width, viewport_height: VIEWER_ARGS.viewport_height }),
   },
 };
 
@@ -80,11 +79,9 @@ const inputSchema = {
     rubrics: {
       type: "array",
       items: { type: "string", enum: ["aesthetic", "dark_pattern", "custom"] },
-      description: "As in `judge`. Default aesthetic.",
     },
     custom_criteria: {
       type: "array",
-      description: "Your own criteria, as in `judge`.",
       items: CRITERIA_ITEMS,
     },
     ...undescribedArgs({ ...JUDGEMENT_ARGS, model: MODEL_ARG }),
