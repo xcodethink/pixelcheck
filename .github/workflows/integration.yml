@@ -191,11 +191,17 @@ jobs:
       - name: Build (the next tests start the built MCP server)
         run: npm run build
 
-      - name: Other browsers than Chromium (vitest)
-        # Pages opened in them, and a project's own Playwright tests run in
-        # them. One command, so that a failure in the first file does not
-        # keep the second from running.
-        run: npx vitest run --config vitest.integration.config.ts tests/integration/other-browsers.test.ts tests/integration/test-runner-browsers.test.ts
+      - name: Other browsers than Chromium, open sessions, shell commands (vitest)
+        # Pages opened in Firefox and WebKit, and a project's own Playwright
+        # tests run in them; sessions with their saved sign-ins; and the
+        # shell commands with their background program. One command, so that
+        # a failure in one file does not keep the next from running.
+        run: >-
+          npx vitest run --config vitest.integration.config.ts
+          tests/integration/other-browsers.test.ts
+          tests/integration/test-runner-browsers.test.ts
+          tests/integration/browser-sessions.test.ts
+          tests/integration/step-commands.test.ts
 
       - name: Upload Playwright report on failure
         if: failure()
