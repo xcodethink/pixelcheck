@@ -15,7 +15,8 @@ import * as path from "node:path";
 import type { JSHandle, Page } from "playwright";
 
 import { readPngSize } from "./image.js";
-import { PageNotAnsweringError, withinReadLimit } from "./page-read-limit.js";
+import { PageNotAnsweringError, readTitle, withinReadLimit } from "./page-read-limit.js";
+import { trackRequests, type RequestTracker } from "./page-settle.js";
 import { screenshotMasked } from "./masked-screenshot.js";
 
 export interface CaptureInfo {
@@ -186,22 +187,40 @@ export interface CaptureStart {
 }
 
 /**
- * Start counting changes to the page's content, just before its screenshot.
- * The screenshot, the text and the layout are read one after the other, and
- * a page that changes in between gives a result whose parts disagree: text
- * the screenshot does not show, a title from before. `at` is the address
- * and title the result reports, read just before this call.
+ * Start counting changes to the page's content, just before its screenshot,
+ * and read the address and title the result reports. The screenshot, the
+ * text and the layout are read one after the other, and a page that changes
+ * in between gives a result whose parts disagree: text the screenshot does
+ * not show, a title from before.
+ *
+ * The count starts first: on a page that is on its way to another document
+ * it starts in that one, once it is there, and the address and title are
+ * read there as well, with everything that follows. `requestedUrl` is
+ * reported when the page has no address to give.
  *
  * Counted: elements added or removed and text changed, outside the
  * document's head. Attribute changes are not counted: taking a screenshot
  * sets a style on the page's text fields and fires a resize event, which
  * many pages answer by restyling themselves, on a page whose content stays
- * the same. Never throws.
+ * the same. Throws `PageNotAnsweringError` for a page that does not answer;
+ * the reads after it would not be answered either.
  */
-export async function startCaptureWatch(page: Page, at: { url: string; title: string }): Promise<CaptureStart> {
-  if (typeof page.evaluateHandle !== "function") return { ...at, changes: null };
+export async function startCapture(page: Page, requestedUrl: string): Promise<CaptureStart> {
+  const changes = await countChanges(page);
+  let url = requestedUrl;
   try {
-    const changes = await withinReadLimit(
+    url = page.url() || requestedUrl;
+  } catch {
+    // The requested address stands.
+  }
+  return { url, title: await readTitle(page), changes };
+}
+
+/** The in-page count; null when it could not be started. */
+async function countChanges(page: Page): Promise<CaptureStart["changes"]> {
+  if (typeof page.evaluateHandle !== "function") return null;
+  try {
+    return await withinReadLimit(
       page.evaluateHandle(() => {
         const count = { n: 0 };
         const observer = new MutationObserver((records) => {
@@ -212,29 +231,39 @@ export async function startCaptureWatch(page: Page, at: { url: string; title: st
         observer.observe(document, { subtree: true, childList: true, characterData: true });
         return { count, observer };
       }),
-      "watching it for changes",
+      // The first read of the page: what it does not answer is this.
+      "reading its title",
     );
-    return { ...at, changes };
-  } catch {
-    return { ...at, changes: null };
+  } catch (err) {
+    if (err instanceof PageNotAnsweringError) throw err;
+    return null;
   }
 }
 
 /**
- * True when the page changed after {@link startCaptureWatch}: it is at
- * another address, has another title, or its content changed. The count
- * stops here. A page that does not answer within the read limit is not
- * taken as changed; a page whose document has gone (a navigation replaced
- * it) is. Never throws.
+ * What became of the page since {@link startCapture}. `content`: the same
+ * page, whose content, title or place on the page (`#part`) changed.
+ * `page`: another address, or another document at the same one.
  */
-export async function changedSinceCaptureStart(page: Page, start: CaptureStart): Promise<boolean> {
+export type CaptureChange = "none" | "content" | "page";
+
+const withoutHash = (url: string): string => url.replace(/#.*$/, "");
+
+/**
+ * What became of the page since {@link startCapture}. The count stops here.
+ * A page that does not answer within the read limit is not taken as
+ * changed. Never throws.
+ */
+export async function changeSinceCapture(page: Page, start: CaptureStart): Promise<CaptureChange> {
+  let moved: CaptureChange = "none";
   try {
-    if (page.url() !== start.url) return true;
+    const now = page.url();
+    if (now !== start.url) moved = withoutHash(now) === withoutHash(start.url) ? "content" : "page";
   } catch {
     // No address to compare; the count below still runs.
   }
   const handle = start.changes;
-  if (!handle) return false;
+  if (!handle) return moved;
   try {
     const now = await withinReadLimit(
       handle.evaluate((watch) => {
@@ -243,10 +272,42 @@ export async function changedSinceCaptureStart(page: Page, start: CaptureStart):
       }),
       "checking it for changes",
     );
-    return now.changes > 0 || now.title !== start.title;
+    if (moved !== "none") return moved;
+    return now.changes > 0 || now.title !== start.title ? "content" : "none";
   } catch (err) {
-    return !(err instanceof PageNotAnsweringError);
+    // The document the count ran in has gone.
+    return err instanceof PageNotAnsweringError ? moved : "page";
   } finally {
     handle.dispose().catch(() => undefined);
+  }
+}
+
+/**
+ * Read a page for a result with `read`, which reads everything the result
+ * reports of the page and says what became of it meanwhile. A page that was
+ * replaced by another one while it was read (a sign-in form that goes on to
+ * the account a moment after the click) gives parts of two pages, or of one
+ * that has only begun to arrive: it is waited for with `settle`, which is
+ * given the requests of the page since, and read once more, whole. Returns
+ * whether the page had not settled or was still changing at the last
+ * reading.
+ */
+export async function readWhole(
+  page: Page,
+  opts: { read: () => Promise<CaptureChange>; settle: (requests: RequestTracker) => Promise<boolean> },
+): Promise<{ again: boolean; changing: boolean }> {
+  const requests = trackRequests(page, { navigations: true });
+  const read = async (): Promise<CaptureChange> => {
+    const before = requests.documents();
+    const change = await opts.read();
+    return requests.documents() > before ? "page" : change;
+  };
+  try {
+    const change = await read();
+    if (change !== "page") return { again: false, changing: change !== "none" };
+    const settled = await opts.settle(requests);
+    return { again: true, changing: (await read()) !== "none" || !settled };
+  } finally {
+    requests.stop();
   }
 }

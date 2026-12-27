@@ -32,6 +32,7 @@ function polling(counts: number[], rest: number): RequestTracker & { looks: () =
       looks++;
       return n;
     },
+    documents: () => 0,
     stop: () => undefined,
     looks: () => looks,
   };

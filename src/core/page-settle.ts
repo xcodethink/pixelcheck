@@ -36,6 +36,8 @@ import { withinReadLimit } from "./page-read-limit.js";
 export interface RequestTracker {
   /** How many of the counted requests have started and not yet finished. */
   pending(): number;
+  /** How many times the page has asked for another document; 0 unless navigations are counted. */
+  documents(): number;
   stop(): void;
 }
 
@@ -60,11 +62,14 @@ function isPageNavigation(page: Page, r: Request): boolean {
  */
 export function trackRequests(page: Page, opts: { navigations?: boolean } = {}): RequestTracker {
   if (typeof page.on !== "function" || typeof page.off !== "function") {
-    return { pending: () => 0, stop: () => undefined };
+    return { pending: () => 0, documents: () => 0, stop: () => undefined };
   }
   const open = new Set<Request>();
+  let documents = 0;
   const onStart = (r: Request): void => {
-    if (DATA_REQUEST_TYPES.has(r.resourceType()) || (opts.navigations && isPageNavigation(page, r))) open.add(r);
+    const document = opts.navigations === true && isPageNavigation(page, r);
+    if (document) documents++;
+    if (document || DATA_REQUEST_TYPES.has(r.resourceType())) open.add(r);
   };
   const onEnd = (r: Request): void => {
     open.delete(r);
@@ -74,6 +79,7 @@ export function trackRequests(page: Page, opts: { navigations?: boolean } = {}):
   page.on("requestfailed", onEnd);
   return {
     pending: () => open.size,
+    documents: () => documents,
     stop: () => {
       page.off("request", onStart);
       page.off("requestfinished", onEnd);
@@ -226,6 +232,17 @@ export async function settleAfterStep(page: Page, requests: RequestTracker): Pro
   } finally {
     if (watched) page.off("framenavigated", onNavigated);
   }
+}
+
+/**
+ * The wait for a page that took the place of the one being read: settled as
+ * after a step when the call waits that way, and otherwise, for a call with
+ * a `wait_for` of its own, only until it has loaded, within the same time.
+ */
+export async function settleReplaced(page: Page, requests: RequestTracker, waits: boolean): Promise<boolean> {
+  if (waits) return settleAfterStep(page, requests);
+  await page.waitForLoadState("load", { timeout: SETTLE_BUDGET_MS }).catch(() => undefined);
+  return true;
 }
 
 /** The wait both use, ending at `deadline`. */

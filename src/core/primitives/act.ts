@@ -58,10 +58,12 @@ import { stagehandActFailure } from "../stagehand-act-result.js";
 import { domResult, FIELD_TERMS, readDomSummary, type DomResult } from "../../agent/dom-summary.js";
 import {
   captureLayout,
-  changedSinceCaptureStart,
+  changeSinceCapture,
   freeCapturePath,
+  readWhole,
   saveCapture,
-  startCaptureWatch,
+  startCapture,
+  type CaptureChange,
   type PageLayout,
 } from "../page-capture.js";
 import type { InlineImageInfo } from "../image.js";
@@ -76,7 +78,7 @@ import {
   uploadFiles,
   type OptionChoice,
 } from "../page-operations.js";
-import { PAGE_READ_LIMIT_MS, PageNotAnsweringError, readTitle, withinReadLimit } from "../page-read-limit.js";
+import { PAGE_READ_LIMIT_MS, PageNotAnsweringError, withinReadLimit } from "../page-read-limit.js";
 import {
   checkTargets,
   FIND_WAIT_MS,
@@ -105,7 +107,7 @@ import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { meterStagehandCall } from "../stagehand-spend.js";
 import { consoleErrorCount } from "../console-errors.js";
 import { maskingSettled, screenshotMasked } from "../masked-screenshot.js";
-import { settleAfterStep } from "../page-settle.js";
+import { settleAfterStep, settleReplaced } from "../page-settle.js";
 import { Tabs, type TabNews } from "../tabs.js";
 import { redactUrl } from "../url-redaction.js";
 import { VaultError } from "../vault/errors.js";
@@ -455,9 +457,9 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   const ran: SelectorStep[] = [];
   let urlFinal = opts.url;
   let title = "";
-  let dom: ActResult["dom"] = null;
+  let dom = null as ActResult["dom"];
   let consoleSection: ActResult["console"] = null;
-  let finalScreenshot: ActResult["screenshot"] = null;
+  let finalScreenshot = null as ActResult["screenshot"];
   let layout: PageLayout | undefined;
   let mayStillBeLoading = false;
   let pageProblem: PageProblem | undefined;
@@ -627,48 +629,59 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         // The page may have gone somewhere the guard refuses since the last step.
         await throwIfGuardRefused(page);
 
-        // A full-page screenshot does not scroll, so content drawn only
-        // when it scrolls into view would be missing from it. An explicit
-        // wait_for is used as is: the page is captured as it stands then.
-        // A screenshot or note step scrolls either way.
-        if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
-        // The address and title are read with the screenshot, after the
-        // scroll. With the default wait, the page is watched until the last
-        // read of it below; an explicit wait_for never sets
-        // may_still_be_loading.
-        urlFinal = safePageUrl(page, opts.url);
-        title = await readTitle(page);
-        const captureStart = settle ? await startCaptureWatch(page, { url: urlFinal, title }) : null;
+        // A step may have saved a capture named `screenshot` already.
+        const capturePath = freeCapturePath(runDir, "screenshot");
+        // Everything the result says of the page, its address included, is
+        // read here, in one go.
+        const read = async (): Promise<CaptureChange> => {
+          // A full-page screenshot does not scroll, so content drawn only
+          // when it scrolls into view would be missing from it. An explicit
+          // wait_for is used as is: the page is captured as it stands then.
+          // A screenshot or note step scrolls either way.
+          if (fullPage && settle) await scrollForLazyContent(page, { returnTo: "start" });
+          const start = await startCapture(page, opts.url);
+          ({ url: urlFinal, title } = start);
 
-        try {
-          const buf = await screenshotMasked(page, { fullPage, type: "png" });
-          // A step may have saved a capture named `screenshot` already.
-          finalScreenshot = saveCapture(buf, freeCapturePath(runDir, "screenshot"));
-        } catch (err) {
-          log.warn(
-            { err: err instanceof Error ? err.message : String(err) },
-            "act: final screenshot failed",
-          );
-        }
-
-        if (includeDom) {
+          finalScreenshot = null;
           try {
-            const summary = await withinReadLimit(readDomSummary(page), "summarizing its content");
-            dom = domResult(summary);
+            const buf = await screenshotMasked(page, { fullPage, type: "png" });
+            finalScreenshot = saveCapture(buf, capturePath);
           } catch (err) {
             log.warn(
               { err: err instanceof Error ? err.message : String(err) },
-              "act: DOM summary extraction failed",
+              "act: final screenshot failed",
             );
           }
-        }
 
-        // Measured after the DOM summary so the summary's page calls keep
-        // their order; a measuring failure leaves `layout` absent.
-        layout = await captureLayout({ page, runDir, fullPage, mainCapture: finalScreenshot });
-        // A page that changed between the screenshot and these reads gives
-        // a result whose parts disagree; say it may still be loading.
-        if (captureStart && (await changedSinceCaptureStart(page, captureStart))) mayStillBeLoading = true;
+          dom = null;
+          if (includeDom) {
+            try {
+              const summary = await withinReadLimit(readDomSummary(page), "summarizing its content");
+              dom = domResult(summary);
+            } catch (err) {
+              log.warn(
+                { err: err instanceof Error ? err.message : String(err) },
+                "act: DOM summary extraction failed",
+              );
+            }
+          }
+
+          // Measured after the DOM summary so the summary's page calls keep
+          // their order; a measuring failure leaves `layout` absent.
+          layout = await captureLayout({ page, runDir, fullPage, mainCapture: finalScreenshot });
+          return changeSinceCapture(page, start);
+        };
+        const reading = await readWhole(page, {
+          read,
+          settle: async (requests) => {
+            throwIfCallCancelled();
+            await throwIfGuardRefused(page);
+            return settleReplaced(page, requests, settle);
+          },
+        });
+        // A page still changing gives a result whose parts disagree; say it
+        // may still be loading. An explicit wait_for never sets the field.
+        if (settle) mayStillBeLoading = reading.again ? reading.changing : mayStillBeLoading || reading.changing;
 
         if (includeConsole) {
           const errs = tabs.consoleErrors;

@@ -50,13 +50,26 @@ export async function withinReadLimit<T>(read: Promise<T>, what: string, ms: num
 }
 
 /**
+ * What Playwright's `title()` gives while the page is on its way to another
+ * document: `Loading ` and the whole address it is loading. That is not the
+ * page's title, and the address is as the page wrote it.
+ */
+const ON_ITS_WAY = /^Loading [a-z][a-z0-9+.-]*:/i;
+
+/** The page's own title as `page.title()` gives it; "" while the page is on its way to another document. */
+export async function ownTitle(page: Pick<Page, "title">): Promise<string> {
+  const title = await page.title();
+  return ON_ITS_WAY.test(title) ? "" : title;
+}
+
+/**
  * The page's title, or "" when it cannot be read (the page navigated away
  * meanwhile, for one). A page that does not answer throws
  * `PageNotAnsweringError`: the reads after it would not be answered either.
  */
 export async function readTitle(page: Pick<Page, "title">): Promise<string> {
   try {
-    return await withinReadLimit(page.title(), "reading its title");
+    return await withinReadLimit(ownTitle(page), "reading its title");
   } catch (err) {
     if (err instanceof PageNotAnsweringError) throw err;
     return "";

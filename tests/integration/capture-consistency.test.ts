@@ -321,20 +321,20 @@ describe("the change count, loaded through tsx", () => {
   // not exist in the page; the count must still start and be read there.
   it("sees a page that changes, and not one that does not", async () => {
     const mod = (await tsImport("../../src/core/page-capture.ts", import.meta.url)) as CaptureModule;
-    const check = async (page: Page, run: () => Promise<void>): Promise<boolean> => {
-      const start = await mod.startCaptureWatch(page, { url: page.url(), title: await page.title() });
+    const check = async (page: Page, run: () => Promise<void>): Promise<string> => {
+      const start = await mod.startCapture(page, page.url());
       expect(start.changes).not.toBeNull();
       await run();
-      return mod.changedSinceCaptureStart(page, start);
+      return mod.changeSinceCapture(page, start);
     };
     const page = await browser.newPage();
     try {
       await page.goto(at("/click-ticker"));
-      expect(await check(page, () => page.waitForTimeout(100))).toBe(false);
+      expect(await check(page, () => page.waitForTimeout(100))).toBe("none");
       expect(await check(page, async () => {
         await page.click("#go");
         await page.waitForTimeout(100);
-      })).toBe(true);
+      })).toBe("content");
     } finally {
       await page.close();
     }
