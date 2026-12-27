@@ -85,6 +85,7 @@ export default defineConfig({
         "tests/integration/net-guard-flood.test.ts",
         "tests/integration/net-guard-command-line.test.ts",
         "tests/integration/cli-network-guard.test.ts",
+        "tests/integration/run-without-key.test.ts",
         "tests/integration/net-guard-local-setups.test.ts",
         "tests/integration/mcp-page-text.test.ts",
         "tests/integration/cancel-browser.test.ts",

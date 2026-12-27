@@ -38,6 +38,33 @@ const STEP_NEEDS: Record<Step["type"], AgentNeed> = {
   computer_use: "none",
 };
 
+/** The steps a model does or judges. What the code of a `custom` step calls is its own matter. */
+const MODEL_STEPS: ReadonlySet<Step["type"]> = new Set(["act", "extract", "observe", "assert_visual", "computer_use"]);
+
+/**
+ * What in a scenario takes a model, and so an API key: its step types, or
+ * `["autonomous"]` when a model drives it. Empty when nothing does; such a
+ * run sends no page anywhere and costs nothing.
+ */
+export function modelWork(scenario: Pick<Scenario, "mode" | "steps">): string[] {
+  if (scenario.mode === "autonomous") return ["autonomous"];
+  return [...new Set((scenario.steps ?? []).map((step) => step.type))].filter((type) => MODEL_STEPS.has(type));
+}
+
+export class MissingKeyError extends Error {
+  /** `scenarios` are those of the run; the message names the ones a model works in. */
+  constructor(scenarios: Iterable<Pick<Scenario, "name" | "mode" | "steps">>) {
+    const named = [...scenarios].flatMap((s) => (modelWork(s).length > 0 ? [`"${s.name}" (${modelWork(s).join(", ")})`] : []));
+    const more = named.length > 3 ? ` and ${named.length - 3} more` : "";
+    super(
+      `ANTHROPIC_API_KEY is not set, and this run needs a model for ${named.slice(0, 3).join(", ")}${more}.\n` +
+        "  Set the key, or run only scenarios without such steps (--scenario <id>).\n" +
+        "  An AI assistant can do an audit itself, without a key: that is the MCP tool audit_url.",
+    );
+    this.name = "MissingKeyError";
+  }
+}
+
 /**
  * What a scenario needs. One the model drives always needs the component,
  * since the steps are written while it runs.
