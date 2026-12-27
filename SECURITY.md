@@ -16,7 +16,7 @@ after the new one is released.
 | 0.x | Nothing; upgrade | |
 
 A fix for an older version is made only for the last minor version of its
-line. [MIGRATION.md](MIGRATION.md) says what changes with each major version.
+line. [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md) says what changes with each major version.
 
 ---
 
@@ -183,8 +183,9 @@ run them.
 - **A saved sign-in is not encrypted.** A session with a `profile` keeps the
   cookies and localStorage of its sites in `~/.pixelcheck/profiles/<name>/`,
   a folder only your user can open. Any program that runs as your user can read
-  it, and use the sign-in. Use test accounts, and delete a profile you no longer
-  need with the action `forget` of the MCP tool `session`.
+  it, and use the sign-in. Use test accounts, leave the folder out of backups
+  and cloud sync, and delete a profile you no longer need with the action
+  `forget` of the MCP tool `session`.
 - **`fill_secret` types a password the AI does not see.** It is in the password
   store of your system, or in 1Password. PixelCheck types it only on the site
   you added it for, down to protocol and port, and only in a password, code or
@@ -250,13 +251,13 @@ the sites it visited.
 ## Dependency Security Practices
 
 - **Weekly automated scans**: GitHub Dependabot opens PRs for new vulns
-  (see [.github/dependabot.yml](.github/dependabot.yml))
+  (see [.github/dependabot.yml](https://github.com/xcodethink/pixelcheck/blob/main/.github/dependabot.yml))
 - **CI gate**: every PR runs `npm run check:audit` as a required check:
   `npm audit --omit=dev` at moderate and above, except for advisories listed
   under "Accepted with an expiry", each named by id and package with an
   expiry date. On 2026-12-27 `npm audit --omit=dev` reports nothing at any level
 - **License compliance**: every PR runs `license-checker` against an
-  allowlist (see [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md))
+  allowlist (see [docs/THIRD_PARTY_LICENSES.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/THIRD_PARTY_LICENSES.md))
 - **SBOM**: release artifacts include a CycloneDX SBOM at
   GitHub Releases
 - **Lockfile**: `package-lock.json` is committed; CI runs `npm ci`
@@ -505,7 +506,7 @@ Result: `npm audit --production` reports **0 moderate-or-higher findings**.
 ### Known Accepted Risks (v1.0.0)
 
 > **Update 2026-05-03**: the Stagehand v3 upgrade was executed earlier
-> than planned — see [ADR-035](docs/decisions/ADR-035-stagehand-v3-migration.md)
+> than planned — see [ADR-035](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-035-stagehand-v3-migration.md)
 > (originally filed as ADR-029, renumbered 2026-05-05 to resolve a slot
 > conflict with the file-lock-race ADR).
 > Stagehand v3.3.0 dropped both vulnerable transitive dependencies, so the

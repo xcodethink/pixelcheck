@@ -4,7 +4,7 @@
 operator. This document explains what data the tool processes, where it
 goes, and how to control it.
 
-A change to what is said here is noted in [MIGRATION.md](MIGRATION.md) and
+A change to what is said here is noted in [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md) and
 the [CHANGELOG](CHANGELOG.md).
 
 ---
@@ -56,7 +56,7 @@ A model of the Anthropic API sees the page only when a call uses one: see
 [What data leaves your machine](#what-data-leaves-your-machine).
 
 PixelCheck does not write your `ANTHROPIC_API_KEY` or the other secrets it
-knows of to disk or into its [log output](docs/decisions/ADR-006-secrets-redaction.md).
+knows of to disk or into its [log output](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-006-secrets-redaction.md).
 
 ---
 
@@ -76,7 +76,7 @@ All on your local filesystem:
 | `~/.pixelcheck/cost-ledger.json` | What model calls cost on each day, for the limits. `cost-ledger.held.json` has what calls under way may still cost | `0600` | 30 days |
 | `~/.pixelcheck/plan-cache.db` | Plans of autonomous audits, by site and page structure | `0600` | 7 days |
 | `~/.pixelcheck/memory.db` | Facts about a site that autonomous audits learned | `0600` | 30 days |
-| `~/.pixelcheck/profiles/<name>/` | Only when a call passes `profile`: the cookies and page storage of that browser session, so its sign-ins. Not encrypted; use test accounts | `0700` | Until you delete it with the action `forget` of the MCP tool `session` |
+| `~/.pixelcheck/profiles/<name>/` | Only when a call passes `profile`: the cookies and page storage of that browser session, so its sign-ins. Not encrypted; use test accounts, and leave the folder out of backups and cloud sync | `0700` | Until you delete it with the action `forget` of the MCP tool `session` |
 | `~/.pixelcheck/secrets.json` | Only after `pixelcheck secret add`: the names you gave your passwords, the site of each, and which password store it is in, or the reference to its item in 1Password. The user names and passwords are not in it: they are in the password store of your system or in 1Password | `0600` | Until `pixelcheck secret remove` |
 | `~/.pixelcheck/daemon/` | For the shell commands (`pixelcheck open`, `click`, ...): which background program serves which project, and its log | `0700` | Until the next one replaces it |
 | `~/.pixelcheck/exports/` | Only when the MCP tool `session` was called with `export` and no `folder`: screenshots, page addresses, headings, links, what was done, and network calls without their values. Until an export, this record is only in the server's memory | `0700` | Until you delete it |
@@ -315,7 +315,7 @@ The tool itself never retains the data once deleted from these locations.
 
 **There is none.** PixelCheck sends no usage, crash or performance data to
 anyone. If that ever changes, it will be off until you turn it on, and
-[MIGRATION.md](MIGRATION.md) will say exactly what is sent.
+[MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md) will say exactly what is sent.
 
 ---
 

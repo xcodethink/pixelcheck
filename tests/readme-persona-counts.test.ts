@@ -10,6 +10,7 @@
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { parse } from "yaml";
 
 const root = path.resolve(__dirname, "..");
 const readme = fs.readFileSync(path.join(root, "README.md"), "utf-8");
@@ -71,12 +72,31 @@ describe("README persona counts", () => {
     }
   });
 
-  it("lists one row per bundled persona in the persona table", () => {
+  it("describes every bundled persona in the persona table as its file does", () => {
     const lines = readme.split("\n");
-    const header = lines.findIndex((l) => l.startsWith("| Persona | Country |"));
+    const header = lines.findIndex((l) => l.startsWith("| Persona | Who |"));
     expect(header, "persona table header not found").toBeGreaterThan(-1);
-    let rows = 0;
-    for (let i = header + 2; i < lines.length && lines[i]!.startsWith("|"); i++) rows++;
-    expect(rows).toBe(personaFiles.length);
+    const rows: string[][] = [];
+    for (let i = header + 2; i < lines.length && lines[i]!.startsWith("|"); i++) {
+      rows.push(lines[i]!.split("|").slice(1, -1).map((cell) => cell.trim()));
+    }
+    const stated = rows.map(([id, who, , device, connection, tier]) => ({
+      id: id!.replace(/`/g, ""),
+      age: /, (\d+)$/.exec(who!)?.[1],
+      screen: /(\d+ \u00d7 \d+)$/.exec(device!)?.[1],
+      connection,
+      tier: tier!.toLowerCase(),
+    }));
+    const real = personaFiles.map((f) => {
+      const p = parse(fs.readFileSync(path.join(root, "personas", f), "utf-8"));
+      return {
+        id: p.id,
+        age: /\((\d+)/.exec(p.display_name)?.[1],
+        screen: `${p.viewport.width} \u00d7 ${p.viewport.height}`,
+        connection: p.network_profile,
+        tier: p.payment_tier,
+      };
+    });
+    expect(stated).toEqual(real);
   });
 });

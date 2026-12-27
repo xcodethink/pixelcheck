@@ -135,13 +135,31 @@ describe("the documents", () => {
     for (const file of [...DOCS, "MIGRATION.md"].filter((name) => name.endsWith(".md"))) {
       const text = read(file).replace(/^\s*(```|~~~)[\s\S]*?^\s*\1/gm, "");
       for (const [, target] of text.matchAll(/\]\(<?([^)\s>]+)>?(?:\s+"[^"]*")?\)/g)) {
-        if (/^(?:https?:|mailto:|#$)/.test(target!)) continue;
-        const [where, anchor] = target!.split("#") as [string, string | undefined];
-        const to = where === "" ? file : path.posix.normalize(path.posix.join(path.posix.dirname(file), decodeURI(where)));
+        // The published documents name files the package leaves out by their address in the repository.
+        const [, inRepo] = /^https:\/\/github\.com\/xcodethink\/pixelcheck\/(?:blob|tree)\/main\/(.+)$/.exec(target!) ?? [];
+        if (!inRepo && /^(?:https?:|mailto:|#$)/.test(target!)) continue;
+        const [where, anchor] = (inRepo ?? target!).split("#") as [string, string | undefined];
+        const from = inRepo ? "." : path.posix.dirname(file);
+        const to = where === "" ? file : path.posix.normalize(path.posix.join(from, decodeURI(where)));
         if (!fs.existsSync(path.join(REPO, to))) wrong.push(`${file}: ${target}`);
         else if (anchor && to.endsWith(".md") && !anchorsOf(to).has(anchor)) wrong.push(`${file}: ${target}`);
       }
     }
     expect(wrong).toEqual([]);
+  });
+
+  it("link, in the npm package, only to files that are in it", () => {
+    const { files } = JSON.parse(read("package.json")) as { files: string[] };
+    const packed = (file: string): boolean =>
+      file === "package.json" || files.some((entry) => entry === file || (entry.endsWith("/") && `${file}/`.startsWith(entry)));
+    const documents = files.filter((name) => name.endsWith(".md"));
+    expect(documents.sort()).toEqual(["CHANGELOG.md", "PRIVACY.md", "README.md", "SECURITY.md"]);
+    const missing = documents.flatMap((file) =>
+      [...read(file).matchAll(/\]\(<?(?!https?:|mailto:|#)([^)\s>#]+)/g)]
+        .map(([, target]) => path.posix.normalize(target!))
+        .filter((target) => !packed(target))
+        .map((target) => `${file}: ${target}`),
+    );
+    expect(missing).toEqual([]);
   });
 });

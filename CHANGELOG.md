@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   PixelCheck brings. `--init` writes a configuration and an example test.
   A run without any test, or without complete results, never counts as
   passed. Interrupting a run ends its browsers and its web server. See
-  [docs/running-tests.md](docs/running-tests.md).
+  [docs/running-tests.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/running-tests.md).
 - **Commands that do one thing in a browser that stays open**, for assistants
   and scripts with a shell and no MCP client: `pixelcheck open`, `see`,
   `click`, `fill`, `select`, `press`, `hover`, `upload`, `scroll`, `wait`,
@@ -296,7 +296,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `extract` stay on `claude-sonnet-4-6`, because the installed Stagehand does
   not list `claude-sonnet-5-6`. A model you name in `config.yaml`, on the
   command line or in a call is used as before. See
-  [MIGRATION.md](MIGRATION.md) for how to keep the old ones.
+  [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md) for how to keep the old ones.
 - **`pixelcheck init` names no model in `config.yaml`**, so a new project
   follows the defaults of the installed version. The names it wrote stayed
   behind when the defaults changed. The two notification settings it wrote are
@@ -334,7 +334,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   makes the exit code 1. `--no-guard` turns the guard off, `--guard` refuses
   to run where it cannot be used, and `runAudit` takes `netGuard`. The
   report has the details under `network_guard`. See
-  [MIGRATION.md](MIGRATION.md#v4x--v500).
+  [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md#v4x--v500).
 - **A `custom` step's file is loaded only with `--allow-custom-handlers`**
   (`allowCustomHandlers` in `runAudit`). Without it the step fails and the
   message names the file.
@@ -399,7 +399,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warnings, notices and file paths are never left out.
   `PIXELCHECK_REPLY=v4` in the server's environment brings all of it back,
   with full page diagnostics; it goes away in 6.0. The library's results and
-  report files are unchanged. [MIGRATION.md](MIGRATION.md) names every field.
+  report files are unchanged. [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md) names every field.
 - **The descriptions of the MCP tools are shorter**: 28,600 characters for the
   20 tools, where the 14 tools of 4.0.1 took 30,500; `core` alone takes 14,200.
   Arguments that several tools take are described once, in `see`, `judge` or
@@ -435,7 +435,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tools `audit_url`, `explore_url`, `extract` and `act` with an `act` step.
   Without it they stop before any browser opens, with a message that names the
   command. Everything else works as before. A fresh install is about 105 MB
-  instead of 200 MB. See [MIGRATION.md](MIGRATION.md#v4x--v500).
+  instead of 200 MB. See [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md#v4x--v500).
 - **Spending limits: a paid result is delivered, and calls running at the
   same time cannot pass a limit together.** A model call that crossed a
   limit was charged and its result thrown away. The result is now
@@ -617,7 +617,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   makes for each browser. They now record which process they belong to.
   The MCP server deletes the ones whose process is gone when it starts, and
   so does any run that makes such a folder. Folders of a running process,
-  and folders without a record, are left alone.
+  and folders without a record, are left alone. A process that is killed
+  while it deletes them leaves them for the next one.
 - **A page that shows "Loading data…" or a single skeleton block is
   recognized as loading.** The default wait only knew "Loading…" on its own
   and three or more placeholder blocks, so such a page was captured
@@ -748,6 +749,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The package's files no longer end with a comment that names a source map.
   The maps were never in the package, so debuggers and error trackers looked
   for 298 files that do not exist.
+- **The README of the package links to files that are there.** Most of its
+  links named documents that are only in the repository; they now lead to
+  GitHub. `PRIVACY.md`, which `pixelcheck run --help` tells you to read, is in
+  the package. The table of bundled personas gave another person, city or
+  device than the persona files for most of the 19; it now has their ids,
+  screens and connections too.
 - **A unit of the interactive report opens by keyboard.** Its heading reacted
   to the mouse only, and a screen reader was not told that it opens.
 
@@ -4311,7 +4318,7 @@ storage), PR-C (PerformanceCollector — Web Vitals), and PR-D (visual
 scoring strengthening) populate the sub-fields in subsequent releases
 under the same 1.3.0 minor. PR-E adds the `pixelcheck.diagnose` MCP
 tool for active white-box debugging. See
-[ADR-034](docs/decisions/ADR-034-multidimensional-result-envelope.md)
+[ADR-034](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-034-multidimensional-result-envelope.md)
 for the full phasing plan.
 
 ## [1.1.5] - 2026-05-04 — MCP registry ownership metadata
@@ -4526,8 +4533,8 @@ only need to bump `package.json#version` — no source-string chasing.
 
 ### Changed
 
-- **`@browserbasehq/stagehand` ^2.0.0 → ^3.3.0** ([ADR-035](docs/decisions/ADR-035-stagehand-v3-migration.md),
-  supersedes [ADR-028](docs/decisions/ADR-028-stagehand-v3-deferred.md);
+- **`@browserbasehq/stagehand` ^2.0.0 → ^3.3.0** ([ADR-035](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-035-stagehand-v3-migration.md),
+  supersedes [ADR-028](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-028-stagehand-v3-deferred.md);
   ADR-035 was originally filed as ADR-029 and renumbered 2026-05-05 to
   resolve a slot conflict with the M9-3.2 file-lock-race ADR).
   Stagehand v3 went CDP-native and dropped Playwright BrowserContext as
@@ -4685,7 +4692,7 @@ generate a fresh template, or hand-add `id: <unique-name>` to each step.
   - `docs/research/W1-pre-ship-positioning-audit.md` — new (research doc)
   - `MIGRATION.md` — added v0.x → v1.0 command + path mapping section
   - Source code: bin entry points, default data home paths (with backward-compat env var aliases)
-- **Migration for v0.x users**: see [MIGRATION.md](./MIGRATION.md). Net effect: replace `ai-audit` with `pixelcheck` in commands; `~/.ai-browser-auditor/` is auto-migrated on first run with backup; no data loss.
+- **Migration for v0.x users**: see [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md). Net effect: replace `ai-audit` with `pixelcheck` in commands; `~/.ai-browser-auditor/` is auto-migrated on first run with backup; no data loss.
 - **Why now**: v1.0 ship is the brand-defining moment. Aligning npm package + README + launch materials + ADR-001 strategic positioning before publish avoids irreversible npm-name divergence and uses the 2026-Q2 MCP / vendor-agnostic narrative window.
 
 ### Added / Tested (pre-ship self-verification, test hardening, automated regression guards)
@@ -4899,7 +4906,7 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
 - **Integration test updated** to call the production path rather than hand-writing the tag array.
 - **Migration note**: the release notes and migration guide must state that this fixes a detection gap, so audits of an unchanged site will report materially more violations than before.
 - Full regression: typecheck, build, **1536 → 1548 tests (+12)**, Playwright 14/14, zero schema diff, zero bench regressions.
-- Design and the six rejected alternatives: [ADR-030](docs/decisions/ADR-030-axe-standard-cumulative-expansion.md).
+- Design and the six rejected alternatives: [ADR-030](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-030-axe-standard-cumulative-expansion.md).
 
 ### Added (real axe and SARIF code-scanning verification)
 
@@ -4944,7 +4951,7 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
 - Root cause: under vitest's default threads pool, sibling worker threads share OS-level scheduling primitives, so when another test spawns child processes concurrently the race test's lock acquisition intermittently fails.
 - Fix, following vitest's own guidance and better-sqlite3's testing pattern: split precisely. The single-process and sync tests stay in the default suite; the cross-process race moves to `tests/integration/file-lock-race.test.ts` under a dedicated config using the forks pool with isolation, a single fork and no file parallelism, exposed as `test:integration`.
 - **Verification**: 20 consecutive runs, 20/20, zero flakes; the default suite stays fully green.
-- Design and rejected alternatives: [ADR-029](docs/decisions/ADR-029-file-lock-race-isolation.md).
+- Design and rejected alternatives: [ADR-029](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-029-file-lock-race-isolation.md).
 
 ### Security & Compliance (licence audit, Dependabot, SECURITY.md)
 
@@ -4961,8 +4968,8 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
 - **Anthropic SDK 0.39.0 → 0.92.0** — 53 minor versions, with no breaking-change section anywhere in the intervening changelog; no code changes were needed and all 1538 tests passed.
 - **Critical advisories fixed**: a protobufjs RCE (GHSA-xq3m-2v4x-88gg) and a hono JSX SSR XSS (GHSA-458j-xx4x-4375), both patched via `npm audit fix`. Three transitive advisories remain, reached through Stagehand's dependencies, none exploitable in this usage; they are recorded as waivers in `SECURITY.md` and clear with the Stagehand v3 upgrade.
 - **Minor upgrades**: commander 12 → 14, dotenv 16.4 → 16.6 (keeping Stagehand's peer requirement satisfied), p-limit 6 → 7, typescript 5.7 → 5.9, `@types/node` 22.0 → 22.19, odiff-bin 4.3.2 → 4.3.8, ora 8 → 9, axe-core 4.11.2 → 4.11.4, better-sqlite3 12.8 → 12.9.
-- **Zod pinned to v3**: the major affects 100+ call sites, the JSON Schema generator's compatibility, all 30 published schemas, and a result-schema SemVer decision. v1.0 ships Zod 3.25.76 and the upgrade is deferred. See [ADR-027](docs/decisions/ADR-027-zod-3-lock-in.md).
-- **Stagehand pinned to v2.5.8**: the v3 breaking changes need a wrapper rewrite validated against a real end-to-end smoke test, so it becomes its own task early in v1.1. See [ADR-028](docs/decisions/ADR-028-stagehand-v3-deferred.md).
+- **Zod pinned to v3**: the major affects 100+ call sites, the JSON Schema generator's compatibility, all 30 published schemas, and a result-schema SemVer decision. v1.0 ships Zod 3.25.76 and the upgrade is deferred. See [ADR-027](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-027-zod-3-lock-in.md).
+- **Stagehand pinned to v2.5.8**: the v3 breaking changes need a wrapper rewrite validated against a real end-to-end smoke test, so it becomes its own task early in v1.1. See [ADR-028](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-028-stagehand-v3-deferred.md).
 - Full regression: typecheck, build, 1538/1538 tests, schema regeneration with no diff, zero bench regressions.
 
 ### Added (M1-2 Phase 3 — recorder.ts unit coverage)
@@ -4982,7 +4989,7 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
 - `validateMigrations()` enforces dense, 1-based, strictly-increasing version sequences before any DB I/O. Bad migration arrays surface at import time, not at production open.
 - 27 new unit tests in `tests/db-migrate.test.ts` cover validation rules, idempotent re-runs, atomic rollback on migration failure, downgrade refusal, and `openManagedDatabase` knobs (WAL toggle / foreign_keys / busy_timeout). 1478 → 1511 tests pass.
 - Public API surface unchanged at 67 exports — `db-migrate` is internal-only, used only by stores under `src/core/` and `src/agent/`.
-- See [ADR-026](docs/decisions/ADR-026-unified-db-migrations.md) for the full design rationale and 9 alternatives rejected (CONTRIBUTING checklist / third-party migration library / skip validation / down migrations / single outer transaction / async migrations / filename-based discovery / dry-run flag / per-migration metadata table).
+- See [ADR-026](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-026-unified-db-migrations.md) for the full design rationale and 9 alternatives rejected (CONTRIBUTING checklist / third-party migration library / skip validation / down migrations / single outer transaction / async migrations / filename-based discovery / dry-run flag / per-migration metadata table).
 
 ### Added (M6-7 — Performance regression suite)
 
@@ -4996,7 +5003,7 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
 - Initial baseline recorded as **min-of-5 consecutive runs** on a quiet M-series MacBook so regressions register as "slower than we've ever been" rather than "slower than the median run". `docs/perf-current.json` is gitignored — only the baseline is checked in.
 - 33 new unit tests for `src/perf/compare.ts`; coverage 100% statements / 82% branches / 100% functions. The CLI script itself is end-to-end-tested via the bench → check → update workflow.
 - Reproducible workflow for a contributor: run `npm run bench` after a refactor, run `npm run bench:check` to see if anything regressed > 50%, run `npm run bench:update` if the slowdown was intentional and you want to bake it in.
-- See [ADR-025](docs/decisions/ADR-025-performance-regression-suite.md) for the full design rationale and 10 alternatives rejected (microbench library / ad-hoc console.time / run-on-every-test / end-to-end audit timing / p99-based detection / adaptive tolerance / fail-on-any-regression / memory tracking / bare-metal CI / per-PR bot).
+- See [ADR-025](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-025-performance-regression-suite.md) for the full design rationale and 10 alternatives rejected (microbench library / ad-hoc console.time / run-on-every-test / end-to-end audit timing / p99-based detection / adaptive tolerance / fail-on-any-regression / memory tracking / bare-metal CI / per-PR bot).
 
 ### Added (M2-2 — WCAG clause grouping)
 
@@ -5008,7 +5015,7 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
 - Public API surface grows 60 → 67 exports: `WCAG_CATALOG`, `findWcagCriterion`, `parseAxeTags`, `summarizeWcag`, `wcagSarifRuleId`, `wcagHelpUrl`, `isWcagIssue` + 5 types (`WcagLevel`, `WcagPrinciple`, `WcagSuccessCriterion`, `WcagAttribution`, `WcagSummary`).
 - 1432 → 1445 tests pass (+38 wcag + 9 reporter integrations, with a few sample-pair tests adjusted for the schema additions). Coverage on the new file: 100% statements / 95.65% branches / 100% functions.
 - Answers the actually-commercial question every enterprise SaaS RFP asks: "Are we WCAG 2.1 AA compliant?" The auditor now emits structured AA / A / AAA conformance counts per run, per criterion, with W3C documentation links — usable directly by ADA / EAA / Section 508 compliance teams in their native language.
-- See [ADR-024](docs/decisions/ADR-024-wcag-clause-grouping.md) for the full design rationale and 8 alternatives rejected (hardcode in handler / pull metadata from axe at runtime / per-axe-rule ruleId / separate accessibility PDF / translate SC names / show all 50 SC / WCAG trend chart / auto-fail on AA).
+- See [ADR-024](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-024-wcag-clause-grouping.md) for the full design rationale and 8 alternatives rejected (hardcode in handler / pull metadata from axe at runtime / per-axe-rule ruleId / separate accessibility PDF / translate SC names / show all 50 SC / WCAG trend chart / auto-fail on AA).
 
 ### Added (M2-4 — Report localisation, 5 locales)
 
@@ -5030,7 +5037,7 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
 - `normaliseLocale(raw)` handles realistic input: case-insensitive, family fallback (`zh-Hans` → `zh-CN`, `ja-JP` → `ja`, `en-GB` → `en`), unknown → `en`.
 - Public API surface grows 55 → 60 exports: `t`, `normaliseLocale`, `formatRunsCount`, `SUPPORTED_LOCALES`, `DEFAULT_LOCALE` plus `Locale` / `TranslationKey` types. `PdfReportOptions` / `TrendsDashboardOptions` / `DiffReportOptions` all gain a `locale?: Locale` field.
 - 1319 → 1432 tests pass (+113 across i18n + 3 reporter integrations + public surface snapshot updates).
-- See [ADR-023](docs/decisions/ADR-023-report-localisation.md) for the full design rationale and 8 alternatives rejected (per-reporter tables / full i18n library / translate LLM findings / auto-detect locale / more locales upfront / audit.html i18n / RTL / ICU).
+- See [ADR-023](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-023-report-localisation.md) for the full design rationale and 8 alternatives rejected (per-reporter tables / full i18n library / translate LLM findings / auto-detect locale / more locales upfront / audit.html i18n / RTL / ICU).
 
 ### Added (M2-5 — PR diff report)
 
@@ -5050,7 +5057,7 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
   - uses: marocchino/sticky-pull-request-comment@v2
     with: { path: diff.md }
   ```
-- See [ADR-022](docs/decisions/ADR-022-pr-diff-report.md) for the full design rationale and 8 alternatives rejected (bake into `runDir` / templating engine / inline HTML in Markdown / drop text format / auto-post via `gh pr comment` / embed screenshots / direction-only polarity / third-party Markdown library).
+- See [ADR-022](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-022-pr-diff-report.md) for the full design rationale and 8 alternatives rejected (bake into `runDir` / templating engine / inline HTML in Markdown / drop text format / auto-post via `gh pr comment` / embed screenshots / direction-only polarity / third-party Markdown library).
 
 ### Added (M2-3 — Long-running trends dashboard)
 
@@ -5067,7 +5074,7 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
 - Empty-state placeholder when `history.db` is missing or the project filter excludes everything — explicit "run `ai-audit run` to seed" guidance instead of a confusing blank page.
 - Public surface grows 47 → 50 exports.
 - 1225 → 1269 tests pass (+44). Coverage on the new file: 98.54% statements / 90.83% branches / 100% functions.
-- See [ADR-021](docs/decisions/ADR-021-trends-dashboard.md) for the full design rationale and 8 alternatives rejected (Chart.js / dark theme / embed-in-audit.html / auto-generate / date-stamped path / per-persona breakdown / PNG rasterisation / CSV export).
+- See [ADR-021](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-021-trends-dashboard.md) for the full design rationale and 8 alternatives rejected (Chart.js / dark theme / embed-in-audit.html / auto-generate / date-stamped path / per-persona breakdown / PNG rasterisation / CSV export).
 
 ### Added (M2-1 — Stakeholder-facing PDF report)
 
@@ -5086,7 +5093,7 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
 - Render failures are non-fatal: downgraded to a yellow warning so the audit exit code is unchanged. PDF is generated *after* JSON / HTML so a chromium issue never loses audit data.
 - Public surface grows 45 → 47 exports (`writePdfReport`, `renderPdfHtml`).
 - 1186 → 1225 tests pass (+39). Coverage on the new file: 92.39% statements / 87.17% branches / 87.09% functions. The uncovered ~8% is the actual chromium spawn path (real Playwright launch — out of scope for unit tests).
-- See [ADR-020](docs/decisions/ADR-020-pdf-stakeholder-report.md) for the full design rationale and 8 alternatives rejected (pdfkit / wkhtmltopdf / default-off / US Letter / embed screenshots / one-page / PDF/A / third-party templating libs).
+- See [ADR-020](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-020-pdf-stakeholder-report.md) for the full design rationale and 8 alternatives rejected (pdfkit / wkhtmltopdf / default-off / US Letter / embed screenshots / one-page / PDF/A / third-party templating libs).
 
 ### Added (M2-6 — CI-friendly output formats)
 
@@ -5101,7 +5108,7 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
 - Single `SEVERITY_LEVELS` lookup table is the source of truth for severity → SARIF/GHA mapping; adding a 5th format is mechanical.
 - All four writers go through `redactDeep` so the M1-4 redaction layer covers CI formats too — planted-secret tests verify substrings like `sk-ant-secret-9999` never leak through any format.
 - Public API surface grows 40 → 45 exports: `writeJunitXmlReport` / `writeSarifReport` / `writeJsonLinesReport` / `writeGithubAnnotationsReport` / `detectCiEnvironment` (+ `SarifToolDriver` type) all re-exported from `src/index.ts` for embedders that want only specific formats.
-- 1132 → 1186 tests pass (+54). Global coverage 60.93 → 61.82% statements (+0.89). See [ADR-019](docs/decisions/ADR-019-ci-friendly-output-formats.md) for the full design rationale and 8 alternatives rejected.
+- 1132 → 1186 tests pass (+54). Global coverage 60.93 → 61.82% statements (+0.89). See [ADR-019](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-019-ci-friendly-output-formats.md) for the full design rationale and 8 alternatives rejected.
 
 ### Added (M1-5 — Public API contract tests)
 
@@ -5110,7 +5117,7 @@ Full regression: typecheck, build, **1608 → 1664 tests (+56)**, `lint:no-conso
   - `tests/public-api-samples.test.ts` (107 tests) — public surface snapshot of `src/index.ts`'s 40 runtime exports (review checkpoint on add/remove + per-name function-callable / Zod-schema-shape / `AgentEventBus`-constructable assertions), sample-driven Ajv validation (every shipped schema gets a minimally-conformant sample pair: Ajv MUST accept the valid one, MUST reject the deliberate violation; coverage check at top requires bidirectional agreement between SAMPLES and on-disk schema files), Zod ↔ Ajv equivalence (4 representative payloads validate / fail under both validators).
 - New dev deps: `ajv` ^8.20.0 + `ajv-formats` ^3.0.1. Ajv configured with `strict: false` to tolerate the `x-result-schema-version` custom keyword (the IETF-recommended `x-` extension pattern).
 - 980 → 1132 tests pass (+152). Global coverage 60.75 → 60.93% statements (no new src/ logic — these are read-only contract tests).
-- See [ADR-018](docs/decisions/ADR-018-public-api-contract-tests.md) for the full design rationale and 8 alternatives rejected.
+- See [ADR-018](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-018-public-api-contract-tests.md) for the full design rationale and 8 alternatives rejected.
 
 ### Added (M1-2 Phase 2 close — `core/reporter-spa.ts` HTML-escape coverage)
 

@@ -176,27 +176,27 @@ For each **(persona x scenario)** combination:
 
 19 built-in personas covering real-world user diversity. The **Subscriber Tier** column is the persona's subscription level *in the SaaS you're auditing* (Free user / Pro subscriber / Power-user / enterprise) — used so PixelCheck can audit your product's tiered features (paywalls, upsells, gated UI, Pro-only flows). **PixelCheck itself is MIT-licensed and 100% free with no paid tier or commercial fork.**
 
-| Persona | Country | Language | Device | Subscriber Tier (in your app) |
-|---|---|---|---|---|
-| US college student | US | English | iPhone 14 | Free |
-| Tokyo housewife | JP | Japanese | MacBook Pro | Pro |
-| Berlin security analyst | DE | German | iPad Pro | Power |
-| Shanghai student | CN | Chinese | Xiaomi Android | Free |
-| Shanghai marketing director | CN | Chinese | Windows laptop | Pro |
-| Sao Paulo freelancer | BR | Portuguese | Desktop | Free |
-| Riyadh businessman | SA | Arabic (RTL) | iPhone 15 Pro | Pro |
-| Mumbai office worker | IN | Hindi | Budget Android | Free |
-| Seoul designer | KR | Korean | QHD Desktop | Pro |
-| Hanoi student | VN | Vietnamese | Android | Free |
-| Moscow engineer | RU | Russian (Cyrillic) | Windows Desktop | Free |
-| Lagos entrepreneur | NG | English | Budget Tecno | Free |
-| Mexico City teacher | MX | Spanish (LATAM) | Android | Free |
-| Jakarta gig worker | ID | Bahasa Indonesia | Android | Free |
-| US retired teacher (72yo) | US | English | iPad | Free |
-| London security analyst | UK | English | Desktop | Power |
-| Paris marketing manager | FR | French | iPhone | Free |
-| Bangkok student | TH | Thai | iPhone SE | Free |
-| Taipei engineer | TW | Traditional Chinese | iPad | Pro |
+| Persona | Who | Language | Device and screen | Connection | Subscriber Tier (in your app) |
+|---|---|---|---|---|---|
+| `br-portuguese-free-desktop` | Accountant in São Paulo, 40 | Portuguese (Brazil) | Windows 11 PC, 1920 × 1040 | broadband | Free |
+| `cn-chinese-free-mobile` | Programmer in Shenzhen, 28 | Simplified Chinese | Galaxy S24, 360 × 780 | 4g | Free |
+| `cn-chinese-pro-desktop` | Marketing director in Shanghai, 34 | Simplified Chinese | Windows laptop, 1440 × 900 | broadband | Pro |
+| `de-german-power-tablet` | Compliance officer in Munich, 48 | German | iPad Pro, 1024 × 768 | 4g | Power |
+| `fr-french-free-mobile` | Journalist in Paris, 33 | French | iPhone 14, 390 × 844 | 4g | Free |
+| `id-indonesian-free-mobile` | Online seller in Jakarta, 27 | Indonesian | Xiaomi 13T, 393 × 873 | 3g | Free |
+| `in-hindi-free-android` | College student in Mumbai, 26 | Hindi | Redmi Note 13, 360 × 780 | 3g | Free |
+| `jp-japanese-pro-desktop` | Homemaker in Tokyo, 35 | Japanese | MacBook Pro, 1440 × 900 | broadband | Pro |
+| `kr-korean-pro-desktop` | Crypto trader in Seoul, 31 | Korean | Windows PC, large monitor, 2560 × 1440 | broadband | Pro |
+| `mx-spanish-free-mobile` | Small business owner in Mexico City, 45 | Spanish (Mexico) | Samsung A54, 360 × 780 | 3g | Free |
+| `ng-english-free-android` | Fintech product manager in Lagos, 29 | English | Tecno Spark 20, 360 × 740 | 3g | Free |
+| `ru-russian-free-desktop` | IT administrator in Moscow, 42 | Russian | Windows 10 PC, 1920 × 1080 | broadband | Free |
+| `sa-arabic-pro-mobile` | Business owner in Riyadh, 38 | Arabic (right to left) | iPhone 15, 393 × 852 | 4g | Pro |
+| `th-thai-free-mobile` | University student in Bangkok, 24 | Thai | iPhone SE 3, 375 × 667 | 3g | Free |
+| `tw-chinese-pro-tablet` | Compliance manager in Taipei, 39 | Traditional Chinese | iPad Air M2, 820 × 1180 | 4g | Pro |
+| `uk-english-power-desktop` | Security analyst in London, 36 | English | ThinkPad X1 Carbon, 1920 × 1080 | broadband | Power |
+| `us-english-free-mobile` | Paralegal in New York, 32 | English | iPhone 15 Pro, 393 × 852 | 4g | Free |
+| `us-english-senior-tablet` | Retired teacher in Tampa, 72 | English | iPad 10th gen, 820 × 1180 | 4g | Free |
+| `vn-vietnamese-free-mobile` | Office worker in Ho Chi Minh City, 34 | Vietnamese | OPPO Reno 11, 393 × 873 | 3g | Free |
 
 Each persona includes a **mental model** (who they are, what they expect) and **critical concerns** (what would make them lose trust). The AI reviewer judges your product *through their eyes*.
 
@@ -278,7 +278,7 @@ Layer 4: Computer Use Fallback                            +2-4% ($0.01-0.15/call
 
 Target: **98-99% step success rate** across all persona/scenario combinations.
 
-Another way is tried only after an error that proves nothing was done to the page, such as an element that was not found or not visible. After a timeout, a navigation or a lost connection the action may already have happened, so the step ends there, is not a pass, and its error starts with `timeout_maybe_applied`. Look at the page before you do it again. That way a late answer does not send a form twice. See [When an `act` step fails](docs/writing-scenarios.md#when-an-act-step-fails).
+Another way is tried only after an error that proves nothing was done to the page, such as an element that was not found or not visible. After a timeout, a navigation or a lost connection the action may already have happened, so the step ends there, is not a pass, and its error starts with `timeout_maybe_applied`. Look at the page before you do it again. That way a late answer does not send a form twice. See [When an `act` step fails](https://github.com/xcodethink/pixelcheck/blob/main/docs/writing-scenarios.md#when-an-act-step-fails).
 
 Each step records which layer succeeded via `execution_method`, giving you a reliability breakdown per run.
 
@@ -301,7 +301,7 @@ reports/2026-04-11_post-deploy/
       |-- video/*.webm              # Session recording
 ```
 
-`audit.json` carries a top-level `schema_version` field (SemVer), and `list_capabilities` gives the version for MCP replies as `result_schema_version`. The contract is documented in [docs/contracts/RESULT_SCHEMA.md](./docs/contracts/RESULT_SCHEMA.md); machine-readable JSON Schemas live in [docs/schemas/](./docs/schemas/) and can be regenerated with `npm run schemas`.
+`audit.json` carries a top-level `schema_version` field (SemVer), and `list_capabilities` gives the version for MCP replies as `result_schema_version`. The contract is documented in [docs/contracts/RESULT_SCHEMA.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/contracts/RESULT_SCHEMA.md); machine-readable JSON Schemas live in [docs/schemas/](./docs/schemas/) and can be regenerated with `npm run schemas`.
 
 ### WCAG compliance reporting
 
@@ -321,7 +321,7 @@ pixelcheck run --project myapp                                    # writes audit
 # Or upload audit.sarif via github/codeql-action/upload-sarif → grouped under wcag/* ruleIds
 ```
 
-See [ADR-024](docs/decisions/ADR-024-wcag-clause-grouping.md) for the full design.
+See [ADR-024](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-024-wcag-clause-grouping.md) for the full design.
 
 ### Localised reports
 
@@ -348,9 +348,9 @@ base_url: https://myapp.com
 default_locale: ja    # any audit run on this project defaults to ja
 ```
 
-What's translated: report skeleton — section titles, table headers, status / severity badges, disclaimer prose. What's NOT translated: PixelCheck's findings themselves (those come from the LLM in whatever language you asked Claude for) and numeric values / dates / run IDs. See [ADR-023](docs/decisions/ADR-023-report-localisation.md) for the full design.
+What's translated: report skeleton — section titles, table headers, status / severity badges, disclaimer prose. What's NOT translated: PixelCheck's findings themselves (those come from the LLM in whatever language you asked Claude for) and numeric values / dates / run IDs. See [ADR-023](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-023-report-localisation.md) for the full design.
 
-**Translations reviewed by**: AI models only so far; no native speaker has reviewed them yet. We track reviewer credits publicly — see [docs/translation-review-template.md](docs/translation-review-template.md) and the [translation-review issue template](.github/ISSUE_TEMPLATE/translation-review.yml). Confirmed reviewers will be listed below as the v1.x review pass completes.
+**Translations reviewed by**: AI models only so far; no native speaker has reviewed them yet. We track reviewer credits publicly — see [docs/translation-review-template.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/translation-review-template.md) and the [translation-review issue template](https://github.com/xcodethink/pixelcheck/blob/main/.github/ISSUE_TEMPLATE/translation-review.yml). Confirmed reviewers will be listed below as the v1.x review pass completes.
 
 | Locale | Reviewer | Date | Corrections applied |
 |---|---|---|---|
@@ -373,7 +373,7 @@ A 4-section A4 portrait PDF aimed at the layer of decision-makers above engineer
 
 Vector text (selectable / searchable / accessible) — not a screenshot of HTML. No screenshots embedded so the file stays under ~1 MB and emailable; for visual evidence, the recipient opens `audit-explorer.html` (cited in the methodology disclaimer).
 
-Default: ON every run. Pass `--no-pdf` to skip during fast local iteration. See [ADR-020](docs/decisions/ADR-020-pdf-stakeholder-report.md) for the full design.
+Default: ON every run. Pass `--no-pdf` to skip during fast local iteration. See [ADR-020](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-020-pdf-stakeholder-report.md) for the full design.
 
 ### Historical Trends
 
@@ -395,7 +395,7 @@ pixelcheck trends                     # Full HTML dashboard with 5 charts (write
 | Cost over time | Is efficiency drifting? |
 | Per-dimension multi-line | Which scoring dimension is the cause? |
 
-Plus six summary cards at the top (latest score, mean last 7, mean last 30, total cost, total issues, total critical issues) and a recent-runs table for navigation. See [ADR-021](docs/decisions/ADR-021-trends-dashboard.md) for the full design.
+Plus six summary cards at the top (latest score, mean last 7, mean last 30, total cost, total issues, total critical issues) and a recent-runs table for navigation. See [ADR-021](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-021-trends-dashboard.md) for the full design.
 
 ```bash
 pixelcheck trends --project myapp -n 90 --dashboard reports/trends.html
@@ -443,7 +443,7 @@ pixelcheck record http://localhost:3000/login --output tests/e2e/login.spec.ts
 
 This opens Playwright's own recorder, and saves the test when you close the browser window. Nothing you typed is in the file: the test reads it from environment variables, which the command lists. With `--keep-values`, what you typed into ordinary fields, such as an email address or a city, is kept; passwords, codes, card numbers and tokens never are. The recorder's window is an ordinary browser that the network guard does not check.
 
-Your tests are your own code: they run with your user's rights, and the network guard of the MCP tools does not apply to them, in any browser. See [docs/running-tests.md](docs/running-tests.md) for how files are found, baseline images, time limits and what stays on disk.
+Your tests are your own code: they run with your user's rights, and the network guard of the MCP tools does not apply to them, in any browser. See [docs/running-tests.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/running-tests.md) for how files are found, baseline images, time limits and what stays on disk.
 
 ## Quick Start
 
@@ -503,7 +503,7 @@ the automatic install fails, the tool's reply says so on its first line and
 names the next step.
 
 > For a corporate proxy, Docker, or a machine without internet access,
-> see [docs/INSTALLATION.md](docs/INSTALLATION.md). Alpine Linux is not
+> see [docs/INSTALLATION.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/INSTALLATION.md). Alpine Linux is not
 > supported.
 
 ### 2. Verify your environment
@@ -587,7 +587,7 @@ npx pixelcheck run --project projects/my-app
 npx pixelcheck run --project projects/my-app --headed
 
 # Single persona
-npx pixelcheck run --project projects/my-app --persona jp-japanese-pro-desktop
+npx pixelcheck run --project projects/my-app --persona us-english-free-mobile
 ```
 
 ## CI Integration
@@ -627,7 +627,7 @@ Or dispatch to a central PixelCheck repo that audits all your projects:
         GH_TOKEN: ${{ secrets.GH_PAT }}
 ```
 
-Exit codes: `0` = pass, `1` = fail, `2` = warn, `3` = overall score below `--min-score`. A failure (1) takes precedence over a score below the minimum (3), which takes precedence over warnings (2). See [docs/ci-integration.md](docs/ci-integration.md#exit-codes).
+Exit codes: `0` = pass, `1` = fail, `2` = warn, `3` = overall score below `--min-score`. A failure (1) takes precedence over a score below the minimum (3), which takes precedence over warnings (2). See [docs/ci-integration.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/ci-integration.md#exit-codes).
 
 Gate on the exit code and `--min-score`, not on the number of issues. A model reviews the page, and the same unchanged page can report one or two issues more or fewer from one run to the next.
 
@@ -650,7 +650,7 @@ Override behaviour explicitly:
 - `--ci-format none` — skip CI formats
 - `--ci-format junit,sarif` — comma-separated subset
 
-Severity mapping: `critical`/`high` → SARIF `error` / GHA `error`; `medium` → `warning`/`warning`; `low` → `note`/`notice`. See [ADR-019](docs/decisions/ADR-019-ci-friendly-output-formats.md) for the full design.
+Severity mapping: `critical`/`high` → SARIF `error` / GHA `error`; `medium` → `warning`/`warning`; `low` → `note`/`notice`. See [ADR-019](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-019-ci-friendly-output-formats.md) for the full design.
 
 Example — upload SARIF to GitHub Code Scanning:
 
@@ -678,7 +678,7 @@ A "did this PR make UX better or worse?" summary, as a PR comment:
   with: { header: pixelcheck-diff, path: diff.md }
 ```
 
-[The whole workflow](docs/integration/diff-pr-comment-verified.md#in-a-workflow) shows how the two audits open different addresses.
+[The whole workflow](https://github.com/xcodethink/pixelcheck/blob/main/docs/integration/diff-pr-comment-verified.md#in-a-workflow) shows how the two audits open different addresses.
 
 The Markdown contains:
 - A headline metrics table (overall score / issues / critical issues / cost / duration) with ▲ / ▼ polarity arrows
@@ -687,7 +687,7 @@ The Markdown contains:
 - Issues this PR resolved
 - A "no meaningful UX changes" message when both lists are empty
 
-Other output formats: `--format html` for email / Slack, `--format json` for downstream charting, `--format text` (default) for terminal. Use `--output <path>` to write directly to a file (extension auto-detects format) or omit to print to stdout. See [ADR-022](docs/decisions/ADR-022-pr-diff-report.md) for the full design.
+Other output formats: `--format html` for email / Slack, `--format json` for downstream charting, `--format text` (default) for terminal. Use `--output <path>` to write directly to a file (extension auto-detects format) or omit to print to stdout. See [ADR-022](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-022-pr-diff-report.md) for the full design.
 
 Notifications: Slack webhook and Telegram bot on completion.
 
@@ -950,7 +950,7 @@ In every page tool, `timeout_ms` is kept between 100 ms and 10 minutes, an `act`
 
 Every page tool also takes `persona`, an id from `list_personas`. It sets the viewport, locale, timezone and network speed: a page opened as a `3g` persona loads at 1.6 Mbps, so a 1 MB page takes about 5 seconds. Pass `network_profile: "none"` to keep the persona and load at full speed.
 
-Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (and `url_input` when the page is at another address than the one you gave), `title`, `dom` (interactive count + summary with the headings + visible text, frames and open shadow roots included), `console.errors`, `screenshot` (its path), `diagnostics`, and `note` (the goal answer when set). When the page starts a download, `downloads` names the file; PixelCheck does not save it. Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](./docs/decisions/ADR-011-see-primitive.md) for design rationale.
+Returns a `SeeResult` (see [docs/schemas/see-result.schema.json](./docs/schemas/see-result.schema.json)) with `url_final` (and `url_input` when the page is at another address than the one you gave), `title`, `dom` (interactive count + summary with the headings + visible text, frames and open shadow roots included), `console.errors`, `screenshot` (its path), `diagnostics`, and `note` (the goal answer when set). When the page starts a download, `downloads` names the file; PixelCheck does not save it. Artefacts land under `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/<UTC-iso>-<rand6>/`. See [ADR-011](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-011-see-primitive.md) for design rationale.
 
 With `inline_image: true`, a `see` or `act` reply also holds the screenshot as a JPEG of at most 1 MB, for a client whose model can look at images. A page taller than about 1,700 px is cut into parts of 1,400 px at full size, because text on a long page scaled down to one image cannot be read. The reply holds part 1, or the one `image_part` names, and gives the files of all the parts. A window wider than 1,568 px is scaled down, and the reply says so. For `act` it is the screenshot taken after the last step. Set `PIXELCHECK_INLINE_IMAGE=1` to make it the default. An error reply holds no image; it names the file.
 
@@ -1037,7 +1037,7 @@ Each step kind:
 | `act` | ~1 LLM call | Stagehand-resolved natural-language action. Forces the engine to Stagehand for the whole session. Needs the optional component (`pixelcheck install agent`). |
 | `note` | ~$0.005 | One vision call against the current page. Works on either engine. |
 
-Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas/act-result.schema.json)) with `engine` (`"playwright"` | `"stagehand"`), `steps[]` (each with `status`, `duration_ms`, `cost_usd`, optional `screenshot` / `note` / `output` / `error`, and `navigated_to` when the page's address changed), final `dom` / `console` / `screenshot`, and total `cost_usd`. Failure semantics: `stop_on_error: true` (default) skips remaining steps after the first failure (recorded as `status: "skipped"`); `false` runs them all and the top-level `status` is `"error"` if any failed. Artefacts land under `$AUDIT_ACTS_DIR` or `~/.pixelcheck/acts/<UTC-iso>-<rand6>/`. See [ADR-012](./docs/decisions/ADR-012-act-primitive.md) for design rationale.
+Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas/act-result.schema.json)) with `engine` (`"playwright"` | `"stagehand"`), `steps[]` (each with `status`, `duration_ms`, `cost_usd`, optional `screenshot` / `note` / `output` / `error`, and `navigated_to` when the page's address changed), final `dom` / `console` / `screenshot`, and total `cost_usd`. Failure semantics: `stop_on_error: true` (default) skips remaining steps after the first failure (recorded as `status: "skipped"`); `false` runs them all and the top-level `status` is `"error"` if any failed. Artefacts land under `$AUDIT_ACTS_DIR` or `~/.pixelcheck/acts/<UTC-iso>-<rand6>/`. See [ADR-012](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-012-act-primitive.md) for design rationale.
 
 <a id="act-elements"></a>**Which element.** A step names the element it works on in one of three ways:
 
@@ -1136,7 +1136,7 @@ The tool `session` lists the open ones, closes them, deletes a saved profile, an
 { "session": "shop", "profile": "shop-test", "sites": ["shop.example.com"], "url": "https://shop.example.com/login", "steps": [ /* fill, fill, click */ ] }
 ```
 
-- **Use test accounts only.** The profile is a folder, `~/.pixelcheck/profiles/<name>/`, that only you can read (mode `0700`). It is not encrypted: whoever can read it can use its sign-ins. The password you type is not stored.
+- **Use test accounts only.** The profile is a folder, `~/.pixelcheck/profiles/<name>/`, that only you can read (mode `0700`). It is not encrypted: whoever can read it can use its sign-ins, so leave `~/.pixelcheck` out of backups and cloud sync. The password you type is not stored.
 - **When it is saved**: the browser writes a new cookie up to 30 seconds after it was set, and localStorage up to a minute after, longer when a page stores much. A reply says `login_not_saved_yet` with the seconds that are left, and a later one `login_saved`. A browser that crashes before that loses the change. Closing the session saves everything at once; `login_not_saved` says that the browser had to be killed instead.
 - **What is not saved**: cookies without an expiry date (a reply that finds such cookies says `login_not_kept`) and sessionStorage. A site that signs in with these asks again.
 - **Install the full browser first** if you will want a window (`headless: false`, or `handoff` below): `pixelcheck install --headed`. It and the smaller browser that PixelCheck comes with do not read each other's cookies (seen on macOS). Once it is installed, every session with a `profile` uses it, with a window or without, and sign-ins saved before that can be gone.
@@ -1365,7 +1365,7 @@ JSON Schema subset accepted (the converter rejects everything else with a precis
 
 The root must be `type: "object"`. A bare `{ properties: {…} }` (no `type`) is accepted as object-shorthand.
 
-Returns an `ExtractResult` (see [docs/schemas/extract-result.schema.json](./docs/schemas/extract-result.schema.json)) with `engine` (`"caller"` when your agent found the data, `"stagehand"` when a model did), `data` (matching your schema), `schema_used` / `instruction_used` / `selector_used` (echoed for client-side re-validation and debugging), `dom` / `console` / `screenshot`, and `cost_usd` (0 without a model; else derived from Stagehand's token counts). The `data.json` artefact is also persisted alongside the screenshot for replay. If a tight cost-guard cap trips during `recordUsage`, `status` flips to `"error"` but `data` and `cost_usd` are still surfaced (partial-success). Artefacts land under `$AUDIT_EXTRACTS_DIR` or `~/.pixelcheck/extracts/<UTC-iso>-<rand6>/`. See [ADR-013](./docs/decisions/ADR-013-extract-primitive.md) for design rationale.
+Returns an `ExtractResult` (see [docs/schemas/extract-result.schema.json](./docs/schemas/extract-result.schema.json)) with `engine` (`"caller"` when your agent found the data, `"stagehand"` when a model did), `data` (matching your schema), `schema_used` / `instruction_used` / `selector_used` (echoed for client-side re-validation and debugging), `dom` / `console` / `screenshot`, and `cost_usd` (0 without a model; else derived from Stagehand's token counts). The `data.json` artefact is also persisted alongside the screenshot for replay. If a tight cost-guard cap trips during `recordUsage`, `status` flips to `"error"` but `data` and `cost_usd` are still surfaced (partial-success). Artefacts land under `$AUDIT_EXTRACTS_DIR` or `~/.pixelcheck/extracts/<UTC-iso>-<rand6>/`. See [ADR-013](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-013-extract-primitive.md) for design rationale.
 
 #### `judge` — rubric-driven page critic
 
@@ -1394,7 +1394,7 @@ Built-in rubrics:
 
 Score direction is uniform: **higher = better**, regardless of kind. Aesthetic 10 = excellent; dark-pattern 10 = no dark pattern detected. So `overall_score` (mean of all verdict scores) is monotonic across mixed rubrics.
 
-Returns a `JudgeResult` (see [docs/schemas/judge-result.schema.json](./docs/schemas/judge-result.schema.json)) with `rubrics`, `criteria` (the full rubric list rendered into the prompt), `verdicts[]` (per-criterion `{ criterion_id, score, rationale, evidence }`), `findings[]` (severity-graded issues with `location`), `overall_score`, `summary`, plus the standard `dom` / `console` / `screenshot` / `cost_usd` envelope. Artefacts land under `$AUDIT_JUDGES_DIR` or `~/.pixelcheck/judges/<UTC-iso>-<rand6>/judge.json`. See [ADR-014](./docs/decisions/ADR-014-judge-and-compare-primitives.md) for design rationale.
+Returns a `JudgeResult` (see [docs/schemas/judge-result.schema.json](./docs/schemas/judge-result.schema.json)) with `rubrics`, `criteria` (the full rubric list rendered into the prompt), `verdicts[]` (per-criterion `{ criterion_id, score, rationale, evidence }`), `findings[]` (severity-graded issues with `location`), `overall_score`, `summary`, plus the standard `dom` / `console` / `screenshot` / `cost_usd` envelope. Artefacts land under `$AUDIT_JUDGES_DIR` or `~/.pixelcheck/judges/<UTC-iso>-<rand6>/judge.json`. See [ADR-014](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-014-judge-and-compare-primitives.md) for design rationale.
 
 #### `compare` — A/B page comparison
 
@@ -1481,8 +1481,8 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
     {
       "name": "judge",
       "kind": "primitive",
-      "cost_estimate_usd": { "typical": 0.02, "min": 0.01, "max": 0.06, "unit": "per_call" },
-      "requires": { "api_keys": ["ANTHROPIC_API_KEY"], "browser": true },
+      "cost_estimate_usd": { "typical": 0.02, "min": 0, "max": 0.06, "unit": "per_call" },
+      "requires": { "api_keys": [], "optional_api_keys": ["ANTHROPIC_API_KEY"], "browser": true },
       "result_schema": "JudgeResult"
     }
     /* …one row per tool */
@@ -1495,11 +1495,11 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
 }
 ```
 
-**Pure introspection.** No LLM, no browser, no probe of secret presence. Secret env vars are *named* (so you know what to set) but values are never returned. The cache file path *is* exposed because paths are not secrets — agents writing diagnostic / cleanup scripts genuinely need them. See [ADR-016](./docs/decisions/ADR-016-mcp-self-describe.md) for design rationale, including why `tools/list` keeps the strict-spec subset and why runtime secret-presence is deliberately not probed.
+**Pure introspection.** No LLM, no browser, no probe of secret presence. Secret env vars are *named* (so you know what to set) but values are never returned. The cache file path *is* exposed because paths are not secrets — agents writing diagnostic / cleanup scripts genuinely need them. See [ADR-016](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-016-mcp-self-describe.md) for design rationale, including why `tools/list` keeps the strict-spec subset and why runtime secret-presence is deliberately not probed.
 
-Replies leave out what an AI has no use for or has been told already, such as the folder of the call or an address that did not change; [What an MCP reply leaves out](./docs/contracts/RESULT_SCHEMA.md#what-an-mcp-reply-leaves-out) lists every field, and `PIXELCHECK_REPLY=v4` brings them back. Two parallel tool calls in one server process see independent run-USD cost caps (per [ADR-009](./docs/decisions/ADR-009-concurrency-safety.md)) but share the persistent daily ledger.
+Replies leave out what an AI has no use for or has been told already, such as the folder of the call or an address that did not change; [What an MCP reply leaves out](https://github.com/xcodethink/pixelcheck/blob/main/docs/contracts/RESULT_SCHEMA.md#what-an-mcp-reply-leaves-out) lists every field, and `PIXELCHECK_REPLY=v4` brings them back. Two parallel tool calls in one server process see independent run-USD cost caps (per [ADR-009](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-009-concurrency-safety.md)) but share the persistent daily ledger.
 
-Adding a new tool: drop a file under `src/mcp/tools/<name>.ts` exporting a `ToolDefinition`, then push it into `ALL_TOOLS` in `src/mcp/server.ts` and its name into a group in `src/mcp/tool-groups.ts`. See [ADR-010](./docs/decisions/ADR-010-mcp-tool-registry.md) for the registry rationale.
+Adding a new tool: drop a file under `src/mcp/tools/<name>.ts` exporting a `ToolDefinition`, then push it into `ALL_TOOLS` in `src/mcp/server.ts` and its name into a group in `src/mcp/tool-groups.ts`. See [ADR-010](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-010-mcp-tool-registry.md) for the registry rationale.
 
 ## Multi-Project Support
 
@@ -1532,7 +1532,7 @@ pixelcheck/
 - **Budget cap** — stops spawning new audit units when cumulative API cost exceeds your threshold
 - **Private addresses refused** — private networks and cloud metadata endpoints are blocked by default. A page on this machine opens at `localhost`, `127.0.0.1` or `[::1]`, or at a `*.localhost` name given with its port in `PIXELCHECK_ALLOW_HOSTS`; other spellings of this machine (`0.0.0.0`, `[::ffff:127.0.0.1]`, and the addresses of its own network interfaces, such as its LAN address or a global IPv6 address) are refused under every setting. Set `PIXELCHECK_ALLOW_PRIVATE=1` in the MCP server's environment and restart it to open private network pages (it does not open this machine), or `PIXELCHECK_ALLOW_HOSTS` to allow only named hosts; metadata endpoints stay blocked, and a link-local address (169.254.0.0/16), where clouds run internal services, opens only when `PIXELCHECK_ALLOW_HOSTS` names it. `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's addresses as well.
 - **Network guard** — the check covers what the page does, not only the URL the tool is given. A host name is judged by the addresses it resolves to, so a public-looking name that points at a private address is refused. Inside an MCP tool call, the browser sends every request through a proxy in the PixelCheck process (127.0.0.1 only, a random port and a password made up for that browser), which connects only to addresses that pass the same check: a redirect, iframe, image, `fetch`, WebSocket or Service Worker request to a private or metadata address is refused, and the reply lists what was refused. A page on this machine can reach the machine's local servers; a page from anywhere else cannot. A navigation that comes back to this machine from elsewhere, such as a sign-in callback, gets through only to the scheme and port of the local page the tool was asked to open. When the guard refuses the page itself (the URL redirects to a refused address), the call fails and names the refused origin. The proxy forwards through `HTTPS_PROXY` / `HTTP_PROXY` (honouring `NO_PROXY`) when set, asking it for a tunnel to the address it checked rather than the name, so that proxy cannot look the name up again and reach a private address (`PIXELCHECK_UPSTREAM_RESOLVES=1` hands it names instead). It can be an `http://` or a `socks5://` proxy, with a login in its address if it asks for one; with any other kind, and with a proxy that cannot be reached, pages elsewhere fail with an error that names it while pages on this machine still open. A proxy set only in the operating system's network settings is not used for tool calls, unless `PIXELCHECK_USE_SYSTEM_PROXY=1` says so on macOS or Windows; a proxy chosen by a PAC file cannot be used.
-- **Page text is fenced** — in the MCP replies of `see`, `act`, `extract`, `judge`, `compare`, `diagnose` and `run_tests`, each string the page wrote (title, headings, summary, text excerpt, console messages and their locations, popups, cookie names and storage keys, the page's words quoted in an error) and what a model wrote about the page (notes, verdicts, findings) is wrapped as `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>`, with a new random token per reply, so the model can tell what the page said from what PixelCheck says. A caller that compares such a string exactly must strip the fence first; see [the result contract](docs/contracts/RESULT_SCHEMA.md#page-text-in-mcp-replies-is-fenced). `url_final`, request URLs, popup addresses and `extract`'s `data` stay unfenced so they can be used as they are. It helps a model treat page text as data; it does not stop one that follows it anyway.
+- **Page text is fenced** — in the MCP replies of `see`, `act`, `extract`, `judge`, `compare`, `diagnose` and `run_tests`, each string the page wrote (title, headings, summary, text excerpt, console messages and their locations, popups, cookie names and storage keys, the page's words quoted in an error) and what a model wrote about the page (notes, verdicts, findings) is wrapped as `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>`, with a new random token per reply, so the model can tell what the page said from what PixelCheck says. A caller that compares such a string exactly must strip the fence first; see [the result contract](https://github.com/xcodethink/pixelcheck/blob/main/docs/contracts/RESULT_SCHEMA.md#page-text-in-mcp-replies-is-fenced). `url_final`, request URLs, popup addresses and `extract`'s `data` stay unfenced so they can be used as they are. It helps a model treat page text as data; it does not stop one that follows it anyway.
 
 ## Environment variables
 
@@ -1624,11 +1624,11 @@ PixelCheck is safe to run from multiple processes at once — two parallel `pixe
 - **Memory DB** (`memory.db`): `record(fact)` uses one atomic `INSERT … ON CONFLICT DO UPDATE`. No SELECT-then-write race.
 - **Visual diff baselines**: first-run bootstrap copies to a `.tmp` path then `linkSync`s into place. Two parallel first-runs both succeed; the first writer wins.
 
-If a process crashes while holding the cost-ledger lock, the lock auto-recovers after 30 seconds (or sooner if the holder pid is no longer alive). See [ADR-009](docs/decisions/ADR-009-concurrency-safety.md) for design.
+If a process crashes while holding the cost-ledger lock, the lock auto-recovers after 30 seconds (or sooner if the holder pid is no longer alive). See [ADR-009](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-009-concurrency-safety.md) for design.
 
 ### SQLite stores share a unified migration runner
 
-PixelCheck uses four local SQLite files (`history.db` / `memory.db` / `plan-cache.db` / `result-cache.db`). They all open through `src/core/db-migrate.ts > openManagedDatabase()`, which handles the parent-directory creation, `busy_timeout` pragma, file-locked WAL transition, and a `PRAGMA user_version`-driven migration walk in one place. Each migration runs in its own `BEGIN IMMEDIATE` / `COMMIT` block so a SQL failure rolls every CREATE / ALTER / INSERT in that step back atomically — partial schema is impossible. Older binaries opening newer DBs fail loudly with `MigrationVersionError` instead of running broken queries against missing columns. The three caches (`result-cache.db`, `plan-cache.db`, `memory.db`) then run without their file and log a warning naming it, and move a file that is not a readable database aside to `<file>.corrupt-<time>`; a `history.db` that cannot be read stops `history`, `trends`, `diff` and `get_last_report` with an error that names it. See [ADR-026](docs/decisions/ADR-026-unified-db-migrations.md) for design.
+PixelCheck uses four local SQLite files (`history.db` / `memory.db` / `plan-cache.db` / `result-cache.db`). They all open through `src/core/db-migrate.ts > openManagedDatabase()`, which handles the parent-directory creation, `busy_timeout` pragma, file-locked WAL transition, and a `PRAGMA user_version`-driven migration walk in one place. Each migration runs in its own `BEGIN IMMEDIATE` / `COMMIT` block so a SQL failure rolls every CREATE / ALTER / INSERT in that step back atomically — partial schema is impossible. Older binaries opening newer DBs fail loudly with `MigrationVersionError` instead of running broken queries against missing columns. The three caches (`result-cache.db`, `plan-cache.db`, `memory.db`) then run without their file and log a warning naming it, and move a file that is not a readable database aside to `<file>.corrupt-<time>`; a `history.db` that cannot be read stops `history`, `trends`, `diff` and `get_last_report` with an error that names it. See [ADR-026](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-026-unified-db-migrations.md) for design.
 
 ## Result Cache
 
@@ -1672,7 +1672,7 @@ A persistent local cache memoises successful results so repeated identical calls
 
 **A cache file that cannot be used.** When the cache file cannot be opened or read (another process holds a lock on it for more than 250 ms, or a newer PixelCheck wrote it), the call runs without the cache and a warning in the log names the file. A file that is not a readable SQLite database, or whose contents are damaged, is renamed to `<file>.corrupt-<time>` and a new cache is started; delete the old copy once you no longer need it.
 
-See [ADR-015](docs/decisions/ADR-015-result-cache.md) for design.
+See [ADR-015](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-015-result-cache.md) for design.
 
 ## Artifact retention
 
@@ -1729,7 +1729,7 @@ You have four real options if you want an AI agent to operate the visual web tod
 | **Intelligence** | LLM-driven actions | Static rules | Hosted LLM (you pay per session) | LLM vision + rules + Computer Use, your LLM key |
 | **User simulation** | Single anonymous session | None | Single signed-in session | 19 personas × 17 countries and regions × 6 script systems |
 | **Anti-detection** | None | N/A | Built-in (browser identity) | Off by default; `PIXELCHECK_STEALTH=1` turns on 15 stealth patches. Persona device emulation (UA, viewport, touch) always applies |
-| **Output contract** | Action results | Pass/fail checklist | Conversational replies | **34 published JSON Schemas + 89 named API** |
+| **Output contract** | Action results | Pass/fail checklist | Conversational replies | **37 published JSON Schemas + 89 named exports** |
 | **History** | None | None | Per-session, vendor-locked | SQLite trends + run-to-run diff, yours |
 | **Cost model** | Free OSS, your LLM bill | Free OSS | Subscription + per-session | Free OSS, your LLM bill, no PixelCheck markup |
 | **Where your data lives** | Your machine | Your machine | Vendor cloud | **Your machine. Period.** |
@@ -1748,7 +1748,7 @@ npm run test:coverage:check    # CI gate — fails on regression below threshold
 
 Coverage is enforced via `vitest.config.ts > coverage.thresholds` (provider `v8`). Entry-points (`cli.ts`, `index.ts`, `mcp/server.ts`) and pure-type contracts (`core/types.ts`, `core/result-schema.ts`) are excluded — they are tested through consumers (CLI smoke + MCP `tools/list` handshake + schema round-trip tests). Counting them would dilute the signal.
 
-The threshold floor sits at or below the current global baseline so the gate catches regression but doesn't block the build. Each new test PR ratchets the floor up after pushing it. Per-module coverage is visible in the text-table report or `coverage/index.html`. See [docs/decisions/ADR-017-coverage-tooling-and-m1-2-phase-1.md](docs/decisions/ADR-017-coverage-tooling-and-m1-2-phase-1.md) for the phase plan.
+The threshold floor sits at or below the current global baseline so the gate catches regression but doesn't block the build. Each new test PR ratchets the floor up after pushing it. Per-module coverage is visible in the text-table report or `coverage/index.html`. See [docs/decisions/ADR-017-coverage-tooling-and-m1-2-phase-1.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-017-coverage-tooling-and-m1-2-phase-1.md) for the phase plan.
 
 ## Performance regression gate
 
@@ -1764,7 +1764,7 @@ npm run bench:check    # compare to docs/perf-baseline.json — exit 1 on regres
 npm run bench:update   # bake current as new baseline (after intentional perf changes)
 ```
 
-The default 50% tolerance is calibrated against measured run-to-run variance (8–53% on quiet hardware). Stricter local checks via `--tolerance 0.30`. Initial baseline was recorded as **min-of-5 consecutive runs** so regressions register as "slower than we've ever been" — robust to noise above the floor. See [ADR-025](docs/decisions/ADR-025-performance-regression-suite.md) for the full design.
+The default 50% tolerance is calibrated against measured run-to-run variance (8–53% on quiet hardware). Stricter local checks via `--tolerance 0.30`. Initial baseline was recorded as **min-of-5 consecutive runs** so regressions register as "slower than we've ever been" — robust to noise above the floor. See [ADR-025](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-025-performance-regression-suite.md) for the full design.
 
 ## Stability Commitment
 
@@ -1779,17 +1779,17 @@ Starting **v1.0.0**, the following surfaces are stable per
 
 Breaking changes only land in **major version bumps** (v2.0, v3.0, ...). Minor
 and patch releases are guaranteed backward-compatible. Deprecation cycle is
-documented in [docs/DEPRECATION-POLICY.md](docs/DEPRECATION-POLICY.md).
+documented in [docs/DEPRECATION-POLICY.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/DEPRECATION-POLICY.md).
 
-Upgrading from an earlier major version? See [MIGRATION.md](MIGRATION.md).
+Upgrading from an earlier major version? See [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md).
 
 ## Contributing
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
+Contributions are welcome. See [CONTRIBUTING.md](https://github.com/xcodethink/pixelcheck/blob/main/CONTRIBUTING.md) for the
 full developer guide (dev setup, commit conventions, PR process, ADR
 practice, branch protection).
 
-We adopt the [Contributor Covenant 2.1](CODE_OF_CONDUCT.md) as our
+We adopt the [Contributor Covenant 2.1](https://github.com/xcodethink/pixelcheck/blob/main/CODE_OF_CONDUCT.md) as our
 community Code of Conduct.
 
 Areas where help is especially appreciated:
@@ -1798,7 +1798,7 @@ Areas where help is especially appreciated:
 - Report format improvements
 - Cost optimization strategies
 
-For installation troubleshooting, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
+For installation troubleshooting, see [docs/INSTALLATION.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/INSTALLATION.md).
 
 ## Privacy & Data Handling
 
@@ -1833,15 +1833,15 @@ issues for security reports.
 MIT — see [LICENSE](LICENSE) for full text.
 
 Third-party dependencies and their licenses are documented in
-[docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md).
+[docs/THIRD_PARTY_LICENSES.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/THIRD_PARTY_LICENSES.md).
 
 ## Help & Reference
 
-- [FAQ.md](FAQ.md) — common questions on API key and cost, scenarios and personas, reports, privacy, platforms
-- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — runtime errors and fixes (API + auth, audit run, browser, reports, CI, performance)
-- [docs/INSTALLATION.md](docs/INSTALLATION.md) — platforms, proxies, Docker, machines without internet access
+- [FAQ.md](https://github.com/xcodethink/pixelcheck/blob/main/FAQ.md) — common questions on API key and cost, scenarios and personas, reports, privacy, platforms
+- [docs/TROUBLESHOOTING.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/TROUBLESHOOTING.md) — runtime errors and fixes (API + auth, audit run, browser, reports, CI, performance)
+- [docs/INSTALLATION.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/INSTALLATION.md) — platforms, proxies, Docker, machines without internet access
 - **API reference** — generate locally with `npm run docs:api` → `docs/api/index.html` (TypeDoc, not committed)
-- [docs/decisions/](docs/decisions/) — Architecture Decision Records explaining design rationale
+- [docs/decisions/](https://github.com/xcodethink/pixelcheck/tree/main/docs/decisions) — Architecture Decision Records explaining design rationale
 
 ---
 
