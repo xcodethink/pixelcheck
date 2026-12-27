@@ -172,12 +172,16 @@ describe("the guide", () => {
 
 describe("a command", () => {
   it("goes on where the one before stopped, from any folder of the project", async () => {
+    // Its settings are those of the project, there too. With others, the background program refuses.
+    fs.writeFileSync(path.join(project, ".env"), "PIXELCHECK_DIAGNOSTICS=full\n");
     await pixelcheck(["open", `${origin}/shop`]);
     await pixelcheck(["fill", 'textbox "Town"', "Riga"], { cwd: path.join(project, "deep", "down") });
     const clicked = await asked(["click", 'button "Save"']);
     expect(clicked).toMatchObject({ ok: true, exit_code: 0, result: { status: "ok" } });
     expect(await title()).toBe("saved Riga");
     expect(daemons()).toHaveLength(1);
+    // It leads a group of its own: Ctrl+C is meant for the command.
+    if (POSIX) expect(process.kill(-daemons()[0]!.pid, 0)).toBe(true);
   }, 60_000);
 
   it.runIf(POSIX)("types a password without showing it", async () => {
