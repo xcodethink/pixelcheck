@@ -55,7 +55,15 @@ const actions = {
   openTab: async ({ url }) => void (await (await browserSession()).send("Target.createTarget", { url })),
   done: async () => {
     for (const page of context.pages()) {
-      if ((await page.title()).startsWith("PixelCheck:")) return void (await page.click("button"));
+      if (!(await page.title()).startsWith("PixelCheck:")) continue;
+      // The button closes its own tab, which the click can report as a failure. What counts is that the tab closes.
+      const closed = page.waitForEvent("close", { timeout: 10_000 });
+      let failure = "";
+      const click = page.click("button").catch((err) => void (failure = String(err)));
+      await closed.catch((err) => {
+        throw new Error(`the tab did not close: ${failure || err}`);
+      });
+      return click;
     }
     throw new Error("there is no tab of PixelCheck's own");
   },

@@ -50,13 +50,16 @@ function tooLong(file: string, source: string): string[] {
 }
 
 describe("PixelCheck's own error messages", () => {
+  // Read here and not in the test: on a busy machine, parsing every file takes longer than a test may.
+  const files = fs
+    .readdirSync("src", { recursive: true, encoding: "utf8" })
+    .map((f) => path.posix.join("src", f.split(path.sep).join("/")))
+    .filter((f) => f.endsWith(".ts") && !f.startsWith("src/vendor/") && !TERMINAL_ONLY.some((t) => f.startsWith(t)));
+  const cut = files.flatMap((f) => tooLong(f, fs.readFileSync(f, "utf8")));
+
   it("say what to do before the first line is cut", () => {
-    const files = fs
-      .readdirSync("src", { recursive: true, encoding: "utf8" })
-      .map((f) => path.posix.join("src", f.split(path.sep).join("/")))
-      .filter((f) => f.endsWith(".ts") && !f.startsWith("src/vendor/") && !TERMINAL_ONLY.some((t) => f.startsWith(t)));
     expect(files.length).toBeGreaterThan(100);
-    expect(files.flatMap((f) => tooLong(f, fs.readFileSync(f, "utf8")))).toEqual([]);
+    expect(cut).toEqual([]);
   });
 
   it("are found when they are too long, also in parts and in a class", () => {
