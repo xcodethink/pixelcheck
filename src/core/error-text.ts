@@ -291,6 +291,9 @@ function summarize(message: string, log: string, ctx: ErrorContext, sent: boolea
   if (/Cannot take screenshot larger than/.test(firstLine(message))) {
     return "The page is too long for one screenshot in Firefox (over 32767 px). Pass full_page: false, or zoom on a part of it, or leave out `browser`.";
   }
+  if (/Screenshot clip dimensions are too large/.test(firstLine(message))) {
+    return "The page is too long for one screenshot. Pass full_page: false, or zoom on a part of it.";
+  }
 
   if (/Emulation\.setDeviceMetricsOverride|width and height values must be positive/i.test(message)) {
     return "The viewport is invalid: width and height must be positive whole numbers. Fix the arguments; sending them again unchanged fails the same way.";

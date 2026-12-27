@@ -313,6 +313,13 @@ describe("describeError: a page too long for one screenshot", () => {
     const first = expectWellFormed(describeError(raw));
     expect(first).toMatch(/too long.*Firefox.*full_page: false.*zoom.*leave out `browser`/);
   });
+
+  it("does so for Chromium too, without sending the reader to another browser", () => {
+    const raw = pw("page.screenshot: Protocol error (Page.captureScreenshot): Screenshot clip dimensions are too large");
+    expect(expectWellFormed(describeError(raw))).toBe(
+      "The page is too long for one screenshot. Pass full_page: false, or zoom on a part of it.",
+    );
+  });
 });
 
 describe("describeError: a missing browser", () => {
