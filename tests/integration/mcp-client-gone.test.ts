@@ -239,7 +239,7 @@ describe.skipIf(!POSIX)("a client that is killed", () => {
   `;
 
   for (const busy of [false, true]) {
-    it(`takes the server${busy ? " and the browser of the call in flight" : ""} with it within 3 s, although stdin stays open`, async () => {
+    it.each(Array.from({ length: 10 }, (_, i) => i + 1))(`takes the server${busy ? " and the browser of the call in flight" : ""} with it within 3 s, although stdin stays open (%i of 10)`, async () => {
       const client = spawn(process.execPath, ["-e", CLIENT, SERVER_ENTRY], {
         stdio: ["ignore", "pipe", "ignore", "pipe", "pipe"],
         cwd: workspace,

@@ -185,6 +185,46 @@ describe("judge and compare refuse a screenshot_path that is not an image", () =
 });
 
 /**
+ * The reply must not tell whether a file is there, nor give a hash of it
+ * that could be compared with the hash of a guessed content.
+ */
+describe("a reply about a path that is not an image", () => {
+  /** What differs between any two calls: the run's folder and the times. */
+  function comparable(reply: unknown, target: string): string {
+    return JSON.stringify(reply)
+      .replaceAll(JSON.stringify(target).slice(1, -1), "<path>")
+      .replace(/\d{4}-\d\d-\d\dT[\d:.-]+Z(?:-[0-9a-f]+)?/g, "<time>")
+      .replace(/"(\w*(?:duration|elapsed|latency)\w*)":\d+/g, '"$1":0');
+  }
+
+  async function compareCapture(target: string) {
+    return compare({
+      a: { capture: capture(target) },
+      b: { capture: capture(target) },
+      mode: "fast",
+      customCriteria: CRITERIA,
+      rubrics: ["custom"],
+      artifactsRoot: workspace,
+      _callVision: recordingVision().fn,
+    });
+  }
+
+  for (const [tool, call] of [
+    ["judge", async (target: string) => (await judgeCapture(target)).r],
+    ["compare", compareCapture],
+  ] as const) {
+    it(`${tool} says the same of a text file and of no file, with no hash`, async () => {
+      const text = writeText("notes.png");
+      const missing = path.join(workspace, "nothing.png");
+      const ofText = comparable(await call(text), text);
+      expect(ofText).toBe(comparable(await call(missing), missing));
+      expect(ofText).toContain("as a screenshot: it must be a readable");
+      expect(ofText).not.toMatch(/sha256|[0-9a-f]{64}/);
+    });
+  }
+});
+
+/**
  * A plain read of a named pipe waits until something writes to it, and it
  * blocks the whole process. The call runs in a child process with a short
  * time limit so that, if it waits, the child is ended and the test fails

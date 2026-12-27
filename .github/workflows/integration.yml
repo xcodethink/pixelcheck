@@ -125,7 +125,7 @@ jobs:
           PIXELCHECK_TEST_WITHOUT_AGENT: "1"
         run: |
           npm uninstall --no-save --ignore-scripts --no-audit --no-fund @browserbasehq/stagehand
-          npm run test:integration -- scripted-without-agent act-fill-readback act-dialogs primitives-real-browser mcp-stdio-see mcp-page-text
+          npm run test:integration -- scripted-without-agent act-fill-readback act-dialogs primitives-real-browser mcp-stdio-see mcp-page-text mcp-sessions mcp-run-tests
 
       - name: Upload Playwright report on failure
         if: failure()

@@ -142,6 +142,53 @@ describe("sweepAbandonedTempDirs", () => {
   });
 });
 
+describe("a deletion that is cut short", () => {
+  // The process that deletes is one that can be killed too, and the owner
+  // record is one of the files it deletes.
+  it("leaves no moment at which a folder is there under its name and its record is not", async () => {
+    const dirs = Array.from({ length: 20 }, () => abandoned("playwright-artifacts-"));
+    const withoutRecord = new Set<string>();
+    let done = false;
+    const sweep = sweepAbandonedTempDirs([parent]).finally(() => (done = true));
+    while (!done) {
+      for (const name of fs.readdirSync(parent)) {
+        const dir = path.join(parent, name);
+        if (name.startsWith("playwright-") && !fs.existsSync(path.join(dir, OWNER_FILE)) && fs.existsSync(dir)) withoutRecord.add(name);
+      }
+      await new Promise((turn) => setImmediate(turn));
+    }
+    expect((await sweep).removed.sort()).toEqual(dirs.sort());
+    expect([...withoutRecord]).toEqual([]);
+    expect(fs.readdirSync(parent)).toEqual([]);
+  });
+
+  it("is taken up again by the next one, with or without the record", async () => {
+    const withRecord = path.join(parent, "pixelcheck-deleting-pixelcheck-session-a");
+    fs.renameSync(abandoned("pixelcheck-session-"), withRecord);
+    const empty = path.join(parent, "pixelcheck-deleting-playwright-artifacts-b");
+    fs.mkdirSync(empty);
+    expect((await sweepAbandonedTempDirs([parent])).removed.sort()).toEqual([withRecord, empty].sort());
+    expect(fs.readdirSync(parent)).toEqual([]);
+  });
+
+  it("does not take a file or a link of that name for such a folder", async () => {
+    const file = path.join(parent, "pixelcheck-deleting-file");
+    fs.writeFileSync(file, "");
+    const target = abandoned("kept-target-");
+    if (POSIX) fs.symlinkSync(target, path.join(parent, "pixelcheck-deleting-link"));
+    expect((await sweepAbandonedTempDirs([parent])).removed).toEqual([]);
+    expect(fs.existsSync(file)).toBe(true);
+    expect(fs.existsSync(path.join(target, "Default", "Cookies"))).toBe(true);
+  });
+
+  it("deletes a folder that cannot be renamed where it is", async () => {
+    const dir = abandoned("pixelcheck-session-");
+    fs.writeFileSync(path.join(parent, `pixelcheck-deleting-${path.basename(dir)}`), "in the way");
+    expect((await sweepAbandonedTempDirs([parent])).removed).toEqual([dir]);
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+});
+
 describe("making the first folder", () => {
   it("also deletes the abandoned ones next to it", async () => {
     const left = abandoned(".benchmark-tmp-");

@@ -13,7 +13,8 @@
  * {@link TEMP_DIR_PREFIXES}, it is a real folder of this user (not a link),
  * it holds a readable record, and that record's owner is certainly gone
  * (process-identity.ts). A folder without a record is never touched: other
- * programs on the machine use Playwright too.
+ * programs on the machine use Playwright too. The one exception is a folder
+ * named {@link DELETING_PREFIX}, which only {@link remove} makes.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -45,6 +46,13 @@ export const TEMP_DIR_PREFIXES: readonly string[] = [
   "pixelcheck-recording-",
   ".benchmark-tmp-",
 ];
+
+/**
+ * What a folder is renamed to before its record is deleted. A process can be
+ * killed between deleting the record and deleting the folder; under its old
+ * name the folder would then be one that nobody may touch.
+ */
+const DELETING_PREFIX = "pixelcheck-deleting-";
 
 /** The same retries as every other deletion of a browser profile. */
 const REMOVE_OPTIONS: fs.RmOptions = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 };
@@ -132,10 +140,15 @@ async function abandonedIn(parent: string): Promise<string[]> {
   const running = new Map<string, Awaited<ReturnType<typeof stillRunning>>>();
   const found: string[] = [];
   for (const name of names) {
-    if (!TEMP_DIR_PREFIXES.some((p) => name.startsWith(p))) continue;
+    const deleting = name.startsWith(DELETING_PREFIX);
+    if (!deleting && !TEMP_DIR_PREFIXES.some((p) => name.startsWith(p))) continue;
     const dir = path.join(parent, name);
     const st = await fs.promises.lstat(dir).catch(() => null);
     if (!st?.isDirectory() || (uid !== undefined && st.uid !== uid)) continue;
+    if (deleting) {
+      found.push(dir);
+      continue;
+    }
     const owner = await readOwner(dir);
     if (!owner) continue;
     const key = `${owner.pid} ${owner.start}`;
@@ -146,13 +159,20 @@ async function abandonedIn(parent: string): Promise<string[]> {
   return found;
 }
 
-/** Delete `dir`, its record last, so that a deletion cut short is taken up again. */
+/**
+ * Delete `dir`. A deletion cut short at any moment is taken up again by a
+ * later process: the folder has its record, or the name that needs none.
+ */
 async function remove(dir: string): Promise<boolean> {
   try {
-    for (const name of await fs.promises.readdir(dir)) {
-      if (name !== OWNER_FILE) await fs.promises.rm(path.join(dir, name), REMOVE_OPTIONS);
+    let target = dir;
+    const name = path.basename(dir);
+    if (!name.startsWith(DELETING_PREFIX)) {
+      const renamed = path.join(path.dirname(dir), DELETING_PREFIX + name);
+      // Windows refuses while a file in it is open; then it is deleted under its own name.
+      await fs.promises.rename(dir, renamed).then(() => (target = renamed), () => {});
     }
-    await fs.promises.rm(dir, REMOVE_OPTIONS);
+    await fs.promises.rm(target, REMOVE_OPTIONS);
     return true;
   } catch (err) {
     log.debug({ dir, err: err instanceof Error ? err.message : String(err) }, "could not delete an abandoned folder");
