@@ -241,7 +241,7 @@ program
   )
   .action(async (opts, command: Command) => {
     try {
-      await runCommand({ ...opts, personas: personasFolder(command) });
+      await runCommand({ ...opts, config: given(command, "config"), scenarios: given(command, "scenarios"), personas: personasFolder(command) });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       // Friendly catch for ANTHROPIC_API_KEY missing: rather
@@ -1382,11 +1382,13 @@ program
       : undefined;
     const tagsFilter = opts.tags ? opts.tags.split(",").map((s) => s.trim()) : undefined;
 
-    const tasks = loadTasks(opts.tasks, {
-      difficulties,
-      tags: tagsFilter,
-      limit: opts.limit,
-    });
+    let tasks: ReturnType<typeof loadTasks>;
+    try {
+      tasks = loadTasks(opts.tasks, { difficulties, tags: tagsFilter, limit: opts.limit });
+    } catch (err) {
+      safeError(chalk.red("[FATAL]"), err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
     if (tasks.length === 0) {
       console.error(chalk.red("No benchmark tasks matched filters."));
       process.exit(1);
@@ -1631,10 +1633,10 @@ program.parse();
 
 interface RunOpts {
   project?: string;
-  config: string;
-  /** Only when the option was given. */
+  /** These three only when the option was given. */
+  config?: string;
   personas?: string;
-  scenarios: string;
+  scenarios?: string;
   out: string;
   scenario: string[];
   persona: string[];
@@ -1665,10 +1667,16 @@ interface RunOpts {
   allowCustomHandlers: boolean;
 }
 
+/** What an option was given on the command line, or undefined where its default applies. */
+function given(command: Command, option: string): string | undefined {
+  return command.getOptionValueSource(option) === "cli" ? (command.getOptionValue(option) as string) : undefined;
+}
+
 /** The folder `--personas` names, which has to be there, or undefined without the option. */
 function personasFolder(command: Command): string | undefined {
-  if (command.getOptionValueSource("personas") !== "cli") return undefined;
-  const dir = path.resolve(command.getOptionValue("personas") as string);
+  const named = given(command, "personas");
+  if (named === undefined) return undefined;
+  const dir = path.resolve(named);
   if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
     safeError(chalk.red("\n[FATAL]"), `--personas: there is no folder ${dir}. Without this option, the project's \`personas\` folder is used if there is one, and the built-in personas.`);
     process.exit(1);
@@ -1685,31 +1693,33 @@ async function runCommand(opts: RunOpts): Promise<void> {
     process.env.AUDIT_REDACT_INPUTS = "0";
   }
 
-  // --project shorthand: resolve config/scenarios/personas from project dir
+  // --project shorthand: config, scenarios and personas are those of the
+  // project folder, except the ones that an option names
   if (opts.project) {
     const projectDir = path.resolve(opts.project);
     if (!fs.existsSync(projectDir)) {
       throw new Error(`Project directory not found: ${projectDir}`);
     }
     const projectConfig = path.join(projectDir, "config.yaml");
-    if (!fs.existsSync(projectConfig)) {
+    if (opts.config === undefined && !fs.existsSync(projectConfig)) {
       throw new Error(
         `No config.yaml in project directory: ${projectDir}\nRun "pixelcheck init <dir>" to create a project template.`,
       );
     }
-    opts.config = projectConfig;
-    opts.scenarios = path.join(projectDir, "scenarios");
+    opts.config ??= projectConfig;
+    opts.scenarios ??= path.join(projectDir, "scenarios");
     opts.personas ??= path.join(projectDir, "personas");
   }
 
   // Load config + validate env
-  const config = loadProjectConfig(path.resolve(opts.config));
+  const configFile = opts.config ?? "config.yaml";
+  const config = loadProjectConfig(path.resolve(configFile));
 
   // Load personas + scenarios
   const personasDir = path.resolve(opts.personas ?? "personas");
   const personas = loadProjectPersonas(personasDir);
   const loadWarnings: string[] = [];
-  const scenariosDir = path.resolve(opts.scenarios);
+  const scenariosDir = path.resolve(opts.scenarios ?? "scenarios");
   const scenarios = loadScenarios(scenariosDir, (text) => loadWarnings.push(text));
   const selected = selectUnits({ scenarios, personas, scenarioIds: opts.scenario, personaIds: opts.persona, mode: opts.mode, scenariosDir, commandFor: commandWithPersona });
   const scenarioList = selected.scenarios;
@@ -1731,7 +1741,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
   }
 
   console.log(chalk.cyan(`\n[pixelcheck] ${config.project_name}`));
-  console.log(chalk.gray(`  Config: ${opts.config}`));
+  console.log(chalk.gray(`  Config: ${configFile}`));
   console.log(chalk.gray(`  Personas loaded: ${personaCount(personas, personasDir)}`));
   console.log(chalk.gray(`  Scenarios loaded: ${scenarios.size}`));
   console.log(chalk.gray(`  Matrix size: ${matrix.length}`));

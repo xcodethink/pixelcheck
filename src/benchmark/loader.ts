@@ -21,7 +21,8 @@ export interface LoadOpts {
 }
 
 export function loadTasks(input: string, opts: LoadOpts = {}): BenchmarkTask[] {
-  const stat = fs.statSync(input);
+  const stat = fs.statSync(input, { throwIfNoEntry: false });
+  if (!stat) throw new Error(`There is no benchmark task file or folder ${path.resolve(input)}`);
   let raw: unknown[] = [];
 
   if (stat.isDirectory()) {
@@ -55,10 +56,18 @@ function readJsonFile(p: string): unknown[] {
     return content
       .split(/\r?\n/)
       .filter((line) => line.trim().length > 0)
-      .map((line) => JSON.parse(line));
+      .map((line) => parseJson(line, p));
   }
-  const parsed = JSON.parse(content);
+  const parsed = parseJson(content, p);
   return Array.isArray(parsed) ? parsed : [parsed];
+}
+
+function parseJson(text: string, file: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`${file} is not valid JSON: ${(err as Error).message}`, { cause: err });
+  }
 }
 
 function filterAndLimit(tasks: BenchmarkTask[], opts: LoadOpts): BenchmarkTask[] {

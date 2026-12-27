@@ -58,6 +58,28 @@ describe("a scenario file with a field that is ignored", { timeout: SPAWN_TIMEOU
   });
 });
 
+describe("a file or folder that an option names", { timeout: SPAWN_TIMEOUT_MS }, () => {
+  it("is used in place of the one in `--project`", () => {
+    const folder = project("whole", [{ id: "shop", applies_to: { personas: [BUNDLED] }, steps }]);
+    project("other", [{ id: "other-shop", applies_to: { personas: [BUNDLED] }, steps }]);
+    const { status, stdout } = pixelcheck("run", "--project", folder, "--config", "other/config.yaml", "--scenarios", "other/scenarios", "--dry-run", "--no-preflight");
+    expect(stdout).toContain("[pixelcheck] other");
+    expect(stdout).toContain("other-shop");
+    expect(stdout).not.toContain("whole");
+    expect(status).toBe(0);
+  });
+
+  it("and that is not there, or cannot be read, ends a benchmark with the reason", () => {
+    fs.writeFileSync(path.join(dir, "tasks.json"), "[{]");
+    for (const [file, reason] of [["taks.json", /There is no benchmark task file or folder .*taks\.json/], ["tasks.json", /tasks\.json is not valid JSON: /]] as const) {
+      const { status, stderr } = pixelcheck("benchmark", "--tasks", file);
+      expect(stderr).toMatch(reason);
+      expect(stderr).not.toMatch(/\n\s+at /);
+      expect(status).toBe(1);
+    }
+  });
+});
+
 describe("which personas a project has", { timeout: SPAWN_TIMEOUT_MS }, () => {
   const own = { id: "me", display_name: "Me", country: "US", language: "English", locale: "en-US", timezone: "UTC", device_class: "desktop", payment_tier: "free", mental_model: "a visitor" };
 
