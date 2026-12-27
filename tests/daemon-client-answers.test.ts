@@ -31,7 +31,7 @@ afterEach(async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-/** A stand-in for the background program of `at`; `answer` gives its line, or null to end without one. */
+/** A stand-in for the background program of `at`; `answer` gives its line, null to end without one, or a promise to say nothing. */
 async function program(answer: (request: DaemonRequest, nth: number) => unknown, who = { pid: process.pid, start: null as string | null }, at = place) {
   const asked: DaemonRequest[] = [];
   const server = net.createServer((socket) => {
@@ -39,6 +39,7 @@ async function program(answer: (request: DaemonRequest, nth: number) => unknown,
     void readLine(socket).then((line) => {
       asked.push(JSON.parse(line) as DaemonRequest);
       const said = answer(asked.at(-1)!, asked.length);
+      if (said instanceof Promise) return;
       if (said === null) socket.destroy();
       else socket.end(`${JSON.stringify(said)}\n`);
     }, () => {});
@@ -105,11 +106,26 @@ describe("ending all programs", () => {
       }, await identityOf(child.pid!));
       const other = daemonPlace(path.join(dir, "other"));
       writeState(other.state, { pid: 2 ** 30, start: null, version: "1.0.0", socket: newSocket(other), token: "t", root: other.root });
-      expect(await stopDaemons()).toEqual([dir]);
+      expect(await stopDaemons()).toEqual({ closed: [dir], unsure: [] });
       expect(asked.map((r) => r.op)).toEqual(["stop"]);
       expect([readState(place.state), readState(other.state)]).toEqual([null, null]);
     } finally {
       child.kill("SIGKILL");
     }
+  });
+
+  it("does not wait for one that never answers and cannot be looked up, and keeps its record", async () => {
+    // A record without a start time: the pid is in use, by whom cannot be told.
+    const asked = await program(() => new Promise(() => {}));
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const ending = stopDaemons();
+      await vi.waitUntil(() => asked.length === 1, { interval: 1 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await ending).toEqual({ closed: [], unsure: [dir] });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(readState(place.state)).toMatchObject({ root: dir });
   });
 });

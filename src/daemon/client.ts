@@ -36,9 +36,9 @@ const START_LIMIT_MS = 30_000;
 /** How long a program gets to end when it is asked to, before it is killed. */
 const STOP_LIMIT_MS = 5_000;
 
-/** Ask the program. Null when nothing listens there any more, so nothing was asked. */
-async function ask(state: DaemonState, what: Pick<DaemonRequest, "op" | "tool" | "args">): Promise<DaemonAnswer | null> {
-  const socket = net.connect(state.socket);
+/** Ask the program. Null when nothing listens there any more, so nothing was asked. `signal` ends the wait for its answer. */
+async function ask(state: DaemonState, what: Pick<DaemonRequest, "op" | "tool" | "args">, signal?: AbortSignal): Promise<DaemonAnswer | null> {
+  const socket = net.connect({ path: state.socket, signal });
   try {
     const connected = await new Promise<boolean>((resolve, reject) => {
       socket.once("connect", () => resolve(true));
@@ -149,15 +149,29 @@ export async function callDaemon(place: DaemonPlace, tool: string, args: Record<
   throw new DaemonError("not_started", "PixelCheck's background program was replaced again and again by other commands. Run them one after another.");
 }
 
-/** End every program that was started with this data folder, and close their browsers. Returns the projects they were of. */
-export async function stopDaemons(): Promise<string[]> {
-  const stopped = await Promise.all(
+/** What became of the programs, by the project they are of. */
+export interface Stopped {
+  closed: string[];
+  /** One that did not answer and may still run: its process could not be looked up, so it was not ended. */
+  unsure: string[];
+}
+
+/** End every program that was started with this data folder, and close their browsers. */
+export async function stopDaemons(): Promise<Stopped> {
+  const stopped: Stopped = { closed: [], unsure: [] };
+  await Promise.all(
     allDaemons().map(async ({ place, state }) => {
-      const asked = ask(state, { op: "stop" }).catch(() => null);
       const until = Date.now() + STOP_LIMIT_MS;
-      await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, STOP_LIMIT_MS))]);
+      const silent = new AbortController();
+      const tooLong = setTimeout(() => silent.abort(), STOP_LIMIT_MS);
+      const answered = await ask(state, { op: "stop" }, silent.signal).then((answer) => answer !== null, () => false);
+      clearTimeout(tooLong);
       let running = await stillRunning(state);
-      const was = running === "yes" || (await asked) !== null;
+      if (silent.signal.aborted && running === "unknown") {
+        stopped.unsure.push(place.root);
+        return;
+      }
+      if (answered || running === "yes") stopped.closed.push(place.root);
       while (running === "yes" && Date.now() < until) {
         await new Promise((resolve) => setTimeout(resolve, 50));
         running = await stillRunning(state);
@@ -165,8 +179,7 @@ export async function stopDaemons(): Promise<string[]> {
       // Its browsers end when it does.
       if (running === "yes") process.kill(state.pid, "SIGKILL");
       removeState(place, state);
-      return was ? [place.root] : [];
     }),
   );
-  return stopped.flat();
+  return stopped;
 }

@@ -78,7 +78,8 @@ ${FENCE}
 
 \`pixelcheck <command> --help\` lists the options of a command. \`--session <name>\`
 uses another browser, up to ${maxSessions} at a time. \`open\` also takes \`--browser firefox\`
-or \`webkit\`, \`--persona\`, \`--locale\`, \`--timezone\` and \`--headed\`.
+or \`webkit\`, \`--persona\`, \`--locale\`, \`--timezone\` and \`--headed\`. The page
+stays at the \`--viewport\` it was given, for the commands after it too.
 
 ## Other tools
 

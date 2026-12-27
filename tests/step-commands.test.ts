@@ -23,7 +23,7 @@ beforeEach(() => {
   err = [];
   stdin = "";
   callDaemon.mockReset().mockResolvedValue(replies('{"status":"ok"}'));
-  stopDaemons.mockReset().mockResolvedValue([]);
+  stopDaemons.mockReset().mockResolvedValue({ closed: [], unsure: [] });
   vi.stubEnv("PIXELCHECK_SESSION", undefined);
 });
 
@@ -211,9 +211,12 @@ describe("what is printed", () => {
 
   it("of close --all names the projects", async () => {
     expect([await give("close", "--all"), out[0]]).toEqual([0, "No browser is open."]);
-    stopDaemons.mockResolvedValue(["/a", "/b"]);
+    stopDaemons.mockResolvedValue({ closed: ["/a", "/b"], unsure: [] });
     await give("close", "--all");
     expect(out[1]).toBe("Closed the browsers of /a, /b.");
+    stopDaemons.mockResolvedValue({ closed: ["/a"], unsure: ["/b"] });
+    expect(await give("close", "--all")).toBe(1);
+    expect(err[0]).toBe("Closed the browsers of /a. The background program of /b did not answer, and whether it still runs could not be told, so it was left alone. Run this command again.");
   });
 
   it("of tools is a line for each, or what one takes", async () => {

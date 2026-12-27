@@ -274,7 +274,7 @@ export function addStepCommands(program: Command, io: StepIo): void {
     .argument("<url>", "The address, such as http://localhost:3000/login")
     .option("--headed", "With a window you can see. Needs `pixelcheck install --headed`")
     .addOption(new Option("--browser <name>", "The browser (default: chromium)").choices([...BROWSER_NAMES]))
-    .option("--viewport <size>", "The size of the page, such as 390x844")
+    .option("--viewport <size>", "The size of the page, such as 390x844. It stays that size until the browser is closed or another is given")
     .option("--persona <id>", "Look as this persona does: its screen, language, time zone and network")
     .option("--locale <locale>", "The language, such as vi-VN")
     .option("--timezone <zone>", "The time zone, such as Asia/Tokyo")
@@ -408,8 +408,12 @@ export function addStepCommands(program: Command, io: StepIo): void {
     .option("--all", "Close every browser these commands have opened, in all projects, and end the background programs")
     .action(async (o: Common & { all?: boolean }) => {
       if (o.all) {
-        const projects = await stopDaemons();
-        process.exitCode = printText(projects.length === 0 ? "No browser is open." : `Closed the browsers of ${projects.join(", ")}.`, 0, o.json === true, io);
+        const { closed, unsure } = await stopDaemons();
+        const said = [
+          ...(closed.length > 0 ? [`Closed the browsers of ${closed.join(", ")}.`] : []),
+          ...(unsure.length > 0 ? [`The background program of ${unsure.join(", ")} did not answer, and whether it still runs could not be told, so it was left alone. Run this command again.`] : []),
+        ];
+        process.exitCode = printText(said.join(" ") || "No browser is open.", unsure.length > 0 ? 1 : 0, o.json === true, io);
         return;
       }
       const step: Step = { tool: "session", args: { action: "close", session: o.session }, without: { say: "No browser is open.", exit: 0 } };
