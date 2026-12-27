@@ -93,7 +93,7 @@ import {
   type Located,
   type PossibleTarget,
 } from "../refs/target.js";
-import { callVision, type VisionResponse } from "../llm.js";
+import { callVision, MISSING_API_KEY_MESSAGE, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
 import { RESULT_SCHEMA_VERSION } from "../result-schema.js";
 import type { ConsoleError } from "../types.js";
@@ -388,6 +388,8 @@ export interface OpenConfig {
   onPage?: (page: Page) => void;
   mocks?: CheckedMocks;
   offline?: boolean;
+  /** There is a step for the model, which is asked for its key before the browser opens. */
+  hasInstruction?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -511,6 +513,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       waitFor,
       settle,
       _open: opts._open,
+      hasInstruction: opts.steps.some((s) => s.type === "act"),
       _openStagehand: opts._openStagehand,
     });
     mayStillBeLoading = opened.settled === false;
@@ -1525,6 +1528,7 @@ const defaultOpenStagehand: StagehandOpenFn = async (cfg) => {
   // Loaded here, when a step needs it, since it is optional; and before
   // launching Chromium, so a missing component leaves nothing running.
   const Stagehand = await requireAgentComponent("An `act` step");
+  if (cfg.hasInstruction && !process.env.ANTHROPIC_API_KEY) throw new Error(MISSING_API_KEY_MESSAGE);
   const { launchChromiumWithCdp, attachStagehandToCdp, DEFAULT_STAGEHAND_MODEL } = await import(
     "../stagehand-wrapper.js"
   );

@@ -496,6 +496,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ignored the argument it was refused for.
 - One side of a viewport alone was reported as not applied and, when it was out
   of range, as "so 200 was used". Now only the first, which is true.
+- An `act` step without a key fails before a browser is opened, and when the
+  optional component is missing too, one message names both.
 - **A reply is about one page.** A sign-in form that goes on to the account a
   moment after the click was read while the page changed: the reply of `act`
   could have the address and title of the form and the text of the account.
