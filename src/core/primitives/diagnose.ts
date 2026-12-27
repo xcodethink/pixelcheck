@@ -229,7 +229,15 @@ export function serializeDiagnosticsForPrompt(
   if (net) {
     lines.push("# network (whitebox)");
     lines.push(`/diagnostics/network/request_count = ${net.request_count}`);
-    lines.push(`/diagnostics/network/failure_count = ${net.failure_count}`);
+    lines.push(`/diagnostics/network/failure_count = ${net.failure_count}  (requests that got no answer)`);
+    // A missing image or a broken API is answered, with an error status.
+    const errors = net.requests.flatMap((r, i) => (r.status !== null && r.status >= 400 ? [{ i, ...r }] : []));
+    if (errors.length > 0) {
+      lines.push(`/diagnostics/network/requests answered with a status of 400 or above: ${errors.length}${errors.length > 10 ? " (first 10)" : ""}`);
+      for (const { i, status, method, url } of errors.slice(0, 10)) {
+        lines.push(`/diagnostics/network/requests/${i}/status = ${status}  (${method} ${url})`);
+      }
+    }
     if (net.failures.length > 0) {
       lines.push(`/diagnostics/network/failures (first 10):`);
       for (const f of net.failures.slice(0, 10)) {

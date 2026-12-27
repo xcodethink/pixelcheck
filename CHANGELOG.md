@@ -688,6 +688,9 @@ lists what changes, first of all that steps in words need
 - `diagnose` with a model drops a finding whose only evidence is
   `/diagnostics`, which names no measurement, and gives a finding without a
   confidence 0.5. It got 0 and did not count toward the score.
+- `diagnose` lists what the page asked for and got an error for, such as a
+  missing image. It said "0 failures", which counts only requests without any
+  answer, so a missing image looked like something else.
 - A model's reply that was cut off right after the name of a field keeps
   everything before that name. All of it was lost.
 - `extract` accepts every type of a schema such as

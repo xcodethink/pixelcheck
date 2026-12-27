@@ -204,6 +204,24 @@ describe("serializeDiagnosticsForPrompt", () => {
     expect(out).toContain("503 Service Unavailable");
   });
 
+  it("lists what was answered with an error status, each with a path that can be cited", () => {
+    const seen = richDiagnostics();
+    const request = (url: string, status: number | null) => ({ ...seen.network!.requests[0]!, method: "GET", url, status });
+    seen.network = {
+      request_count: 14,
+      failure_count: 0,
+      failures: [],
+      requests: [request("https://a.test/", 200), request("https://a.test/logo.png", 404), ...Array.from({ length: 11 }, (_, n) => request(`https://a.test/api/${n}`, 500)), request("https://a.test/slow", null)],
+    };
+    const out = serializeDiagnosticsForPrompt(seen);
+    expect(out).toContain("/diagnostics/network/failure_count = 0  (requests that got no answer)");
+    expect(out).toContain("answered with a status of 400 or above: 12 (first 10)");
+    expect(out).toContain("/diagnostics/network/requests/1/status = 404  (GET https://a.test/logo.png)");
+    expect(out.match(/requests\/\d+\/status/g)).toHaveLength(10);
+    const finding = { severity: "high", dimension: "whitebox", title: "The logo is missing", description: "It is answered with 404.", evidence_refs: [{ path: "/diagnostics/network/requests/1/status", value: "404" }] };
+    expect(parseDiagnoseRawJson({ findings: [finding] }, seen)).toMatchObject({ findings: [{ evidence_refs: finding.evidence_refs }], dropped: [] });
+  });
+
   it("renders visual verdicts with criterion_id paths the model can cite", () => {
     const out = serializeDiagnosticsForPrompt(richDiagnostics());
     expect(out).toContain("/diagnostics/visual/verdicts/color_contrast");
