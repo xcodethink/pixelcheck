@@ -324,7 +324,7 @@ describe("a background program that does not fit the command", () => {
   }, 60_000);
 });
 
-describe.runIf(POSIX)("no browser is left", () => {
+describe("no browser is left", () => {
   it("when the background program is killed, and the next command says what happened", async () => {
     await pixelcheck(["open", `${origin}/shop`]);
     const pids = browsers();
@@ -336,7 +336,7 @@ describe.runIf(POSIX)("no browser is left", () => {
     expect(again).toMatchObject({ exit_code: 0, notes: [expect.stringContaining("this is a new browser")] });
   }, 60_000);
 
-  it("when the terminal is closed", async () => {
+  it.runIf(POSIX)("when the terminal is closed", async () => {
     const pipe = path.join(home, "..", "typed");
     const said = path.join(home, "..", "said");
     // A shell that waits for commands and has no other above it, like the one of a terminal window.
@@ -376,7 +376,7 @@ describe.runIf(POSIX)("no browser is left", () => {
     expect(daemons()).toEqual([]);
   }, 30_000);
 
-  it("when a background program that hangs is closed", async () => {
+  it.runIf(POSIX)("when a background program that hangs is closed", async () => {
     await pixelcheck(["open", `${origin}/shop`]);
     const [state] = daemons();
     const pids = [...browsers(), state!.pid];

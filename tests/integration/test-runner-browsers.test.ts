@@ -158,8 +158,7 @@ export default defineConfig({ testDir: "tests", projects: [
   });
 });
 
-// Windows has no `ps`, and ends a tree by its root.
-describe.skipIf(process.platform === "win32").each(BROWSER_NAMES)("a run in %s that is stopped", (browser) => {
+describe.each(BROWSER_NAMES)("a run in %s that is stopped", (browser) => {
   let started: number[] = [];
   afterEach(() => {
     // Only a failing test leaves something here; it must not stay on the machine.
@@ -170,7 +169,7 @@ describe.skipIf(process.platform === "win32").each(BROWSER_NAMES)("a run in %s t
   it("leaves no process and no folder", async () => {
     const temp = path.join(work, "temp");
     fs.mkdirSync(temp);
-    vi.stubEnv("TMPDIR", temp);
+    for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, temp);
     writeFile(dir, "tests/endless.spec.ts", `import { test } from "@playwright/test";
 import * as fs from "node:fs";
 test.describe.configure({ mode: "parallel" });

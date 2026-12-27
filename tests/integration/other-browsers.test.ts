@@ -35,7 +35,8 @@ import { startRealServer, waitUntil, type RealServer } from "../helpers/real-ser
 const POSIX = process.platform !== "win32";
 /** CI machines are several times slower than a developer's. */
 const SLOW = process.env.CI ? 5 : 1;
-const KILLS = 10;
+/** Looking up what a server started takes seconds on Windows. */
+const KILLS = POSIX ? 10 : 4;
 
 let workspace: string;
 
@@ -865,11 +866,11 @@ describe.each(OTHER_BROWSERS)("%s through the MCP server", (browser) => {
     expect(other.texts[0]).toContain(`was opened with browser "${browser}", and that cannot change while it is open`);
 
     const record = s.records()[0]!;
-    if (POSIX) expect(record.browser?.pid).toBeGreaterThan(0);
-    const started = POSIX ? processesUnder(s.pid).filter((pid) => pid !== s.pid) : [];
-    if (POSIX) expect(started).toContain(record.browser!.pid);
+    expect(record.browser?.pid).toBeGreaterThan(0);
+    const started = processesUnder(s.pid).filter((pid) => pid !== s.pid);
+    expect(started).toContain(record.browser!.pid);
     await s.call("session", { action: "close", session: "shop" });
-    if (POSIX) await waitUntil(5_000 * SLOW, () => running(started).length === 0, `${browser} to end`);
+    await waitUntil(5_000 * SLOW, () => running(started).length === 0, `${browser} to end`);
     expect(leftBehind()).toEqual([]);
   }, 120_000);
 
@@ -886,7 +887,7 @@ describe.each(OTHER_BROWSERS)("%s through the MCP server", (browser) => {
     expect((await s.call("see", { session: "shop", url: `${origin}/` })).json).toMatchObject({ status: "ok", title: expect.stringContaining("Page of nobody") });
   }, 120_000);
 
-  it.runIf(POSIX)(`ends when the server is killed, ${KILLS} times out of ${KILLS}, and the next server deletes its files`, async (test) => {
+  it(`ends when the server is killed, ${KILLS} times out of ${KILLS}, and the next server deletes its files`, async (test) => {
     const { home, start, leftBehind } = folders(test);
     const kill = async (i: number, inCall: boolean): Promise<void> => {
       // Records of its own: a server that starts ends the browsers it finds in the records of a killed one.
