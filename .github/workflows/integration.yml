@@ -160,7 +160,8 @@ jobs:
     # required check yet: watch it for two weeks, then decide.
     name: Browser smoke and network guard (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # About 17 minutes on 2026-12-27.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
