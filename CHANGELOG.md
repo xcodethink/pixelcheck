@@ -477,7 +477,7 @@ lists what changes, first of all that steps in words need
   same goes for a criterion that is always met, and for `success_criteria`
   without `mode: autonomous`. A misplaced or misspelled field elsewhere is a
   warning. See
-  [MIGRATION.md](MIGRATION.md#scenarios-and-personas).
+  [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md#scenarios-and-personas).
 - **A project's `personas/` folder adds to the bundled personas**, and replaces
   those with the same id. It used to hide all of them, so the starter scenario
   of `pixelcheck init` ran as nobody once the folder existed. A bundled
