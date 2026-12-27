@@ -99,7 +99,7 @@ describe("a client of the guard", () => {
       await until(() => c.text().includes("\r\n\r\n"));
       expect(c.text(), bytes.split("\r\n")[0]).toMatch(/^HTTP\/1\.1 400 /);
     }
-    const socket = say(`GET /chat HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n${login()}\r\n`);
+    const socket = say(`GET /chat HTTP/1.1\r\nHost: no name\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n${login()}\r\n`);
     await until(socket.closed);
     expect(socket.text()).toMatch(/^HTTP\/1\.1 400 /);
     expect(connections).toBe(0);
