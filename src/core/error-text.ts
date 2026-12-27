@@ -160,11 +160,19 @@ function webkitReason(line: string): string | undefined {
   return code && NET_REASONS.find(([pattern]) => pattern.test(code))?.[1];
 }
 
+/** What was simulated when a page did not open, or not in time, as a sentence. */
+const simulated = new WeakMap<Error, { why: string; url?: string }>();
+
+/** Say that `why`, which the caller asked for, is the reason for `err`, and not the site. */
+export function blame(err: Error, why: string | undefined, url?: string): void {
+  if (why !== undefined) simulated.set(err, { why, url });
+}
+
 /** How a page that did not open is named: by Chromium anywhere in the message, by Firefox right after the action. */
 const LOAD_ERROR = /(net::ERR_[A-Z0-9_]+)(?: at (\S+))?|^\S+: ((?:NS|SSL|SEC|MOZILLA_PKIX)_[A-Z0-9_]+)(?: at (\S+))?/;
 
 /** `name` is what the browser calls the failure, such as net::ERR_ABORTED or NS_BINDING_ABORTED. */
-function netReason(name: string): string {
+export function netReason(name: string): string {
   const code = name.startsWith("net::ERR_") ? name.slice("net::ERR_".length) : FIREFOX_CODES.find(([pattern]) => pattern.test(name))?.[1];
   for (const [pattern, reason] of NET_REASONS) if (code !== undefined && pattern.test(code)) return reason;
   return `the browser could not load it (${name}). Retry once; if it fails again, check the address.`;
@@ -245,8 +253,13 @@ function capitalized(word: string): string {
 const MAY_HAVE_TAKEN_EFFECT =
   "and it may have taken effect. Look at the page before you repeat it: a second try could do it twice.";
 
-function summarize(message: string, log: string, ctx: ErrorContext, sent: boolean): string | null {
-  const url = ctx.url ? clipText(ctx.url, 80) : undefined;
+function summarize(message: string, log: string, ctx: ErrorContext, sent: boolean, asked?: { why: string; url?: string }): string | null {
+  const url = ctx.url ?? asked?.url ? clipText((ctx.url ?? asked?.url)!, 80) : undefined;
+
+  if (asked) {
+    const late = /: Timeout (\d+)ms exceeded/.exec(firstLine(message));
+    return late ? `Opening ${url} timed out after ${late[1]} ms. ${asked.why}` : `Could not open ${url}: ${asked.why}`;
+  }
 
   const missing = /Executable doesn't exist at ([^\n]+)/.exec(message);
   if (missing) {
@@ -361,7 +374,7 @@ export function describeError(err: unknown, ctx: ErrorContext = {}): string {
     err instanceof UnconfirmedKeyError
       ? `The key press did not finish within ${err.limitMs} ms, ${MAY_HAVE_TAKEN_EFFECT}`
       : (modelErrorSummary(err, raw) ??
-        summarize(raw.replace(ANSI_PATTERN, ""), callLog(raw), ctx, sentBeforeTimeout(err)));
+        summarize(raw.replace(ANSI_PATTERN, ""), callLog(raw), ctx, sentBeforeTimeout(err), err instanceof Error ? simulated.get(err) : undefined));
   if (summary) {
     const said = browserWords(cleaned);
     const detail = `${firstLine(cleaned)}${said && `. The browser said: ${said}`}`;

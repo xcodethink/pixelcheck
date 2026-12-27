@@ -484,6 +484,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`dom.summary` names a field by its label**: `<input type="text"
   label="Town">`, as `refs` does. It showed a field labelled by a `<label>` or
   `aria-labelledby` without a name.
+- **A page that did not load because of a simulation is not blamed on the
+  site.** After an `offline` step a link led to "the site sent a page without
+  content", at `chrome-error://chromewebdata/`. The reply now says that the
+  browser is offline as asked, or that a rule of `mocks` failed the page, and
+  gives the address that did not load. `page_problem` has a new kind for it,
+  `not_loaded`. A page a rule answers for with an error or with nothing is
+  called the rule's, and a page that took too long names the rule's delay or
+  the persona's network speed.
 - **A reply is about one page.** A sign-in form that goes on to the account a
   moment after the click was read while the page changed: the reply of `act`
   could have the address and title of the form and the text of the account.

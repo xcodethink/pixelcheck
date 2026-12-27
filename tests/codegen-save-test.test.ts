@@ -66,6 +66,7 @@ describe("no test is written", () => {
     ["after a skipped step", { results: [{ index: 0, type: "click", status: "skipped" }] }, /steps\[0\]/],
     ["when the call did not get to its end", { end: undefined }, /did not succeed/],
     ["of a CAPTCHA", { problem: { kind: "captcha", evidence: ["x"] } }, /CAPTCHA/],
+    ["of a page that did not load", { problem: { kind: "not_loaded", evidence: ["x"] } }, /one that did not load/],
     ["of a refusal", { problem: { kind: "blocked", evidence: ["x"] } }, /refusal/],
   ];
   it.each(cases)("%s", (_name, over, reason) => {

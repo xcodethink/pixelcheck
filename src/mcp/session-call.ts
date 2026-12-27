@@ -21,6 +21,7 @@ import { BROWSER_NAMES, checkBrowser, type BrowserName } from "../core/browser/b
 import { recordStep, type RecordedCall, type RecordedResult } from "../core/caller-audit/recorder.js";
 import { auditForStep, auditIdOf, CallerAuditError, type CallerAudit } from "../core/caller-audit/store.js";
 import { isCallCancelled } from "../core/call-scope.js";
+import { addressOf } from "../core/failed-load.js";
 import { refuseNotLocal } from "../core/net-guard/local-pages.js";
 import { untoldRefusals } from "../core/net-guard/navigation.js";
 import { currentNetGuard } from "../core/net-guard/scope.js";
@@ -277,7 +278,7 @@ function recordEvidence(lease: SessionLease, call: RecordedCall): Pick<CallPlace
       // The reply of a cancelled call is not sent, so nobody knows what it saw.
       if (!watch || isCallCancelled()) return watch?.stop();
       // The links are read now: they are those of the page that was captured unless it has moved on since.
-      const captured = (result.screenshot !== null || result.dom !== null) && samePage(lease.page.url(), result.url_final);
+      const captured = (result.screenshot !== null || result.dom !== null) && samePage(addressOf(lease.page), result.url_final);
       const seen = await watch.end(captured ? lease.page : undefined);
       quietly(() => evidence.add(call, result, seen));
     },
@@ -345,7 +346,7 @@ function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolea
   const stay = url === undefined;
   return {
     // The page chose the address it is at; credentials in it are the user's.
-    url: url ?? redactUrl(lease.page.url()),
+    url: url ?? redactUrl(addressOf(lease.page)),
     browser,
     persona: {
       ...(persona !== undefined ? { id: persona } : {}),

@@ -17,6 +17,7 @@ import { settlesWithin } from "./call-scope.js";
 import { listenForConsoleErrors, newConsoleErrorLog } from "./console-errors.js";
 import { Downloads } from "./downloads.js";
 import { clipText } from "./error-text.js";
+import { addressOf } from "./failed-load.js";
 import { followPage } from "./net-guard/navigation.js";
 import { currentNetGuard, runInNetGuardScope } from "./net-guard/scope.js";
 import { ownTitle, withinReadLimit } from "./page-read-limit.js";
@@ -165,7 +166,7 @@ export class Tabs {
     return {
       index: this.all().indexOf(page),
       title: clipText(title, NAME_MAX_CHARS),
-      url: redactUrl(page.url() || "about:blank"),
+      url: redactUrl(addressOf(page) || "about:blank"),
       ...(page === this.current ? { current: true as const } : {}),
       ...(openedByPerson(page) ? { opened_by: "person" as const } : {}),
     };

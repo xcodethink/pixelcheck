@@ -220,9 +220,12 @@ when the page that was read is not what a visitor would come for:
   refusal is in the page's place.
 - `captcha_in_form`: an ordinary page with a CAPTCHA next to its form.
 - `blank`: no text, picture or control on the page.
+- `not_loaded`: the page a step went to did not load, and the browser shows
+  one of its own in its place. `url_final` is the address that did not load.
 
 `evidence` holds at least one entry: the signs the first four were told by
-(two at least), or why a blank page is blank. The entries are PixelCheck's
+(two at least), or why the page is blank or did not load, also when the call
+itself is why (`offline`, a rule of `mocks`). The entries are PixelCheck's
 words, never the page's. The field does not change `status`: the call
 worked. It is absent for an ordinary page, and also for a block page that
 shows fewer than two known signs, so its absence is no proof of the page.

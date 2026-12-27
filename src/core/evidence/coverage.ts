@@ -94,6 +94,7 @@ function failureOf(step: EvidenceStep, status: number | null | undefined): Failu
   if (status === 401) return { reason: "needs_sign_in", detail: "HTTP 401" };
   if (status === 403 || status === 429) return { reason: "blocked", detail: `HTTP ${status}` };
   if (typeof status === "number" && status >= 400) return { reason: "failed", detail: `HTTP ${status}` };
+  if (step.page_problem === "not_loaded") return { reason: "failed", detail: "the page did not load" };
   if (step.page_problem === "blank") return { reason: "failed", detail: "the page was blank" };
   return undefined;
 }

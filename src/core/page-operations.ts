@@ -11,6 +11,7 @@ import type { Locator, Page } from "playwright";
 
 import { endsWithCall, orCancelled, settlesWithin } from "./call-scope.js";
 import { clipText } from "./error-text.js";
+import { withCause } from "./failed-load.js";
 import { actOnFirstMatch, severalMatched } from "./first-match.js";
 import { connectionTo } from "./page-connection.js";
 import { PageNotAnsweringError, withinReadLimit } from "./page-read-limit.js";
@@ -343,7 +344,9 @@ export async function goBack(page: Page, limitMs: number, before: (url: string) 
   if (address !== undefined) before(address);
   const was = page.url();
   const left = timer(limitMs);
-  const answer = await page.goBack({ waitUntil: "load", timeout: left(), ...endsWithCall() });
+  const answer = await page.goBack({ waitUntil: "load", timeout: left(), ...endsWithCall() }).catch((err: unknown) => {
+    throw withCause(err, page);
+  });
   if (address !== undefined || answer !== null) return;
   // WebKit goes back to the empty page the tab began with.
   const passedTheFirst = page.url() === "about:blank" && was !== "about:blank";
