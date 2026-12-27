@@ -953,6 +953,8 @@ export const SeeDomSchema = z.object({
   headings: z.array(z.string()).optional(),
   summary: z.string(),
   text_excerpt: z.string().optional(),
+  /** Origins of other sites, whose frames hold a part of the two above. */
+  frames: z.array(z.string()).optional(),
 });
 
 export const SeeConsoleSchema = z.object({

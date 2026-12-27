@@ -420,6 +420,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and three or more placeholder blocks, so such a page was captured
   unfinished and not flagged. It is now waited for within the same 3
   seconds, and flagged `may_still_be_loading` when that is not enough.
+- **The page summary includes frames and open shadow roots.** A sign-in or
+  payment form in a frame, and what web components show, used to be counted
+  under `[Not Read]` only. Now shadow roots are read as a part of the page,
+  and each frame that is shown has a section of its own, with its controls and
+  text. Where another site's frame is among them, `dom.frames` lists its
+  origin, and so does the page-text fence. A frame that does not answer within
+  2 seconds is counted as not read, as closed shadow roots still are.
 - **A `<select>` in the page summary is named by the option it shows.** Its
   options' texts were run together ("Label OneLabel Two"), with nothing to
   say which was selected. The line now reads

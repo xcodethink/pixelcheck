@@ -37,7 +37,7 @@ import { findPageProblem, type PageProblem } from "../block-page.js";
 import { throwIfCallCancelled } from "../call-scope.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
-import { readDomSummary } from "../../agent/dom-summary.js";
+import { domResult, readDomSummary, type DomResult } from "../../agent/dom-summary.js";
 import {
   captureLayout,
   changedSinceCaptureStart,
@@ -228,16 +228,7 @@ export interface SeeResult extends SimulationReport {
   error_code?: string;
   /** The browser the page was opened in. Absent for Chromium. */
   browser?: OtherBrowser;
-  dom: {
-    /** Visible, usable controls on the page. */
-    interactive_count: number;
-    /** Visible `h1`–`h6` headings in page order, at most 20, each `"<tag>: <text>"`: the summary's `[Headings]` list. */
-    headings: string[];
-    /** Headings and controls (links as absolute addresses, credentials redacted). */
-    summary: string;
-    /** Visible text, one block per line; ends with a "(truncated: …)" line when cut. */
-    text_excerpt?: string;
-  } | null;
+  dom: DomResult | null;
   console: { errors_count: number; errors: ConsoleError[] } | null;
   screenshot: {
     path: string;
@@ -518,12 +509,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
             readDomSummary(page, undefined, undefined, { withoutControls: opts.refs === true }),
             "summarizing its content",
           );
-          dom = {
-            interactive_count: summary.totalInteractive,
-            headings: summary.headings ?? [],
-            summary: summary.outline,
-            text_excerpt: summary.textContent || undefined,
-          };
+          dom = domResult(summary);
         } catch (err) {
           log.warn(
             { err: err instanceof Error ? err.message : String(err) },

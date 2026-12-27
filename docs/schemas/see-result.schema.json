@@ -65,6 +65,12 @@
                 },
                 "text_excerpt": {
                   "type": "string"
+                },
+                "frames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [

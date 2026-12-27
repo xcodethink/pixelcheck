@@ -184,6 +184,18 @@ describe("page text the reply still carried unfenced", () => {
     expect(fenced(own.refs.list, PAGE).inner).toBe(list);
   });
 
+  it("names every site whose frame has a part in the page's summary and text", () => {
+    const dom = { interactive_count: 1, headings: ["h1: Shop"], summary: '[Frame pay.example]\n<button> "Pay"', text_excerpt: `Shop\n[Frame pay.example]\n${PAYLOAD}`, frames: ["https://pay.example"] };
+    const marked = markPageText(capture({ note: null, dom })) as Record<string, any>;
+    const both = `${PAGE} and https://pay.example`;
+    expect(fenced(marked.dom.summary, both).inner).toBe(dom.summary);
+    expect(fenced(marked.dom.text_excerpt, both).inner).toBe(dom.text_excerpt);
+    // Headings are those of the page itself.
+    expect(fenced(marked.dom.headings[0], PAGE).inner).toBe("h1: Shop");
+    expect(marked.dom.frames).toEqual(["https://pay.example"]);
+    expect(SeeResultSchema.safeParse(marked).success).toBe(true);
+  });
+
   it("fences the address a step of act led to, which the page chose", () => {
     const step = { index: 0, type: "click", status: "ok", duration_ms: 1, cost_usd: 0 };
     const navigated_to = `https://shop.example/${encodeURIComponent(PAYLOAD)}?token=[redacted]`;

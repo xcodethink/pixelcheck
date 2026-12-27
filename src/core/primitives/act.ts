@@ -55,7 +55,7 @@ import { givenTexts, type RecordedRun, type StepFacts } from "../codegen/playwri
 import { FIELD_TERMS, headingsToCheck, readFieldInPage, RunTrace, type ReadField } from "../codegen/run-trace.js";
 import { checkMocks, rulesOf, setOffline, takeSimulation, type CheckedMocks, type MockRule, type SimulationReport } from "../mocks.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
-import { readDomSummary } from "../../agent/dom-summary.js";
+import { domResult, readDomSummary, type DomResult } from "../../agent/dom-summary.js";
 import {
   captureLayout,
   changedSinceCaptureStart,
@@ -253,16 +253,7 @@ export interface ActResult extends SimulationReport {
   browser?: OtherBrowser;
   engine: ActEngine;
   steps: ActStepResult[];
-  dom: {
-    /** Visible, usable controls on the page. */
-    interactive_count: number;
-    /** Visible `h1`–`h6` headings in page order, at most 20, each `"<tag>: <text>"`: the summary's `[Headings]` list. */
-    headings: string[];
-    /** Headings and controls (links as absolute addresses, credentials redacted). */
-    summary: string;
-    /** Visible text, one block per line; ends with a "(truncated: …)" line when cut. */
-    text_excerpt?: string;
-  } | null;
+  dom: DomResult | null;
   console: { errors_count: number; errors: ConsoleError[] } | null;
   screenshot: { path: string; sha256: string; bytes?: number; width?: number; height?: number } | null;
   /** Page width against the viewport at the end; absent when it could not be measured. */
@@ -606,12 +597,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         if (includeDom) {
           try {
             const summary = await withinReadLimit(readDomSummary(page), "summarizing its content");
-            dom = {
-              interactive_count: summary.totalInteractive,
-              headings: summary.headings ?? [],
-              summary: summary.outline,
-              text_excerpt: summary.textContent || undefined,
-            };
+            dom = domResult(summary);
           } catch (err) {
             log.warn(
               { err: err instanceof Error ? err.message : String(err) },

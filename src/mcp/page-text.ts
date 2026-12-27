@@ -172,6 +172,8 @@ const PLAIN_PATH = /^\/[A-Za-z0-9/_-]{0,32}$/;
 /** What wraps one piece of text, with a given source; non-strings pass through. */
 type Wrap = (text: unknown, from?: string | readonly string[]) => unknown;
 
+const stringsOf = (list: unknown): string[] => (Array.isArray(list) ? list.filter((s): s is string => typeof s === "string") : []);
+
 function markCapture(capture: Record<string, unknown>, source: string, marker: PageTextMarker): void {
   const wrap: Wrap = (text, from = source) => (typeof text === "string" ? marker.wrap(text, from) : text);
   const quotes = (text: unknown): unknown => (typeof text === "string" ? markQuotes(text, (s) => marker.wrap(s, source)) : text);
@@ -185,16 +187,17 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   const dom = capture.dom;
   if (isObject(dom)) {
     if (Array.isArray(dom.headings)) dom.headings = dom.headings.map((h) => wrap(h));
-    dom.summary = wrap(dom.summary);
-    if ("text_excerpt" in dom) dom.text_excerpt = wrap(dom.text_excerpt);
+    // Frames of other sites have a part of these.
+    const from = [source, ...stringsOf(dom.frames)];
+    dom.summary = wrap(dom.summary, from);
+    if ("text_excerpt" in dom) dom.text_excerpt = wrap(dom.text_excerpt, from);
   }
 
   // The numbered controls: their names are the page's, and other sites' whose
   // frames hold some of them.
   const refs = capture.refs;
   if (isObject(refs)) {
-    const frames = Array.isArray(refs.frames) ? refs.frames.filter((f): f is string => typeof f === "string") : [];
-    refs.list = wrap(refs.list, [source, ...frames]);
+    refs.list = wrap(refs.list, [source, ...stringsOf(refs.frames)]);
     if (typeof refs.error === "string") refs.error = quotes(refs.error);
   }
 

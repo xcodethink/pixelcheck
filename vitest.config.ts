@@ -69,6 +69,7 @@ export default defineConfig({
       "tests/integration/lazy-load-scroll-bound.test.ts",
       "tests/integration/dom-summary-content.test.ts",
       "tests/integration/dom-summary-controls.test.ts",
+      "tests/integration/dom-summary-frames.test.ts",
       "tests/integration/dom-summary-unread.test.ts",
       "tests/integration/dom-summary-under-tsx.test.ts",
       "tests/integration/act-fill-readback.test.ts",
