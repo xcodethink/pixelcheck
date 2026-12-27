@@ -26,7 +26,8 @@ beforeAll(async () => {
   server = http.createServer((req, res) => {
     hits.push(req.url!);
     res
-      .writeHead(200, { "content-type": "text/html" })
+      // The policy of a strict site: no script gets in through the page.
+      .writeHead(200, { "content-type": "text/html", "content-security-policy": "default-src 'self'; script-src 'self'; require-trusted-types-for 'script'" })
       .end('<!doctype html><html lang="en"><title>App</title><main><h1>App</h1><h4>News</h4></main></html>');
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
