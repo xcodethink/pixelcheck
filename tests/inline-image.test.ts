@@ -133,6 +133,23 @@ describe("the image in the reply", () => {
     expect(textOf(out.blocks[0])).toMatch(/^There is no part 9; this is the last one\. Image: part 3 of 3 /);
   });
 
+  it("says how much of a page wider than its window a visitor sees at once", async () => {
+    const view = (width: number) => ({ path: "/x/screenshot-viewport.png", sha256: "b".repeat(64), bytes: 1, width, height: 812 });
+    const layout = { viewport_width: 375, scroll_width: 924, horizontal_overflow: true };
+    const line = async (png: Buffer, over: Record<string, unknown>) =>
+      textOf((await inlineImage(await pageWith(png, { layout: { ...layout, ...over } }), 1)).blocks[0]);
+
+    const wide = await gradient(924, 812);
+    expect(await line(wide, { horizontal_scrollable: true, viewport_screenshot: view(375) })).toContain(
+      "The page is wider than its window: a visitor sees 375 of the image's 924 px at once and has to scroll sideways for the rest.",
+    );
+    expect(await line(wide, { horizontal_scrollable: false, viewport_screenshot: view(375) })).toContain("at once and cannot scroll to the rest.");
+    // In the pixels of the image, which can be scaled down.
+    expect(await line(await gradient(1848, 900), { viewport_screenshot: view(750) })).toContain("a visitor sees 636 of the image's 1568 px at once");
+    // A capture of the window alone shows what a visitor sees.
+    expect(await line(await gradient(375, 812), { viewport_screenshot: view(375) })).not.toContain("wider than its window");
+  });
+
   it("says when it was scaled down", async () => {
     const out = await inlineImage(await pageWith(await gradient(1920, 1000)), 1);
     expect(textOf(out.blocks[0])).toContain("scaled to 82%, so small text may be unreadable; see with zoom shows one part larger.");

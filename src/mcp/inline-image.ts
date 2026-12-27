@@ -18,6 +18,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { REPLY_IMAGE_MAX_BYTES, screenshotParts, type InlineImageInfo, type ScreenshotParts } from "../core/image.js";
+import type { PageLayout } from "../core/page-capture.js";
 import type { ZoomInfo } from "../core/zoom.js";
 import type { ToolContent, ToolResult } from "./result.js";
 
@@ -54,6 +55,7 @@ interface PageResult {
   status: string;
   screenshot: { path: string } | null;
   zoom?: ZoomInfo;
+  layout?: PageLayout;
   artifacts_dir: string;
   cache?: { hit: boolean };
 }
@@ -112,13 +114,26 @@ export async function inlineImage<T extends PageResult>(
   return {
     result: { ...result, inline_image: info },
     blocks: [
-      { type: "text", text: describe(info, part, shot, dir, result.zoom) },
+      { type: "text", text: describe(info, part, shot, dir, result) },
       { type: "image", data: chosen.jpeg.toString("base64"), mimeType: "image/jpeg" },
     ],
   };
 }
 
-function describe(info: InlineImageInfo, asked: number, shot: ScreenshotParts, dir: string, zoom?: ZoomInfo): string {
+/**
+ * For a page wider than its window: the screenshot shows its whole width, so
+ * a button can be in the image that no visitor sees without scrolling.
+ */
+function windowWidth(info: InlineImageInfo, shot: ScreenshotParts, layout?: PageLayout): string | undefined {
+  const seen = layout?.viewport_screenshot?.width;
+  if (seen === undefined || seen >= shot.width) return undefined;
+  const px = Math.round((seen / shot.width) * info.width);
+  const rest = layout?.horizontal_scrollable === false ? "and cannot scroll to the rest" : "and has to scroll sideways for the rest";
+  return `The page is wider than its window: a visitor sees ${px} of the image's ${info.width} px at once ${rest}.`;
+}
+
+function describe(info: InlineImageInfo, asked: number, shot: ScreenshotParts, dir: string, page: PageResult): string {
+  const { zoom, layout } = page;
   if (zoom) {
     // One part always: a close-up is within the size of one.
     const { x, y, width, height, scale, note } = zoom;
@@ -135,6 +150,8 @@ function describe(info: InlineImageInfo, asked: number, shot: ScreenshotParts, d
       : `Image: part ${part} of ${parts} of the screenshot (y ${y}-${y + rows} of ${shot.height} px)`) +
       (scale < 100 ? `, scaled to ${scale}%, so small text may be unreadable; see with zoom shows one part larger.` : "."),
   );
+  const wide = windowWidth(info, shot, layout);
+  if (wide) lines.push(wide);
   if (parts > 1) lines.push(`All parts: ${path.join(dir, partName(1))} to ${partName(parts)}.`);
   lines.push(IMAGE_TEXT_IS_DATA);
   return lines.join(" ");

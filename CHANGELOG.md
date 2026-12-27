@@ -215,8 +215,9 @@ lists what changes, first of all that steps in words need
   not be opened in a second call. A page taller than about 1,700 px is cut
   into parts at full size: the reply holds the first, or the one
   `image_part` names, and gives the files of all. `inline_image` in the
-  result says which rows it shows. `PIXELCHECK_INLINE_IMAGE=1` makes it the
-  default. An image is at most 1 MB. Fields that are masked in the
+  result says which rows it shows. Of a page wider than its window it says
+  how much of that width a visitor sees at once.
+  `PIXELCHECK_INLINE_IMAGE=1` makes it the default. An image is at most 1 MB. Fields that are masked in the
   screenshot are masked in the image. An error reply holds no image.
 - `navigated_to` on an `act` step: the page's address after the step, when
   the step changed it.
