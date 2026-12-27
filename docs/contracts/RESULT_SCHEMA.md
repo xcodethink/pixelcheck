@@ -43,7 +43,12 @@ type, written to be read in full by a client that truncates long errors:
   keeps only `path`;
 - if the body is still too long, `diagnostics` lists are cut, then
   `diagnostics` is dropped and `dom` set to `null`, then other lists and
-  text are shortened. A second line of `error` says what was cut.
+  text are shortened. Of the steps of `act`, the details go first, then the
+  steps that passed or were skipped, and a failed step only when there is no
+  room for its number and one line;
+- a second line of `error` says what was cut: which steps are left out and
+  how they went, and how much of each list there is. It ends with the path
+  of `reply.json`, in the folder of the call, which has the whole reply.
 
 Every reply is JSON without indentation.
 

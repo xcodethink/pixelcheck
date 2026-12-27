@@ -468,6 +468,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A shortened reply hides no failure.** The reply to a failed `act` call is
+  kept short, and showed only the first three steps: of ten that failed, one.
+  Every failed step is now in it, before the details of those that passed.
+  The reply says how many steps are left out, which, and how they went, how
+  much of each other list there is, and names a file with all of it.
 - **A reply is about one page.** A sign-in form that goes on to the account a
   moment after the click was read while the page changed: the reply of `act`
   could have the address and title of the form and the text of the account.
