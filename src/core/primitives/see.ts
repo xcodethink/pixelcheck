@@ -65,7 +65,7 @@ import { cacheEnabledFor, withResultCache } from "../result-cache.js";
 import { VisualCollector, shouldScore } from "../visual-collector.js";
 import { consoleErrorCount } from "../console-errors.js";
 import { screenshotMasked } from "../masked-screenshot.js";
-import { captureZoom, type ZoomInfo, type ZoomOptions } from "../zoom.js";
+import { captureZoom, needsWholePage, type ZoomInfo, type ZoomOptions } from "../zoom.js";
 import { refLines, REFS_FIRST, REFS_LAST, refsFile, takeRefs, type PageRefs } from "../refs/snapshot.js";
 
 const log = getLogger("primitive.see");
@@ -485,8 +485,8 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
       // A full-page screenshot does not scroll, so content drawn only when
       // it scrolls into view would be missing from it. An explicit wait_for
       // is used as is: the page is captured as it stands then, without the
-      // seconds the scroll takes. A close-up of an element scrolls to it.
-      if (fullPage && settle && opts.zoom?.selector === undefined) await scrollForLazyContent(page, { returnTo: "start" });
+      // seconds the scroll takes.
+      if (fullPage && settle && (!opts.zoom || (await needsWholePage(page, opts.zoom)))) await scrollForLazyContent(page, { returnTo: "start" });
       // The address and title are read with the screenshot, after the
       // scroll. With the default wait, the page is watched until the last
       // read of it below; an explicit wait_for never sets
