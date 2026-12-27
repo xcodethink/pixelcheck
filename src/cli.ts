@@ -1063,16 +1063,16 @@ function finishInstall(failed: boolean): void {
 // ── explain command: explain audit issues ───────────────────────────
 
 program
-  .command("explain <query>")
+  .command("explain [query]")
   .description(
-    "Explain an audit issue. <query> is an issue index (0-based) or a dimension name (e.g. localization, accessibility).",
+    "Explain an issue of the newest audit. [query] is an issue index (0-based) or a dimension name (e.g. localization, accessibility); without it, the issues are listed.",
   )
   .option("--json", "Output machine-readable JSON")
   .option("--locale <locale>", "Report language (en, zh-CN, ja, es, de)")
   .option("--report <path>", "Path to a specific audit.json file")
   .action(
     (
-      query: string,
+      query: string | undefined,
       explainOpts: {
         json?: boolean;
         locale?: string;
@@ -1115,10 +1115,13 @@ program
       }
 
       const result = runExplain(query, audit);
+      const inside = path.relative(process.cwd(), reportPath);
+      const shown = inside.startsWith("..") ? reportPath : inside;
 
       if (explainOpts.json) {
-        console.log(renderExplainJson(result));
+        console.log(renderExplainJson(result, shown));
       } else {
+        console.log(`Report: ${shown}${explainOpts.report ? "" : " (the newest; --report <path> reads another)"}`);
         for (const line of renderExplainText(result, locale)) {
           console.log(line);
         }

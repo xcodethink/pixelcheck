@@ -96,3 +96,22 @@ describe("a command that does not exist", { timeout: SPAWN_TIMEOUT_MS }, () => {
     expect(pixelcheck("run", "extra").stderr).toContain("too many arguments for 'run'");
   });
 });
+
+describe("`explain` without a report named", { timeout: SPAWN_TIMEOUT_MS }, () => {
+  it("reads the newest audit, also one an AI made over MCP, and says which", () => {
+    const save = (folder: string, day: number): string => {
+      const file = path.join("reports", folder, "audit.json");
+      fs.mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+      fs.writeFileSync(path.join(dir, file), JSON.stringify({ run_id: path.basename(folder), results: [] }));
+      fs.utimesSync(path.join(dir, file), new Date(Date.UTC(2026, 0, day)), new Date(Date.UTC(2026, 0, day)));
+      return file;
+    };
+    save("2026-01-01_120000_manual", 1);
+    const byAi = save("mcp/2026-01-02_120000_caller", 2);
+    const { status, stdout } = pixelcheck("explain");
+    expect(stdout).toContain(`Report: ${byAi} (the newest; --report <path> reads another)\nRun: 2026-01-02_120000_caller\n`);
+    expect(status).toBe(0);
+    const explored = save("mcp-explore/2026-01-03_120000_caller", 3);
+    expect(JSON.parse(pixelcheck("explain", "localization", "--json").stdout)).toMatchObject({ report: explored, run_id: "2026-01-03_120000_caller" });
+  });
+});

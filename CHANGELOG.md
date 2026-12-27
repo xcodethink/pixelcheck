@@ -524,6 +524,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A run that no AI scored no longer says a model did.** `judged_by` in the
   `trends` export is empty (`null` in JSON) for it, and the PDF report says
   that its checks follow fixed rules.
+- **`pixelcheck explain` reads the newest audit and says which.** It passed
+  over the audits an AI made over MCP. Without an argument it lists the
+  issues with their numbers. `--json` has the file in `report`.
 - **More checks that could not check say so.** `assert_dom` with
   `visible: false` passed for a selector the browser cannot read,
   `assert_visual` for a reply without a score or an issue, and a `custom` step

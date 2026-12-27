@@ -9,11 +9,12 @@
  * Accepts either:
  *   - A dimension name (e.g. "localization") — shows all issues in that dimension
  *   - A zero-based issue index (e.g. "0", "3") — shows that specific issue
+ *   - Nothing — lists the issues of the report with their indexes
  *
  * Flags:
  *   --json       Machine-readable JSON output
  *   --locale     Report language (reuses i18n system)
- *   --report     Path to a specific audit.json (default: most recent in reports/)
+ *   --report     Path to a specific audit.json (default: the newest, an MCP audit included)
  */
 
 import * as fs from "node:fs";
@@ -61,7 +62,8 @@ export interface ExplainedIssue {
 
 export interface ExplainResult {
   run_id: string;
-  query: string;
+  /** Null when nothing was asked for: every issue then matches. */
+  query: string | null;
   matched_issues: ExplainedIssue[];
   related_issues: ExplainedIssue[];
   total_issues_in_report: number;
@@ -203,14 +205,13 @@ function explainIssue(fi: FlatIssue, index: number): ExplainedIssue {
 // ─────────────────────────────────────────────────────────────
 
 /**
- * Find the most recent audit.json in the given search directories.
- * Scans `reports/` in cwd first, then `~/.pixelcheck/`.
+ * Find the most recent audit.json in the given search directories: by
+ * default `reports/` in cwd, where `run` writes, its folders for the audits
+ * made over MCP, and `~/.pixelcheck/`.
  */
 export function findLatestReport(searchDirs?: string[]): string | null {
-  const dirs = searchDirs ?? [
-    path.join(process.cwd(), "reports"),
-    pixelcheckHome(),
-  ];
+  const reports = path.join(process.cwd(), "reports");
+  const dirs = searchDirs ?? [reports, path.join(reports, "mcp"), path.join(reports, "mcp-explore"), pixelcheckHome()];
 
   const candidates: { path: string; mtime: number }[] = [];
   const consider = (candidatePath: string): void => {
@@ -285,21 +286,23 @@ export function loadAuditReport(filePath: string): AuditRun {
 /**
  * Run the explain query against an audit report.
  *
- * @param query  Issue index (e.g. "0") or dimension name (e.g. "localization")
+ * @param query  Issue index (e.g. "0") or dimension name (e.g. "localization"); undefined for all issues
  * @param audit  Parsed audit report
  * @returns ExplainResult with matched and related issues
  */
-export function runExplain(query: string, audit: AuditRun): ExplainResult {
+export function runExplain(query: string | undefined, audit: AuditRun): ExplainResult {
   const allFlat = flattenIssues(audit);
 
   const matched: ExplainedIssue[] = [];
   const related: ExplainedIssue[] = [];
 
   // Try numeric index first
-  const numericIndex = parseInt(query, 10);
-  const isNumeric = !isNaN(numericIndex) && String(numericIndex) === query.trim();
+  const numericIndex = parseInt(query ?? "", 10);
+  const isNumeric = !isNaN(numericIndex) && String(numericIndex) === query?.trim();
 
-  if (isNumeric) {
+  if (query === undefined) {
+    matched.push(...allFlat.map(explainIssue));
+  } else if (isNumeric) {
     if (numericIndex >= 0 && numericIndex < allFlat.length) {
       const target = allFlat[numericIndex]!;
       matched.push(explainIssue(target, numericIndex));
@@ -342,7 +345,7 @@ export function runExplain(query: string, audit: AuditRun): ExplainResult {
 
   return {
     run_id: audit.run_id,
-    query,
+    query: query ?? null,
     matched_issues: matched,
     related_issues: related,
     total_issues_in_report: allFlat.length,
@@ -371,7 +374,7 @@ export function renderExplainText(result: ExplainResult, locale: Locale = "en"):
   const severityLabel = (s: string) => t(s as "critical" | "high" | "medium" | "low", locale).toUpperCase();
 
   lines.push(`Run: ${result.run_id}`);
-  lines.push(`Query: "${result.query}"`);
+  if (result.query !== null) lines.push(`Query: "${result.query}"`);
   lines.push(`Total issues in report: ${result.total_issues_in_report}`);
   lines.push("");
 
@@ -380,13 +383,24 @@ export function renderExplainText(result: ExplainResult, locale: Locale = "en"):
 
   if (result.matched_issues.length === 0) {
     if (result.total_issues_in_report === 0 && failedSteps.length > 0) return lines;
-    lines.push("No matching issues found.");
-    lines.push("");
+    if (result.query !== null) lines.push("No matching issues found.", "");
     if (result.total_issues_in_report === 0) {
       lines.push(t("no_issues_found", locale));
     } else {
       lines.push(`Tip: Use an issue index (0–${result.total_issues_in_report - 1}) or a dimension name like "localization", "visual_polish", "accessibility".`);
     }
+    return lines;
+  }
+
+  const briefly = (issue: ExplainedIssue): string[] => [
+    `  [#${issue.index}] [${severityLabel(issue.severity)}] ${issue.description}`,
+    `    ${t("dimension", locale)}: ${issue.dimension ?? "n/a"} | ${issue.scenario_id}`,
+  ];
+
+  if (result.query === null) {
+    const dimension = result.matched_issues.find((i) => i.dimension)?.dimension;
+    lines.push(...result.matched_issues.flatMap(briefly), "");
+    lines.push(`Explain one with \`pixelcheck explain 0\`${dimension ? `, or all of a dimension with \`pixelcheck explain ${dimension}\`` : ""}.`);
     return lines;
   }
 
@@ -423,19 +437,15 @@ export function renderExplainText(result: ExplainResult, locale: Locale = "en"):
   if (result.related_issues.length > 0) {
     lines.push(`--- Related ${t("issues", locale)} (${result.related_issues.length}) ---`);
     lines.push("");
-    for (const issue of result.related_issues) {
-      lines.push(`  [#${issue.index}] [${severityLabel(issue.severity)}] ${issue.description}`);
-      lines.push(`    ${t("dimension", locale)}: ${issue.dimension ?? "n/a"} | ${issue.scenario_id}`);
-    }
-    lines.push("");
+    lines.push(...result.related_issues.flatMap(briefly), "");
   }
 
   return lines;
 }
 
 /**
- * Render an ExplainResult as a JSON string.
+ * Render an ExplainResult as a JSON string, with the report it was read from.
  */
-export function renderExplainJson(result: ExplainResult): string {
-  return JSON.stringify(result, null, 2);
+export function renderExplainJson(result: ExplainResult, report?: string): string {
+  return JSON.stringify({ report, ...result }, null, 2);
 }
