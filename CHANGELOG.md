@@ -397,7 +397,8 @@ lists what changes, first of all that steps in words need
   timeout. To keep the persona and load at full speed, pass
   `network_profile: "none"`; to give a page more time, raise `timeout_ms`.
   Calls without a persona, and `broadband` personas, are as fast as before.
-  Audits still run at full speed.
+  In an audit without an API key, the calls of the walk use the persona's
+  speed too. `pixelcheck run`, and audits by a model, still run at full speed.
 - **Replies of `see` and `act` are shorter: page diagnostics are a summary
   and a file.** Every reply carried each request, cookie, storage key and
   timing of the page. `diagnostics` now holds one line of counts
