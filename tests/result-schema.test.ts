@@ -67,12 +67,12 @@ describe("result-schema — version constant", () => {
     expect(RESULT_SCHEMA_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
-  it("RESULT_SCHEMA_VERSION is 2.1.0 (see declares visual_state and key_elements)", () => {
+  it("RESULT_SCHEMA_VERSION is 3.0.0 (MCP replies of see and act give a summary of the diagnostics)", () => {
     // Pinned on purpose: bumping the constant has to be a decision, and the
     // published schemas, the contract document and this line all have to move
     // together. They did not, the first time — the contract tests caught the
     // three documents still on the old number.
-    expect(RESULT_SCHEMA_VERSION).toBe("2.1.0");
+    expect(RESULT_SCHEMA_VERSION).toBe("3.0.0");
   });
 });
 
@@ -300,7 +300,7 @@ describe("result-schema — MCP tool envelopes", () => {
   });
 });
 
-describe("result-schema — SeeResultSchema (N-1)", () => {
+describe("result-schema — SeeResultSchema", () => {
   const minimalSee = {
     schema_version: "1.0.0",
     url_input: "https://example.com",
@@ -371,7 +371,7 @@ describe("result-schema — SeeResultSchema (N-1)", () => {
   });
 });
 
-describe("result-schema — ActStepSchema (N-2)", () => {
+describe("result-schema — ActStepSchema", () => {
   it("accepts every documented step type", () => {
     const cases: unknown[] = [
       { type: "goto", url: "https://x/" },
@@ -407,7 +407,7 @@ describe("result-schema — ActStepSchema (N-2)", () => {
   });
 });
 
-describe("result-schema — ActStepResultSchema (N-2)", () => {
+describe("result-schema — ActStepResultSchema", () => {
   const minimal = {
     index: 0,
     type: "goto" as const,
@@ -450,7 +450,7 @@ describe("result-schema — ActStepResultSchema (N-2)", () => {
   });
 });
 
-describe("result-schema — ActResultSchema (N-2)", () => {
+describe("result-schema — ActResultSchema", () => {
   const minimalAct = {
     schema_version: "1.0.0",
     url_input: "https://example.com",
@@ -553,7 +553,7 @@ describe("result-schema — ActResultSchema (N-2)", () => {
   });
 });
 
-describe("result-schema — ExtractResultSchema (N-4)", () => {
+describe("result-schema — ExtractResultSchema", () => {
   const minimalExtract = {
     schema_version: "1.0.0",
     url_input: "https://example.com",
@@ -761,7 +761,7 @@ describe("result-schema — attachSchemaVersion", () => {
   });
 });
 
-describe("result-schema — JudgeResultSchema (N-8)", () => {
+describe("result-schema — JudgeResultSchema", () => {
   const aestheticCriterion = {
     id: "visual_hierarchy",
     label: "Visual hierarchy",
@@ -935,7 +935,7 @@ describe("result-schema — JudgeResultSchema (N-8)", () => {
   });
 });
 
-describe("result-schema — CompareResultSchema (N-3)", () => {
+describe("result-schema — CompareResultSchema", () => {
   const criterion = {
     id: "visual_hierarchy",
     label: "Visual hierarchy",
@@ -1508,7 +1508,7 @@ describe("result-schema — ListCapabilitiesResultSchema", () => {
 });
 
 // ─────────────────────────────────────────────────────────────
-// DiagnosticsSchema (ADR-034 — Phase 0 multi-dimensional envelope)
+// DiagnosticsSchema (ADR-034: the multi-dimensional envelope)
 // ─────────────────────────────────────────────────────────────
 
 describe("result-schema — DiagnosticsSchema (ADR-034)", () => {
@@ -1569,7 +1569,7 @@ describe("result-schema — DiagnosticsSchema (ADR-034)", () => {
         local_storage_keys: 3,
         session_storage_keys: 0,
       },
-      // performance concrete (PR-C); visual concrete (PR-D)
+      // performance concrete; visual concrete
       performance: {
         lcp_ms: 1234,
         cls: 0.03,
@@ -1616,7 +1616,7 @@ describe("result-schema — DiagnosticsSchema (ADR-034)", () => {
     expect(parsed.visual?.verdicts[0]?.criterion_id).toBe("visual_hierarchy");
   });
 
-  it("PopupSnapshotSchema: requires concrete fields per PR-B shape (index/url/title/body_text/closed)", () => {
+  it("PopupSnapshotSchema: requires concrete fields (index/url/title/body_text/closed)", () => {
     expect(() =>
       PopupSnapshotSchema.parse({
         index: 0,
@@ -1644,7 +1644,7 @@ describe("result-schema — DiagnosticsSchema (ADR-034)", () => {
     expect(() => PopupSnapshotSchema.parse({ index: 0 })).toThrow();
   });
 
-  it("NetworkLogSchema requires concrete fields per PR-B shape", () => {
+  it("NetworkLogSchema requires concrete fields", () => {
     expect(() =>
       NetworkLogSchema.parse({
         request_count: 0,
@@ -1729,7 +1729,7 @@ describe("result-schema — DiagnosticsSchema (ADR-034)", () => {
     expect(() => StorageSnapshotSchema.parse({})).toThrow();
   });
 
-  it("PerformanceMetricsSchema requires concrete Web Vitals shape (PR-C)", () => {
+  it("PerformanceMetricsSchema requires concrete Web Vitals shape", () => {
     // Empty page-load — every Web Vital is nullable, but resources +
     // transfer_bytes + window_ms are required.
     expect(() =>
@@ -1783,7 +1783,7 @@ describe("result-schema — DiagnosticsSchema (ADR-034)", () => {
     ).toThrow();
   });
 
-  it("VisualScoringSchema: requires concrete fields per PR-D shape (scored/verdicts/findings/overall_score/summary)", () => {
+  it("VisualScoringSchema: requires concrete fields (scored/verdicts/findings/overall_score/summary)", () => {
     // Successful scoring envelope round-trips with verdicts populated.
     expect(() =>
       VisualScoringSchema.parse({

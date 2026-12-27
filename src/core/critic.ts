@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { callVision, extractJson, type VisionResponse } from "./llm.js";
 import { compressForVision } from "./image.js";
+import { textForModel } from "./model-text.js";
 import type { Persona, Scenario, DimensionScore, Issue } from "./types.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 
@@ -42,6 +43,8 @@ export interface CriticOptions {
   persona: Persona;
   scenario: Scenario;
   instruction: string;
+  /** What to score. Default: the scenario's `scoring_dimensions`. */
+  dimensions?: readonly string[];
   /**
    * One or more raw screenshot buffers. When multiple are passed (typical
    * use: viewport-segmented full-page captures), each is compressed
@@ -78,7 +81,7 @@ export class CriticReplyError extends Error {
  */
 export async function runCritic(opts: CriticOptions): Promise<CriticResult> {
   const systemPrompt = buildSystemPrompt(opts.persona, opts.scenario);
-  const userPrompt = buildUserPrompt(opts.instruction, opts.scenario);
+  const userPrompt = buildUserPrompt(opts.instruction, opts.dimensions ?? opts.scenario.scoring_dimensions);
 
   // Compress each image to fit within Anthropic vision API limits.
   //
@@ -115,6 +118,8 @@ export async function runCritic(opts: CriticOptions): Promise<CriticResult> {
     // 4096 is enough for 20+ violations × full justifications without truncation
     maxTokens: 4096,
   });
+
+  if (response.noAnswer) throw new CriticReplyError(`The vision critic gave no verdict. ${response.noAnswer}`, response.costUsd);
 
   // A reply that cannot be read says nothing about the page. Returning no
   // scores and a "low" issue let the step count as passed; it is now an
@@ -187,7 +192,7 @@ Persona context:
 Critical concerns for this persona:
 ${persona.critical_concerns.map((c) => `  - ${c}`).join("\n") || "  (none specified)"}
 
-The user is attempting: ${scenario.goal}
+The user is attempting: ${textForModel(scenario.goal)}
 
 You MUST return a single valid JSON object matching this schema:
 {
@@ -242,11 +247,10 @@ Guidelines:
 - Return ONLY the JSON, no prose, no code fences. The JSON must parse cleanly.`;
 }
 
-function buildUserPrompt(instruction: string, scenario: Scenario): string {
-  const dims = scenario.scoring_dimensions.join(", ");
-  return `${instruction}
+function buildUserPrompt(instruction: string, dimensions: readonly string[]): string {
+  return `${textForModel(instruction)}
 
-Score the screenshot on these dimensions: ${dims}
+Score the screenshot on these dimensions: ${dimensions.join(", ")}
 
 Return JSON only.`;
 }

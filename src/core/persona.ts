@@ -3,7 +3,36 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, YAMLError } from "yaml";
 import { z } from "zod";
+import { readEnvForFile, refusePrivateEnv } from "./private-env.js";
 import { PersonaSchema, type Persona } from "./types.js";
+import { isSecretCredentialName } from "./url-redaction.js";
+
+/** Said in place of what the parser found, which can repeat the file's text. */
+const CREDENTIAL = { error: "a credential is text (a number in quotes), or `value` with `secret: true` or `secret: false`" };
+
+/** A persona as a file has it: a credential there can say itself whether it is secret. */
+const PersonaFileSchema = PersonaSchema.omit({ secret_credentials: true }).extend({
+  test_credentials: z
+    .record(z.string(), z.union([z.string(), z.strictObject({ value: z.string(CREDENTIAL), secret: z.boolean(CREDENTIAL).optional() }, CREDENTIAL)], CREDENTIAL))
+    .optional(),
+});
+
+function personaOf({ test_credentials, ...rest }: z.infer<typeof PersonaFileSchema>): Persona {
+  if (!test_credentials) return rest;
+  const all = Object.entries(test_credentials);
+  const said = all.flatMap(([name, c]) => (typeof c === "string" || c.secret === undefined ? [] : [[name, c.secret] as const]));
+  return {
+    ...rest,
+    test_credentials: Object.fromEntries(all.map(([name, c]) => [name, typeof c === "string" ? c : c.value])),
+    ...(said.length > 0 && { secret_credentials: Object.fromEntries(said) }),
+  };
+}
+
+/** Whether the credential `name` is kept from models and reports: as the persona's file says, else by the name. */
+export function isSecretCredential(persona: { secret_credentials?: unknown }, name: string): boolean {
+  const said = (persona.secret_credentials ?? {}) as Record<string, boolean>;
+  return Object.hasOwn(said, name) ? said[name]! : isSecretCredentialName(name);
+}
 
 /**
  * Locate the personas/ directory bundled with the npm package. Resolved
@@ -22,21 +51,25 @@ export function resolveBundledPersonasDir(): string | null {
   return null;
 }
 
+/** The personas that came with the package. */
+const bundled = new WeakSet<Persona>();
+
 /**
- * Resolve a personas directory: prefer an existing user-supplied path, else
- * fall back to the bundled personas/. Without this, MCP tools resolved a
- * CWD-relative "./personas" that almost never exists for a global/MCP install,
- * so the persona feature silently no-op'd for every MCP user — the same class
- * of bug fixed for the CLI in v1.0.1 but never wired into MCP.
+ * The personas of a project: the bundled ones, with those in `dir` added,
+ * and in place of a bundled one with the same id. There may be no `dir`.
  */
-export function resolvePersonasDir(userPath?: string): string {
-  if (userPath) {
-    const resolved = path.resolve(userPath);
-    if (fs.existsSync(resolved)) return resolved;
-  }
-  const bundled = resolveBundledPersonasDir();
-  if (bundled) return bundled;
-  return path.resolve(userPath ?? "personas");
+export function loadProjectPersonas(dir: string): Map<string, Persona> {
+  const packaged = resolveBundledPersonasDir();
+  const own = path.resolve(dir);
+  if (!packaged) return loadPersonas(own);
+  return new Map([...loadPersonas(packaged), ...(fs.existsSync(own) ? loadPersonas(own) : [])]);
+}
+
+/** How many personas there are and from where: `20 (1 from ./personas, 19 built in)`. */
+export function personaCount(personas: Map<string, Persona>, dir: string): string {
+  const builtIn = [...personas.values()].filter((p) => bundled.has(p)).length;
+  const own = personas.size - builtIn;
+  return own === 0 ? `${builtIn} built in` : `${personas.size} (${own} from ${dir}, ${builtIn} built in)`;
 }
 
 /**
@@ -55,18 +88,19 @@ export function loadPersonas(dir: string): Map<string, Persona> {
     .sort();
 
   const map = new Map<string, Persona>();
+  const fileOf = new Map<string, string>();
   for (const file of files) {
     const fullPath = path.join(dir, file);
     const persona = loadPersonaFile(fullPath);
     if (map.has(persona.id)) {
       throw new Error(
-        `Duplicate persona id "${persona.id}" in ${file} and ${
-          map.get(persona.id)?.id
-        }`,
+        `Duplicate persona id "${persona.id}" in ${file} and ${fileOf.get(persona.id)}`,
       );
     }
     map.set(persona.id, persona);
+    fileOf.set(persona.id, file);
   }
+  if (path.resolve(dir) === resolveBundledPersonasDir()) for (const persona of map.values()) bundled.add(persona);
   return map;
 }
 
@@ -75,10 +109,12 @@ export function loadPersonas(dir: string): Map<string, Persona> {
  * a US desktop, else an English desktop, else any desktop, else the first id
  * in sort order. Chosen by these rules, not by load order, so every machine
  * picks the same one. The bundled set has no US desktop, so it is
- * `uk-english-power-desktop`.
+ * `uk-english-power-desktop`. A project's own personas come first: a bundled
+ * one is used without being named only when there are no others.
  */
 export function defaultPersona(personas: Map<string, Persona>): Persona {
-  const all = [...personas.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const own = [...personas.values()].filter((p) => !bundled.has(p));
+  const all = (own.length > 0 ? own : [...personas.values()]).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const desktop = all.filter((p) => p.device_class === "desktop");
   const pick =
     desktop.find((p) => p.country === "US") ??
@@ -116,7 +152,7 @@ export function loadPersonaFile(filePath: string): Persona {
     // eslint-disable-next-line preserve-caught-error
     throw new Error(`Invalid persona ${name}: not valid YAML${where}${code}.`);
   }
-  const result = PersonaSchema.safeParse(parsed);
+  const result = PersonaFileSchema.safeParse(parsed);
   if (!result.success) {
     throw new Error(
       `Invalid persona ${name}:\n${result.error.issues
@@ -124,7 +160,16 @@ export function loadPersonaFile(filePath: string): Persona {
         .join("\n")}`,
     );
   }
-  return result.data;
+  const persona = personaOf(result.data);
+  try {
+    if (persona.proxy_env) refusePrivateEnv(persona.proxy_env);
+    for (const value of Object.values(persona.test_credentials ?? {})) {
+      for (const m of value.matchAll(ENV_PLACEHOLDER)) refusePrivateEnv(m[1]!);
+    }
+  } catch (err) {
+    throw new Error(`Invalid persona ${name}: ${(err as Error).message}`, { cause: err });
+  }
+  return persona;
 }
 
 /**
@@ -134,7 +179,7 @@ export function loadPersonaFile(filePath: string): Persona {
  */
 function schemaPath(issuePath: ReadonlyArray<PropertyKey>): string {
   const out: string[] = [];
-  let node: unknown = PersonaSchema;
+  let node: unknown = PersonaFileSchema;
   for (const seg of issuePath) {
     while (node instanceof z.ZodOptional || node instanceof z.ZodDefault) node = node.unwrap();
     if (node instanceof z.ZodObject && typeof seg === "string" && Object.hasOwn(node.shape, seg)) {
@@ -179,9 +224,13 @@ export function resolvePersonaSecrets(persona: Persona): Persona {
   return { ...enriched, test_credentials: resolved };
 }
 
+/** A variable in a credential's value: `${NAME}`. */
+const ENV_PLACEHOLDER = /\$\{([A-Z0-9_]+)\}/g;
+
+/** Fill each `${NAME}` that is set. Throws for one of PixelCheck's own secrets. */
 export function resolveEnvPlaceholders(input: string): string {
-  return input.replace(/\$\{([A-Z0-9_]+)\}/g, (match, name: string) => {
-    const value = process.env[name];
+  return input.replace(ENV_PLACEHOLDER, (match, name: string) => {
+    const value = readEnvForFile(name);
     if (value === undefined) {
       return match;
     }

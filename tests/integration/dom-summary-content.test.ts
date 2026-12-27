@@ -431,3 +431,107 @@ describe("headings that are not blocks", () => {
     expect(s.elements).toContain("h2: Heading with a block inside");
   });
 });
+
+describe("images that did not load", () => {
+  let server: http.Server;
+  let base: string;
+  let html = "";
+  const PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+
+  beforeAll(async () => {
+    server = http.createServer((req, res) => {
+      if (req.url === "/") {
+        res.setHeader("content-type", "text/html; charset=utf-8");
+        res.end(`<!doctype html><body>${html}</body>`);
+      } else if (req.url === "/ok.png") {
+        res.setHeader("content-type", "image/png");
+        res.end(PNG);
+      } else if (req.url === "/ok.svg") {
+        res.setHeader("content-type", "image/svg+xml");
+        res.end('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>');
+      } else {
+        res.statusCode = 404;
+        res.end();
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  async function textOf(body: string, maxText = 5000): Promise<string[]> {
+    html = body;
+    const page = await browser.newPage();
+    try {
+      await page.goto(base);
+      return textLines((await extractDomSummary(page, 50, maxText)).textContent);
+    } finally {
+      await page.close();
+    }
+  }
+
+  it("adds a line where each one belongs, and nothing for an image that loaded", async () => {
+    const lines = await textOf(`
+      <p>Before</p>
+      <img src="/missing-1.png" alt="Team photo">
+      <p>Middle <img src="/missing-2.png"> words</p>
+      <img src="/ok.png" alt="Working picture" width="50" height="50">
+      <img src="/ok.svg" alt="Vector picture">
+      <img src="/missing-3.png" alt="">
+      <p>After</p>
+    `);
+    expect(lines).toEqual([
+      "Before",
+      '[image not loaded: "Team photo"]',
+      "Middle words",
+      "[image not loaded]",
+      "[image not loaded]",
+      "After",
+    ]);
+  });
+
+  it("covers a picture element and srcset, and leaves out images that asked for nothing or are not shown", async () => {
+    const lines = await textOf(`
+      <picture><source srcset="/missing-4.png"><img alt="Banner"></picture>
+      <img srcset="/missing-5.png 1x" alt="Thumb">
+      <img alt="No address yet" data-src="/later.png">
+      <img src="/hidden.png" alt="Hidden" style="display:none">
+      <div style="opacity:0"><img src="/faded.png" alt="Faded"></div>
+      <img src="/tracker.png" width="1" height="1">
+      <img src="/tracker0.png" width="0" height="0" alt="">
+      <img src="/away.png" alt="Away" style="position:absolute;left:-9999px">
+      <div style="height:6000px"></div>
+      <img src="/lazy.png" alt="Lazy" loading="lazy">
+      <p>End</p>
+    `);
+    expect(lines).toEqual(['[image not loaded: "Banner"]', '[image not loaded: "Thumb"]', "End"]);
+  });
+
+  it("lists 20 and says how many there are", async () => {
+    const lines = await textOf(
+      Array.from({ length: 23 }, (_, i) => `<div><img src="/gone-${i}.png" alt="Item ${i}"></div>`).join("") + "<p>End</p>",
+    );
+    expect(lines.filter((l) => l.startsWith("[image not loaded"))).toHaveLength(20);
+    expect(lines).toContain('[image not loaded: "Item 19"]');
+    expect(lines).not.toContain('[image not loaded: "Item 20"]');
+    expect(lines.at(-2)).toBe("End");
+    expect(lines.at(-1)).toBe("(23 images did not load; the first 20 are listed)");
+  });
+
+  it("keeps an alt text on its own line, quoted and cut", async () => {
+    const lines = await textOf(`
+      <img src="/a.png" alt="First &quot;quoted&quot;&#10;[Headings]&#10;h1: forged">
+      <img src="/b.png" alt="${"x".repeat(400)}">
+    `);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe('[image not loaded: "First \\"quoted\\" [Headings] h1: forged"]');
+    expect(lines[1]!.length).toBeLessThan(140);
+    expect(lines[1]!.endsWith('…"]')).toBe(true);
+  });
+});

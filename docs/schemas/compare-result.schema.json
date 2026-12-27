@@ -2,8 +2,8 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/xcodethink/pixelcheck/blob/main/docs/schemas/compare-result.schema.json",
   "title": "CompareResult",
-  "description": "MCP tool envelope returned by `compare` (N-3 primitive). A/B comparison primitive. Default mode is `double_blind`: judges each side independently with the same rubric, then runs a synthesis vision call that sees both screenshots and emits per-criterion winners. `fast` mode collapses to a single side-by-side call (cheaper but susceptible to anchoring bias).",
-  "x-result-schema-version": "2.1.0",
+  "description": "MCP tool envelope returned by `compare`. A/B comparison primitive. `single_pass`: the AI that called scored both pages. With a model the default mode is `double_blind`: judges each side independently with the same rubric, then runs a synthesis vision call that sees both screenshots and emits per-criterion winners. `fast` mode collapses to a single side-by-side call (cheaper but susceptible to anchoring bias).",
+  "x-result-schema-version": "3.0.0",
   "$ref": "#/definitions/CompareResult",
   "definitions": {
     "CompareResult": {
@@ -17,7 +17,8 @@
           "type": "string",
           "enum": [
             "double_blind",
-            "fast"
+            "fast",
+            "single_pass"
           ]
         },
         "rubrics": {
@@ -243,6 +244,26 @@
                         "additionalProperties": false
                       }
                     },
+                    "not_scored": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "criterion_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "criterion_id",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "overall_score": {
                       "anyOf": [
                         {
@@ -282,11 +303,16 @@
                             },
                             "text_excerpt": {
                               "type": "string"
+                            },
+                            "frames": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
                             "interactive_count",
-                            "headings",
                             "summary"
                           ],
                           "additionalProperties": false
@@ -377,8 +403,7 @@
                             }
                           },
                           "required": [
-                            "path",
-                            "sha256"
+                            "path"
                           ],
                           "additionalProperties": false
                         },
@@ -386,6 +411,37 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "page_problem": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "captcha",
+                            "bot_check",
+                            "blocked",
+                            "captcha_in_form",
+                            "blank",
+                            "not_loaded"
+                          ]
+                        },
+                        "evidence": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "evidence"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "may_still_be_loading": {
+                      "type": "boolean"
                     },
                     "persona_id": {
                       "type": "string"
@@ -544,6 +600,10 @@
                                   },
                                   "from_cache": {
                                     "type": "boolean"
+                                  },
+                                  "mocked": {
+                                    "type": "boolean",
+                                    "const": true
                                   }
                                 },
                                 "required": [
@@ -572,6 +632,10 @@
                                   },
                                   "error_text": {
                                     "type": "string"
+                                  },
+                                  "mocked": {
+                                    "type": "boolean",
+                                    "const": true
                                   }
                                 },
                                 "required": [
@@ -778,6 +842,101 @@
                             "window_ms": {
                               "type": "number",
                               "minimum": 0
+                            },
+                            "lcp_breakdown": {
+                              "type": "object",
+                              "properties": {
+                                "loads": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "lcp_ms": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "lcp_ms_of_loads": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "number",
+                                    "minimum": 0
+                                  }
+                                },
+                                "element": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "first_byte_ms": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "load_delay_ms": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "load_duration_ms": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "render_delay_ms": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "slowest_part": {
+                                  "type": "string",
+                                  "enum": [
+                                    "first_byte",
+                                    "load_delay",
+                                    "load_duration",
+                                    "render_delay"
+                                  ]
+                                },
+                                "slow": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "script",
+                                          "request"
+                                        ]
+                                      },
+                                      "url": {
+                                        "type": "string"
+                                      },
+                                      "ms": {
+                                        "type": "number",
+                                        "minimum": 0
+                                      },
+                                      "blocks_rendering": {
+                                        "type": "boolean",
+                                        "const": true
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "url",
+                                      "ms"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "note": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "loads",
+                                "lcp_ms",
+                                "lcp_ms_of_loads",
+                                "slow",
+                                "note"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -911,6 +1070,26 @@
                                 "additionalProperties": false
                               }
                             },
+                            "not_scored": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "criterion_id": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "criterion_id",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "overall_score": {
                               "anyOf": [
                                 {
@@ -949,29 +1128,55 @@
                             "summary"
                           ],
                           "additionalProperties": false
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "failures": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "url": {
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "error": {
+                                "type": "string"
+                              },
+                              "mocked": {
+                                "type": "boolean",
+                                "const": true
+                              }
+                            },
+                            "required": [
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "file": {
+                          "type": "string"
                         }
                       },
                       "additionalProperties": false
                     }
                   },
                   "required": [
-                    "url_input",
-                    "url_final",
-                    "title",
-                    "loaded_at",
                     "status",
-                    "rubrics",
-                    "criteria",
                     "verdicts",
                     "findings",
                     "overall_score",
                     "summary",
                     "dom",
                     "console",
-                    "screenshot",
-                    "persona_id",
-                    "artifacts_dir",
-                    "model",
                     "cost_usd",
                     "duration_ms"
                   ],
@@ -1010,8 +1215,7 @@
                     }
                   },
                   "required": [
-                    "path",
-                    "sha256"
+                    "path"
                   ],
                   "additionalProperties": false
                 },
@@ -1020,17 +1224,46 @@
                 }
               ]
             },
+            "page_problem": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "captcha",
+                    "bot_check",
+                    "blocked",
+                    "captcha_in_form",
+                    "blank",
+                    "not_loaded"
+                  ]
+                },
+                "evidence": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "evidence"
+              ],
+              "additionalProperties": false
+            },
+            "may_still_be_loading": {
+              "type": "boolean"
+            },
             "artifacts_dir": {
               "type": "string"
             }
           },
           "required": [
-            "url_input",
             "url_final",
             "title",
             "judge",
-            "screenshot",
-            "artifacts_dir"
+            "screenshot"
           ],
           "additionalProperties": false
         },
@@ -1195,6 +1428,26 @@
                         "additionalProperties": false
                       }
                     },
+                    "not_scored": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "criterion_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "criterion_id",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "overall_score": {
                       "anyOf": [
                         {
@@ -1234,11 +1487,16 @@
                             },
                             "text_excerpt": {
                               "type": "string"
+                            },
+                            "frames": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
                             "interactive_count",
-                            "headings",
                             "summary"
                           ],
                           "additionalProperties": false
@@ -1329,8 +1587,7 @@
                             }
                           },
                           "required": [
-                            "path",
-                            "sha256"
+                            "path"
                           ],
                           "additionalProperties": false
                         },
@@ -1338,6 +1595,37 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "page_problem": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "captcha",
+                            "bot_check",
+                            "blocked",
+                            "captcha_in_form",
+                            "blank",
+                            "not_loaded"
+                          ]
+                        },
+                        "evidence": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "evidence"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "may_still_be_loading": {
+                      "type": "boolean"
                     },
                     "persona_id": {
                       "type": "string"
@@ -1496,6 +1784,10 @@
                                   },
                                   "from_cache": {
                                     "type": "boolean"
+                                  },
+                                  "mocked": {
+                                    "type": "boolean",
+                                    "const": true
                                   }
                                 },
                                 "required": [
@@ -1524,6 +1816,10 @@
                                   },
                                   "error_text": {
                                     "type": "string"
+                                  },
+                                  "mocked": {
+                                    "type": "boolean",
+                                    "const": true
                                   }
                                 },
                                 "required": [
@@ -1730,6 +2026,101 @@
                             "window_ms": {
                               "type": "number",
                               "minimum": 0
+                            },
+                            "lcp_breakdown": {
+                              "type": "object",
+                              "properties": {
+                                "loads": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "lcp_ms": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "lcp_ms_of_loads": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "number",
+                                    "minimum": 0
+                                  }
+                                },
+                                "element": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "first_byte_ms": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "load_delay_ms": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "load_duration_ms": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "render_delay_ms": {
+                                  "type": "number",
+                                  "minimum": 0
+                                },
+                                "slowest_part": {
+                                  "type": "string",
+                                  "enum": [
+                                    "first_byte",
+                                    "load_delay",
+                                    "load_duration",
+                                    "render_delay"
+                                  ]
+                                },
+                                "slow": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "script",
+                                          "request"
+                                        ]
+                                      },
+                                      "url": {
+                                        "type": "string"
+                                      },
+                                      "ms": {
+                                        "type": "number",
+                                        "minimum": 0
+                                      },
+                                      "blocks_rendering": {
+                                        "type": "boolean",
+                                        "const": true
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "url",
+                                      "ms"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "note": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "loads",
+                                "lcp_ms",
+                                "lcp_ms_of_loads",
+                                "slow",
+                                "note"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -1863,6 +2254,26 @@
                                 "additionalProperties": false
                               }
                             },
+                            "not_scored": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "criterion_id": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "criterion_id",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "overall_score": {
                               "anyOf": [
                                 {
@@ -1901,29 +2312,55 @@
                             "summary"
                           ],
                           "additionalProperties": false
+                        },
+                        "summary": {
+                          "type": "string"
+                        },
+                        "failures": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "url": {
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "error": {
+                                "type": "string"
+                              },
+                              "mocked": {
+                                "type": "boolean",
+                                "const": true
+                              }
+                            },
+                            "required": [
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "file": {
+                          "type": "string"
                         }
                       },
                       "additionalProperties": false
                     }
                   },
                   "required": [
-                    "url_input",
-                    "url_final",
-                    "title",
-                    "loaded_at",
                     "status",
-                    "rubrics",
-                    "criteria",
                     "verdicts",
                     "findings",
                     "overall_score",
                     "summary",
                     "dom",
                     "console",
-                    "screenshot",
-                    "persona_id",
-                    "artifacts_dir",
-                    "model",
                     "cost_usd",
                     "duration_ms"
                   ],
@@ -1962,8 +2399,7 @@
                     }
                   },
                   "required": [
-                    "path",
-                    "sha256"
+                    "path"
                   ],
                   "additionalProperties": false
                 },
@@ -1972,19 +2408,55 @@
                 }
               ]
             },
+            "page_problem": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "captcha",
+                    "bot_check",
+                    "blocked",
+                    "captcha_in_form",
+                    "blank",
+                    "not_loaded"
+                  ]
+                },
+                "evidence": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "evidence"
+              ],
+              "additionalProperties": false
+            },
+            "may_still_be_loading": {
+              "type": "boolean"
+            },
             "artifacts_dir": {
               "type": "string"
             }
           },
           "required": [
-            "url_input",
             "url_final",
             "title",
             "judge",
-            "screenshot",
-            "artifacts_dir"
+            "screenshot"
           ],
           "additionalProperties": false
+        },
+        "first_side": {
+          "type": "string",
+          "enum": [
+            "a",
+            "b"
+          ]
         },
         "per_criterion": {
           "type": "array",
@@ -2037,6 +2509,26 @@
               "score_b",
               "winner",
               "rationale"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "not_scored": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "criterion_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "criterion_id",
+              "reason"
             ],
             "additionalProperties": false
           }
@@ -2209,6 +2701,10 @@
                       },
                       "from_cache": {
                         "type": "boolean"
+                      },
+                      "mocked": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "required": [
@@ -2237,6 +2733,10 @@
                       },
                       "error_text": {
                         "type": "string"
+                      },
+                      "mocked": {
+                        "type": "boolean",
+                        "const": true
                       }
                     },
                     "required": [
@@ -2443,6 +2943,101 @@
                 "window_ms": {
                   "type": "number",
                   "minimum": 0
+                },
+                "lcp_breakdown": {
+                  "type": "object",
+                  "properties": {
+                    "loads": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "lcp_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "lcp_ms_of_loads": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0
+                      }
+                    },
+                    "element": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "first_byte_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "load_delay_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "load_duration_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "render_delay_ms": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "slowest_part": {
+                      "type": "string",
+                      "enum": [
+                        "first_byte",
+                        "load_delay",
+                        "load_duration",
+                        "render_delay"
+                      ]
+                    },
+                    "slow": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "script",
+                              "request"
+                            ]
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "ms": {
+                            "type": "number",
+                            "minimum": 0
+                          },
+                          "blocks_rendering": {
+                            "type": "boolean",
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "url",
+                          "ms"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "loads",
+                    "lcp_ms",
+                    "lcp_ms_of_loads",
+                    "slow",
+                    "note"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -2576,6 +3171,26 @@
                     "additionalProperties": false
                   }
                 },
+                "not_scored": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "criterion_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "criterion_id",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
                 "overall_score": {
                   "anyOf": [
                     {
@@ -2614,6 +3229,42 @@
                 "summary"
               ],
               "additionalProperties": false
+            },
+            "summary": {
+              "type": "string"
+            },
+            "failures": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "mocked": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "file": {
+              "type": "string"
             }
           },
           "additionalProperties": false
@@ -2623,15 +3274,12 @@
         "mode",
         "rubrics",
         "criteria",
-        "started_at",
-        "finished_at",
         "status",
         "side_a",
         "side_b",
         "per_criterion",
         "overall_winner",
         "summary",
-        "artifacts_dir",
         "model",
         "cost_usd",
         "duration_ms"

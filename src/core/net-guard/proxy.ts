@@ -22,10 +22,12 @@
  *   name: a proxy given the name looks it up again and can get another
  *   answer, a private one. A name this machine cannot look up is not sent
  *   at all, unless PIXELCHECK_UPSTREAM_RESOLVES=1 hands the proxy names.
- *   Only an http:// upstream can be chained. A request that
- *   would need another kind (socks5://, https://) is refused and recorded,
+ *   An http:// and a socks5:// upstream can be chained. A request that
+ *   would need another kind (https://, socks4://) is refused and recorded,
  *   never sent around the user's proxy; pages on this machine and NO_PROXY
- *   hosts, which do not use the upstream, still open. A request the
+ *   hosts, which do not use the upstream, still open. With
+ *   PIXELCHECK_USE_SYSTEM_PROXY=1 and no proxy variable set, the upstream
+ *   is the one of the system's network settings (system-proxy.ts). A request the
  *   upstream fails (it is down, or refuses) is recorded the same way, so
  *   the reply can name the proxy instead of blaming the address.
  */
@@ -34,11 +36,25 @@ import * as http from "node:http";
 import * as net from "node:net";
 import type { Duplex } from "node:stream";
 
-import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
-import { hostOf, judgeHost } from "./judge.js";
+import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "./host-class.js";
+import { PROXY_CHALLENGE } from "./challenge.js";
+import { hostOf, judgeHost, type Verdict } from "./judge.js";
+import { HostLookups } from "./lookups.js";
 import { isOwnAddress } from "./own-addresses.js";
-import { bypassesUpstream, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
+import { bypassesUpstream, chainable, isWritten, namesPort, UNREADABLE_PROXY_SCHEME, type NetGuardPolicy } from "./policy.js";
 import { addGuardRecord, clipTarget, newGuardRecords } from "./records.js";
+import { SeenRequests } from "./seen-requests.js";
+import {
+  after,
+  connectThroughSocks5,
+  REACH_PROXY_MS,
+  Socks5Error,
+  SOCKS5_ADDRESS_KIND,
+  SOCKS5_NAME_NOT_ALLOWED,
+  SOCKS5_NOT_ALLOWED,
+} from "./socks5.js";
+import { systemRoute, systemUpstream, SYSTEM_PROXY_SCHEME, type SystemRoute } from "./system-proxy.js";
+import { withoutFragment } from "../without-fragment.js";
 
 export interface BlockedRequest {
   /**
@@ -63,7 +79,9 @@ export interface FailedRequest {
   /** The upstream proxy as `scheme://host:port`, never with its login. */
   via: string;
   /** Where that proxy was set. */
-  from: "environment" | "persona";
+  from: "environment" | "persona" | "system";
+  /** The system's settings that name it, as a message says them, when `from` is `system`. */
+  setIn?: string;
   /** What went wrong, completing "the proxy <via> …". */
   reason: string;
 }
@@ -83,6 +101,17 @@ export interface GuardProxy {
    * origin, and to no other.
    */
   beginChain(url: string): void;
+  /**
+   * From now on reset the connection to the browser, instead of closing it,
+   * when a site's answer stops before its end, and keep its address for
+   * `wasCut`. WebKit takes a chunked answer from a proxy for whole when the
+   * connection is only closed, and on Windows also when it is reset.
+   */
+  resetWhenCut(): void;
+  /** Whether the answer to `url` stopped before its end since this was last asked. */
+  wasCut(url: string): boolean;
+  /** For a run: the browser's own account of its requests, which whoever opens the context has to feed (seen-requests.ts). */
+  readonly seen?: SeenRequests;
   /** Requests refused so far, oldest first: the first 50, and the rest only counted (records.ts). */
   readonly blocked: readonly BlockedRequest[];
   /** Requests the upstream proxy could not carry so far, oldest first: the first 50, and the rest only counted. */
@@ -101,6 +130,10 @@ export interface GuardProxyOptions {
    * keeps its own.
    */
   publicNames?: Set<string>;
+  /** Hosts the user wrote for a run that led to this machine during it, shared the same way: their pages count as pages of this machine. */
+  localNames?: Set<string>;
+  /** The call's name lookups, shared the same way (lookups.ts). */
+  lookups?: HostLookups;
   onBlock?: (blocked: BlockedRequest) => void;
   onFail?: (failed: FailedRequest) => void;
 }
@@ -145,23 +178,79 @@ function header(headers: Headers, name: string): string {
   return (Array.isArray(v) ? v[0] : v) ?? "";
 }
 
+/**
+ * `host` for a connection. `localhost` is two addresses, and Node leaves the
+ * first after 250 ms. A process that was busy for that long has not looked
+ * whether the connection was made, so it would drop one that this machine
+ * had accepted and find nothing at the other address. Nothing here is slow
+ * to refuse, so waiting longer costs nothing when the first is the wrong one.
+ */
+function reach(host: string): { host: string; autoSelectFamilyAttemptTimeout?: number } {
+  return host === "localhost" ? { host, autoSelectFamilyAttemptTimeout: CONNECT_TIMEOUT_MS } : { host };
+}
+
+/** Where to connect: an address, and a name's other allowed addresses to try after it. */
+interface Destination {
+  address: string;
+  more?: readonly string[];
+}
+
+/** How long a name's address may take to answer before the next one is tried. */
+const NEXT_ADDRESS_AFTER_MS = 2_000;
+
+/** How many answers that were cut off are kept: a page is asked about as soon as it has opened. */
+const MAX_CUTS = 50;
+
+/**
+ * Connection options for `to`: a name with several addresses is tried at
+ * each in turn, since a server may listen on only one of them, or only one
+ * of them may be reachable from here.
+ */
+function reachAny(to: Destination): net.TcpNetConnectOpts | { host: string; autoSelectFamilyAttemptTimeout?: number } {
+  if (!to.more || to.more.length === 0) return reach(dial(to.address));
+  const all = [to.address, ...to.more].map((a) => {
+    const address = dial(a);
+    return { address, family: address.includes(":") ? 6 : 4 };
+  });
+  return {
+    // Not one address, so that `lookup` is asked, and different for each set
+    // of addresses, so that they do not share pooled connections.
+    host: all.map((a) => a.address).join(","),
+    lookup: (_host: string, options: { all?: boolean }, answer: (err: null, address: unknown, family?: number) => void) => {
+      if (options.all) answer(null, all);
+      else answer(null, all[0]!.address, all[0]!.family);
+    },
+    autoSelectFamily: true,
+    autoSelectFamilyAttemptTimeout: NEXT_ADDRESS_AFTER_MS,
+  } as unknown as net.TcpNetConnectOpts;
+}
+
 /** Where to connect for an explicit loopback host: Node picks IPv4 or IPv6 for `localhost`. */
 function loopbackAddress(host: string): string {
   return host.startsWith("[") ? host.slice(1, -1) : host;
+}
+
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    const { origin } = new URL(a);
+    return origin !== "null" && origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Whether the request's Origin header names a page on this machine: an
  * explicit loopback host, a `*.localhost` name (the browser sends those to
  * this machine without asking DNS, so a page there was served from here,
- * and it counts `app.localhost` cross-site to `localhost`), or `host` itself
- * when that is a name an entry opened (a page at `lvh.me:3000` calling
- * `lvh.me:4000`). The browser sets it; a page cannot.
+ * and it counts `app.localhost` cross-site to `localhost`), or a host
+ * `alsoLocal` says is one: a name an entry opened, or one a run's user
+ * wrote. The browser sets it; a page cannot.
  */
-function originIsLoopback(headers: Headers, host: string): boolean {
+function originIsLoopback(headers: Headers, alsoLocal: (origin: string) => boolean): boolean {
   try {
     const origin = new URL(header(headers, "origin")).hostname;
-    return isExplicitLoopback(origin) || isLocalhostName(origin) || origin === host.toLowerCase();
+    return isExplicitLoopback(origin) || isLocalhostName(origin) || alsoLocal(origin);
   } catch {
     return false;
   }
@@ -226,14 +315,14 @@ const REQUEST_HOP_HEADERS = new Set([
 const RESPONSE_HOP_HEADERS = new Set(["connection", "keep-alive", "transfer-encoding", "proxy-authenticate"]);
 
 /** The reason recorded for an upstream the guard cannot chain. */
-export const UNSUPPORTED_UPSTREAM = "is not an http:// proxy, and the network guard can forward only through one";
+export const UNSUPPORTED_UPSTREAM = "is neither an http:// nor a socks5:// proxy, the kinds the network guard can forward through";
 
 /** The reason recorded for a proxy variable whose value is not an address; the variable stands in for the proxy. */
 export const UNREADABLE_UPSTREAM = "is set to something that is not a proxy address, and the network guard does not go around it";
 
 /** How to mend a proxy variable that held no address. */
 export const UNREADABLE_UPSTREAM_FIX =
-  "Set it to an http:// proxy, such as http://proxy.example:8080, or leave it empty, in the PixelCheck MCP server's environment and restart the server.";
+  "Set it to an http:// or socks5:// proxy, such as http://proxy.example:8080, or leave it empty, in the PixelCheck MCP server's environment and restart the server.";
 
 /** The header on the guard's answer for a plain request to a name that did not resolve; the navigation reads it. */
 export const UNRESOLVED_HEADER = "x-pixelcheck-unresolved";
@@ -261,7 +350,7 @@ function headerSafe(reason: string): string {
   return printable.length <= 200 ? printable : `${printable.slice(0, 199)}?`;
 }
 
-/** Why the guard cannot chain `up`: not an http:// proxy, or a variable that held no address at all. */
+/** Why the guard cannot chain `up`: another kind of proxy, or a variable that held no address at all. */
 function unchainableReason(up: URL): string {
   return up.protocol === UNREADABLE_PROXY_SCHEME ? UNREADABLE_UPSTREAM : UNSUPPORTED_UPSTREAM;
 }
@@ -308,11 +397,13 @@ export const FETCHED_BY_NAME_FIX =
 
 /** Whether a failure is the upstream turning down a tunnel to an address (it may take names only, or only port 443). */
 export function refusedTunnel(reason: string): boolean {
+  if (reason === SOCKS5_NOT_ALLOWED || reason === SOCKS5_ADDRESS_KIND) return true;
   return /^answered (?!407)\d{3} instead of connecting$/.test(reason);
 }
 
 /** Whether a failure is the upstream turning down a tunnel to a name it was given (PIXELCHECK_UPSTREAM_RESOLVES=1). */
 export function refusedByName(reason: string): boolean {
+  if (reason === SOCKS5_NAME_NOT_ALLOWED) return true;
   return /^answered (?!407)\d{3} instead of connecting to this name$/.test(reason);
 }
 
@@ -320,9 +411,12 @@ export function refusedByName(reason: string): boolean {
 export const REFUSED_BY_NAME_FIX =
   "The proxy was given the name, as PIXELCHECK_UPSTREAM_RESOLVES=1 asks, and turned the tunnel down; check that its rules let this host and port through.";
 
+/** Stand-ins for a proxy without a usable address: their path says where it is set. */
+const NAMED_BY_PLACE: ReadonlySet<string> = new Set([UNREADABLE_PROXY_SCHEME, SYSTEM_PROXY_SCHEME]);
+
 /** The upstream as the reply names it: scheme, host and port, never the login. */
 function shownUpstream(up: URL): string {
-  if (up.protocol === UNREADABLE_PROXY_SCHEME) return `in ${up.pathname}`;
+  if (NAMED_BY_PLACE.has(up.protocol)) return `in ${up.pathname}`;
   return `${up.protocol}//${up.host}`;
 }
 
@@ -337,13 +431,14 @@ function shownUpstream(up: URL): string {
  * proxy failed.
  */
 function upstreamFailedPage(host: string, up: URL, reason: string): string {
-  const which = up.protocol === UNREADABLE_PROXY_SCHEME ? `the proxy in ${up.pathname}` : "the proxy";
+  const which = NAMED_BY_PLACE.has(up.protocol) ? `the proxy in ${up.pathname}` : "the proxy";
   const said = reason.startsWith("failed: ") ? "failed" : reason;
   return `PixelCheck could not reach ${host}: ${which} ${said}.`;
 }
 
 /** Why the upstream could not carry a request, completing "the proxy <via> …". */
 function upstreamReason(err: unknown): string {
+  if (err instanceof Socks5Error) return err.message;
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
   if (code === "ECONNREFUSED") return "refused the connection: nothing is listening there";
   if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "could not be found: its host name does not resolve";
@@ -410,12 +505,22 @@ function upstreamAuth(up: URL): Record<string, string> {
 /** The characters Node lets a reason phrase carry when it writes one. */
 const WRITABLE_REASON = /^[\t\x20-\x7e\x80-\xff]*$/;
 
-function upstreamHost(up: URL): { host: string; port: number } {
-  return { host: up.hostname.replace(/^\[|\]$/g, ""), port: Number(up.port || 80) };
+function upstreamHost(up: URL): { host: string; port: number; autoSelectFamilyAttemptTimeout?: number } {
+  return { ...reach(up.hostname.replace(/^\[|\]$/g, "")), port: Number(up.port || (up.protocol === "socks5:" ? 1080 : 80)) };
+}
+
+/**
+ * Open a tunnel through `up` to a judged address, or to a name that `up` is
+ * to look up. `more` are the site's other judged addresses.
+ */
+function tunnelVia(up: URL, to: { host: string; port: number; more?: readonly string[] }): Promise<net.Socket> {
+  if (up.protocol !== "socks5:") return httpTunnel(up, `${to.host}:${to.port}`);
+  const login = up.username ? { user: decodeLogin(up.username), pass: decodeLogin(up.password) } : undefined;
+  return connectThroughSocks5(upstreamHost(up), login, to, CONNECT_TIMEOUT_MS);
 }
 
 /** Open a tunnel to `target` (`host:port`) through an http:// proxy. */
-function tunnelVia(up: URL, target: string): Promise<net.Socket> {
+function httpTunnel(up: URL, target: string): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const req = http.request({
       ...upstreamHost(up),
@@ -424,7 +529,12 @@ function tunnelVia(up: URL, target: string): Promise<net.Socket> {
       headers: { host: target, ...upstreamAuth(up) },
       agent: false,
     });
-    const timer = setTimeout(() => req.destroy(new Error("the upstream proxy did not answer")), CONNECT_TIMEOUT_MS);
+    const noAnswer = (): unknown => req.destroy(new Error("the upstream proxy did not answer"));
+    const timer = setTimeout(noAnswer, CONNECT_TIMEOUT_MS);
+    // Reaching the proxy does not depend on the site: a proxy that is gone
+    // is named soon, not when the page's own time limit has passed.
+    const reached = after(REACH_PROXY_MS, noAnswer);
+    req.once("socket", (socket) => whenConnected(socket, reached));
     req.once("connect", (res, socket, head) => {
       clearTimeout(timer);
       if (res.statusCode !== 200) {
@@ -437,15 +547,16 @@ function tunnelVia(up: URL, target: string): Promise<net.Socket> {
     });
     req.once("error", (err) => {
       clearTimeout(timer);
+      reached();
       reject(err);
     });
     req.end();
   });
 }
 
-function connectDirect(address: string, port: number): Promise<net.Socket> {
+function connectDirect(to: Destination, port: number): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
-    const socket = net.connect({ host: dial(address), port });
+    const socket = net.connect({ ...reachAny(to), port });
     socket.setTimeout(CONNECT_TIMEOUT_MS, () => socket.destroy(new Error("connection timed out")));
     socket.once("connect", () => {
       socket.setTimeout(0);
@@ -459,6 +570,21 @@ function connectDirect(address: string, port: number): Promise<net.Socket> {
 export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardProxy> {
   const { policy } = opts;
   const publicNames = opts.publicNames ?? new Set<string>();
+  const lookups = opts.lookups ?? new HostLookups();
+  const localNames = opts.localNames ?? new Set<string>();
+  const { https, http: plain } = policy.upstream;
+  /** The system's own proxy settings, when the user asked for them and set no proxy variable. */
+  const system: SystemRoute | undefined =
+    policy.useSystemProxy && !opts.upstream && !https && !plain ? await systemRoute() : undefined;
+  /** Judge a request, and note a written host that led to this machine. */
+  const judge = async (host: string, port: number): Promise<Verdict> => {
+    const verdict = await judgeHost(policy, host, port, publicNames, lookups);
+    if (verdict.allow && verdict.address !== undefined && isWritten(policy, host, port)) {
+      const cls = verdict.address === "localhost" ? "loopback" : classifyHost(hostOf(verdict.address));
+      if ((cls !== null && reachesThisMachine(cls)) || isOwnAddress(verdict.address)) localNames.add(host.toLowerCase());
+    }
+    return verdict;
+  };
 
   const username = `pc-${randomBytes(6).toString("hex")}`;
   const password = randomBytes(18).toString("base64url");
@@ -471,11 +597,22 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   const blocked = newGuardRecords<BlockedRequest>();
   const failed = newGuardRecords<FailedRequest>();
 
+  /** The answers that were cut off, when they are kept; the latest last. */
+  let cuts: Set<string> | undefined;
+
   // Loopback origins ("scheme:port") the caller gave in the current chain.
   // localhost, 127.0.0.0/8 and [::1] count as the same host.
   let chain = new Set<string>();
+  // The places on this machine where a top-level navigation was refused in
+  // the current chain. What the browser shows there is its own page or the
+  // refusal, not one of theirs.
+  let notOpened = new Set<string>();
+  const placeOf = (scheme: "http" | "https", host: string, port: number): string =>
+    `${scheme}:${isExplicitLoopback(host) ? "" : host.toLowerCase()}:${port}`;
   const beginChain = (raw: string): void => {
     chain = new Set();
+    notOpened = new Set();
+    seen?.forgetTunnels();
     try {
       const u = new URL(raw);
       if (isExplicitLoopback(u.hostname)) {
@@ -486,6 +623,25 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     }
   };
 
+  /** Whether a run's page at `host` was served from this machine. */
+  const servedHere = (host: string): boolean =>
+    isExplicitLoopback(host) ||
+    isLocalhostName(host) ||
+    isOwnAddress(host) ||
+    (localNames.has(host.toLowerCase()) && !publicNames.has(host.toLowerCase().replace(/\.+$/, "")));
+  const seen = policy.run ? new SeenRequests(servedHere) : undefined;
+
+  /**
+   * The other hosts whose pages may call `host:port` as pages of this
+   * machine: `host` itself when an entry names it with this port (a page at
+   * `lvh.me:3000` calling `lvh.me:4000`), and the hosts the user wrote for
+   * a run that led here.
+   */
+  const localOrigin =
+    (host: string, port: number) =>
+    (origin: string): boolean =>
+      (policy.run === true && servedHere(origin)) || (origin === host.toLowerCase() && namesPort(policy.allowHosts, host, port));
+
   /**
    * A plain request to an explicit loopback host. The page's own requests
    * (Sec-Fetch-Site same-origin or same-site) pass, and so does a request
@@ -493,15 +649,35 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
    * another spelling (localhost calling 127.0.0.1), which a page elsewhere
    * cannot claim. A top-level navigation that is not the page's own (none or
    * cross-site) passes only back to a loopback origin the caller gave in
-   * this chain. Anything else, including a request without Fetch Metadata,
-   * is refused.
+   * this chain. Anything else is refused.
+   *
+   * Only what a page in WebKit waits for (a synchronous XMLHttpRequest)
+   * comes to these hosts without Fetch Metadata. A page of this machine asks
+   * when its Origin says so, or, where it has none, when its Referer is on
+   * the very site it asks. The browser writes both, and an Origin of "null"
+   * when another site sent the request on.
+   *
+   * A request of the same origin as an address that was refused is not the
+   * page's own: Firefox shows the refusal at that address, and asks it for
+   * an icon.
    */
   const loopbackRequestAllowed = (headers: Headers, scheme: "http" | "https", host: string, port: number): boolean => {
     const site = header(headers, "sec-fetch-site");
-    if (site === "same-origin" || site === "same-site") return true;
-    if (site === "cross-site" && originIsLoopback(headers, host)) return true;
+    const place = placeOf(scheme, host, port);
+    const waitedFor = site === "" && isExplicitLoopback(host);
+    const own = waitedFor && sameOrigin(header(headers, "origin") || header(headers, "referer"), `${scheme}://${host}:${port}`);
+    if (site === "same-origin" || own) return !notOpened.has(place);
+    if (site === "same-site") return true;
+    if ((site === "cross-site" || waitedFor) && originIsLoopback(headers, localOrigin(host, port))) return true;
+    // Over plain http to a name, or to this machine's network address, the
+    // browser sends no Fetch Metadata; the Origin alone says it for a run.
+    if (site === "" && policy.run && originIsLoopback(headers, localOrigin(host, port))) return true;
     const topLevel = header(headers, "sec-fetch-mode") === "navigate" && header(headers, "sec-fetch-dest") === "document";
-    return (site === "none" || site === "cross-site") && topLevel && navigableBack(scheme, host, port);
+    if (!topLevel) return false;
+    const opens = (site === "none" || site === "cross-site") && navigableBack(scheme, host, port);
+    if (opens) notOpened.delete(place);
+    else notOpened.add(place);
+    return opens;
   };
 
   /**
@@ -519,12 +695,39 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       (r) => r.port === port && (isExplicitLoopback(r.host) ? isExplicitLoopback(host) : namesPort([r], host, port)),
     );
 
-  /** What a tunnel to this machine carries decides it: TLS by chain, a WebSocket by its Origin. */
-  const loopbackTunnelAllowed = (first: Buffer, host: string, port: number): boolean => {
-    if (first[0] === 0x16) return navigableBack("https", host, port);
+  /**
+   * A run's plain request to this machine that {@link loopbackRequestAllowed}
+   * refused, when the browser says a page here made it. One that names a page
+   * elsewhere, in its Origin or its Referer, is refused without asking.
+   */
+  const pageHereAsks = async (method: string, url: URL, headers: Headers): Promise<boolean> => {
+    if (!seen) return false;
+    const origin = header(headers, "origin");
+    if (origin !== "" && origin !== "null") return false;
+    const referer = header(headers, "referer");
+    if (referer !== "" && !originIsLoopback({ origin: referer }, servedHere)) return false;
+    return seen.asksFor(method, url, header(headers, "sec-fetch-site"));
+  };
+
+  /**
+   * What a page here opens belongs to what the user is testing: a run may
+   * come back to it from a sign-in elsewhere, and a host that is not
+   * localhost counts as one of this machine's from now on.
+   */
+  const openedFromHere = (scheme: "http" | "https", host: string, port: number, headers?: Headers): void => {
+    if (!policy.run) return;
+    localNames.add(host.toLowerCase());
+    if (!headers || header(headers, "sec-fetch-dest") !== "document") return;
+    chain.add(`${scheme}:${port}`);
+    notOpened.delete(placeOf(scheme, host, port));
+  };
+
+  /** What a tunnel to this machine carries decides it: TLS by chain, or by what a run's pages here called; a WebSocket by its Origin. */
+  const loopbackTunnelAllowed = async (first: Buffer, host: string, port: number): Promise<boolean> => {
+    if (first[0] === 0x16) return navigableBack("https", host, port) || (seen !== undefined && (await seen.opensTunnel(host, port)));
     const headers = parseHead(first);
     if (!headers) return false;
-    if (/^websocket$/i.test(header(headers, "upgrade"))) return originIsLoopback(headers, host);
+    if (/^websocket$/i.test(header(headers, "upgrade"))) return originIsLoopback(headers, localOrigin(host, port));
     return loopbackRequestAllowed(headers, "http", host, port);
   };
   /**
@@ -536,12 +739,19 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
    * `.test` name in /etc/hosts) gets through only in a tunnel (https, wss,
    * ws), where TLS goes by the entry and a WebSocket by its Origin. 0.0.0.0
    * and [::] never do.
+   *
+   * In a run, every host that leads to this machine goes by them, so that a
+   * page the user is testing here may call another local server by any name,
+   * as it can by localhost: its Origin says where it is. A name that led to
+   * a public address earlier is left out, since its site could point it here.
    */
   const chainRules = (host: string, port: number, verdict: { allow: boolean; cls?: HostClass }, tunnel: boolean): boolean =>
     !verdict.allow &&
-    verdict.cls === "loopback" &&
+    (verdict.cls === "loopback" || (policy.run === true && verdict.cls === "unspecified")) &&
     !policy.blockLoopback &&
-    (isExplicitLoopback(host) || (namesPort(policy.allowHosts, host, port) && (tunnel || isLocalhostName(host))));
+    (isExplicitLoopback(host) ||
+      (namesPort(policy.allowHosts, host, port) && (tunnel || isLocalhostName(host))) ||
+      (policy.run === true && !publicNames.has(host.toLowerCase().replace(/\.+$/, ""))));
   /** Where to connect for a request the chain rules let through. */
   const chainAddress = (host: string, verdict: { address?: string }): string =>
     isExplicitLoopback(host) ? loopbackAddress(host) : (verdict.address ?? "localhost");
@@ -557,13 +767,14 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     const entry: FailedRequest = {
       target: clipTarget(target),
       via: shownUpstream(up),
-      from: opts.upstream && up === opts.upstream ? "persona" : "environment",
+      from: opts.upstream && up === opts.upstream ? "persona" : system ? "system" : "environment",
+      ...(system && up !== opts.upstream ? { setIn: system.where } : {}),
       reason,
     };
     addGuardRecord(failed, entry);
     opts.onFail?.(entry);
   };
-  const chainable = (up: URL): boolean => up.protocol === "http:";
+  const whyNotChained = (up: URL): string => (up.protocol === SYSTEM_PROXY_SCHEME && system?.problem) || unchainableReason(up);
 
   // Loopback is always reached directly: an upstream proxy cannot reach
   // this machine's own services, and Chromium itself never proxies loopback.
@@ -573,10 +784,18 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     if (cls !== null && reachesThisMachine(cls)) return undefined;
     if (address !== undefined && isOwnAddress(address)) return undefined;
     if (opts.upstream) return opts.upstream;
-    const up = tunnel ? (policy.upstream.https ?? policy.upstream.http) : policy.upstream.http;
-    if (!up || bypassesUpstream(policy.upstream.noProxy, host, port)) return undefined;
-    return up;
+    if (bypassesUpstream(policy.upstream.noProxy, host, port)) return undefined;
+    if (system) return systemUpstream(system, tunnel, host, port);
+    return tunnel ? (policy.upstream.https ?? policy.upstream.http) : policy.upstream.http;
   };
+
+  /** What a tunnel through the upstream leads to: the judged address, or with PIXELCHECK_UPSTREAM_RESOLVES=1 the name. */
+  const tunnelTarget = (
+    host: string,
+    port: number,
+    verdict: Extract<Verdict, { allow: true }>,
+  ): { host: string; port: number; more?: readonly string[] } =>
+    policy.upstreamResolves || !verdict.address ? { host, port } : { host: hostOf(verdict.address), port, more: verdict.more };
 
   const sockets = new Set<Duplex>();
   const track = (s: Duplex): void => {
@@ -593,7 +812,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   server.on("request", (req: http.IncomingMessage, res: http.ServerResponse) => {
     void (async () => {
       if (!authorized(req)) {
-        res.writeHead(407, { "proxy-authenticate": 'Basic realm="pixelcheck"' }).end();
+        res.writeHead(407, { "proxy-authenticate": PROXY_CHALLENGE }).end();
         return;
       }
       let url: URL;
@@ -608,8 +827,12 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         return;
       }
       const port = Number(url.port || 80);
-      let verdict = await judgeHost(policy, url.hostname, port, publicNames);
-      if (chainRules(url.hostname, port, verdict, false) && loopbackRequestAllowed(req.headers, "http", url.hostname, port)) {
+      let verdict = await judge(url.hostname, port);
+      if (
+        chainRules(url.hostname, port, verdict, false) &&
+        (loopbackRequestAllowed(req.headers, "http", url.hostname, port) || (await pageHereAsks(req.method ?? "GET", url, req.headers)))
+      ) {
+        openedFromHere("http", url.hostname, port, req.headers);
         verdict = { allow: true, address: chainAddress(url.hostname, verdict) };
       }
       if (!verdict.allow) {
@@ -636,16 +859,18 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       const up = upstreamFor(false, url.hostname, port, verdict.address);
       const asked = `${url.origin}${url.pathname}`;
       if (up && !chainable(up)) {
-        fail(asked, up, unchainableReason(up));
+        fail(asked, up, whyNotChained(up));
         res
           .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
-          .end(upstreamFailedPage(url.host, up, unchainableReason(up)));
+          .end(upstreamFailedPage(url.host, up, whyNotChained(up)));
         return;
       }
       // Through an upstream, by name only when PIXELCHECK_UPSTREAM_RESOLVES=1;
       // otherwise through a tunnel to the judged address, so the upstream
-      // cannot look the name up again and reach another address.
-      const byName = up !== undefined && policy.upstreamResolves === true;
+      // cannot look the name up again and reach another address. A socks5://
+      // proxy fetches no pages: given the name, it still opens a tunnel.
+      const resolves = policy.upstreamResolves === true;
+      const byName = up?.protocol === "http:" && resolves;
       let target: http.RequestOptions;
       if (up && !byName) {
         const upstreamFailed = (reason: string): void => {
@@ -654,13 +879,13 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             .writeHead(502, { "content-type": "text/plain; charset=utf-8", "x-pixelcheck-failed": "upstream" })
             .end(upstreamFailedPage(url.host, up, reason));
         };
-        if (!verdict.address) {
+        if (!verdict.address && !resolves) {
           upstreamFailed(UNRESOLVED_HERE);
           return;
         }
         let tunnel: net.Socket;
         try {
-          tunnel = await tunnelVia(up, `${hostOf(verdict.address)}:${port}`);
+          tunnel = await tunnelVia(up, tunnelTarget(url.hostname, port, verdict));
         } catch (err) {
           upstreamFailed(upstreamReason(err));
           return;
@@ -672,7 +897,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       } else if (up) {
         target = { ...upstreamHost(up), path: url.href, headers: { ...headers, ...upstreamAuth(up) }, agent: false };
       } else if (verdict.address) {
-        target = { host: dial(verdict.address), port, path: `${url.pathname}${url.search}`, headers, agent };
+        target = { ...reachAny({ address: verdict.address, more: verdict.more }), port, path: `${url.pathname}${url.search}`, headers, agent };
       } else {
         // The header lets the navigation fail and say so, instead of
         // returning this text as the page.
@@ -694,7 +919,11 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         if (res.writableEnded || res.destroyed) return;
         answer?.unpipe(res);
         if (timedOut) res.end();
-        else res.destroy();
+        else if (cuts) {
+          cuts.add(url.href);
+          if (cuts.size > MAX_CUTS) cuts.delete([...cuts][0]!);
+          res.socket?.resetAndDestroy();
+        } else res.destroy();
       };
       // Whether the browser's request has no body, so it can be sent again.
       const bodiless =
@@ -760,12 +989,19 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
             .writeHead(502, { "content-type": "text/plain; charset=utf-8", [NO_ANSWER_HEADER]: "switched protocols on a plain request" })
             .end(`PixelCheck could not pass on the answer from ${url.host}: it switched protocols on a plain request.`);
         });
-        out.on("socket", (socket) => whenConnected(socket, () => (reached = true)));
-        out.setTimeout(requestTimeoutMs, () => {
+        const proxyReached = byName ? after(REACH_PROXY_MS, () => out.destroy(new Error("the upstream proxy did not answer"))) : undefined;
+        out.on("socket", (socket) =>
+          whenConnected(socket, () => {
+            reached = true;
+            proxyReached?.();
+          }),
+        );
+        out.setTimeout(policy.idleLimitMs ?? requestTimeoutMs, () => {
           timedOut = true;
           out.destroy(new Error("timed out"));
         });
         out.on("error", (err) => {
+          proxyReached?.();
           // Once the answer has begun, the proxy did its part; what breaks
           // later is not recorded as its failure. Through a tunnel, the proxy
           // did its part once the tunnel opened.
@@ -809,13 +1045,69 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     })();
   });
 
-  // Tunnels: https and wss, and ws, which Chromium also sends as CONNECT.
+  /**
+   * Connect to where `verdict` says that `url` leads, for a tunnel or a
+   * WebSocket. When that is refused or fails, the answer for the browser.
+   */
+  const reach = async (url: URL, port: number, verdict: Verdict): Promise<net.Socket | string> => {
+    const target = `${url.hostname}:${port}`;
+    if (!verdict.allow) {
+      block({
+        target,
+        cls: verdict.cls,
+        ...(verdict.address ? { address: verdict.address } : {}),
+        ...(verdict.rebound ? { rebound: true } : {}),
+      });
+      return `HTTP/1.1 403 Forbidden\r\nX-PixelCheck-Blocked: ${verdict.cls}\r\n\r\n`;
+    }
+    const upstreamFailed = "HTTP/1.1 502 Bad Gateway\r\nX-PixelCheck-Failed: upstream\r\n\r\n";
+    const up = upstreamFor(true, url.hostname, port, verdict.address);
+    if (up && !chainable(up)) {
+      fail(target, up, whyNotChained(up));
+      return upstreamFailed;
+    }
+    // As for plain requests: the upstream gets the judged address, not the
+    // name, unless PIXELCHECK_UPSTREAM_RESOLVES=1.
+    const byName = policy.upstreamResolves === true;
+    if (up && !byName && !verdict.address) {
+      fail(target, up, UNRESOLVED_HERE);
+      return upstreamFailed;
+    }
+    try {
+      if (up) return await tunnelVia(up, tunnelTarget(url.hostname, port, verdict));
+      if (verdict.address) return await connectDirect({ address: verdict.address, more: verdict.more }, port);
+    } catch (err) {
+      if (up) {
+        // Given the name, the proxy turned down the name: the hint to send
+        // it names would point at a setting that is already on.
+        const reason = upstreamReason(err);
+        fail(target, up, byName && refusedTunnel(reason) ? `${reason} to this name` : reason);
+        return upstreamFailed;
+      }
+    }
+    return "HTTP/1.1 502 Bad Gateway\r\n\r\n";
+  };
+
+  /** From now on each of the two ends with the other. False when the browser's has ended already. */
+  const endTogether = (socket: Duplex, remote: net.Socket): boolean => {
+    if (socket.destroyed) {
+      remote.destroy();
+      return false;
+    }
+    track(remote);
+    remote.on("error", () => socket.destroy());
+    socket.on("close", () => remote.destroy());
+    remote.on("close", () => socket.destroy());
+    return true;
+  };
+
+  // Tunnels: https and wss, and ws in most browsers.
   server.on("connect", (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     track(socket);
     socket.on("error", () => socket.destroy());
     void (async () => {
       if (!authorized(req)) {
-        socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="pixelcheck"\r\n\r\n');
+        socket.end(`HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: ${PROXY_CHALLENGE}\r\n\r\n`);
         return;
       }
       let url: URL;
@@ -827,83 +1119,35 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       }
       const port = Number(url.port || 443);
       const target = `${url.hostname}:${port}`;
-      const verdict = await judgeHost(policy, url.hostname, port, publicNames);
+      const verdict = await judge(url.hostname, port);
       if (chainRules(url.hostname, port, verdict, true)) {
         // Answer first: the client says what the tunnel is for only once it is open.
         socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         const first = await peek(socket, head);
-        if (!first || !loopbackTunnelAllowed(first, url.hostname, port)) {
-          if (first) block({ target, cls: "loopback", ...(isExplicitLoopback(url.hostname) || !verdict.address ? {} : { address: verdict.address }) });
+        if (!first || !(await loopbackTunnelAllowed(first, url.hostname, port))) {
+          if (first) block({ target, cls: verdict.allow ? "loopback" : verdict.cls, ...(isExplicitLoopback(url.hostname) || !verdict.address ? {} : { address: verdict.address }) });
           socket.destroy();
           return;
         }
         let remote: net.Socket;
         try {
-          remote = await connectDirect(chainAddress(url.hostname, verdict), port);
+          remote = await connectDirect({ address: chainAddress(url.hostname, verdict) }, port);
         } catch {
           socket.destroy();
           return;
         }
-        if (socket.destroyed) {
-          remote.destroy();
-          return;
-        }
-        track(remote);
-        remote.on("error", () => socket.destroy());
-        socket.on("close", () => remote.destroy());
-        remote.on("close", () => socket.destroy());
+        if (!endTogether(socket, remote)) return;
         remote.write(first);
         remote.pipe(socket);
         socket.pipe(remote);
         return;
       }
-      if (!verdict.allow) {
-        block({
-          target,
-          cls: verdict.cls,
-          ...(verdict.address ? { address: verdict.address } : {}),
-          ...(verdict.rebound ? { rebound: true } : {}),
-        });
-        socket.end(`HTTP/1.1 403 Forbidden\r\nX-PixelCheck-Blocked: ${verdict.cls}\r\n\r\n`);
+      const remote = await reach(url, port, verdict);
+      if (typeof remote === "string") {
+        socket.end(remote);
         return;
       }
-      const up = upstreamFor(true, url.hostname, port, verdict.address);
-      if (up && !chainable(up)) {
-        fail(target, up, unchainableReason(up));
-        socket.end("HTTP/1.1 502 Bad Gateway\r\nX-PixelCheck-Failed: upstream\r\n\r\n");
-        return;
-      }
-      // As for plain requests: the upstream gets the judged address, not the
-      // name, unless PIXELCHECK_UPSTREAM_RESOLVES=1.
-      const byName = policy.upstreamResolves === true;
-      if (up && !byName && !verdict.address) {
-        fail(target, up, UNRESOLVED_HERE);
-        socket.end("HTTP/1.1 502 Bad Gateway\r\nX-PixelCheck-Failed: upstream\r\n\r\n");
-        return;
-      }
-      let remote: net.Socket;
-      try {
-        if (up) remote = await tunnelVia(up, byName ? target : `${hostOf(verdict.address!)}:${port}`);
-        else if (verdict.address) remote = await connectDirect(verdict.address, port);
-        else throw new Error(`could not resolve ${url.hostname}`);
-      } catch (err) {
-        if (up) {
-          // Given the name, the proxy turned down the name: the hint to send
-          // it names would point at a setting that is already on.
-          const reason = upstreamReason(err);
-          fail(target, up, byName && refusedTunnel(reason) ? `${reason} to this name` : reason);
-        }
-        socket.end(`HTTP/1.1 502 Bad Gateway\r\n${up ? "X-PixelCheck-Failed: upstream\r\n" : ""}\r\n`);
-        return;
-      }
-      if (socket.destroyed) {
-        remote.destroy();
-        return;
-      }
-      track(remote);
-      remote.on("error", () => socket.destroy());
-      socket.on("close", () => remote.destroy());
-      remote.on("close", () => socket.destroy());
+      if (!endTogether(socket, remote)) return;
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       if (head.length > 0) remote.write(head);
       remote.pipe(socket);
@@ -911,9 +1155,71 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     })();
   });
 
-  // An upgrade sent to the proxy in plain form; Chromium tunnels WebSockets instead.
-  server.on("upgrade", (_req, socket: Duplex) => {
-    socket.end("HTTP/1.1 501 Not Implemented\r\n\r\n");
+  // A WebSocket sent as a plain request, as WebKit does on macOS for ws://,
+  // and on Windows, where it asks for the path alone, as it would the site.
+  // The site is asked by the guard, so that nothing but a WebSocket it takes
+  // goes on over the browser's connection.
+  server.on("upgrade", (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on("error", () => socket.destroy());
+    const answer = (status: number, headers = ""): void => {
+      if (socket.writableEnded) return;
+      socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? ""}\r\n${headers}Content-Length: 0\r\nConnection: close\r\n\r\n`);
+    };
+    void (async () => {
+      if (!authorized(req)) return answer(407, `Proxy-Authenticate: ${PROXY_CHALLENGE}\r\n`);
+      let url: URL;
+      try {
+        url = new URL(req.url?.startsWith("/") ? `ws://${header(req.headers, "host")}${req.url}` : (req.url ?? ""));
+      } catch {
+        return answer(400);
+      }
+      if (!/^(ws|http):$/.test(url.protocol) || !/^websocket$/i.test(header(req.headers, "upgrade"))) return answer(501);
+      const port = Number(url.port || 80);
+      let verdict = await judge(url.hostname, port);
+      if (chainRules(url.hostname, port, verdict, true) && originIsLoopback(req.headers, localOrigin(url.hostname, port))) {
+        verdict = { allow: true, address: chainAddress(url.hostname, verdict) };
+      }
+      const remote = await reach(url, port, verdict);
+      if (typeof remote === "string") {
+        socket.end(remote);
+        return;
+      }
+      if (socket.destroyed) {
+        remote.destroy();
+        return;
+      }
+      track(remote);
+      const headers: http.OutgoingHttpHeaders = { connection: "Upgrade", upgrade: "websocket" };
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (!REQUEST_HOP_HEADERS.has(k) && v !== undefined) headers[k] = v;
+      }
+      const out = http.request({ createConnection: () => remote, path: `${url.pathname}${url.search}`, headers, setHost: false });
+      const gone = (): void => void out.destroy();
+      socket.on("close", gone);
+      out.setTimeout(policy.idleLimitMs ?? requestTimeoutMs, () => out.destroy(new Error("timed out")));
+      out.on("error", () => answer(502));
+      out.on("response", (res) => {
+        // A 407 is about the site's own proxy, if it has one, not about this one.
+        const status = res.statusCode ?? 0;
+        answer(status >= 200 && status <= 599 && status !== 407 ? status : 502);
+        res.on("error", () => undefined);
+        res.destroy();
+      });
+      out.on("upgrade", (res, _socket, first) => {
+        remote.setTimeout(0);
+        socket.off("close", gone);
+        if (!endTogether(socket, remote)) return;
+        const lines = res.rawHeaders.flatMap((name, i, all) =>
+          i % 2 === 0 && !GUARD_HEADERS.has(name.toLowerCase()) ? [`${name}: ${all[i + 1]}\r\n`] : [],
+        );
+        socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines.join("")}\r\n`, "latin1");
+        if (first.length > 0) socket.write(first);
+        if (head.length > 0) remote.write(head);
+        remote.pipe(socket);
+        socket.pipe(remote);
+      });
+      out.end();
+    })();
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -926,6 +1232,9 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   return {
     proxy: { server: `http://127.0.0.1:${port}`, username, password, bypass: "<-loopback>" },
     beginChain,
+    resetWhenCut: () => void (cuts ??= new Set()),
+    wasCut: (address) => cuts?.delete(withoutFragment(address)) === true,
+    ...(seen ? { seen } : {}),
     blocked,
     failed,
     close() {

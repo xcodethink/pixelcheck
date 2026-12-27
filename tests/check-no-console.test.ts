@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { isExempt, findConsoleOffenders } from "../scripts/check-no-console.js";
 
-describe("check-no-console (F7 cross-platform port)", () => {
+describe("check-no-console", () => {
   it("the real src tree is clean (no console.* outside the exempt files)", () => {
     expect(findConsoleOffenders()).toEqual([]);
   });

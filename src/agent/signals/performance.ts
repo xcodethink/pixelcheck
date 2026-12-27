@@ -10,12 +10,13 @@
  * - FCP: first paint entry
  * - TTFB: navigation responseStart - requestStart
  *
- * All metrics are best-effort; browsers without PerformanceObserver support return nulls.
+ * All metrics are best-effort; what a browser does not measure is null (Firefox and WebKit measure no layout shifts).
  * Zero LLM cost.
  */
 
-import type { Page } from "playwright";
+import type { Disposable, Page } from "playwright";
 
+import type { LcpBreakdown } from "../../core/lcp-breakdown.js";
 import { withinReadLimit } from "../../core/page-read-limit.js";
 
 export interface PerformanceSignal {
@@ -38,6 +39,8 @@ export interface PerformanceSignal {
   transfer_bytes: number;
   /** Collection window (ms since attach) */
   window_ms: number;
+  /** Where the time to the largest paint went. Only in a `diagnose` result. */
+  lcp_breakdown?: LcpBreakdown;
 }
 
 /**
@@ -47,9 +50,11 @@ export interface PerformanceSignal {
 const COLLECTOR_SCRIPT = `
 (() => {
   if (window.__avPerf) return;
+  // A browser that does not measure shifts has seen none, which says nothing.
+  const types = (window.PerformanceObserver && PerformanceObserver.supportedEntryTypes) || [];
   const state = {
     lcp: null,
-    cls: 0,
+    cls: types.includes('layout-shift') ? 0 : null,
     inp: null,
     fcp: null,
     started: performance.now(),
@@ -134,6 +139,7 @@ const COLLECTOR_SCRIPT = `
 
 export class PerformanceSignalCollector {
   private _attached = false;
+  private _initScript: Disposable | undefined;
 
   constructor(private _page: Page) {}
 
@@ -145,9 +151,20 @@ export class PerformanceSignalCollector {
     if (this._attached) return;
     this._attached = true;
     // Install for every document (including post-navigation)
-    await this._page.addInitScript(COLLECTOR_SCRIPT);
+    this._initScript = await this._page.addInitScript(COLLECTOR_SCRIPT);
     // Also try to install into current document in case page already loaded
     await this._page.evaluate(COLLECTOR_SCRIPT).catch(() => {});
+  }
+
+  /**
+   * Stop adding the script to new documents, for a page that stays open
+   * after the call. The document that has it keeps measuring, and a later
+   * collector on the page reads the same measurements.
+   */
+  async detach(): Promise<void> {
+    await this._initScript?.dispose().catch(() => undefined);
+    this._initScript = undefined;
+    this._attached = false;
   }
 
   /**

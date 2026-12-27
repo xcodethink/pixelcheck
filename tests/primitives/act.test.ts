@@ -1,5 +1,5 @@
 /**
- * Tests for the `act` primitive (N-2).
+ * Tests for the `act` primitive.
  *
  * Three layers (mirrors see.test.ts):
  *   1. Unit tests with the `_open` / `_openStagehand` test seams. Fast, no
@@ -36,6 +36,7 @@ import type { ConsoleError } from "../../src/core/types.js";
 import { RESULT_SCHEMA_VERSION } from "../../src/core/result-schema.js";
 import { CostGuard, _setCostGuardForTests } from "../../src/core/cost-guard.js";
 import { estimateCost } from "../../src/core/llm.js";
+import { DEFAULT_MODELS } from "../../src/core/models.js";
 import { meterStagehandCall } from "../../src/core/stagehand-spend.js";
 
 // ─────────────────────────────────────────────────────────────
@@ -439,7 +440,7 @@ describe("act — per-step dispatch (deterministic kinds)", () => {
     expect(state.calls.evaluate).toBeGreaterThan(0);
   });
 
-  it("press with selector forwards the per-step timeout (E9)", async () => {
+  it("press with selector forwards the per-step timeout", async () => {
     const { open, state } = fakeOpen({});
     const r = await act({
       url: "https://x/",
@@ -453,7 +454,7 @@ describe("act — per-step dispatch (deterministic kinds)", () => {
     ]);
   });
 
-  it("scroll with no target fails instead of silently passing (E9)", async () => {
+  it("scroll with no target fails instead of silently passing", async () => {
     const { open } = fakeOpen({});
     const r = await act({
       url: "https://x/",
@@ -470,6 +471,7 @@ describe("act — note step", () => {
   it("calls _callVision seam, returns the note text, and accumulates cost_usd", async () => {
     const { open } = fakeOpen({});
     const visionCalls: string[] = [];
+    const models: string[] = [];
     const r = await act({
       url: "https://x/",
       steps: [{ type: "note", goal: "Is the sign-up button visible?" }],
@@ -477,6 +479,7 @@ describe("act — note step", () => {
       _open: open,
       _callVision: async (req) => {
         visionCalls.push(req.userPrompt);
+        models.push(req.model);
         return {
           text: "Yes, a centred 'Sign up' button under the email input.",
           inputTokens: 200,
@@ -486,10 +489,30 @@ describe("act — note step", () => {
       },
     });
     expect(visionCalls).toEqual(["Is the sign-up button visible?"]);
+    // The default of the library too, not only of the MCP tool.
+    expect(models).toEqual([DEFAULT_MODELS.critic]);
     expect(r.steps[0]!.status).toBe("ok");
     expect(r.steps[0]!.note).toBe("Yes, a centred 'Sign up' button under the email input.");
     expect(r.steps[0]!.cost_usd).toBeCloseTo(0.0042, 6);
     expect(r.cost_usd).toBeCloseTo(0.0042, 6);
+  });
+
+  it.each([
+    ["declines", "The model declined this request.", /The model declined this request\./],
+    ["answers nothing", undefined, /empty answer/],
+  ])("fails, and counts the cost, when the model %s", async (_, noAnswer, error) => {
+    const { open } = fakeOpen({});
+    const r = await act({
+      url: "https://x/",
+      steps: [{ type: "note", goal: "anything?" }],
+      artifactsRoot: workspace,
+      _open: open,
+      _callVision: async () => ({ text: "", ...(noAnswer ? { noAnswer } : {}), inputTokens: 200, outputTokens: 0, costUsd: 0.002 }),
+    });
+    expect(r.steps[0]!.status).toBe("error");
+    expect(r.steps[0]!.error).toMatch(error);
+    expect(r.steps[0]!.note).toBeUndefined();
+    expect(r.cost_usd).toBeCloseTo(0.002, 6);
   });
 
   it("captures vision failure into status='error' on the note step", async () => {
@@ -589,6 +612,74 @@ describe("act — stagehand path", () => {
 // Error semantics
 // ─────────────────────────────────────────────────────────────
 
+describe("act — which browser", () => {
+  it("opens the page in the one asked for, and names it unless it is Chromium", async () => {
+    const asked: unknown[] = [];
+    const open: PlaywrightOpenFn = async (cfg) => {
+      asked.push(cfg.browser);
+      return fakeOpen().open(cfg);
+    };
+    const base = { url: "https://target.example/", steps: [], artifactsRoot: workspace, _open: open };
+    expect((await act({ ...base, browser: "firefox" })).browser).toBe("firefox");
+    expect(await act(base)).not.toHaveProperty("browser");
+    expect(asked).toEqual(["firefox", undefined]);
+  });
+
+  it("runs no natural-language step in another one than Chromium, and says so", async () => {
+    const { open, actCalls } = fakeOpenStagehand();
+    const opened: unknown[] = [];
+    const r = await act({
+      url: "https://target.example/",
+      steps: [{ type: "act", instruction: "buy" }],
+      browser: "firefox",
+      artifactsRoot: workspace,
+      _openStagehand: (cfg) => {
+        opened.push(cfg);
+        return open(cfg);
+      },
+    });
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(/^Natural-language steps work only in Chromium, not in Firefox\. Nothing was run\./);
+    expect(opened).toEqual([]);
+    expect(actCalls).toEqual([]);
+  });
+
+  it("does not take Firefox's own page for one that did not load as where a step led", async () => {
+    const { open } = fakeOpen();
+    const inFirefox: PlaywrightOpenFn = async (cfg) => {
+      const opened = await open(cfg);
+      const { page } = opened;
+      const { goto, evaluate } = page;
+      let failed = false;
+      return Object.assign(opened, {
+        page: Object.assign(page, {
+          context: () => ({ browser: () => ({ browserType: () => ({ name: () => "firefox" }) }) }),
+          goto: async (url: string) => {
+            await goto.call(page, url);
+            failed = url.includes("down");
+            if (failed) throw new Error("page.goto: NS_ERROR_CONNECTION_REFUSED");
+          },
+          evaluate: async (fn: unknown, arg?: unknown) =>
+            String(fn).includes("documentURI") ? (failed ? "about:neterror?e=connectionFailure" : page.url()) : evaluate.call(page, fn as never, arg),
+        }),
+      });
+    };
+    const r = await act({
+      url: "https://target.example/",
+      steps: [
+        { type: "goto", url: "https://down.example/" },
+        { type: "goto", url: "https://up.example/" },
+      ],
+      stopOnError: false,
+      browser: "firefox",
+      artifactsRoot: workspace,
+      _open: inFirefox,
+    });
+    expect(r.steps.map((s) => s.status)).toEqual(["error", "ok"]);
+    expect(r.steps.map((s) => s.navigated_to)).toEqual([undefined, "https://up.example/"]);
+  });
+});
+
 describe("act — error semantics", () => {
   it("stop_on_error=true (default): subsequent steps are skipped, status='error'", async () => {
     const { open } = fakeOpen({ errorSelectors: ["#bad"] });
@@ -677,17 +768,14 @@ describe("act — artifacts directory", () => {
   it("falls back to ~/.pixelcheck/acts when no env override is set", () => {
     const prev = process.env.AUDIT_ACTS_DIR;
     const prevHome = process.env.PIXELCHECK_HOME;
-    const prevLegacyHome = process.env.AUDIT_HOME;
     try {
       delete process.env.AUDIT_ACTS_DIR;
       delete process.env.PIXELCHECK_HOME;
-      delete process.env.AUDIT_HOME;
       const root = defaultArtifactsRoot();
       expect(root.endsWith(path.join(".pixelcheck", "acts"))).toBe(true);
     } finally {
       if (prev !== undefined) process.env.AUDIT_ACTS_DIR = prev;
       if (prevHome !== undefined) process.env.PIXELCHECK_HOME = prevHome;
-      if (prevLegacyHome !== undefined) process.env.AUDIT_HOME = prevLegacyHome;
     }
   });
 });

@@ -34,7 +34,8 @@ interface Step {
 interface Workflow {
   on?: Record<string, unknown> | string | string[];
   env?: Record<string, unknown>;
-  jobs?: Record<string, { steps?: Step[] }>;
+  permissions?: Record<string, string>;
+  jobs?: Record<string, { needs?: string; permissions?: Record<string, string>; steps?: Step[] }>;
 }
 
 function load(file: string): Workflow {
@@ -101,6 +102,53 @@ describe("release channel: a tag push publishes to next, not latest", () => {
     for (const file of workflowFiles) {
       for (const s of steps(load(file))) {
         expect(s.run ?? "", `${file} runs npm dist-tag`).not.toMatch(/\bnpm dist-tag\b/);
+      }
+    }
+  });
+});
+
+describe("release channel: only the job that uploads the tarball can publish", () => {
+  const wf = load("release.yml");
+  const canPublish = Object.entries(wf.jobs ?? {}).filter(([, j]) => j.permissions?.["id-token"] === "write");
+
+  it("grants the publishing permission to one job, not to the workflow", () => {
+    expect(wf.permissions).toEqual({ contents: "read" });
+    expect(canPublish.map(([name]) => name)).toEqual(["publish"]);
+    expect(wf.jobs?.publish?.needs).toBe("package");
+  });
+
+  it("runs no project or dependency code in that job", () => {
+    const publish = wf.jobs?.publish?.steps ?? [];
+    expect(publish.some((s) => (s.uses ?? "").startsWith("actions/checkout"))).toBe(false);
+    for (const s of publish) {
+      for (const line of (s.run ?? "").split("\n").filter((l) => /\bnpm (?:ci|install|i|run|test|exec|publish)\b|\bnpx\b/.test(l))) {
+        expect(line, `${s.name}: ${line}`).toContain("--ignore-scripts");
+        expect(line).not.toMatch(/\bnpm (?:ci|run|test|exec)\b|\bnpx\b/);
+      }
+    }
+  });
+
+  it("checks the tarball against the hash the test job reported before it publishes", () => {
+    const publish = wf.jobs?.publish?.steps ?? [];
+    const check = publish.findIndex((s) => /sha256sum -c/.test(s.run ?? ""));
+    const upload = publish.findIndex((s) => publishCommands(s.run ?? "").length > 0);
+    expect(check).toBeGreaterThan(-1);
+    expect(upload).toBeGreaterThan(check);
+  });
+
+  it("installs one exact npm version", () => {
+    expect(String(wf.env?.NPM_VERSION)).toMatch(/^\d+\.\d+\.\d+$/);
+    for (const s of steps(wf)) {
+      for (const m of (s.run ?? "").matchAll(/npm install -g [^\n]*/g)) expect(m[0]).toContain('"npm@$NPM_VERSION"');
+    }
+  });
+});
+
+describe("workflows: typed-in values never become part of a script", () => {
+  it("no run script expands a workflow input", () => {
+    for (const file of workflowFiles) {
+      for (const s of steps(load(file))) {
+        expect(s.run ?? "", `${file}: ${s.name}`).not.toMatch(/\$\{\{[^}]*\binputs\b[^}]*\}\}/);
       }
     }
   });

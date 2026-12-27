@@ -12,7 +12,8 @@ import { _setResolverForTests, judgeHost } from "../src/core/net-guard/judge.js"
 import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
 import { startGuardProxy, type GuardProxy } from "../src/core/net-guard/proxy.js";
 import { beginChainFor, blockedNotice, registerGuard } from "../src/core/net-guard/scope.js";
-import { assertSafeUrl, assertSafeUrlResolved, isExplicitLoopback, UnsafeUrlError } from "../src/core/url-guard.js";
+import { isExplicitLoopback } from "../src/core/net-guard/host-class.js";
+import { assertSafeUrl, assertSafeUrlResolved, UnsafeUrlError } from "../src/core/url-guard.js";
 
 const policy = (over: Partial<NetGuardPolicy> = {}): NetGuardPolicy => ({
   allowPrivate: false,
@@ -155,7 +156,7 @@ describe("assertSafeUrlResolved and loopback", () => {
 
 // ── the proxy's chain rules ────────────────────────────────────────────
 
-type FetchMeta = { site?: string; mode?: string; dest?: string; origin?: string };
+type FetchMeta = { site?: string; mode?: string; dest?: string; origin?: string; referer?: string };
 
 /** An HTTP server on 127.0.0.1 that records each request's path. */
 async function httpTarget(): Promise<{ port: number; paths: string[]; close: () => Promise<void> }> {
@@ -200,6 +201,7 @@ function request(g: GuardProxy, url: string, meta: FetchMeta): Promise<{ status:
   if (meta.mode) headers["sec-fetch-mode"] = meta.mode;
   if (meta.dest) headers["sec-fetch-dest"] = meta.dest;
   if (meta.origin) headers.origin = meta.origin;
+  if (meta.referer) headers.referer = meta.referer;
   return new Promise((resolve, reject) => {
     const req = http.request({ host: proxy.hostname, port: Number(proxy.port), path: url, headers, agent: false }, (res) => {
       res.resume();
@@ -298,6 +300,35 @@ describe("chain rules: plain requests to this machine", () => {
     expect(t.paths).toEqual([]);
   });
 
+  it("lets a page here wait for an answer, for which WebKit sends no Fetch Metadata: by its Origin, or its Referer to its own site", async () => {
+    g = await startGuardProxy({ policy: policy() });
+    const here = `http://127.0.0.1:${t.port}`;
+    const ask = async (path: string, from: { origin?: string; referer?: string }, base = here): Promise<number> =>
+      (await request(g!, `${base}${path}`, from)).status;
+    expect(await ask("/get", { referer: `${here}/page?a=b` })).toBe(200);
+    expect(await ask("/post", { origin: here, referer: `${here}/` })).toBe(200);
+    expect(await ask("/api", { origin: "http://localhost:3000", referer: "http://localhost:3000/" })).toBe(200);
+    // Not from a page elsewhere, nor where one sent the request on.
+    expect(await ask("/no", { referer: "https://public.test/" })).toBe(403);
+    expect(await ask("/no", { origin: "https://public.test", referer: `${here}/` })).toBe(403);
+    expect(await ask("/no", { origin: "null", referer: `${here}/` })).toBe(403);
+    // Without an Origin it can only be meant for the page's own site.
+    expect(await ask("/no", { referer: "http://127.0.0.1:3000/" })).toBe(403);
+    expect(await ask("/no", { referer: `${here}/` }, `http://localhost:${t.port}`)).toBe(403);
+    expect(await ask("/no", { referer: "about:blank" })).toBe(403);
+    expect(t.paths).toEqual(["/get", "/post", "/api"]);
+  });
+
+  it("does not take the page the browser shows for a refused address for a page here", async () => {
+    g = await startGuardProxy({ policy: policy() });
+    g.beginChain("https://public.test/");
+    const here = `http://127.0.0.1:${t.port}`;
+    expect((await request(g, `${here}/admin`, { site: "cross-site", ...NAVIGATE })).status).toBe(403);
+    expect((await request(g, `${here}/more`, { origin: here, referer: `${here}/admin` })).status).toBe(403);
+    expect((await request(g, `${here}/more`, { referer: `${here}/admin` })).status).toBe(403);
+    expect(t.paths).toEqual([]);
+  });
+
   it("lets a top-level navigation through only to an origin the chain remembers", async () => {
     g = await startGuardProxy({ policy: policy() });
     g.beginChain(`http://localhost:${t.port}/start`);
@@ -310,6 +341,36 @@ describe("chain rules: plain requests to this machine", () => {
     expect((await request(g, `http://127.0.0.1:${t.port + 1}/other-port`, { site: "cross-site", ...NAVIGATE })).status).toBe(403);
     expect((await request(g, `http://127.0.0.1:${t.port}/frame`, { site: "cross-site", mode: "navigate", dest: "iframe" })).status).toBe(403);
     expect(t.paths).toEqual(["/start", "/callback", "/same-port"]);
+  });
+
+  it("refuses what the browser's page for a refused address asks of that address, such as its icon", async () => {
+    // Firefox shows the refusal at the address that was refused, so that the
+    // icon it then asks for is a request of the same origin.
+    g = await startGuardProxy({ policy: policy() });
+    g.beginChain("https://public.test/");
+    const icon = (host: string): Promise<{ status: number }> =>
+      request(g!, `http://${host}:${t.port}/favicon.ico`, { site: "same-origin", mode: "no-cors", dest: "image" });
+    expect((await icon("127.0.0.1")).status).toBe(200);
+    expect((await request(g, `http://127.0.0.1:${t.port}/admin`, { site: "cross-site", ...NAVIGATE })).status).toBe(403);
+    expect((await icon("127.0.0.1")).status).toBe(403);
+    // One host under three names, as for the chain.
+    expect((await icon("localhost")).status).toBe(403);
+    // Another port was not refused.
+    const other = await httpTarget();
+    expect((await request(g, `http://127.0.0.1:${other.port}/own`, { site: "same-origin", mode: "cors", dest: "empty" })).status).toBe(200);
+    await other.close();
+    expect(t.paths).toEqual(["/favicon.ico"]);
+  });
+
+  it("lets a page's own requests through again once the address has opened, or a new one is asked for", async () => {
+    g = await startGuardProxy({ policy: policy() });
+    const own = async (): Promise<number> =>
+      (await request(g!, `http://localhost:${t.port}/own`, { site: "same-origin", mode: "cors", dest: "empty" })).status;
+    const go = async (): Promise<number> => (await request(g!, `http://localhost:${t.port}/page`, { site: "none", ...NAVIGATE })).status;
+    g.beginChain("https://public.test/");
+    expect([await go(), await own()]).toEqual([403, 403]);
+    g.beginChain(`http://localhost:${t.port}/page`);
+    expect([await own(), await go(), await own()]).toEqual([200, 200, 200]);
   });
 
   it("remembers only the scheme and port of the latest explicit navigation", async () => {

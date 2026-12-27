@@ -336,12 +336,12 @@ describe("the guard proxy", () => {
   });
 
   it("starts with an upstream it cannot chain, and refuses what would need it", async () => {
-    g = await startGuardProxy({ policy: policy({ upstream: { https: new URL("socks5://127.0.0.1:1080"), noProxy: [] } }) });
+    g = await startGuardProxy({ policy: policy({ upstream: { https: new URL("https://127.0.0.1:1080"), noProxy: [] } }) });
     const { status, socket } = await connectVia(g, "public.test:443");
     socket.destroy();
     expect(status).toBe(502);
     expect(g.failed).toEqual([
-      { target: "public.test:443", via: "socks5://127.0.0.1:1080", from: "environment", reason: UNSUPPORTED_UPSTREAM },
+      { target: "public.test:443", via: "https://127.0.0.1:1080", from: "environment", reason: UNSUPPORTED_UPSTREAM },
     ]);
   });
 

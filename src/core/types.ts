@@ -1,11 +1,13 @@
 import { z } from "zod";
+import { UnitIdSchema } from "./unit-id.js";
+import { DEFAULT_MODELS } from "./models.js";
 
 // ─────────────────────────────────────────────────────────────
 // Persona
 // ─────────────────────────────────────────────────────────────
 
 export const PersonaSchema = z.object({
-  id: z.string().min(1),
+  id: UnitIdSchema,
   display_name: z.string(),
   country: z.string().length(2),
   language: z.string().min(2),
@@ -21,11 +23,18 @@ export const PersonaSchema = z.object({
       height: z.number().int().positive(),
     })
     .optional(),
+  /** How fast this person's connection is: a name in NETWORK_PROFILES (src/core/network-profiles.ts). */
+  network_profile: z.string().optional(),
   payment_tier: z.enum(["free", "pro", "max", "power"]),
   proxy_env: z.string().optional(),
   mental_model: z.string(),
   critical_concerns: z.array(z.string()).default([]),
   test_credentials: z.record(z.string(), z.string()).optional(),
+  /**
+   * For each credential whose persona file says so, whether it is secret; the
+   * others go by their name. A file has this at the credential (persona.ts).
+   */
+  secret_credentials: z.record(z.string(), z.boolean()).optional(),
 });
 
 export type Persona = z.infer<typeof PersonaSchema>;
@@ -86,10 +95,11 @@ export const WaitForStepSchema = BaseStepSchema.extend({
 export const AssertVisualStepSchema = BaseStepSchema.extend({
   type: z.literal("assert_visual"),
   instruction: z.string(),
-  // Free-form to allow scenario-specific dimensions like
-  // information_density, payment_flow_clarity, workflow_visibility, etc.
-  // The scoring_dimensions enum on the Scenario schema gates the canonical set.
-  dimensions: z.array(z.string()).default(["visual_polish", "localization"]),
+  /**
+   * What the critic scores in this step, in place of the scenario's
+   * `scoring_dimensions`. Any names, also ones that list does not allow.
+   */
+  dimensions: z.array(z.string()).optional(),
 });
 
 export const AssertDomStepSchema = BaseStepSchema.extend({
@@ -320,7 +330,7 @@ export const ScoringDimensionEnum = z.enum([
 
 export const ScenarioSchema = z
   .object({
-    id: z.string().min(1),
+    id: UnitIdSchema,
     name: z.string(),
     priority: z.enum(["P0", "P1", "P2", "P3"]),
     goal: z.string(),
@@ -389,27 +399,19 @@ export const ProjectConfigSchema = z.object({
     .default("en"),
   models: z
     .object({
-      default: z.string().default("claude-sonnet-4-6"),
-      critic: z.string().default("claude-sonnet-4-6"),
-      computer_use: z.string().default("claude-opus-4-6"),
+      default: z.string().default(DEFAULT_MODELS.default),
+      critic: z.string().default(DEFAULT_MODELS.critic),
+      computer_use: z.string().default(DEFAULT_MODELS.computer_use),
       /** Model for initial autonomous plan generation */
-      planner: z.string().default("claude-opus-4-6"),
+      planner: z.string().default(DEFAULT_MODELS.planner),
       /** Model for per-action navigator decisions (strong/fallback tier) */
-      navigator: z.string().default("claude-sonnet-4-6"),
+      navigator: z.string().default(DEFAULT_MODELS.navigator),
       /** Model for plan revisions (cheaper than initial plan) */
-      replan: z.string().default("claude-sonnet-4-6"),
+      replan: z.string().default(DEFAULT_MODELS.replan),
       /** Economy-tier navigator — used as primary when cost_mode='balanced'|'economy' */
-      navigator_economy: z.string().default("claude-haiku-4-5-20251001"),
+      navigator_economy: z.string().default(DEFAULT_MODELS.navigator_economy),
     })
-    .default({
-      default: "claude-sonnet-4-6",
-      critic: "claude-sonnet-4-6",
-      computer_use: "claude-opus-4-6",
-      planner: "claude-opus-4-6",
-      navigator: "claude-sonnet-4-6",
-      replan: "claude-sonnet-4-6",
-      navigator_economy: "claude-haiku-4-5-20251001",
-    }),
+    .default({ ...DEFAULT_MODELS }),
   /**
    * Cost/quality tradeoff profile:
    *   'max'       — Sonnet navigator on every action, Opus initial plan (v0.2 behavior)
@@ -548,6 +550,8 @@ export interface ScenarioRunResult {
     criteria_missed: string[];
     convergence_reason: "goal_met" | "budget_exceeded" | "max_actions" | "max_replans" | "no_progress" | "error";
   };
+  /** Dimensions the AI that did the audit could not judge; not in `overall_score`. */
+  not_scored?: Array<{ dimension: string; reason: string }>;
 }
 
 export interface AuditRun {
@@ -565,6 +569,8 @@ export interface AuditRun {
   finished_at: string;
   duration_ms: number;
   results: ScenarioRunResult[];
+  /** The planned units that did not run, and why. Absent when all did. */
+  not_run?: UnitNotRun[];
   summary: {
     /** Units the matrix asked for. `total` is how many produced a result. */
     planned: number;
@@ -577,6 +583,51 @@ export interface AuditRun {
     critical_issues: number;
   };
   config: ProjectConfig;
+  /**
+   * What the network guard did in a run it was asked for (`run`, `explore`,
+   * `runAudit({ netGuard })`). Absent otherwise: inside an MCP tool call,
+   * whose own guard is reported in the reply, and in the library's default.
+   */
+  network_guard?: NetworkGuardSummary;
+  /** `caller`: the AI that called PixelCheck walked the site and scored it. Absent: a model did, or nothing was scored. */
+  judged_by?: "caller" | "model";
   /** Patterns the reporter should redact from output */
   redact_patterns?: string[];
+}
+
+/** A unit the run planned and did not start. */
+export interface UnitNotRun {
+  scenario_id: string;
+  scenario_name: string;
+  persona_id: string;
+  persona_display_name: string;
+  /** One or more sentences, for a person. */
+  reason: string;
+}
+
+/** What the network guard did in a run. */
+export interface NetworkGuardSummary {
+  /** `on`: every unit went through the guard; `partial`: some did; `off`: none. */
+  status: "on" | "partial" | "off";
+  /** The hosts, with any port, that the config, the scenarios and the command line name. The guard let these through. */
+  allowed?: string[];
+  /** The addresses the pages tried to reach and were refused, one entry per address and unit. */
+  blocked: Array<{
+    /** Scheme, host and port, or `host:port` for https and WebSocket requests. */
+    address: string;
+    /** What the address is, such as "a private network address". */
+    reason: string;
+    /** The address the name led to, when that is what was refused. */
+    resolved_to?: string;
+    /** How many requests were refused. */
+    requests: number;
+    /** What to put in PIXELCHECK_ALLOW_HOSTS to allow it. Absent when nothing does. */
+    allow_hosts_entry?: string;
+    scenario_id: string;
+    persona_id: string;
+  }>;
+  /** Refused requests past the first ones of a unit, counted but not listed. */
+  requests_not_listed?: number;
+  /** What the guard could not do, such as why some units ran without it. */
+  notes?: string[];
 }

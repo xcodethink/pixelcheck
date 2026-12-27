@@ -26,13 +26,13 @@
 import { test, expect } from "@playwright/test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = path.resolve(__dirname, "../../fixtures");
 
 function fixtureUrl(filename: string): string {
-  return "file://" + path.join(FIXTURES_DIR, filename);
+  return pathToFileURL(path.join(FIXTURES_DIR, filename)).href;
 }
 
 test.describe("integration scaffold smoke", () => {

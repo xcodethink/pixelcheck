@@ -21,11 +21,11 @@
  */
 
 import * as path from "node:path";
-import * as os from "node:os";
 import * as crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import type { Migration } from "../core/db-migrate.js";
 import { OptionalDatabase } from "../core/db-fallback.js";
+import { pixelcheckHome } from "../core/home-dir.js";
 import { getLogger } from "../core/logger.js";
 
 const MIGRATIONS: Migration[] = [
@@ -103,12 +103,7 @@ export class AgentMemory {
     this._dbPath =
       opts.dbPath ??
       process.env.AUDIT_MEMORY_PATH ??
-      path.join(
-        process.env.PIXELCHECK_HOME ??
-          process.env.AUDIT_HOME ??
-          path.join(os.homedir(), ".pixelcheck"),
-        "memory.db",
-      );
+      path.join(pixelcheckHome(), "memory.db");
     this._db = new OptionalDatabase({
       dbPath: this._dbPath,
       migrations: MIGRATIONS,
@@ -129,7 +124,10 @@ export class AgentMemory {
    */
   record(opts: RecordOpts): void {
     if (this._disabled) return;
-    this._db.run("record", undefined, (db) => this._recordIn(db, opts));
+    this._db.run("record", undefined, (db) => {
+      this._pruneIn(db);
+      this._recordIn(db, opts);
+    });
   }
 
   private _recordIn(db: Database.Database, opts: RecordOpts): void {
@@ -209,19 +207,18 @@ export class AgentMemory {
     });
   }
 
-  /**
-   * Delete expired facts. Called opportunistically, not on a schedule.
-   */
+  /** Delete expired facts. `record` does it first, so that they do not pile up. */
   prune(): number {
     if (this._disabled) return 0;
-    return this._db.run("prune", 0, (db) => {
-      const r = db.prepare(
-        `DELETE FROM site_memory
-         WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds
-            OR (contradictions > confirmations + 2)`,
-      ).run();
-      return r.changes;
-    });
+    return this._db.run("prune", 0, (db) => this._pruneIn(db));
+  }
+
+  private _pruneIn(db: Database.Database): number {
+    return db.prepare(
+      `DELETE FROM site_memory
+       WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds
+          OR (contradictions > confirmations + 2)`,
+    ).run().changes;
   }
 
   size(): number {

@@ -504,6 +504,44 @@ describe("renderTrendsHtml — populated history", () => {
 // writeTrendsDashboard — disk write integration
 // ─────────────────────────────────────────────────────────────
 
+describe("renderTrendsHtml — who judged", () => {
+  const model = [8, 9].map((overallScore, i) => makeEntry({ id: `m${i}`, overallScore }));
+  const caller = [2, 3, 4].map((overallScore, i) => makeEntry({ id: `c${i}`, tag: "caller", overallScore }));
+  const parts = (html: string): string[] => html.split(/<h2 class="judge">/).slice(1);
+
+  it("draws the runs of a model and those of the calling AI apart, each with its own sums", () => {
+    const html = renderTrendsHtml([caller[0]!, model[0]!, caller[1]!, model[1]!, caller[2]!]);
+    const [byModel, byCaller] = parts(html);
+    expect(byModel).toMatch(/^Judged by a model<\/h2>/);
+    expect(byCaller).toMatch(/^Judged by the AI that called PixelCheck<\/h2>/);
+    // The newest of each: 8 of the model's, 2 of the caller's.
+    expect(byModel).toContain('<div class="value">8.0 ');
+    expect(byCaller).toContain('<div class="value">2.0 ');
+    // All runs are in the table.
+    for (const id of ["m0", "m1", "c0", "c1", "c2"]) expect(html).toContain(`<td>${id}</td>`);
+  });
+
+  it("draws one set when only one of them judged, and names the calling AI", () => {
+    const onlyModel = renderTrendsHtml(model);
+    expect(parts(onlyModel)).toHaveLength(0);
+    expect(onlyModel.match(/class="cards"/g)).toHaveLength(1);
+    const onlyCaller = renderTrendsHtml(caller);
+    expect(parts(onlyCaller)).toEqual([expect.stringMatching(/^Judged by the AI that called PixelCheck/)]);
+    expect(onlyCaller.match(/class="cards"/g)).toHaveLength(1);
+  });
+
+  it("does not say a model judged runs that no model scored", () => {
+    const byRules = makeEntry({ id: "r", dimensionAverages: { accessibility: 9 }, totalCostUsd: 0 });
+    const html = renderTrendsHtml([caller[0]!, byRules]);
+    expect(html).not.toContain("Judged by a model");
+    expect(html.match(/class="cards"/g)).toHaveLength(2);
+  });
+
+  it("does not take another tag for the calling AI's", () => {
+    expect(parts(renderTrendsHtml([makeEntry({ tag: "caller-service" }), makeEntry({ tag: null })]))).toHaveLength(0);
+  });
+});
+
 describe("renderTrendsHtml — i18n integration", () => {
   function buildHistory(): HistoryEntry[] {
     return [
@@ -531,24 +569,24 @@ describe("renderTrendsHtml — i18n integration", () => {
 
   it("renders titles + cards in zh-CN", () => {
     const html = renderTrendsHtml(buildHistory(), "demo-shop", "zh-CN");
-    expect(html).toContain("AI 浏览器审计 — 趋势");
+    expect(html).toContain("PixelCheck — 趋势");
     expect(html).toContain("最新评分");
     expect(html).toContain("近 7 次平均");
     expect(html).toContain("总评分"); // first chart title
-    expect(html).toContain("通过 / 警告 / 失败分布");
+    expect(html).toContain("通过 / 有问题 / 失败的分布");
     expect(html).toContain("各维度评分");
   });
 
   it("renders titles + cards in ja", () => {
     const html = renderTrendsHtml(buildHistory(), "demo-shop", "ja");
-    expect(html).toContain("AIブラウザ監査 — トレンド");
+    expect(html).toContain("PixelCheck — トレンド");
     expect(html).toContain("最新スコア");
     expect(html).toContain("総合スコア");
   });
 
   it("renders titles + cards in de", () => {
     const html = renderTrendsHtml(buildHistory(), "demo-shop", "de");
-    expect(html).toContain("KI-Browser-Audit — Trends");
+    expect(html).toContain("PixelCheck — Trends");
     expect(html).toContain("Gesamtpunktzahl");
   });
 
@@ -670,8 +708,8 @@ describe("writeTrendsDashboard", () => {
   // (more than any other case in this file) which costs ~3-4 seconds of
   // fs writes + HTML render on Windows GitHub runners during peak load.
   // Linux/macOS finish in <500ms, so the bump only matters for Windows.
-  // Observed PR-B (xcodethink/pixelcheck#18) intermittent windows-Node-22
-  // 5s timeout on this exact case while the same case ran in 2.5s on PR-A.
+  // xcodethink/pixelcheck#18 hit the 5s timeout on this case now and then on
+  // Windows with Node 22, where it usually takes 2.5s.
   it("respects the limit option (caps history rows for chart density)", () => {
     seedHistory(tmp, 10);
     const out = writeTrendsDashboard(tmp, { limit: 3 });

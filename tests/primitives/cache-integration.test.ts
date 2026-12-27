@@ -245,6 +245,45 @@ describe("see — cache integration", () => {
     expect(b.cache!.hit).toBe(false);
     expect(a.cache!.key).not.toBe(b.cache!.key);
   });
+
+  it("a different network profile produces a different cache key", async () => {
+    const base = {
+      url: "https://fixture.example/",
+      goal: "What is the headline?",
+      includeDom: false,
+      includeConsole: false,
+      artifactsRoot,
+      _open: fakeOpen(),
+      _callVision: fakeVision("note"),
+    };
+    const fast = await see({ ...base, persona: { id: "p" } });
+    const slow = await see({ ...base, persona: { id: "p", network_profile: "3g" } });
+    expect(slow.cache!.hit).toBe(false);
+    expect(slow.cache!.key).not.toBe(fast.cache!.key);
+    // No profile adds nothing to the key.
+    const again = await see({ ...base, persona: { id: "p", network_profile: undefined } });
+    expect(again.cache!.hit).toBe(true);
+    expect(again.cache!.key).toBe(fast.cache!.key);
+  });
+
+  it("what one browser showed is not given for another", async () => {
+    const base = {
+      url: "https://fixture.example/",
+      goal: "What is the headline?",
+      includeDom: false,
+      includeConsole: false,
+      artifactsRoot,
+      _open: fakeOpen(),
+      _callVision: fakeVision("note"),
+    };
+    const chromium = await see(base);
+    const firefox = await see({ ...base, browser: "firefox" });
+    expect(firefox.cache!.hit).toBe(false);
+    expect(firefox.cache!.key).not.toBe(chromium.cache!.key);
+    expect((await see({ ...base, browser: "firefox" })).cache!.hit).toBe(true);
+    // Naming the default changes nothing.
+    expect((await see({ ...base, browser: "chromium" })).cache!.key).toBe(chromium.cache!.key);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────

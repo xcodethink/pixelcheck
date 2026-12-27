@@ -55,6 +55,12 @@ function callName(label: string): string {
   return name;
 }
 
+/** A folder with one file under exactly this name, which is how the folders of audits and jobs are named. */
+function makeAudit(dir: string, name: string, ageDays: number, bytes = 100): void {
+  const from = makeEntry(dir, name, ageDays, bytes);
+  fs.renameSync(from, path.join(dir, name));
+}
+
 function makeEntry(
   dir: string,
   name: string,
@@ -72,10 +78,17 @@ function makeEntry(
   return sub;
 }
 
+function makeFile(dir: string, name: string, ageDays: number, bytes = 100): void {
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, Buffer.alloc(bytes));
+  const past = new Date(Date.now() - ageDays * 24 * 60 * 60 * 1000);
+  fs.utimesSync(file, past, past);
+}
+
 beforeEach(() => {
   savedEnv = { ...process.env };
   tmpHome = makeTmpHome();
-  process.env.AUDIT_HOME = tmpHome;
+  process.env.PIXELCHECK_HOME = tmpHome;
   for (const k of ARTIFACT_KINDS) {
     delete process.env[`AUDIT_${k.toUpperCase()}_DIR`];
     delete process.env[`AUDIT_${k.toUpperCase()}_RETENTION_DAYS`];
@@ -219,16 +232,64 @@ describe("pruneOneKind", () => {
 });
 
 describe("pruneAllArtifacts", () => {
-  it("walks all 6 kinds and aggregates totals", () => {
+  it("walks all 9 kinds and aggregates totals", () => {
     for (const kind of ARTIFACT_KINDS) {
       const dir = path.join(tmpHome, kind);
       fs.mkdirSync(dir);
-      makeEntry(dir, "old", 60, 100);
+      if (kind === "judgements") makeFile(dir, "9f2c4a1be07d3355.json", 60, 100);
+      else if (kind === "audits") makeAudit(dir, "9f2c4a1be07d3355", 60, 100);
+      else if (kind === "jobs") makeAudit(dir, "j-9f2c4a1be07d", 60, 100);
+      else makeEntry(dir, "old", 60, 100);
     }
     const result = pruneAllArtifacts({ skipStamp: true });
-    expect(result.entries.length).toBe(6);
-    expect(result.totalDeleted).toBe(6);
-    expect(result.totalBytesFreed).toBeGreaterThanOrEqual(600);
+    expect(result.entries.length).toBe(9);
+    expect(result.totalDeleted).toBe(9);
+    expect(result.totalBytesFreed).toBeGreaterThanOrEqual(900);
+  });
+
+  it("deletes the old files of judgements, and nothing else in their folder", () => {
+    const dir = path.join(tmpHome, "judgements");
+    fs.mkdirSync(dir);
+    const old = ["9f2c4a1be07d3355.json", "9f2c4a1be07d3355.answer.json", "9f2c4a1be07d3355.answer.json.4321-a1b2c3"];
+    for (const name of old) makeFile(dir, name, 31);
+    const kept = ["0123456789abcdef.json", "notes.json", "9f2c4a1be07d3355.txt", "9f2c4a1be07d33551.json"];
+    makeFile(dir, kept[0]!, 29);
+    for (const name of kept.slice(1)) makeFile(dir, name, 400);
+    makeEntry(dir, "a folder", 400);
+
+    const entry = pruneOneKind("judgements");
+    expect(entry).toMatchObject({ scanned: 4, deleted: 3, bytesFreed: 300, leftAlone: 4, errors: [] });
+    expect(fs.readdirSync(dir).sort()).toEqual([...kept, callName("a folder")].sort());
+  });
+
+  it("deletes the old folders of audits, and nothing else beside them", () => {
+    const dir = path.join(tmpHome, "audits");
+    fs.mkdirSync(dir);
+    makeAudit(dir, "9f2c4a1be07d3355", 31);
+    makeAudit(dir, "0123456789abcdef", 29);
+    const others = ["my-notes", "9F2C4A1BE07D3355", "9f2c4a1be07d33551"];
+    for (const name of process.platform === "linux" ? others : others.filter((n) => n !== "9F2C4A1BE07D3355")) makeAudit(dir, name, 400);
+    makeFile(dir, "fedcba9876543210", 400);
+
+    expect(pruneOneKind("audits")).toMatchObject({ scanned: 2, deleted: 1, errors: [] });
+    expect(fs.readdirSync(dir)).toContain("0123456789abcdef");
+    expect(fs.readdirSync(dir)).toContain("my-notes");
+    expect(fs.readdirSync(dir)).toContain("fedcba9876543210");
+    expect(fs.existsSync(path.join(dir, "9f2c4a1be07d33551"))).toBe(true);
+    expect(fs.readdirSync(dir)).not.toContain("9f2c4a1be07d3355");
+  });
+
+  it("deletes the old folders of jobs, and nothing else beside them", () => {
+    const dir = path.join(tmpHome, "jobs");
+    fs.mkdirSync(dir);
+    makeAudit(dir, "j-9f2c4a1be07d", 31);
+    makeAudit(dir, "j-0123456789ab", 29);
+    const others = ["my-notes", "j-9f2c4a1be07", "j-9f2c4a1be07d1", "9f2c4a1be07d3355", "j-9f2c4a1be07d.bak"];
+    for (const name of others) makeAudit(dir, name, 400);
+    makeFile(dir, "j-fedcba987654", 400);
+
+    expect(pruneOneKind("jobs")).toMatchObject({ scanned: 2, deleted: 1, errors: [] });
+    expect(fs.readdirSync(dir).sort()).toEqual([...others, "j-0123456789ab", "j-fedcba987654"].sort());
   });
 
   it("writes the prune-stamp.json with mode 0600 (POSIX)", () => {
@@ -346,7 +407,7 @@ describe("formatBytes", () => {
 });
 
 describe("ARTIFACT_KINDS", () => {
-  it("lists exactly the 6 artifact kinds", () => {
+  it("lists exactly the 9 artifact kinds", () => {
     expect(ARTIFACT_KINDS).toEqual([
       "sees",
       "acts",
@@ -354,6 +415,9 @@ describe("ARTIFACT_KINDS", () => {
       "judges",
       "compares",
       "diagnoses",
+      "judgements",
+      "audits",
+      "jobs",
     ]);
   });
 

@@ -34,9 +34,8 @@ Reporting channels are documented in `CODE_OF_CONDUCT.md`.
 
 ### Prerequisites
 
-- Node.js 20+ (LTS recommended; CI tests on 20 / 22). The dev toolchain
-  (vitest, eslint) requires Node 20+, so 18 is not supported.
-- npm 9+ (ships with Node 20)
+- Node.js 22.12 or newer (LTS recommended; CI tests on 22 / 24)
+- npm 10+ (ships with Node 22)
 - macOS / Linux / Windows / WSL2 — see [INSTALLATION.md](docs/INSTALLATION.md) for platform-specific prereqs
 
 ### Clone + install
@@ -76,12 +75,14 @@ workflows fail rather than report a pass.
 
 ```bash
 npm run build                   # tsc — check types + emit dist/
+npm run dev:refresh             # after a pull: install the locked dependencies, then build
 npm run typecheck               # tsc --noEmit (faster, no emit)
 npm run typecheck:tests         # type-check tests/ against tests/typecheck-baseline.json (part of npm test)
-npm test                        # full vitest unit suite (2200+ tests)
+npm test                        # full vitest unit suite (4200+ tests)
 npm run test:watch              # vitest in watch mode for active dev
 npm run test:coverage           # generate coverage HTML report
-npm run test:coverage:check     # enforce thresholds (74/62/75/75 per ADR-017)
+npm run test:coverage:check     # enforce the coverage floor set in vitest.config.ts (85/79/85/87)
+npm run test:coverage:all       # coverage of the unit run and the browser suite together (slow; not in CI)
 npm run test:integration        # vitest forks pool (file-lock-race)
 npm run test:integration:playwright  # real chromium e2e (recorder/wcag/trends/...)
 npm run bench                   # vitest bench → docs/perf-current.json
@@ -138,8 +139,8 @@ The project has **three test suites**:
 ### Coverage requirements
 
 Per [ADR-017](docs/decisions/ADR-017-coverage-tooling-and-m1-2-phase-1.md),
-the global coverage floor is **74% statements / 62% branches / 75% functions
-/ 75% lines**. The floor ratchets up by ≥1 point on each task that produces
+the global coverage floor is **85% statements / 79% branches / 85% functions
+/ 87% lines**. The floor ratchets up by ≥1 point on each task that produces
 ≥1 point of coverage gain. CI fails any PR that drops below this floor.
 
 To inspect locally:
@@ -148,6 +149,19 @@ To inspect locally:
 npm run test:coverage
 open coverage/index.html
 ```
+
+Part of `src/` runs inside the web page, not in Node: how the page's text and
+controls are read, for example. Node cannot count those lines, so the unit run
+reports them as untested although the browser suite tests them. To count what
+both runs reach in Node, build, then run
+
+```bash
+npm run test:coverage:all
+```
+
+It runs the unit tests and the browser suite, one after the other, and writes
+one merged report to `coverage/`. That takes from ten minutes to an hour,
+depending on the machine, so CI does not run it.
 
 ---
 
@@ -171,7 +185,7 @@ Style consistency comes from:
   ```ts
   import { foo } from "./bar.js";  // .js, NOT .ts
   ```
-- **No emojis** in source, fixtures, or commit messages — see CLAUDE.md.
+- **No emojis** in source, fixtures, or commit messages.
   Use `[INFO]` / `[WARNING]` / `[CRITICAL]` text labels instead.
 - **No 3rd-party numerics formatting libs** for trivial cases (use
   `n.toFixed(2)`, not `numeral.js`).
@@ -306,7 +320,7 @@ When you **MUST** write an ADR:
 - New SQLite migration
 - New CI gate / threshold change
 
-Browse the existing 26 ADRs (ADR-005 through ADR-030) for examples.
+Browse the existing ADRs in [docs/decisions](docs/decisions/) for examples.
 
 ---
 
@@ -315,13 +329,18 @@ Browse the existing 26 ADRs (ADR-005 through ADR-030) for examples.
 The `main` branch should have these GitHub Settings → Branches → Branch
 protection rules enabled (configure once when forking):
 
-- ✅ Require status checks before merging:
-  - `Test (ubuntu-latest · Node 20)` (and 7 other matrix configs from `ci.yml`)
-  - `Playwright integration (real chromium)` from `integration.yml`
-  - `Coverage gate (ADR-017 ratchet)` from `coverage.yml`
-- **Observation-only (do NOT require as gates)**: the `bench.yml` (perf) +
-  `dogfood.yml` workflows run in observation mode by design. They surface
-  signal but must not block merges.
+- ✅ Require status checks before merging, and branches to be up to date:
+  - from `ci.yml`: `Test (<os> · Node 22)` and `Test (<os> · Node 24)` for
+    `ubuntu-latest`, `macos-15`, `macos-15-intel` and `windows-latest`
+  - from `integration.yml`: `Playwright integration (real chromium)` and
+    `MCP server exits when stdin closes (Windows)`
+  - from `coverage.yml`: `Coverage gate (ADR-017 ratchet)`
+  - from `dogfood.yml`: `dogfood`
+- **Observation-only (do NOT require as a gate)**: `bench.yml` (performance)
+  records numbers and must not block merges. From `integration.yml`,
+  `Browser smoke and network guard (macos-15)` and `(windows-latest)` are new
+  since 2026-12-26: watch them for two weeks, then decide whether to require
+  them.
 - ✅ Require conversation resolution before merging
 - ✅ Do not allow bypassing the above settings
 - ❌ Allow force pushes — keep this OFF on main

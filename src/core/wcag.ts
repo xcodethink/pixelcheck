@@ -26,8 +26,9 @@
  *     SARIF ruleId routing in GitHub Code Scanning.
  *
  * Also exposes:
- *   - `WCAG_CATALOG`: the 50 SC of WCAG 2.1 + the 9 net-new in WCAG 2.2,
- *     each carrying its number / name / level / principle / canonical URL
+ *   - `WCAG_CATALOG`: the 50 level A and AA criteria of WCAG 2.1, the 9 that
+ *     WCAG 2.2 adds, and 1.4.6 (AAA), each carrying its number / name /
+ *     level / principle / canonical URL
  *   - `parseAxeTags(tags)`: extract structured WCAG info from a tag list
  *   - `summarizeWcag(issues)`: aggregate per-criterion / per-level /
  *     per-principle counts across an array of Issues
@@ -119,6 +120,8 @@ const WCAG_CATALOG_DATA: ReadonlyArray<WcagSuccessCriterion> = [
   { id: "2.4.6", name: "Headings and Labels", level: "AA", principle: "operable", introducedIn: "2.0", axeTag: "wcag246" },
   { id: "2.4.7", name: "Focus Visible", level: "AA", principle: "operable", introducedIn: "2.0", axeTag: "wcag247" },
   { id: "2.4.11", name: "Focus Not Obscured (Minimum)", level: "AA", principle: "operable", introducedIn: "2.2", axeTag: "wcag2411" },
+  { id: "2.4.12", name: "Focus Not Obscured (Enhanced)", level: "AAA", principle: "operable", introducedIn: "2.2", axeTag: "wcag2412" },
+  { id: "2.4.13", name: "Focus Appearance", level: "AAA", principle: "operable", introducedIn: "2.2", axeTag: "wcag2413" },
   { id: "2.5.1", name: "Pointer Gestures", level: "A", principle: "operable", introducedIn: "2.1", axeTag: "wcag251" },
   { id: "2.5.2", name: "Pointer Cancellation", level: "A", principle: "operable", introducedIn: "2.1", axeTag: "wcag252" },
   { id: "2.5.3", name: "Label in Name", level: "A", principle: "operable", introducedIn: "2.1", axeTag: "wcag253" },
@@ -131,11 +134,16 @@ const WCAG_CATALOG_DATA: ReadonlyArray<WcagSuccessCriterion> = [
   { id: "3.1.2", name: "Language of Parts", level: "AA", principle: "understandable", introducedIn: "2.0", axeTag: "wcag312" },
   { id: "3.2.1", name: "On Focus", level: "A", principle: "understandable", introducedIn: "2.0", axeTag: "wcag321" },
   { id: "3.2.2", name: "On Input", level: "A", principle: "understandable", introducedIn: "2.0", axeTag: "wcag322" },
+  { id: "3.2.3", name: "Consistent Navigation", level: "AA", principle: "understandable", introducedIn: "2.0", axeTag: "wcag323" },
+  { id: "3.2.4", name: "Consistent Identification", level: "AA", principle: "understandable", introducedIn: "2.0", axeTag: "wcag324" },
   { id: "3.2.6", name: "Consistent Help", level: "A", principle: "understandable", introducedIn: "2.2", axeTag: "wcag326" },
   { id: "3.3.1", name: "Error Identification", level: "A", principle: "understandable", introducedIn: "2.0", axeTag: "wcag331" },
   { id: "3.3.2", name: "Labels or Instructions", level: "A", principle: "understandable", introducedIn: "2.0", axeTag: "wcag332" },
+  { id: "3.3.3", name: "Error Suggestion", level: "AA", principle: "understandable", introducedIn: "2.0", axeTag: "wcag333" },
+  { id: "3.3.4", name: "Error Prevention (Legal, Financial, Data)", level: "AA", principle: "understandable", introducedIn: "2.0", axeTag: "wcag334" },
   { id: "3.3.7", name: "Redundant Entry", level: "A", principle: "understandable", introducedIn: "2.2", axeTag: "wcag337" },
   { id: "3.3.8", name: "Accessible Authentication (Minimum)", level: "AA", principle: "understandable", introducedIn: "2.2", axeTag: "wcag338" },
+  { id: "3.3.9", name: "Accessible Authentication (Enhanced)", level: "AAA", principle: "understandable", introducedIn: "2.2", axeTag: "wcag339" },
 
   // ── Principle 4 — Robust ──
   { id: "4.1.1", name: "Parsing (Obsolete and Removed)", level: "A", principle: "robust", introducedIn: "2.0", axeTag: "wcag411" },
@@ -337,6 +345,8 @@ export function wcagHelpUrl(criterion: WcagSuccessCriterion | string): string {
       ? WCAG_BY_ID.get(criterion)
       : criterion;
   if (!sc) return "https://www.w3.org/TR/WCAG22/";
+  // Marked obsolete in 2.2, which renamed the criterion but not its page.
+  if (sc.id === "4.1.1") return "https://www.w3.org/WAI/WCAG22/Understanding/parsing";
   // W3C's Understanding URLs include parenthetical disambiguators in
   // the slug (e.g. "contrast-minimum", "focus-not-obscured-minimum"),
   // so keep them — just normalise punctuation/whitespace to dashes.

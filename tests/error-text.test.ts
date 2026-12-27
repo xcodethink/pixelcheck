@@ -1,11 +1,12 @@
 /**
  * describeError on the messages Playwright really produces (captured from
- * Chromium, colour codes included): the first line says what happened,
+ * Chromium, Firefox and WebKit, colour codes included): the first line says what happened,
  * whether retrying can help and what to do next, in at most 200
  * characters, and the call log and install banner are gone.
  */
 import { describe, it, expect } from "vitest";
 
+import { notInstalled } from "../src/core/browser/other-browsers.js";
 import { clipFirstLine, describeError, ERROR_LINE_MAX } from "../src/core/error-text.js";
 import { APIError } from "@anthropic-ai/sdk";
 
@@ -151,6 +152,121 @@ describe("describeError: opening a page", () => {
     },
   );
 
+  it.each([
+    ["NS_ERROR_UNKNOWN_HOST", /the host name does not resolve\. Retrying will not help/],
+    ["NS_ERROR_CONNECTION_REFUSED", /nothing accepted the connection\. Start the server or check the port/],
+    ["NS_ERROR_PORT_ACCESS_NOT_ALLOWED", /refuses to open that port/],
+    ["NS_ERROR_NET_TIMEOUT", /the connection timed out/],
+    ["SSL_ERROR_UNKNOWN", /certificate is not trusted/],
+    ["SEC_ERROR_UNKNOWN_ISSUER", /certificate is not trusted/],
+    ["MOZILLA_PKIX_ERROR_SELF_SIGNED_CERT", /certificate is not trusted/],
+    ["NS_ERROR_OFFLINE", /network is not reachable/],
+    ["NS_ERROR_REDIRECT_LOOP", /redirects in a loop/],
+    ["NS_BINDING_ABORTED; maybe frame was detached?", /started another navigation or a download/],
+    ["NS_ERROR_NET_PARTIAL_TRANSFER", /closed the connection in the middle of the page/],
+    ["NS_ERROR_NET_RESET", /closed the connection without a page/],
+    ["NS_ERROR_NET_EMPTY_RESPONSE", /closed the connection without a page/],
+    ["NS_ERROR_CORRUPTED_CONTENT", /could not load it \(NS_ERROR_CORRUPTED_CONTENT\)\. Retry once/],
+  ])("says the same for Firefox's name of it: %s", (code, expected) => {
+    const url = "https://shop.example/";
+    const first = expectWellFormed(describeError(pw(`page.goto: ${code}`), { url }));
+    expect(first.startsWith(`Could not open ${url}: `)).toBe(true);
+    expect(first).toMatch(expected);
+  });
+
+  // WebKit's words are those of the network library it has on each system, and of the build itself.
+  describe.each([
+    {
+      system: "macOS",
+      unresolved: ["A server with the specified hostname could not be found."],
+      refused: ["Could not connect to the server.", "Could not connect to the server. at https://shop.example/"],
+      certificate: [
+        "The certificate for this server is invalid. You might be connecting to a server that is pretending to be “shop.example”.",
+        "A TLS error caused the secure connection to fail.",
+      ],
+      timedOut: ["The request timed out."],
+      unreachable: ["The Internet connection appears to be offline."],
+      closed: ["The network connection was lost."],
+      cut: ["The network connection was lost in the middle of the page at https://shop.example/"],
+      redirects: ["too many HTTP redirects"],
+      proxy: ["There was a problem communicating with the web proxy server (HTTP)."],
+    },
+    {
+      system: "Linux",
+      unresolved: [
+        "Error resolving “shop.example”: Name or service not known",
+        "Could not connect to shop.example: Error resolving “shop.example”: Temporary failure in name resolution",
+      ],
+      refused: ["Could not connect to shop.example: Connection refused"],
+      certificate: ["Unacceptable TLS certificate", "Error performing TLS handshake: The TLS connection was non-properly terminated."],
+      timedOut: ["Request timed out", "Socket I/O timed out", "Could not connect to shop.example: Connection timed out"],
+      unreachable: ["Could not connect to shop.example: Network is unreachable", "Could not connect to 10.0.0.9: No route to host"],
+      closed: ["Connection terminated unexpectedly", "Error receiving data: Connection reset by peer", "Error sending data: Broken pipe"],
+      cut: ["Connection terminated unexpectedly in the middle of the page at https://shop.example/"],
+      redirects: ["Too many redirects"],
+      proxy: ["Could not connect to proxy server 10.0.0.1: Connection refused"],
+    },
+    {
+      system: "Windows",
+      unresolved: ["Could not resolve hostname"],
+      refused: ["Could not connect to server", "Couldn't connect to server"],
+      certificate: ["SSL peer certificate or SSH remote key was not OK", "SSL connect error"],
+      timedOut: ["Timeout was reached"],
+      unreachable: [],
+      closed: [
+        "Server returned nothing (no headers, no data)",
+        "Failure when receiving data from the peer",
+        "Failed sending data to the peer",
+      ],
+      cut: ["Transferred a partial file", "Failure when receiving data from the peer in the middle of the page at https://shop.example/"],
+      redirects: ["Number of redirects hit maximum amount"],
+      proxy: ["Could not resolve proxy name"],
+    },
+  ])("says the same for WebKit's words on $system", ({ proxy, ...words }) => {
+    const MEANING: Record<Exclude<keyof typeof words, "system">, RegExp> = {
+      unresolved: /does not resolve/,
+      refused: /nothing accepted the connection/,
+      certificate: /certificate/,
+      timedOut: /connection timed out/,
+      unreachable: /not reachable/,
+      closed: /closed the connection without a page/,
+      cut: /closed the connection in the middle of the page/,
+      redirects: /redirects in a loop/,
+    };
+    const url = "https://shop.example/";
+    const cases = (Object.keys(MEANING) as Array<keyof typeof MEANING>).flatMap((what) => words[what].map((text) => [text, MEANING[what]] as const));
+
+    it.each([
+      ...cases,
+      ["Not allowed to use restricted network port", /refuses to open that port/],
+      ["Not allowed to use restricted network port 1: https://shop.example/", /refuses to open that port/],
+      ["Aborted: 204 No Content", /another navigation or a download/],
+      ["Load request cancelled", /another navigation or a download/],
+      ["Load request cancelled; maybe frame was detached?", /another navigation or a download/],
+      ["Frame load interrupted", /another navigation or a download/],
+    ] as const)("%s", (text, expected) => {
+      const first = expectWellFormed(describeError(pw(`page.goto: ${text}`), { url }));
+      expect(first.startsWith(`Could not open ${url}: `)).toBe(true);
+      expect(first).toMatch(expected);
+    });
+
+    // The advice for the site would be wrong.
+    it.each(proxy)("leaves what is wrong with a proxy in those words: %s", (text) => {
+      expect(describeError(pw(`page.goto: ${text}`), { url })).toBe(`page.goto: ${text}`);
+    });
+  });
+
+  it("takes a site for a site when its name has the word proxy in it", () => {
+    const text = "page.goto: Could not connect to proxy.example: Connection refused";
+    expect(describeError(pw(text), { url: "https://proxy.example/" })).toMatch(/^Could not open https:\/\/proxy\.example\/: nothing accepted the connection/);
+  });
+
+  it("does not take such words inside another message for a page that did not open", () => {
+    for (const text of ["page.evaluate: TypeError: got NS_ERROR_FAILURE", "page.evaluate: Error: Could not connect to the server."]) {
+      expect(describeError(new Error(text))).toBe(text);
+    }
+  });
+
   it("says a navigation timeout can be retried with more time", () => {
     const raw = pw("page.goto: Timeout 1500ms exceeded.", '  - navigating to "http://127.0.0.1:57227/", waiting until "load"');
     const first = expectWellFormed(describeError(raw));
@@ -191,7 +307,27 @@ describe("describeError: a page screenshot that timed out", () => {
   });
 });
 
+describe("describeError: a page too long for one screenshot", () => {
+  it("says what to ask for instead", () => {
+    const raw = pw("page.screenshot: Protocol error (Page.screenshot): Cannot take screenshot larger than 32767");
+    const first = expectWellFormed(describeError(raw));
+    expect(first).toMatch(/too long.*Firefox.*full_page: false.*zoom.*leave out `browser`/);
+  });
+
+  it("does so for Chromium too, without sending the reader to another browser", () => {
+    const raw = pw("page.screenshot: Protocol error (Page.captureScreenshot): Screenshot clip dimensions are too large");
+    expect(expectWellFormed(describeError(raw))).toBe(
+      "The page is too long for one screenshot. Pass full_page: false, or zoom on a part of it.",
+    );
+  });
+});
+
 describe("describeError: a missing browser", () => {
+  it("keeps what the launcher says of one that is not installed", () => {
+    expect(describeError(new Error(notInstalled("firefox")))).toBe(notInstalled("firefox"));
+  });
+
+
   it("headless shell: call doctor with fix", () => {
     const raw = new Error(
       `browserType.launch: Executable doesn't exist at /b/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell\n${BANNER}`,
@@ -210,6 +346,20 @@ describe("describeError: a missing browser", () => {
 });
 
 describe("describeError: a browser that did not start", () => {
+  it("says which command adds the libraries a Linux system lacks", () => {
+    const raw = [
+      "browserType.launch: ",
+      "╔══════════════════════════════════════════════════════╗",
+      "║ Host system is missing dependencies to run browsers. ║",
+      "║ Please install them with the following command:      ║",
+      "║     sudo npx playwright install-deps                 ║",
+      "╚══════════════════════════════════════════════════════╝",
+    ].join("\n");
+    const [first = ""] = describeError(new Error(raw)).split("\n");
+    expect(first).toMatch(/system lacks libraries.*`npx playwright install-deps`/);
+    expect(first.length).toBeLessThanOrEqual(ERROR_LINE_MAX);
+  });
+
   const shell = "/b/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell";
 
   it("says a launch that hung is the browser not starting, not a selector to check", () => {
@@ -239,6 +389,22 @@ describe("describeError: a browser that did not start", () => {
       "The browser could not start. Call the doctor tool to find out why, then retry.",
     );
     expect(text.split("\n")[1]).toBe(`Detail: ${message.split("\n")[0]}`);
+  });
+
+  it("quotes what the browser wrote before it ended, which is the only place that says why", () => {
+    const text = describeError(
+      new Error(
+        "browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\n<launching> /b/webkit-2413/pw_run.sh --headless\n<launched> pid=42\n" +
+          "[pid=42][err] error while loading shared libraries: libwoff2dec.so.1.0.2\n[pid=42][err] error while loading shared libraries: libwoff2dec.so.1.0.2\n" +
+          "Call log:\n  - [pid=42][err] error while loading shared libraries: libwoff2dec.so.1.0.2",
+      ),
+    );
+    expect(text.split("\n")).toEqual([
+      "The browser could not start. Call the doctor tool to find out why, then retry.",
+      "Detail: browserType.launch: Target page, context or browser has been closed. The browser said: error while loading shared libraries: libwoff2dec.so.1.0.2",
+    ]);
+    // A page's error that quotes such a line is not a browser that did not start.
+    expect(describeError(new Error("page.goto: net::ERR_FAILED at http://a.test/\n[pid=1][err] made up"))).not.toContain("made up");
   });
 });
 
@@ -359,5 +525,37 @@ describe("clipFirstLine", () => {
   it("cuts only the first line", () => {
     expect(clipFirstLine(`${"y".repeat(250)}\nkeep this whole line`)).toBe(`${"y".repeat(199)}…\nkeep this whole line`);
     expect(clipFirstLine("short")).toBe("short");
+  });
+});
+
+describe("a wait for an element that did not end", () => {
+  // As Playwright writes them, without its colours.
+  const wait = (log: string): Error => Object.assign(new Error(`page.waitForSelector: Timeout 1000ms exceeded.\nCall log:\n${log}\n`), { name: "TimeoutError" });
+  const first = (err: Error, action?: string): string => describeError(err, { action, selector: "#total" }).split("\n")[0]!;
+
+  it("does not advise to wait first", () => {
+    const line = first(wait("  - waiting for locator('#total') to be visible"), "wait_for");
+    expect(line).toBe("No element matches #total after 1000 ms. Check the selector against dom.summary, or raise timeout_ms if the page needs longer.");
+    expect(describeError(new Error("page.click: Timeout 1000ms exceeded.\nCall log:\n  - waiting for locator('#total')\n"), { selector: "#total" })).toContain("add a wait_for step first");
+  });
+
+  it("says that the element is there and cannot be seen", () => {
+    const hidden = wait("  - waiting for locator('#total') to be visible\n    8 × locator resolved to hidden <p id=\"total\"></p>");
+    expect(first(hidden, "wait_for")).toBe('#total is on the page, but still hidden or empty after 1000 ms. Do what shows it first, or wait with state: "attached".');
+    // The wait_for argument of a page tool has no state.
+    expect(first(hidden)).toBe("#total is on the page, but still hidden or empty after 1000 ms. Do what shows it first, or wait for something else.");
+    const several = wait("  - waiting for locator('.m') to be visible\n    8 × locator resolved to 2 elements. Proceeding with the first one: <i class=\"m\" hidden=\"\">1</i>");
+    expect(first(several, "wait_for")).toMatch(/^The first of 2 elements #total matches is on the page, but still hidden/);
+  });
+
+  it("says that the element is still there when it was to go", () => {
+    expect(first(wait("  - waiting for locator('#total') to be hidden\n    8 × locator resolved to visible <h1>Hi</h1>"), "wait_for")).toBe(
+      "#total is still visible after 1000 ms. Look at what keeps it there, or raise timeout_ms if the page needs longer.",
+    );
+  });
+
+  it("does not take what the page has written for a line of the log", () => {
+    const line = first(wait("  - waiting for locator('#total') to be visible\n    2 × locator resolved to visible <p>- locator resolved to hidden to be hidden</p>"), "wait_for");
+    expect(line).not.toMatch(/hidden|still visible/);
   });
 });

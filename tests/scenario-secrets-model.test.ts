@@ -215,6 +215,19 @@ describe("a scenario step's ${env.X} and the model", () => {
     expect(matches({ subject: `code ${SECRET}` })).toBe(true);
     expect(matches({ subject: `code %${NAME}%` })).toBe(false);
   });
+
+  it("a mail that never came: the error quotes the step as written, not the filled value", async () => {
+    const { ctx } = makeCtx();
+    ctx.tempInbox = { address: "a@b.example" } as StepContext["tempInbox"];
+    waitForMessage.mockResolvedValueOnce(null);
+    const result = await executeStep(
+      step("check_email", { expected_subject_contains: `Code \${env.${NAME}}`, wait_seconds: 1, critical: true }),
+      ctx,
+    );
+    expect(result.status).toBe("fail");
+    expect(result.error).toContain(`Code \${env.${NAME}}`);
+    expect(result.error).not.toContain(SECRET);
+  });
 });
 
 describe("a scenario step's persona templates and the model", () => {
@@ -324,6 +337,10 @@ describe("a persona credential that is not an account name", () => {
       { persona: { test_credentials: { email: "someone@example.test", pin: "4821", otp_code: "552910" } } },
     );
     expect(out.text).toBe("someone@example.test %persona.test_credentials.pin% %persona.test_credentials.otp_code%");
+    const said = substituteTemplateForModel("${persona.test_credentials.email} ${persona.test_credentials.pin}", {
+      persona: { test_credentials: { email: "someone@example.test", pin: "4821" }, secret_credentials: { email: true, pin: false } },
+    });
+    expect(said).toEqual({ text: "%persona.test_credentials.email% 4821", variables: { "persona.test_credentials.email": "someone@example.test" } });
     expect(out.variables).toEqual({
       "persona.test_credentials.pin": "4821",
       "persona.test_credentials.otp_code": "552910",

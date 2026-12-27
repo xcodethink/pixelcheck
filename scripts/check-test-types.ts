@@ -29,7 +29,7 @@ import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isEntryPoint } from "./lib/is-entry-point.js";
+import { isEntryPoint } from "../src/core/entry-point.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(__filename), "..");

@@ -1,6 +1,7 @@
 /**
- * What the network guard lets a page reach, read from the MCP server's
- * environment once per tool call.
+ * What the network guard lets a page reach, read from the environment once
+ * per tool call of the MCP server and once per unit of a run (run-guard.ts),
+ * which also opens the addresses the user wrote ({@link writtenRules}).
  *
  * - `PIXELCHECK_ALLOW_PRIVATE=1` allows every private network, but not
  *   link-local addresses and not this machine, which only the proxy's
@@ -15,17 +16,20 @@
  *   and goes by the rules for this machine; one without a port, or naming
  *   0.0.0.0 or [::], is ignored and named in refusals.
  * - `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` (either case) name the proxy
- *   the guard forwards through, as most command-line tools read them. The
- *   guard opens a tunnel through it to the address it judged, so the proxy
- *   never looks a name up again.
+ *   the guard forwards through, as most command-line tools read them: an
+ *   `http://` or `socks5://` one. The guard opens a tunnel through it to the
+ *   address it judged, so the proxy never looks a name up again.
  * - `PIXELCHECK_UPSTREAM_RESOLVES=1` hands that proxy the name instead, so
  *   it looks the name up itself: for a proxy that allows tunnels only to
  *   names or to port 443, or a machine that cannot look names up. The
  *   proxy must then refuse private and local addresses itself.
+ * - `PIXELCHECK_USE_SYSTEM_PROXY=1` takes the proxy from the network
+ *   settings of macOS or Windows when no proxy variable is set.
  *
  * Cloud metadata endpoints stay blocked under every setting.
  */
-import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine } from "../url-guard.js";
+import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine } from "./host-class.js";
+import { isOwnAddress } from "./own-addresses.js";
 
 export interface HostRule {
   /** Lower-case hostname, IPv4 address, or bracketed IPv6 address, as `URL.hostname` gives it. */
@@ -57,6 +61,24 @@ export interface NetGuardPolicy {
    * judged, and does not send a name this machine could not look up.
    */
   upstreamResolves?: boolean;
+  /**
+   * PIXELCHECK_USE_SYSTEM_PROXY=1: with no proxy variable set, use the proxy
+   * of the system's network settings (macOS and Windows; system-proxy.ts).
+   */
+  useSystemProxy?: boolean;
+  /**
+   * The addresses the user wrote for a run ({@link writtenRules}): open to
+   * every request of the run, on their port, whatever kind they are.
+   */
+  written?: HostRule[];
+  /**
+   * This is a run started by a command or the library, not an MCP tool call:
+   * nobody but the user chose where it starts, and messages speak of the
+   * environment instead of the MCP server's.
+   */
+  run?: true;
+  /** How long a plain request may sit idle, instead of the guard's own limit. */
+  idleLimitMs?: number;
 }
 
 /** Normalise a host the way `URL.hostname` does, or null when it is not a host. */
@@ -131,6 +153,48 @@ export function namesPort(rules: readonly HostRule[], host: string, port: number
   return rules.some((r) => r.host === h && r.port === port);
 }
 
+/**
+ * The rules for the http(s) URLs a user wrote: each opens its host on its
+ * port. One written without a port opens the host's ports 80 and 443, since
+ * a site often sends one to the other.
+ */
+export function writtenRules(urls: readonly string[]): HostRule[] {
+  const rules = new Map<string, HostRule>();
+  for (const raw of urls) {
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+    const host = url.hostname.replace(/\.+$/, "");
+    if (host === "") continue;
+    for (const port of url.port ? [Number(url.port)] : [80, 443]) rules.set(`${host}:${port}`, { host, port });
+  }
+  return [...rules.values()];
+}
+
+/** Whether `host` spells this machine itself: a loopback address, 0.0.0.0, [::], one of its own addresses, or a localhost name. */
+function spellsThisMachine(host: string): boolean {
+  const cls = classifyHost(host);
+  return (cls !== null && reachesThisMachine(cls)) || isOwnAddress(host);
+}
+
+/**
+ * Whether the user wrote `host:port` for this run. An address of this
+ * machine counts under each of its spellings, since the same server answers
+ * them (a page at 0.0.0.0:3000 calling localhost:3000); a name that only
+ * resolves to this machine counts as itself, since anyone can point a name
+ * here. Cloud metadata is refused before this is asked.
+ */
+export function isWritten(policy: NetGuardPolicy, host: string, port: number): boolean {
+  const h = host.toLowerCase().replace(/\.+$/, "");
+  return (policy.written ?? []).some(
+    (r) => r.port === port && (r.host === h || (spellsThisMachine(r.host) && spellsThisMachine(h))),
+  );
+}
+
 /** A proxy address as URL; a bare `host:port` is taken as http://. Undefined when empty or not a URL. */
 export function proxyUrl(value: string | undefined): URL | undefined {
   if (!value || value.trim() === "") return undefined;
@@ -149,6 +213,11 @@ export function proxyUrl(value: string | undefined): URL | undefined {
  * the proxy the user meant to set. The variable's name is the URL's path.
  */
 export const UNREADABLE_PROXY_SCHEME = "pixelcheck-unreadable:";
+
+/** Whether the guard can forward through this proxy. */
+export function chainable(proxy: URL): boolean {
+  return proxy.protocol === "http:" || proxy.protocol === "socks5:";
+}
 
 /**
  * A proxy variable as it is set: the upper-case name first, then the
@@ -262,6 +331,7 @@ export function policyFromEnv(): NetGuardPolicy & { invalidHosts: string[] } {
     allowHosts: rules,
     upstream: upstreamFromEnv(process.env),
     upstreamResolves: process.env.PIXELCHECK_UPSTREAM_RESOLVES === "1",
+    useSystemProxy: process.env.PIXELCHECK_USE_SYSTEM_PROXY === "1",
     invalidHosts: invalid,
   };
 }

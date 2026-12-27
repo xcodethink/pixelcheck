@@ -7,8 +7,7 @@
  * web — but it's user data leaving the machine and the operator must
  * give informed consent the first time it happens. After acknowledgment,
  * subsequent runs skip the prompt (consent persists in
- * ~/.pixelcheck/consent.json; legacy ~/.ai-browser-auditor/consent.json
- * still read for backward compat via AUDIT_HOME env var).
+ * consent.json in PixelCheck's folder, `PIXELCHECK_HOME` or ~/.pixelcheck).
  *
  * Resolution (in this order):
  *   1. Existing valid consent.json — silent skip

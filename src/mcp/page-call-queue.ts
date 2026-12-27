@@ -25,6 +25,7 @@
  */
 
 import { CallCancelledError } from "../core/call-scope.js";
+import { isFollowUp } from "./judgement-reply.js";
 import type { ToolRequirements } from "./registry.js";
 
 /** How many calls to tools that open pages run at once. */
@@ -32,6 +33,7 @@ export const MAX_PAGE_CALLS = 4;
 
 /** The part of a tool the queue reads. */
 export interface QueuedTool {
+  name?: string;
   requires?: Partial<ToolRequirements>;
 }
 
@@ -62,13 +64,19 @@ export class PageCallQueue {
   }
 
   /**
-   * Run `fn` for one call to `tool`: at once when the tool opens no page,
+   * Run `fn` for one call to `tool` with `args`: at once when it opens no
+   * page (the tool never does, or the call follows up on a judgement),
    * otherwise once a place is free. The place is given back when `fn`
    * settles. When `signal` aborts before the call gets a place, `fn` never
    * runs and the call fails with `CallCancelledError`.
    */
-  async run<T>(tool: QueuedTool, signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T> {
-    if (!opensPages(tool)) return fn();
+  async run<T>(
+    tool: QueuedTool,
+    signal: AbortSignal | undefined,
+    fn: () => Promise<T>,
+    args: Record<string, unknown> = {},
+  ): Promise<T> {
+    if (!opensPages(tool) || isFollowUp(tool.name, args)) return fn();
     await this.take(signal);
     try {
       return await fn();

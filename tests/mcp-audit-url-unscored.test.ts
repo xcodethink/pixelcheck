@@ -8,12 +8,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import * as os from "node:os";
 
 vi.mock("../src/core/persona.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/core/persona.js")>()),
-  resolvePersonasDir: () => os.tmpdir(),
-  loadPersonas: vi.fn(async () => new Map([["p", { id: "p", display_name: "P" }]])),
+  loadProjectPersonas: vi.fn(() => new Map([["p", { id: "p", display_name: "P" }]])),
 }));
 
 const runAudit = vi.hoisted(() => vi.fn());
@@ -38,7 +36,7 @@ function finished(unit: { scores: unknown[]; overall_score: number }, warnings: 
 }
 
 async function reply(): Promise<Record<string, unknown>> {
-  const res = await auditUrlTool.handler({ url: "https://example.com", persona: "p" });
+  const res = await auditUrlTool.handler({ url: "https://example.com", persona: "p", judge_by: "model" });
   return JSON.parse(res.content[0]!.text as string) as Record<string, unknown>;
 }
 

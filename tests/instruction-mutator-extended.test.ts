@@ -245,7 +245,7 @@ describe("generateMutations — with cost (LLM rewrite)", () => {
     expect(cost.value).toBeGreaterThan(0);
     expect(costGuardMock.checkBudget).toHaveBeenCalledTimes(1);
     expect(costGuardMock.recordUsage).toHaveBeenCalledWith(
-      "claude-haiku-4-5-20251001",
+      "claude-haiku-5-5",
       200,
       30,
     );
@@ -359,8 +359,9 @@ describe("generateMutations — with cost (LLM rewrite)", () => {
       max_tokens: number;
       system: string;
     };
-    expect(req.model).toBe("claude-haiku-4-5-20251001");
-    expect(req.max_tokens).toBe(256);
+    expect(req.model).toBe("claude-haiku-5-5");
+    // 256 for the rewrite, and room for the thinking before it.
+    expect(req.max_tokens).toBe(1_370);
     expect(req.system).toMatch(/browser automation expert/);
     const userContent = req.messages[0].content;
     expect(userContent).toMatch(/Click the elusive widget/);
@@ -382,8 +383,8 @@ describe("autoDiscoverSelectors", () => {
     );
     const stagehand = {
       observe: vi.fn(async () => [
-        { description: "Sign In button", selector: "#sign-in" },
-        { description: "Email input", selector: 'input[type="email"]' },
+        { description: "Sign In button", selector: "#sign-in", method: "click" },
+        { description: "Email input", selector: 'input[type="email"]', method: "click" },
       ]),
     };
     const result = await autoDiscoverSelectors("Click sign in", stagehand);
@@ -391,7 +392,7 @@ describe("autoDiscoverSelectors", () => {
     expect(stagehand.observe).toHaveBeenCalledWith({ instruction: "Click sign in" });
   });
 
-  it("returns the elements when every suggested action is a click", async () => {
+  it("returns the elements suggested for a click, and leaves out one without an action", async () => {
     vi.resetModules();
     const { autoDiscoverSelectors } = await import(
       "../src/core/instruction-mutator.js"
@@ -404,7 +405,7 @@ describe("autoDiscoverSelectors", () => {
       ]),
     };
     const result = await autoDiscoverSelectors("Click search", stagehand);
-    expect(result).toEqual(["#go", "#icon", "#help"]);
+    expect(result).toEqual(["#go", "#help"]);
   });
 
   it("returns nothing when any suggested action is not a click", async () => {
@@ -443,10 +444,10 @@ describe("autoDiscoverSelectors", () => {
     );
     const stagehand = {
       observe: vi.fn(async () => [
-        { description: "Some btn", selector: "#btn" },
-        { description: "no selector" },
-        { description: "empty", selector: "" },
-        { description: "another", selector: ".cta" },
+        { description: "Some btn", selector: "#btn", method: "click" },
+        { description: "no selector", method: "click" },
+        { description: "empty", selector: "", method: "click" },
+        { description: "another", selector: ".cta", method: "click" },
       ]),
     };
     const result = await autoDiscoverSelectors("x", stagehand);
@@ -460,7 +461,7 @@ describe("autoDiscoverSelectors", () => {
     );
     const stagehand = {
       observe: vi.fn(async () =>
-        Array.from({ length: 10 }, (_, i) => ({ selector: `#el-${i}` })),
+        Array.from({ length: 10 }, (_, i) => ({ selector: `#el-${i}`, method: "click" })),
       ),
     };
     const result = await autoDiscoverSelectors("x", stagehand);

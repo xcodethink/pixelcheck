@@ -105,6 +105,11 @@ const PAGES: Record<string, string> = {
   "/hidden-body": doc("Hidden on body", WIDE, "<style>body{overflow-x:hidden}</style>"),
   "/hidden-html": doc("Hidden on html", WIDE, "<style>html{overflow-x:hidden}</style>"),
   "/hidden-both": doc("Hidden on both", WIDE, "<style>html,body{overflow-x:hidden}</style>"),
+  "/wide": doc("Wide", WIDE),
+  "/hidden-both-axes": doc("Hidden", WIDE, "<style>body{overflow:hidden}</style>"),
+  "/clipped": doc("Clipped", WIDE, "<style>html{overflow-x:clip}</style>"),
+  "/body-scrolls": doc("Body scrolls", WIDE, "<style>html{overflow-x:hidden}body{overflow-x:auto}</style>"),
+  "/html-scrolls": doc("Html scrolls", WIDE, "<style>html{overflow-x:auto}</style>"),
   "/captioned-placeholders": doc("Gallery", `<h1>Gallery</h1>${placeholders("")}`, PLACEHOLDER_STYLE),
   "/pulsing-placeholders": doc("Gallery", `<h1>Gallery</h1>${placeholders("pulse")}`, PLACEHOLDER_STYLE),
 };
@@ -232,6 +237,39 @@ describe("overflow-x: hidden on html, on body or on both: the same layout", () =
   }, 30_000);
 });
 
+describe("layout.horizontal_scrollable: whether a visitor can scroll sideways to the rest", () => {
+  it.each([
+    ["/wide", true],
+    ["/html-scrolls", true],
+    ["/body-scrolls", true],
+    ["/hidden-body", false],
+    ["/hidden-html", false],
+    ["/hidden-both", false],
+    ["/hidden-both-axes", false],
+    ["/clipped", false],
+  ] as const)("%s: %s, as the mouse wheel finds it", async (p, scrollable) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+      await page.goto(at(p));
+      await page.mouse.move(200, 100);
+      await page.mouse.wheel(400, 0);
+      await page.waitForTimeout(300);
+      const moved = await page.evaluate(() => window.scrollX + document.body.scrollLeft);
+      expect(moved > 0).toBe(scrollable);
+    } finally {
+      await page.close();
+    }
+    const r = await see({ url: at(p), viewport: { width: 1280, height: 800 }, waitFor: "load", artifactsRoot: workspace, timeoutMs: 15_000 });
+    expect(r.layout).toMatchObject({ horizontal_overflow: true, horizontal_scrollable: scrollable });
+  }, 30_000);
+
+  it("is absent on a page no wider than the window", async () => {
+    const r = await see({ url: at("/quiet"), waitFor: "load", artifactsRoot: workspace, timeoutMs: 15_000 });
+    expect(r.layout).toMatchObject({ horizontal_overflow: false });
+    expect(r.layout).not.toHaveProperty("horizontal_scrollable");
+  }, 30_000);
+});
+
 describe("placeholder class names on finished content", () => {
   it("three captioned image placeholders do not hold the page as loading", async () => {
     const r = await see({ url: at("/captioned-placeholders"), artifactsRoot: workspace, timeoutMs: 15_000 });
@@ -283,20 +321,20 @@ describe("the change count, loaded through tsx", () => {
   // not exist in the page; the count must still start and be read there.
   it("sees a page that changes, and not one that does not", async () => {
     const mod = (await tsImport("../../src/core/page-capture.ts", import.meta.url)) as CaptureModule;
-    const check = async (page: Page, run: () => Promise<void>): Promise<boolean> => {
-      const start = await mod.startCaptureWatch(page, { url: page.url(), title: await page.title() });
+    const check = async (page: Page, run: () => Promise<void>): Promise<string> => {
+      const start = await mod.startCapture(page, page.url());
       expect(start.changes).not.toBeNull();
       await run();
-      return mod.changedSinceCaptureStart(page, start);
+      return mod.changeSinceCapture(page, start);
     };
     const page = await browser.newPage();
     try {
       await page.goto(at("/click-ticker"));
-      expect(await check(page, () => page.waitForTimeout(100))).toBe(false);
+      expect(await check(page, () => page.waitForTimeout(100))).toBe("none");
       expect(await check(page, async () => {
         await page.click("#go");
         await page.waitForTimeout(100);
-      })).toBe(true);
+      })).toBe("content");
     } finally {
       await page.close();
     }

@@ -20,7 +20,7 @@
  * convergence reasons and the catch path.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { Persona, ProjectConfig, Scenario } from "../src/core/types.js";
 
 // ─────────────────────────────────────────────────────────────
@@ -137,7 +137,8 @@ vi.mock("../src/core/abandoned-pages.js", () => ({
   pageAbandoned: (page: unknown) => hoisted.mockPageAbandoned(page),
 }));
 
-vi.mock("../src/core/critic.js", () => ({
+vi.mock("../src/core/critic.js", async (original) => ({
+  ...(await original<typeof import("../src/core/critic.js")>()),
   runCritic: (...args: unknown[]) => hoisted.mockRunCritic(...args),
 }));
 
@@ -1013,5 +1014,166 @@ describe("runAutonomousLoop — micro-replan escalate", () => {
       "stuck",
       "error",
     ]).toContain(result.agent_summary.convergence_reason);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────
+// How a run ends, and what it spends on the way
+// ─────────────────────────────────────────────────────────────
+
+describe("runAutonomousLoop — how a run ends, and what it spends", () => {
+  const step = (instruction: string) => ({ id: `p-${instruction}`, instruction, action_type: "act", reasoning: "why" });
+  const planOf = (id: string, ...instructions: string[]) => ({ plan: { id, reasoning: "", steps: instructions.map(step) } });
+  const failing = { step_id: "a", step_type: "act", status: "fail", duration_ms: 1, retries_used: 0, error: "not found" };
+
+  function config(agent: object, over: Partial<ProjectConfig> = {}): ProjectConfig {
+    return {
+      ...mkConfig(),
+      ...over,
+      agent: { default_max_actions: 50, default_replan_threshold: 3, default_max_replans: 1, criteria_check_interval: 1, dom_summary_max_elements: 50, ...agent },
+    } as ProjectConfig;
+  }
+
+  /** The first action reaches the goal, so the run ends with its final review. */
+  async function goalMetAtOnce() {
+    const conv = await import("../src/agent/convergence.js");
+    vi.mocked(conv.checkDomCriterion).mockResolvedValue(true);
+  }
+
+  /** The navigator does what each step of the plan says. */
+  function followThePlan(over: object = {}) {
+    mockNavigatorDecide.mockImplementation(async (input: unknown) => ({
+      instruction: (input as { planned_step: { instruction: string } }).planned_step.instruction,
+      action_type: "act", reasoning: "", confidence: 0.9, needs_replan: false, ...over,
+    }));
+  }
+
+  beforeEach(async () => {
+    const conv = await import("../src/agent/convergence.js");
+    for (const check of [conv.checkDomCriterion, conv.checkVisualCriterion]) {
+      vi.mocked(check).mockReset();
+      vi.mocked(check).mockResolvedValue(false);
+    }
+    vi.stubEnv("AUDIT_PLAN_CACHE_DISABLED", "1");
+    vi.stubEnv("AUDIT_MEMORY_DISABLED", "1");
+    followThePlan();
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("counts the final review as spent when its reply cannot be read", async () => {
+    const { CriticReplyError } = await import("../src/core/critic.js");
+    await goalMetAtOnce();
+    mockRunCritic.mockRejectedValue(new CriticReplyError("not JSON", 0.04));
+    const opts = makeOpts();
+    const result = await runAutonomousLoop(opts);
+    expect(opts.cost.value).toBeCloseTo(0.04);
+    expect(result.criticResults).toEqual([]);
+    expect(result.crashError).toBeUndefined();
+  });
+
+  it("does not count a final review that failed before it was answered", async () => {
+    await goalMetAtOnce();
+    mockRunCritic.mockRejectedValue(new Error("connection lost"));
+    const opts = makeOpts();
+    const result = await runAutonomousLoop(opts);
+    expect(opts.cost.value).toBe(0);
+    expect(result.agent_summary.convergence_reason).toBe("goal_met");
+  });
+
+  it("tries a failing step twice in other words, then makes one new plan, then gives up", async () => {
+    mockCreatePlan.mockResolvedValue(planOf("plan-1", "open pricing"));
+    mockRevisePlan.mockResolvedValue(planOf("plan-2", "use the search"));
+    mockExecuteStep.mockResolvedValue(failing);
+    let said = 0;
+    mockMicroReplan.mockImplementation(async () => ({ kind: "rewrite", replacement: step(`other words ${++said}`) }));
+
+    const result = await runAutonomousLoop(makeOpts({ config: config({ default_replan_threshold: 1 }) }));
+
+    const tried = mockNavigatorDecide.mock.calls.map(([input]) => (input as { planned_step: { instruction: string } }).planned_step.instruction);
+    expect(tried).toEqual([
+      "open pricing", "other words 1", "other words 2",
+      "use the search", "other words 3", "other words 4",
+    ]);
+    expect(mockRevisePlan).toHaveBeenCalledTimes(1);
+    expect(result.agent_summary).toMatchObject({ convergence_reason: "max_replans", plan_count: 2, total_actions: 6 });
+  });
+
+  it("leaves out a step the model says to skip and goes on with the next", async () => {
+    mockCreatePlan.mockResolvedValue(planOf("plan-1", "close the banner", "open pricing"));
+    mockExecuteStep.mockResolvedValueOnce(failing);
+    mockMicroReplan.mockResolvedValue({ kind: "skip", reason: "there is no banner" });
+    await goalMetAtOnce();
+
+    const result = await runAutonomousLoop(makeOpts({ config: config({ default_replan_threshold: 1 }) }));
+    expect(result.agent_summary).toMatchObject({ convergence_reason: "goal_met", plan_count: 1, total_actions: 2 });
+  });
+
+  it("asks the cheap model for other words, unless the run is set to spend the most", async () => {
+    mockExecuteStep.mockResolvedValue(failing);
+    mockRevisePlan.mockResolvedValue(planOf("plan-2"));
+    mockMicroReplan.mockResolvedValue({ kind: "escalate" });
+    const { models } = mkConfig();
+    for (const [cost_mode, model] of [["balanced", models.navigator_economy], ["max", models.replan]] as const) {
+      mockMicroReplan.mockClear();
+      await runAutonomousLoop(makeOpts({ config: config({ default_replan_threshold: 1 }, { cost_mode }) }));
+      expect(mockMicroReplan.mock.calls[0][1], cost_mode).toBe(model);
+    }
+  });
+
+  it("stops going round in circles: one new plan, then the end", async () => {
+    mockCreatePlan.mockResolvedValue(planOf("plan-1", "next", "next", "next", "next", "next"));
+    mockRevisePlan.mockResolvedValue(planOf("plan-2", "next", "next", "next"));
+    const result = await runAutonomousLoop(makeOpts({ config: config({}) }));
+    expect(result.agent_summary).toMatchObject({ convergence_reason: "max_replans", plan_count: 2, total_actions: 4 });
+  });
+
+  it("stops when the page never changes, long before the action limit", async () => {
+    mockCreatePlan.mockResolvedValue(planOf("plan-1", ...Array.from({ length: 40 }, (_, i) => `field ${i}`)));
+    const result = await runAutonomousLoop(makeOpts({ config: config({}) }));
+    expect(result.agent_summary).toMatchObject({ convergence_reason: "no_progress", total_actions: 9 });
+    expect(mockRevisePlan).not.toHaveBeenCalled();
+  });
+
+  it("stops as well when the page never changes and the navigator only asks for new plans", async () => {
+    followThePlan({ needs_replan: true });
+    let plans = 1;
+    mockRevisePlan.mockImplementation(async () => planOf(`plan-${++plans}`, `idea ${plans}`));
+    const result = await runAutonomousLoop(
+      makeOpts({ config: config({ default_replan_threshold: 1, default_max_replans: 100 }) }),
+    );
+    expect(result.agent_summary).toMatchObject({ convergence_reason: "no_progress", total_actions: 9 });
+    expect(mockExecuteStep).not.toHaveBeenCalled();
+  });
+
+  it("does not pay to check a visual criterion again once it is met", async () => {
+    const conv = await import("../src/agent/convergence.js");
+    vi.mocked(conv.checkVisualCriterion).mockResolvedValue(true);
+    vi.mocked(conv.checkDomCriterion).mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
+    mockCreatePlan.mockResolvedValue(planOf("plan-1", "one", "two", "three"));
+    const result = await runAutonomousLoop(
+      makeOpts({
+        config: config({}),
+        scenario: mkScenario({
+          success_criteria: [
+            { id: "looks", description: "looks right", verification: "visual" },
+            { id: "there", description: "is there", verification: "dom" },
+          ],
+        } as Partial<Scenario>),
+      }),
+    );
+    expect(result.agent_summary).toMatchObject({ convergence_reason: "goal_met", total_actions: 3 });
+    expect(conv.checkVisualCriterion).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the planner what earlier runs learned about the site", async () => {
+    vi.stubEnv("AUDIT_MEMORY_DISABLED", "");
+    agentMemoryState.lookupResult = [{ fact: "prices are behind the region picker" }];
+    await runAutonomousLoop(
+      makeOpts({ scenario: mkScenario({ hints: [{ condition: "always", suggestion: "accept cookies" }] } as Partial<Scenario>) }),
+    );
+    expect((mockCreatePlan.mock.calls[0][0] as { hints: unknown }).hints).toEqual([
+      { condition: "always", suggestion: "accept cookies" },
+      { condition: "applies to this site", suggestion: "prices are behind the region picker" },
+    ]);
   });
 });

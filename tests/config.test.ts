@@ -46,7 +46,7 @@ describe("loadProjectConfig", () => {
     expect(cfg.cost_mode).toBe("balanced");
     expect(cfg.budget_usd).toBe(3.0);
     expect(cfg.models.default).toBe("claude-sonnet-4-6");
-    expect(cfg.models.navigator_economy).toBe("claude-haiku-4-5-20251001");
+    expect(cfg.models.navigator_economy).toBe("claude-haiku-5-5");
   });
 
   it("rejects a config with non-URL base_url", () => {

@@ -8,6 +8,7 @@
  *  - Command introspection (extractCommands, extractGlobalOptions)
  */
 
+import { spawnSync } from "node:child_process";
 import { describe, it, expect } from "vitest";
 import { Command } from "commander";
 import {
@@ -286,5 +287,30 @@ describe("invalid shell type", () => {
     );
     expect((SUPPORTED_SHELLS as readonly string[]).includes("")).toBe(false);
     expect((SUPPORTED_SHELLS as readonly string[]).includes("csh")).toBe(false);
+  });
+});
+
+describe("generateCompletion — descriptions with shell characters", () => {
+  // Backslash, quote and brackets, in an option and in a command.
+  const tricky = "C:\\temp\\ it's [a] $(b) `c`";
+  const program = new Command("pixelcheck");
+  program.command("run").description(tricky).option("--out <dir>", tricky);
+
+  it("zsh: backslashes are escaped before quotes and brackets", () => {
+    const output = generateCompletion("zsh", program);
+    expect(output).toContain("[C:\\\\temp\\\\ it'\\''s \\[a\\] $(b) `c`]");
+  });
+
+  it.skipIf(spawnSync("zsh", ["-c", "exit 0"]).status !== 0)("zsh: the script parses", () => {
+    const check = spawnSync("zsh", ["-n"], { input: generateCompletion("zsh", program), encoding: "utf8" });
+    expect(check.stderr).toBe("");
+    expect(check.status).toBe(0);
+  });
+
+  it("fish: a backslash cannot swallow the closing quote", () => {
+    const endsInBackslash = new Command("pixelcheck");
+    endsInBackslash.command("run").description("ends in \\");
+    expect(generateCompletion("fish", endsInBackslash)).toContain("-d 'ends in \\\\'");
+    expect(generateCompletion("fish", program)).toContain("-d 'C:\\\\temp\\\\ it\\'s [a] $(b) `c`'");
   });
 });

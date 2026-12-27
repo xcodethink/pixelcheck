@@ -9,6 +9,9 @@
  * substituted against each persona once so we probe the realistic permutations.
  */
 
+import { probeThroughGuard } from "./net-guard/probe.js";
+import type { RunGuard } from "./net-guard/run-guard.js";
+import { currentNetGuard } from "./net-guard/scope.js";
 import { substituteTemplate } from "./scenario.js";
 import type { Persona, Scenario } from "./types.js";
 
@@ -28,6 +31,42 @@ export interface PreflightOptions {
   timeoutMs?: number;
   /** Stripe / store secrets to substitute */
   stripeSecrets?: Record<string, string>;
+  /**
+   * The run's network guard, and the addresses it opens for a unit: each URL,
+   * and each address it redirects to, is asked for only when the guard would
+   * let the browser open it.
+   */
+  guard?: { run: RunGuard; urls: (scenario: Scenario, persona: Persona) => readonly string[] };
+}
+
+/**
+ * Ask for `url` and follow its redirects. Behind a network guard the request
+ * goes through it, and `refused` says why it turned an address down.
+ */
+async function probe(
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<{ status: number } | { refused: string }> {
+  if (currentNetGuard()) return probeThroughGuard(url, { headers, timeoutMs });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const res = await fetch(url, {
+    method: "GET",
+    signal: controller.signal,
+    redirect: "follow",
+    headers,
+  });
+  clearTimeout(timer);
+  return { status: res.status };
+}
+
+function behindGuard<T>(
+  guard: NonNullable<PreflightOptions["guard"]>,
+  { scenario, persona }: { scenario: Scenario; persona: Persona },
+  ask: () => Promise<T>,
+): Promise<T> {
+  return guard.run.run({ persona, scenarioId: scenario.id, urls: () => guard.urls(scenario, persona) }, ask);
 }
 
 /**
@@ -42,6 +81,7 @@ export async function preflightUrls(
 
   // Collect unique (url, scenarioId, personaId, stepId) tuples
   const targets = new Map<string, UrlIssue>();
+  const unitOf = new Map<UrlIssue, { scenario: Scenario; persona: Persona }>();
   for (const { scenario, persona } of matrix) {
     for (const step of scenario.steps ?? []) {
       if (step.type !== "visit") continue;
@@ -58,13 +98,15 @@ export async function preflightUrls(
       // an unauthenticated preflight probe and isn't a scenario bug.
       if (/\/admin(\b|\/)/.test(url)) continue;
       const key = `${url}|${scenario.id}|${persona.id}|${step.id}`;
-      targets.set(key, {
+      const issue: UrlIssue = {
         url,
         scenario: scenario.id,
         persona: persona.id,
         step: step.id,
         status: 0,
-      });
+      };
+      targets.set(key, issue);
+      unitOf.set(issue, { scenario, persona });
     }
   }
 
@@ -96,15 +138,15 @@ export async function preflightUrls(
     while (attempt < maxAttempts) {
       attempt++;
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeout);
-        const res = await fetch(target.url, {
-          method: "GET",
-          signal: controller.signal,
-          redirect: "follow",
-          headers,
-        });
-        clearTimeout(timer);
+        const ask = () => probe(target.url, headers, timeout);
+        const res = await (opts.guard ? behindGuard(opts.guard, unitOf.get(target)!, ask) : ask());
+        if ("refused" in res) {
+          // Asking again gets the same answer.
+          target.status = "error";
+          target.message = res.refused;
+          issues.push(target);
+          break;
+        }
 
         target.status = res.status;
         if (res.status >= 400) {

@@ -10,15 +10,13 @@
  * alone is relied on.
  */
 
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { promisify } from "node:util";
 
 import { CallCancelledError, callSignal } from "../call-scope.js";
 import { getLogger } from "../logger.js";
+import { groupLeaders } from "../process-identity.js";
 
 const log = getLogger("browser.cancel");
-const execFileAsync = promisify(execFile);
 
 /** How long a cancelled browser gets to close before its process group is killed. */
 export const CLOSE_GRACE_MS = 500;
@@ -51,6 +49,14 @@ export async function waitAtMost(closing: Promise<unknown>, limitMs: number = CL
     }),
   ]);
   clearTimeout(timer);
+}
+
+/** The browsers being closed because their call was cancelled. */
+const closingOnCancel = new Set<Promise<void>>();
+
+/** Resolves when no browser is being closed because of a cancel any more. Never rejects. */
+export async function cancelledBrowsersClosed(): Promise<void> {
+  while (closingOnCancel.size > 0) await Promise.all(closingOnCancel);
 }
 
 /** The launch marker of each browser launched inside a call, for a close that hangs. */
@@ -100,7 +106,8 @@ export async function closeOnCallCancel<T>(launched: T, marker: string | undefin
     throw new CallCancelledError(signal.reason);
   }
   const onAbort = (): void => {
-    void closeNow(launched, marker);
+    const closing = closeNow(launched, marker).finally(() => closingOnCancel.delete(closing));
+    closingOnCancel.add(closing);
   };
   signal.addEventListener("abort", onAbort, { once: true });
   // A Browser says "disconnected" when it goes; a persistent context says "close".
@@ -137,44 +144,43 @@ export async function closeNow(
     }),
   ]);
   clearTimeout(timer);
-  if (closed || !marker || process.platform === "win32") return;
+  if (closed || !marker) return;
   await killProcessGroup(marker);
 }
 
 /**
- * Kill, with SIGKILL, the process group led by the process whose command
- * line carries `marker`. Only a group leader is killed, so a renderer or
- * any other process that merely mentions the marker is never taken for
- * the browser. Returns whether a group was killed. Never throws.
+ * The pid of the browser launched with `marker`: the process whose command
+ * line, or its marks, carry it and that leads its process group. A renderer or any other
+ * process that merely mentions the marker leads none, so it is never taken
+ * for the browser. Null when there is none, and on Windows. Never throws.
  */
-export async function killProcessGroup(marker: string): Promise<boolean> {
-  let stdout: string;
+export async function launchedPid(marker: string): Promise<number | null> {
+  if (process.platform === "win32") return null;
   try {
-    ({ stdout } = await execFileAsync("ps", ["-A", "-o", "pid=,pgid=,args="], {
-      maxBuffer: 32 * 1024 * 1024,
-    }));
+    // Process 1 leads the group of everything in a container.
+    return (await groupLeaders()).find(({ pid, words }) => pid > 1 && words.includes(marker))?.pid ?? null;
   } catch (err) {
     log.warn({ err: err instanceof Error ? err.message : String(err) }, "could not list processes");
+    return null;
+  }
+}
+
+/**
+ * Kill, with SIGKILL, the process group of the browser launched with
+ * `marker`. Returns whether a group was killed. Never throws.
+ */
+export async function killProcessGroup(marker: string): Promise<boolean> {
+  const pgid = await launchedPid(marker);
+  if (pgid === null) return false;
+  try {
+    process.kill(-pgid, "SIGKILL");
+    log.info({ pgid }, "killed a browser that did not close");
+    return true;
+  } catch (err) {
+    log.warn(
+      { pgid, err: err instanceof Error ? err.message : String(err) },
+      "could not kill a browser that did not close",
+    );
     return false;
   }
-  for (const line of stdout.split("\n")) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    if (!m) continue;
-    const pid = Number(m[1]);
-    const pgid = Number(m[2]);
-    if (pid !== pgid || pgid <= 1) continue;
-    if (!m[3]!.split(/\s+/).includes(marker)) continue;
-    try {
-      process.kill(-pgid, "SIGKILL");
-      log.info({ pgid }, "killed a browser that did not close");
-      return true;
-    } catch (err) {
-      log.warn(
-        { pgid, err: err instanceof Error ? err.message : String(err) },
-        "could not kill a browser that did not close",
-      );
-      return false;
-    }
-  }
-  return false;
 }

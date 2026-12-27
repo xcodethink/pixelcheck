@@ -7,14 +7,13 @@
  * viewport, locale and timezone while its reply named the persona as if
  * it had been applied. `audit_url` and `explore_url` fell back to another
  * persona without saying so. The calls still run the same way; the reply
- * now ends with a text block that says what was used and which ids exist.
+ * now ends with a text block that says what was used and which ids exist,
+ * and the result no longer names the persona that was not applied.
  */
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import * as os from "node:os";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  dir: "",
   personas: new Map<string, unknown>(),
   loadError: undefined as Error | undefined,
 }));
@@ -22,8 +21,7 @@ const state = vi.hoisted(() => ({
 // Partial: the default-persona rule stays real, only the disk access is faked.
 vi.mock("../src/core/persona.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/core/persona.js")>()),
-  resolvePersonasDir: () => state.dir,
-  loadPersonas: vi.fn(async () => {
+  loadProjectPersonas: vi.fn(() => {
     if (state.loadError) throw state.loadError;
     return state.personas;
   }),
@@ -50,7 +48,7 @@ import {
   resolvePersonaWithNotice,
   withPersonaNotice,
 } from "../src/mcp/helpers.js";
-import { textResult } from "../src/mcp/result.js";
+import { textResult, type ToolContent, type ToolResult } from "../src/mcp/result.js";
 import { seeTool } from "../src/mcp/tools/see.js";
 import { actTool } from "../src/mcp/tools/act.js";
 import { extractTool } from "../src/mcp/tools/extract.js";
@@ -60,6 +58,7 @@ import { diagnoseTool } from "../src/mcp/tools/diagnose.js";
 import { auditUrlTool } from "../src/mcp/tools/audit-url.js";
 import { exploreUrlTool } from "../src/mcp/tools/explore-url.js";
 import type { Persona } from "../src/core/types.js";
+import { textOf } from "./helpers/reply-text.js";
 
 const JP = {
   id: "jp-japanese-pro-desktop",
@@ -77,12 +76,17 @@ const NOT_FOUND =
   "list_personas describes them.";
 
 beforeEach(() => {
-  state.dir = os.tmpdir();
   state.personas = new Map<string, unknown>([
     [VN.id, VN],
     [JP.id, JP],
   ]);
   state.loadError = undefined;
+  // The primitives that call a model are the ones replaced here.
+  vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("loadPersonaHints", () => {
@@ -102,8 +106,8 @@ describe("loadPersonaHints", () => {
     });
   });
 
-  it("keeps the bare id hint for an unknown id and says what was used instead", async () => {
-    expect(await loadPersonaHints("ghost")).toEqual({ hints: { id: "ghost" }, notice: NOT_FOUND });
+  it("gives no hints for an unknown id and says what was used instead", async () => {
+    expect(await loadPersonaHints("ghost")).toEqual({ notice: NOT_FOUND });
   });
 
   it("quotes the caller's id and cuts a long one short", async () => {
@@ -113,12 +117,12 @@ describe("loadPersonaHints", () => {
     expect((await loadPersonaHints(long)).notice).toContain(`Persona "${"x".repeat(79)}…" was not found`);
   });
 
-  it("says so when the persona folder does not exist", async () => {
-    state.dir = "/nonexistent/personas-folder";
+  it("says so when there are no personas at all, not even the bundled ones", async () => {
+    state.loadError = new Error("Personas directory not found: ./personas");
     const r = await loadPersonaHints("ghost");
-    expect(r.hints).toEqual({ id: "ghost" });
+    expect(r.hints).toBeUndefined();
     expect(r.notice).toBe(
-      'Persona "ghost" was not found: the persona folder /nonexistent/personas-folder does not exist, ' +
+      'Persona "ghost" could not be loaded (Personas directory not found: ./personas), ' +
         "so this call used no persona: locale en-US, timezone UTC, and viewport 1280x800 unless the call set one.",
     );
   });
@@ -126,7 +130,7 @@ describe("loadPersonaHints", () => {
   it("says so when the personas cannot be loaded", async () => {
     state.loadError = new Error("Duplicate persona id \"x\" in a.yaml and b.yaml");
     const r = await loadPersonaHints(JP.id);
-    expect(r.hints).toEqual({ id: JP.id });
+    expect(r.hints).toBeUndefined();
     expect(r.notice).toBe(
       `Persona "${JP.id}" could not be loaded (Duplicate persona id "x" in a.yaml and b.yaml), ` +
         "so this call used no persona: locale en-US, timezone UTC, and viewport 1280x800 unless the call set one.",
@@ -139,7 +143,7 @@ describe("loadPersonaHints", () => {
       "Invalid persona broken.yaml:\n  - viewport.width: Expected number, received string\n  - locale: Required",
     );
     const r = await loadPersonaHints(JP.id);
-    expect(r.hints).toEqual({ id: JP.id });
+    expect(r.hints).toBeUndefined();
     expect(r.notice).toBe(
       `Persona "${JP.id}" could not be loaded (Invalid persona broken.yaml: ` +
         "viewport.width: Expected number, received string; locale: Required), " +
@@ -194,7 +198,7 @@ describe("withPersonaNotice", () => {
 });
 
 describe("every page tool says when its persona was not found", () => {
-  const cases: Array<[string, (args: Record<string, unknown>) => Promise<{ content: Array<{ text: string }> }>, Record<string, unknown>]> = [
+  const cases: Array<[string, (args: Record<string, unknown>) => Promise<ToolResult<ToolContent>>, Record<string, unknown>]> = [
     ["see", seeTool.handler, { url: "https://example.com" }],
     ["act", actTool.handler, { url: "https://example.com", steps: [] }],
     ["extract", extractTool.handler, { url: "https://example.com", instruction: "title" }],
@@ -204,7 +208,7 @@ describe("every page tool says when its persona was not found", () => {
 
   it.each(cases)("%s", async (_name, handler, args) => {
     const res = await handler({ ...args, persona: "ghost" });
-    expect(res.content.at(-1)!.text).toBe(NOT_FOUND);
+    expect(textOf(res.content.at(-1))).toBe(NOT_FOUND);
     const ok = await handler({ ...args, persona: JP.id });
     expect(ok.content).toHaveLength(1);
   });
@@ -214,12 +218,12 @@ describe("every page tool says when its persona was not found", () => {
       a: { url: "https://example.com", persona: "ghost" },
       b: { url: "https://example.org", persona: JP.id },
     });
-    expect(res.content.at(-1)!.text).toBe(`Side a: ${NOT_FOUND}`);
+    expect(textOf(res.content.at(-1))).toBe(`Side a: ${NOT_FOUND}`);
     const both = await compareTool.handler({
       a: { url: "https://example.com", persona: "ghost" },
       b: { url: "https://example.org", persona: "ghost" },
     });
-    expect(both.content.at(-1)!.text).toBe(`Side a: ${NOT_FOUND}\nSide b: ${NOT_FOUND}`);
+    expect(textOf(both.content.at(-1))).toBe(`Side a: ${NOT_FOUND}\nSide b: ${NOT_FOUND}`);
   });
 });
 
@@ -245,7 +249,7 @@ describe("audit_url and explore_url say which persona they used instead", () => 
     ["audit_url", auditUrlTool.handler],
     ["explore_url", exploreUrlTool.handler],
   ])("%s", async (_name, handler) => {
-    const args = { url: "https://example.com", goal: "sign up" };
+    const args = { url: "https://example.com", goal: "sign up", judge_by: "model" };
     const res = await handler({ ...args, persona: "ghost" });
     expect(runAudit.mock.calls.at(-1)![0].matrix[0].personaId).toBe(JP.id);
     expect(res.content.at(-1)!.text).toBe(fellBack);

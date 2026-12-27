@@ -148,10 +148,26 @@ A proxy variable (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, or their lower-case
 forms) holds a value that is not an address: a port above 65535, two
 addresses joined by a comma, a space inside the host. The network guard does
 not skip it and go around the proxy, so pages that would need it fail and the
-reply names the variable. Set it to one `http://` proxy, such as
-`http://proxy.example:8080`, or leave it empty, in the server's environment,
+reply names the variable. Set it to one `http://` or `socks5://` proxy, such
+as `http://proxy.example:8080`, or leave it empty, in the server's environment,
 and restart the server. Pages on this machine and hosts in `NO_PROXY` still
 open.
+
+### A `socks5://` proxy "did not answer as a SOCKS5 proxy does" or "did not accept the user name and password"
+
+The first means that something else listens at that address: many proxy
+programs have one port for HTTP and one for SOCKS5. Write an HTTP proxy as
+`http://host:port`. For the second, check the login in the proxy's address,
+`socks5://user:password@host:port`; characters such as `@`, `:` and `/` in it
+must be percent-encoded (`@` is `%40`). When the reply says that the proxy
+"could not connect there", the proxy works and the site did not answer it.
+
+### The proxy in the network settings "is chosen by a configuration script"
+
+`PIXELCHECK_USE_SYSTEM_PROXY=1` is set, and macOS or Windows chooses its proxy
+with a PAC file or by automatic discovery, which PixelCheck does not run. Ask
+which proxy that is, and set `HTTPS_PROXY` and `HTTP_PROXY` to it in the
+server's environment.
 
 ### A page "did not resolve to an address"
 
@@ -175,52 +191,64 @@ Ask the agent to call the `doctor` tool with `fix: true`, or run
 faster than a tool call. `headless: false` needs the full Chromium as well:
 `npx pixelcheck install --headed`.
 
+### `Firefox is not installed`, `WebKit is not installed`
+
+A call asked for `browser: "firefox"` or `browser: "webkit"`. Run
+`npx pixelcheck install firefox` (or `webkit`) in a terminal and call again;
+the server need not be restarted. PixelCheck never downloads them by itself.
+Without `browser` the page opens in Chromium.
+
+### `WebKit opens only pages on localhost and on hosts in PIXELCHECK_ALLOW_HOSTS`
+
+The network guard cannot cover WebKit fully, so WebKit opens only pages of
+this machine and of hosts you name ([SECURITY.md](../SECURITY.md)). For a
+site you trust, such as your staging server, add its host in the MCP server's
+environment and restart it: `PIXELCHECK_ALLOW_HOSTS=staging.example.com`.
+`PIXELCHECK_ALLOW_PRIVATE=1` does not change this. Leave out `browser` to
+open the page in Chromium.
+
 ### `The browser could not start` or `The browser did not start within …`
 
 The browser is installed but crashed, hung or could not be run, so no page
 was opened. Ask the agent to call the `doctor` tool, or run
 `npx pixelcheck doctor`: its `Browser launch` line shows Playwright's own
 error. On Linux the usual cause is a missing system library;
-`npx playwright install-deps chromium` adds them. An error such as
+`npx playwright install-deps chromium` (or `firefox`, `webkit`) adds them. An error such as
 `spawn ENOEXEC` or `spawn Unknown system error -88` means the browser's
 file is damaged, often by an install that stopped part-way:
 `npx pixelcheck install`, or `doctor` with `fix: true`, installs it again.
 
 ### A tool says `ANTHROPIC_API_KEY` is missing
 
-`see`, `act` with fixed steps, `doctor` and the list tools need no key. The
-others call a model and need `ANTHROPIC_API_KEY` in the server's
-environment, set in the client's configuration (the README shows where for
-each client). A key exported in your shell reaches the server only when the
+Only `calibrate_critic`, and the `act` and `note` steps of `act`, need
+`ANTHROPIC_API_KEY`. `judge`, `compare`, `diagnose`, `extract`, `audit_url`
+and `explore_url` ask for it only when the call says `judge_by: "model"` or
+the server has `PIXELCHECK_JUDGE_BY=model`; leave that out and the AI that
+calls them does the review or the audit. To use a key, set it in the server's environment, in the
+client's configuration (the README shows where for each client). A key exported in your shell reaches the server only when the
 client itself was started from that shell; a desktop app opened from the
 Dock or the Start menu does not see it.
 
 ## API + auth errors
 
-### `Missing required environment variables: ANTHROPIC_API_KEY`
+### `ANTHROPIC_API_KEY is not set, and this run needs a model for …`
 
-The auditor needs an Anthropic API key for every step that calls Claude
-(see / judge / compare / extract / act / audit_url). v1.0 friendly catch
-already prints the remedy:
+`pixelcheck run` needs a key for the steps `act`, `extract`, `observe`,
+`assert_visual` and `computer_use`, and for autonomous scenarios. The message
+names the scenarios and steps, and no browser was opened. Either:
 
-```
-[pixelcheck] ANTHROPIC_API_KEY not set.
-  Get a key at https://console.anthropic.com → set ANTHROPIC_API_KEY=sk-ant-...
-  Run `pixelcheck doctor` to verify your environment.
-```
-
-Set the key in your shell:
+- run the scenarios that need none: `pixelcheck run --scenario <id>`;
+- let your AI assistant do the audit, with the MCP tool `audit_url`, which
+  needs no key;
+- or set a key:
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-api03-...
+export ANTHROPIC_API_KEY=sk-ant-...
 pixelcheck run
 ```
 
-For a project-local override, create `.env` (gitignored — see [.gitignore](../.gitignore)):
-
-```
-ANTHROPIC_API_KEY=sk-ant-api03-...
-```
+To set it for one project, write the same line without `export` into a `.env`
+file there, and keep that file out of git.
 
 The command line loads it automatically; a variable already set in the
 shell wins over the file. Two kinds of variable are not taken from a
@@ -239,16 +267,17 @@ Your API key is set but rejected. Causes:
 | Key is for a different Anthropic account / org | Verify at [console.anthropic.com → API Keys](https://console.anthropic.com/settings/keys) |
 | Key was revoked | Generate a new key |
 | Key is correct but billing issue | Check console for "payment failed" banner |
-| Key is correct but the `claude-sonnet-4-6` / `claude-opus-4-6` model not enabled on your tier | Try `--model claude-haiku-4-5-20251001` (cheaper, more accessible) |
+| Key is correct but a default model is not enabled on your tier | Name a model your key can use under `models:` in `config.yaml`, for example `critic: claude-haiku-5-5` |
 
 ### `429 Rate limit exceeded`
 
 Hit your tier's RPM / TPM cap. Two paths:
 
 1. **Reduce concurrency**: `pixelcheck run --concurrency 1`
-2. **Use a slower model**: `--model claude-haiku-4-5-20251001` has higher rate limits
+2. **Use a model with a higher limit**: under `models:` in `config.yaml`, for example `critic: claude-haiku-5-5`
 
-The auditor doesn't auto-retry on 429 (avoids billing surprises). Re-run after a few minutes.
+PixelCheck has already tried three times, waiting in between, when you see
+this. Run again after a few minutes.
 
 ### `request to api.anthropic.com failed, reason: self-signed certificate in certificate chain`
 
@@ -271,17 +300,18 @@ You answered "n" / "no" / empty at the first-run consent prompt. Either:
 
 - Re-run and answer "y" if you accept that data goes to Anthropic
   Claude API (read [PRIVACY.md](../PRIVACY.md) first if unsure)
-- Or use `AUDIT_AUTO_CONSENT=1` in non-interactive contexts (CI / MCP)
-- Or stop using vision-based steps — pure deterministic audits (`assert_a11y` /
-  `assert_visual_diff`) don't trigger the prompt
+- Or set `AUDIT_AUTO_CONSENT=1` where nobody can answer, such as in CI
+- Or run only scenarios whose steps need no model, such as `visit`,
+  `wait_for`, `assert_dom`, `assert_a11y` and `screenshot`: nothing is sent,
+  and nothing is asked
 
 ### `Project directory not found: <path>`
 
 `--project <dir>` resolves config / scenarios / personas from a project
 directory. The path must exist + contain `config.yaml` + `scenarios/`.
-Run `pixelcheck doctor --projectDir <path>` to diagnose.
+Run `pixelcheck doctor` in that folder to see what is missing.
 
-### `Scenario file failed validation: ...`
+### `Invalid scenario <file>: …`
 
 Your scenario YAML has a schema error. The error message points to the
 specific field. Common ones:
@@ -296,30 +326,29 @@ specific field. Common ones:
 `pixelcheck run --dry-run` validates without executing — useful for
 iterating scenario YAML quickly.
 
-### `BudgetExceededError: run-usd $X.XX exceeds limit $Y.YY`
+### `Cost guard tripped: … exceeds limit …`
 
-Cost guard ([ADR-008](decisions/ADR-008-cost-guard.md)) intentionally stopped further LLM calls. Already-completed
-units are saved. To continue:
+A run or a day reached its limit, and no further model call is made
+([ADR-008](decisions/ADR-008-cost-guard.md)). The units that were done are in
+the report. The message names the variable that raises the limit, for example:
 
 ```bash
-pixelcheck run --budget 10.0      # bump per-run budget cap
+AUDIT_COST_MAX_RUN_USD=10 pixelcheck run --budget 10
 ```
 
-Or set env caps (`AUDIT_COST_MAX_RUN_USD` / `AUDIT_COST_MAX_DAILY_USD`).
+`--budget` alone does not raise it: that option only keeps new units from
+starting.
 
 The daily ledger is at `~/.pixelcheck/cost-ledger.json` — see
 your spending: `cat ~/.pixelcheck/cost-ledger.json`.
 
-### `axe-core not available after injection`
+### `axe-core failed: …`
 
-Playwright failed to inject axe-core into the page (CSP issue, page
-already navigated away, etc). The `assert_a11y` step gracefully returns
-with status `warn` instead of crashing the audit. To diagnose:
-
-1. Check the per-step `output` field in `audit.json` for the underlying error
-2. If site has strict CSP, see if `addScriptTag` is permitted; some sites need a
-   different injection path (open an issue if you hit this)
-3. Try `--headed` to watch what the browser does
+The accessibility check could not run in the page, most often because the page
+went elsewhere while it ran. The `assert_a11y` step ends with a warning, or
+fails when it is `critical`, and has no findings: this is not a pass. The
+step's `output` in `audit.json` has the reason. A `wait_for` step before it
+helps when the page is still loading or redirecting.
 
 ---
 
@@ -348,9 +377,10 @@ Page is slower than the step's timeout, or the selector is wrong:
 
 ```yaml
 # Increase per-step timeout
-- type: click
-  selector: "[data-testid=submit]"
-  timeout_ms: 60000
+- id: results
+  type: wait_for
+  selector: "[data-testid=results]"
+  timeout: 60000
 ```
 
 For semantic / NL steps that resolve to a selector at runtime (`act`),
@@ -375,17 +405,18 @@ does not respond.
 Page took a screenshot before render finished. Two fixes:
 
 ```yaml
-- type: visit
+- id: open
+  type: visit
   url: https://example.com
-  wait_until: networkidle    # default is 'load'; networkidle waits longer
+  wait_until: networkidle    # the default, domcontentloaded, is earlier
 
-- type: wait
-  ms: 2000                   # explicit wait
+- id: drawn
+  type: wait_for
+  selector: main             # or `ms: 2000` for a fixed time
 
-- type: screenshot
+- id: picture
+  type: screenshot
 ```
-
-Or use `assert_a11y` / `see` which include built-in stability gates ([ADR-009](decisions/ADR-009-concurrency-safety.md)).
 
 ### `Video was not recorded: ffmpeg is missing`
 
@@ -409,12 +440,6 @@ failed the audit instead, with `Executable doesn't exist at
 (for example Windows on Arm). Audits there run without video;
 `pixelcheck install` cannot change that.
 
-### `file-lock cross-process race` flake
-
-A known flake in early versions. **Fixed in v1.0** via `vitest.integration.config.ts`
-(forks pool). If you see this in v1.0 output, file an issue with the
-full `--trace` output.
-
 ---
 
 ## Reports + output errors
@@ -432,14 +457,8 @@ restart the server.
 
 ### `audit.pdf` is missing
 
-PDF generation needs Chromium spawn — slower than HTML / JSON. Default
-is ON; if you skipped it via `--no-pdf` and want it back:
-
-```bash
-pixelcheck run --pdf
-```
-
-If `--pdf` is set but PDF still missing, check:
+Every run writes one unless you pass `--no-pdf`. If it is missing all the
+same, check:
 
 1. Run logs for `[reporter-pdf] failed: ...`
 2. Available disk space (PDFs are ~500KB each)
@@ -485,19 +504,17 @@ Common SARIF upload errors:
 
 | Error | Fix |
 |---|---|
-| `Schema validation: 'helpUri' must be valid URL` | Already fixed in v1.0 — pin to v1.0.0+ |
 | `category` mismatch with prior upload | The upload action's `category` must match across runs; pin it explicitly |
 | File too large | SARIF can grow with 1000+ issues; split via `assert_a11y` exclusions |
 
-See [docs/integration/sarif-upload-verified.md](integration/sarif-upload-verified.md) for the full SOP.
+See [How GitHub shows the SARIF file](integration/sarif-upload-verified.md) for what to expect there.
 
-### `audit.junit.xml` rejected by Jenkins / GitLab
+### `junit.xml` rejected by Jenkins / GitLab
 
 JUnit format is permissive across consumers, but some require:
 
 - A `<testsuite>` wrapper element (we emit one)
-- Exit code 1 if any `<failure>` (we honor `--min-score`)
-- Filename `*.junit.xml` (we use this; rename if your CI expects `TEST-*.xml`)
+- A certain file name: ours is `junit.xml`; rename it if your CI expects `TEST-*.xml`
 
 ### Sticky PR comment gets duplicated on each run
 
@@ -506,7 +523,7 @@ field across runs. If you change the header, it posts a new comment.
 Pin it:
 
 ```yaml
-- uses: marocchino/sticky-pull-request-comment@v2
+- uses: marocchino/sticky-pull-request-comment@v4
   with:
     header: pixelcheck-diff   # exact same string every run
     path: diff.md
@@ -531,8 +548,8 @@ Possible causes:
 
 | Cause | Fix |
 |---|---|
-| Many vision calls (every step has `screenshot` + `see`) | Reduce screenshot frequency; use `see` only on key pages |
-| Computer Use loops without escape | Set `--budget 2.0` to force termination |
+| Many steps with a model | Use `assert_visual` only on the pages that matter, and `assert_dom` where a fixed check is enough |
+| Computer Use steps that go round in circles | Lower `max_iterations` on the step (default 15) |
 | Slow target site (3-5s per page load) | Pre-warm via `wait_until: load` instead of `networkidle` |
 | Stagehand cold-start (~5s) | One per audit run; multi-step audits amortize this |
 
@@ -582,4 +599,4 @@ Chromium + Stagehand + multiple parallel units can spike. Mitigations:
 
 ---
 
-**Last updated**: 2026-05-02
+**Last updated**: 2026-12-27

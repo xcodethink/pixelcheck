@@ -514,7 +514,7 @@ describe("renderExplainText", () => {
     const text = lines.join("\n");
 
     // Japanese locale should use translated labels
-    expect(text).toContain("\u30C7\u30A3\u30E1\u30F3\u30B7\u30E7\u30F3"); // "dimension" in ja
+    expect(text).toContain("\u8A55\u4FA1\u9805\u76EE"); // "dimension" in ja
   });
 
   it("shows tip with valid index range when query misses", () => {
@@ -607,5 +607,25 @@ describe("runExplain — edge cases", () => {
     expect(result.matched_issues).toHaveLength(1);
     expect(result.matched_issues[0]!.dimension).toBeUndefined();
     expect(result.matched_issues[0]!.description).toBe("Generic issue without dimension");
+  });
+});
+
+describe("explain without a query", () => {
+  it("lists every issue with the index that explains it, and the way to do so", () => {
+    const result = runExplain(undefined, makeAuditFixture());
+    expect(result.query).toBeNull();
+    expect(result.matched_issues).toHaveLength(result.total_issues_in_report);
+    const text = renderExplainText(result).join("\n");
+    expect(text).not.toContain("Query:");
+    for (const issue of result.matched_issues) expect(text).toContain(`[#${issue.index}] [${issue.severity.toUpperCase()}] ${issue.description}`);
+    expect(text).not.toContain("Why it matters");
+    expect(text).toContain("`pixelcheck explain 0`");
+    expect(text).toContain(`\`pixelcheck explain ${result.matched_issues[0]!.dimension}\``);
+  });
+
+  it("says so when there is no issue", () => {
+    const text = renderExplainText(runExplain(undefined, makeEmptyAuditFixture())).join("\n");
+    expect(text).toContain("No issues found");
+    expect(text).not.toContain("pixelcheck explain");
   });
 });

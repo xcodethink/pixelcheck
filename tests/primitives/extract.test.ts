@@ -1,5 +1,5 @@
 /**
- * Tests for the `extract` primitive (N-4).
+ * Tests for the `extract` primitive.
  *
  * Three layers (mirrors see.test.ts / act.test.ts):
  *   1. Unit tests for the JSON Schema → Zod converter — pure function, fast.
@@ -732,7 +732,7 @@ describe("extract — cost tracking", () => {
     expect(r.status).toBe("error");
   });
 
-  it("flips status='error' when recordUsage trips a budget cap, but still surfaces data and cost", async () => {
+  it("delivers the result of the call that crosses a budget cap, and refuses the next call before it is sent", async () => {
     process.env.AUDIT_COST_MAX_RUN_USD = "0.001"; // very tight
     process.env.AUDIT_COST_GUARD_DISABLED = "0";
     _resetCostGuardForTests();
@@ -742,17 +742,26 @@ describe("extract — cost tracking", () => {
         inTokens: 1000,
         outTokens: 200, // 0.006 USD — well over 0.001 cap
       });
-      const r = await extract({
-        url: "https://x/",
-        schema: { type: "object", properties: { x: { type: "string" } } },
-        artifactsRoot: workspace,
-        model: "claude-sonnet-4-6",
-        _openStagehand: open,
-      });
-      expect(r.status).toBe("error");
-      expect(r.error).toMatch(/run-usd|budget exceeded/i);
+      const once = (openStagehand: typeof open) =>
+        extract({
+          url: "https://x/",
+          schema: { type: "object", properties: { x: { type: "string" } } },
+          artifactsRoot: workspace,
+          model: "claude-sonnet-4-6",
+          _openStagehand: openStagehand,
+        });
+      const r = await once(open);
+      expect(r.status).toBe("ok");
+      expect(r.error).toBeUndefined();
       expect(r.data).toEqual({ x: "from-llm" });
       expect(r.cost_usd).toBeCloseTo(0.006, 6);
+
+      const second = fakeOpenStagehand({ extractData: { x: "again" }, inTokens: 1000, outTokens: 200 });
+      const refused = await once(second.open);
+      expect(refused.status).toBe("error");
+      expect(refused.error).toMatch(/run-usd|budget exceeded/i);
+      expect(second.extractCalls).toHaveLength(0);
+      expect(refused.cost_usd).toBe(0);
     } finally {
       delete process.env.AUDIT_COST_MAX_RUN_USD;
       delete process.env.AUDIT_COST_GUARD_DISABLED;
@@ -798,17 +807,14 @@ describe("extract — artifacts dir uniqueness + env override", () => {
   it("falls back to ~/.pixelcheck/extracts when no env override is set", () => {
     const prev = process.env.AUDIT_EXTRACTS_DIR;
     const prevHome = process.env.PIXELCHECK_HOME;
-    const prevLegacyHome = process.env.AUDIT_HOME;
     try {
       delete process.env.AUDIT_EXTRACTS_DIR;
       delete process.env.PIXELCHECK_HOME;
-      delete process.env.AUDIT_HOME;
       const root = defaultArtifactsRoot();
       expect(root.endsWith(path.join(".pixelcheck", "extracts"))).toBe(true);
     } finally {
       if (prev !== undefined) process.env.AUDIT_EXTRACTS_DIR = prev;
       if (prevHome !== undefined) process.env.PIXELCHECK_HOME = prevHome;
-      if (prevLegacyHome !== undefined) process.env.AUDIT_HOME = prevLegacyHome;
     }
   });
 

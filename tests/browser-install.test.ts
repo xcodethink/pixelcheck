@@ -18,6 +18,7 @@ import {
   _setEnsureHeadlessShellForTests,
   MISSING_HEADED_BROWSER,
 } from "../src/core/browser-install.js";
+import { unzipCommands } from "../src/core/unpack-zip.js";
 
 describe("assertTrustedDownloadUrl (— supply chain)", () => {
   it("accepts the real Chrome-for-Testing download hosts over HTTPS", () => {
@@ -62,8 +63,12 @@ describe("cftPlatformToken", () => {
     expect(cftPlatformToken("win32", "ia32")).toBe("win32");
   });
 
+  it("maps Linux arm64, which has a build of its own", () => {
+    expect(cftPlatformToken("linux", "arm64")).toBe("linux-arm64");
+  });
+
   it("returns null for combos with no published CfT headless-shell build", () => {
-    expect(cftPlatformToken("linux", "arm64")).toBeNull();
+    expect(cftPlatformToken("linux", "ppc64")).toBeNull();
     expect(cftPlatformToken("darwin", "ppc")).toBeNull();
     expect(cftPlatformToken("freebsd" as NodeJS.Platform, "x64")).toBeNull();
   });
@@ -89,6 +94,19 @@ describe("resolveHeadlessShell", () => {
     const info = resolveHeadlessShell();
     if (!info) return;
     expect(info.executablePath.startsWith(info.installDir)).toBe(true);
+  });
+});
+
+describe("unzipCommands", () => {
+  it("asks Windows for its own tar first, by its full path", () => {
+    const [first, ...rest] = unzipCommands("win32", "C:\\d\\a.zip", "C:\\out");
+    expect(first!.cmd).toMatch(/^[A-Z]:\\.*\\System32\\tar\.exe$/i);
+    expect(first!.args).toEqual(["-xf", "C:\\d\\a.zip", "-C", "C:\\out"]);
+    expect(rest.map((c) => c.cmd)).toEqual(["unzip", "tar"]);
+  });
+
+  it("starts with unzip elsewhere, where tar may not read a zip", () => {
+    expect(unzipCommands("linux", "/d/a.zip", "/out").map((c) => c.cmd)).toEqual(["unzip", "tar"]);
   });
 });
 
@@ -173,6 +191,16 @@ describe("launchWithBrowserAutoInstall", () => {
     await expect(launchWithBrowserAutoInstall(launch)).resolves.toBe("browser");
     expect(launch).toHaveBeenCalledTimes(2);
     expect(heal).toHaveBeenCalledTimes(1);
+  });
+
+  it("downloads nothing for a browser other than Chromium", async () => {
+    const heal = vi.fn();
+    _setEnsureHeadlessShellForTests(heal as never);
+    const missing = new Error("Executable doesn't exist at /x/firefox-1/firefox");
+    const launch = vi.fn().mockRejectedValue(missing);
+    await expect(launchWithBrowserAutoInstall(launch, { browser: "firefox" })).rejects.toBe(missing);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(heal).not.toHaveBeenCalled();
   });
 
   it("surfaces an actionable error when the heal itself fails", async () => {

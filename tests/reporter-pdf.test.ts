@@ -481,6 +481,32 @@ describe("renderPdfHtml — methodology section", () => {
     expect(methSection).toMatch(/<li>Checkout<\/li>/);
   });
 
+  it("says who scored the pages", () => {
+    const byModel = renderPdfHtml(makeAudit());
+    expect(byModel).toContain("Claude model then scored");
+    expect(byModel).not.toContain("The AI that called PixelCheck");
+    const byCaller = renderPdfHtml(makeAudit({ judged_by: "caller" }));
+    expect(byCaller).toContain("The AI that called PixelCheck");
+    expect(byCaller).not.toContain("Claude model then scored");
+  });
+
+  it("says that no AI did when the run used none", () => {
+    const summary = { ...makeAudit().summary, total_cost_usd: 0 };
+    const byRules = [{ dimension: "accessibility", score: 9, justification: "axe-core" }];
+    for (const scores of [[], byRules]) {
+      const html = renderPdfHtml(makeAudit({ summary, results: [makeScenario({ scores })] }));
+      expect(html).toContain("No AI scored the pages");
+      expect(html).not.toContain("Claude model then scored");
+      expect(html).not.toContain("what an AI made of the pages");
+    }
+  });
+
+  it("claims no accuracy that was not measured", () => {
+    for (const locale of ["en", "zh-CN", "ja", "es", "de"] as const) {
+      expect(renderPdfHtml(makeAudit(), { locale })).not.toMatch(/±\s*1/);
+    }
+  });
+
   it("includes the run_id in the disclaimer footer for archival", () => {
     const audit = makeAudit({ run_id: "run-archival-12345" });
     const html = renderPdfHtml(audit);
@@ -674,7 +700,7 @@ describe("renderPdfHtml — i18n integration", () => {
 
   it("renders the cover labels in es", () => {
     const html = renderPdfHtml(makeAudit(), { locale: "es" });
-    expect(html).toContain("Informe de Auditoría AI Browser");
+    expect(html).toContain("Informe de auditoría web con IA");
     expect(html).toContain("Proyecto");
     expect(html).toContain("Puntuación general");
   });
@@ -704,7 +730,7 @@ describe("renderPdfHtml — i18n integration", () => {
   it("methodology disclaimer is translated", () => {
     const html = renderPdfHtml(makeAudit(), { locale: "zh-CN" });
     expect(html).toContain("方法说明"); // Methodology
-    expect(html).toContain("校准"); // 'calibrated' from disclaimer
+    expect(html).toContain("它不能代替人工检查"); // from the disclaimer
   });
 
   it("default locale (no opts) is English", () => {

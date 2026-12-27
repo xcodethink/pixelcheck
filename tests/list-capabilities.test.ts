@@ -26,6 +26,7 @@ import {
   ListCapabilitiesResultSchema,
   RESULT_SCHEMA_VERSION,
 } from "../src/core/result-schema.js";
+import { textOf } from "./helpers/reply-text.js";
 import { ALL_TOOLS, buildDefaultRegistry } from "../src/mcp/server.js";
 import {
   buildCapabilities,
@@ -78,6 +79,14 @@ describe("buildCapabilities — registry projection", () => {
     }
   });
 
+  it("only calibrate_critic does not work without an API key", () => {
+    const out = buildCapabilities(ALL_TOOLS) as { tools: Array<{ name: string; requires: { api_keys: string[]; optional_api_keys?: string[] } }> };
+    expect(out.tools.filter((t) => t.requires.api_keys.length > 0).map((t) => t.name)).toEqual(["calibrate_critic"]);
+    // Its act and note steps need one, which the environment table says.
+    const act = out.tools.find((t) => t.name === "act")!;
+    expect(act.requires).toMatchObject({ api_keys: [], optional_api_keys: ["ANTHROPIC_API_KEY"] });
+  });
+
   it("omits result_schema when the source resultSchema is unset", () => {
     // Synthesise a fake catalog with one tool missing resultSchema.
     const fake = [
@@ -91,7 +100,7 @@ describe("buildCapabilities — registry projection", () => {
         costEstimateUsd: { typical: 0, min: 0, max: 0, unit: "per_call" as const },
         sideEffects: ["fs_reads"] as const,
         requires: { apiKeys: [], browser: false },
-        handler: async () => ({ content: [{ type: "text", text: "ok" }] }),
+        handler: async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
       },
     ];
     const out = buildCapabilities(fake) as { tools: Array<Record<string, unknown>> };
@@ -111,8 +120,10 @@ describe("buildCapabilities — registry projection", () => {
     const out = buildCapabilities(ALL_TOOLS) as {
       tools: Array<{ name: string; requires: Record<string, unknown> }>;
     };
-    const personas = out.tools.find((t) => t.name === "list_personas")!;
-    expect(personas.requires.personas_dir).toBe(true);
+    // These three read the project's personas when there are any, and the bundled ones otherwise.
+    for (const name of ["list_personas", "audit_url", "explore_url"]) {
+      expect(out.tools.find((t) => t.name === name)!.requires, name).not.toHaveProperty("personas_dir");
+    }
 
     const scenarios = out.tools.find((t) => t.name === "list_scenarios")!;
     expect(scenarios.requires.scenarios_dir).toBe(true);
@@ -145,10 +156,10 @@ describe("listCapabilitiesTool — registry dispatch", () => {
     const result = await tool!.handler({});
     expect(result.isError).toBeUndefined();
     expect(result.content).toHaveLength(1);
-    const text = result.content[0]!.text;
+    const text = textOf(result.content[0]);
     const parsed = JSON.parse(text);
     expect(() => ListCapabilitiesResultSchema.parse(parsed)).not.toThrow();
-    expect(parsed.schema_version).toBe(RESULT_SCHEMA_VERSION);
+    expect(parsed.result_schema_version).toBe(RESULT_SCHEMA_VERSION);
     expect(parsed.tools.map((t: { name: string }) => t.name)).toEqual(
       ALL_TOOLS.map((t) => t.name),
     );
@@ -157,9 +168,9 @@ describe("listCapabilitiesTool — registry dispatch", () => {
   it("ignores any args (input schema declares no properties)", async () => {
     const r = buildDefaultRegistry();
     const tool = r.get("list_capabilities")!;
-    const a = JSON.parse((await tool.handler({})).content[0]!.text);
+    const a = JSON.parse(textOf((await tool.handler({})).content[0]));
     const b = JSON.parse(
-      (await tool.handler({ junk: 42, irrelevant: "no-op" })).content[0]!.text,
+      textOf((await tool.handler({ junk: 42, irrelevant: "no-op" })).content[0]),
     );
     expect(a.tools.length).toBe(b.tools.length);
     expect(a.server).toEqual(b.server);
@@ -235,16 +246,18 @@ describe("listCapabilitiesTool — envelope completeness", () => {
     };
     const declared = server.packages.flatMap((p) => p.environmentVariables ?? []);
     expect(declared.length).toBeGreaterThan(0);
-    const out = buildCapabilities(ALL_TOOLS) as { env: Array<{ name: string; required: boolean }> };
+    const out = buildCapabilities(ALL_TOOLS) as { env: Array<{ name: string; required?: boolean }> };
     for (const v of declared) {
       const row = out.env.find((e) => e.name === v.name);
-      expect({ name: v.name, required: row?.required }).toEqual({ name: v.name, required: v.isRequired ?? false });
+      expect(row, v.name).toBeDefined();
+      // Both leave the field out for a variable that is not required.
+      expect({ name: v.name, required: row!.required ?? false }).toEqual({ name: v.name, required: v.isRequired ?? false });
     }
   });
 
   it("a reply fits in 10,000 characters and is compact JSON", async () => {
     const tool = buildDefaultRegistry().get("list_capabilities")!;
-    const text = (await tool.handler({})).content[0]!.text;
+    const text = textOf((await tool.handler({})).content[0]);
     expect(text.length).toBeLessThanOrEqual(10_000);
     expect(text).not.toContain("\n");
     expect(() => ListCapabilitiesResultSchema.parse(JSON.parse(text))).not.toThrow();
@@ -267,7 +280,7 @@ describe("listCapabilitiesTool — envelope completeness", () => {
     process.env.ANTHROPIC_API_KEY = fakeSecret;
     try {
       const tool = buildDefaultRegistry().get("list_capabilities")!;
-      const text = (await tool.handler({})).content[0]!.text;
+      const text = textOf((await tool.handler({})).content[0]);
       expect(text.includes(fakeSecret)).toBe(false);
       // Sanity check: ANTHROPIC_API_KEY *name* should still be there.
       expect(text.includes("ANTHROPIC_API_KEY")).toBe(true);

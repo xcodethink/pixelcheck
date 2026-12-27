@@ -125,7 +125,7 @@ function makeAudit(over: Partial<AuditRun> = {}): AuditRun {
 // SEVERITY_LEVELS table sanity
 // ─────────────────────────────────────────────────────────────
 
-describe("resolveCiFormats (H7)", () => {
+describe("resolveCiFormats", () => {
   const noCi: NodeJS.ProcessEnv = {}; // no CI vars set
 
   it("returns a comma-separated subset verbatim", () => {
@@ -420,6 +420,37 @@ describe("SARIF 2.1.0 writer", () => {
       "warning",
       "note",
     ]);
+  });
+
+  it("gives every result what GitHub requires: a line, and a fingerprint that is its own", () => {
+    const units = ["us-desktop", "de-mobile"].map((persona_id) =>
+      makeScenario({
+        persona_id,
+        issues: [
+          makeIssue({ description: "Button has no name" }),
+          makeIssue({ description: "Button has no name" }),
+          makeIssue({ description: "Image has no text" }),
+          makeIssue({ description: "Image has no text", dimension: "visual_polish" }),
+        ],
+      }),
+    );
+    const results = renderSarif(makeAudit({ results: units })).runs[0].results;
+    expect(results).toHaveLength(8);
+    for (const r of results) expect(r.locations?.[0]?.physicalLocation.region).toEqual({ startLine: 1 });
+    const prints = results.map((r) => r.partialFingerprints.primaryLocationLineHash);
+    for (const print of prints) expect(print).toMatch(/^[0-9a-f]{16}:\d+$/);
+    expect(new Set(prints).size).toBe(8);
+  });
+
+  it("knows a finding again in the next run, also when scores, costs and advice differ", () => {
+    const run = (over: object, advice: string) =>
+      renderSarif(
+        makeAudit({
+          run_id: `run-${advice}`,
+          results: [makeScenario({ ...over, issues: [makeIssue({ description: "Button has no name", recommendation: advice })] })],
+        }),
+      ).runs[0].results[0].partialFingerprints;
+    expect(run({ cost_usd: 0.1, overall_score: 4 }, "Name it")).toEqual(run({ cost_usd: 0.7, overall_score: 8 }, "Give it a name"));
   });
 
   it("uses wcag/X-Y-Z ruleId for accessibility issues with WCAG attribution", () => {

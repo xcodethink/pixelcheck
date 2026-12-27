@@ -66,6 +66,12 @@ vi.mock("../src/core/stagehand-wrapper.js", () => ({
   })),
 }));
 
+// The component behind that wrapper: there, unless a test takes it away.
+const mockRequireAgent = vi.fn<(who: string) => Promise<unknown>>(async () => class {});
+vi.mock("../src/core/agent-component.js", () => ({
+  requireAgentComponent: (who: string) => mockRequireAgent(who),
+}));
+
 vi.mock("../src/core/recorder.js", () => ({
   Recorder: class {
     constructor(_page: unknown, _dir: string) {}
@@ -122,9 +128,12 @@ vi.mock("../src/core/email.js", async () => {
 // ─────────────────────────────────────────────────────────────
 
 import { runAudit, claimRunDir } from "../src/core/runner.js";
+import { checkedTag } from "../src/core/run-dir.js";
 import { pendingAtExit } from "../src/core/delete-at-exit.js";
 import { saveAuditToHistory, loadHistory } from "../src/core/history.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
+import { getLogger } from "../src/core/logger.js";
+import { BASELINE_CREATED } from "../src/core/visual-diff.js";
 import {
   CallCancelledError,
   callSignal,
@@ -132,6 +141,8 @@ import {
   STOPPED_WORK_WAIT_MS,
 } from "../src/core/call-scope.js";
 import { giveUpOn } from "../src/core/abandoned-pages.js";
+import { currentNetGuard, runWithNetGuard, type NetGuardScope } from "../src/core/net-guard/scope.js";
+import { _setSystemProxyForTests } from "../src/core/net-guard/system-proxy.js";
 
 let tmp: string;
 
@@ -261,6 +272,190 @@ describe("runAudit — report hygiene", () => {
   });
 });
 
+describe("runAudit — the natural-language component", () => {
+  // The browser of a unit that does not use it opens no debugging port.
+  it("is asked for per unit, by what the unit's steps use", async () => {
+    vi.mocked(createStagehandWrapper).mockClear();
+    mockAutonomousLoop.mockResolvedValue({
+      stepResults: [],
+      criticResults: [],
+      issues: [],
+      agent_summary: {},
+    });
+    const persona = mkPersona();
+    const scenarios = [
+      mkScenario({ id: "scripted" }),
+      mkScenario({ id: "worded", steps: [{ id: "s1", type: "act", instruction: "Click Save" }] as Scenario["steps"] }),
+      mkScenario({ id: "own-code", steps: [{ id: "s1", type: "custom", handler: "./h.js" }] as Scenario["steps"] }),
+      mkScenario({ id: "driven", mode: "autonomous", steps: undefined }),
+    ];
+    await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios,
+      matrix: scenarios.map((scenario) => ({ scenario, personaId: persona.id })),
+      outputRoot: tmp,
+    });
+    const asked = vi.mocked(createStagehandWrapper).mock.calls.map(([o]) => [path.basename(o.artifactsDir), o.agent]);
+    expect(asked).toEqual([
+      ["us-desktop__scripted", "none"],
+      ["us-desktop__worded", "required"],
+      ["us-desktop__own-code", "if-installed"],
+      ["us-desktop__driven", "required"],
+    ]);
+  });
+
+  describe("when it is not installed", () => {
+    const worded = (id: string): Scenario =>
+      mkScenario({ id, name: `Scenario ${id}`, steps: [{ id: "s1", type: "act", instruction: "Click Save" }] as Scenario["steps"] });
+
+    function run(scenarios: Scenario[], matrix = scenarios): ReturnType<typeof runAudit> {
+      const persona = mkPersona();
+      return runAudit({
+        config: mkConfig(),
+        personas: new Map([[persona.id, persona]]),
+        scenarios,
+        matrix: matrix.map((scenario) => ({ scenario, personaId: persona.id })),
+        outputRoot: path.join(tmp, "out"),
+      });
+    }
+
+    beforeEach(() => {
+      vi.mocked(createStagehandWrapper).mockClear();
+      mockRequireAgent.mockReset().mockImplementation(async (who) => {
+        throw new Error(`Stagehand not installed. ${who} needs it.`);
+      });
+    });
+    afterEach(() => {
+      mockRequireAgent.mockReset().mockImplementation(async () => class {});
+    });
+
+    it("refuses a run that needs it, by name, before a browser opens or a folder is made", async () => {
+      const scripted = mkScenario({ id: "scripted" });
+      await expect(run([scripted, worded("a")])).rejects.toThrow('The scenario "Scenario a" needs it.');
+      await expect(run([worded("a"), worded("b"), scripted])).rejects.toThrow(
+        'This run (scenarios "Scenario a", "Scenario b") needs it.',
+      );
+      await expect(run(["a", "b", "c", "d", "e"].map(worded))).rejects.toThrow(
+        'This run (scenarios "Scenario a", "Scenario b", "Scenario c" and 2 more) needs it.',
+      );
+      expect(createStagehandWrapper).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(tmp, "out"))).toBe(false);
+    });
+
+    it("runs scenarios that do not need it, and does not ask for it", async () => {
+      const scripted = mkScenario({ id: "scripted" });
+      const ownCode = mkScenario({ id: "own", steps: [{ id: "s1", type: "custom", handler: "./h.js" }] as Scenario["steps"] });
+      // A scenario that was loaded but is not in the matrix does not count.
+      const { audit } = await run([scripted, ownCode, worded("filtered-out")], [scripted, ownCode]);
+      expect(audit.results).toHaveLength(2);
+      expect(createStagehandWrapper).toHaveBeenCalledTimes(2);
+      expect(mockRequireAgent).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("runAudit — the network guard", () => {
+  const own = (id: string, url: string): Scenario =>
+    mkScenario({ id, steps: [{ id: "s1", type: "visit", url }] as Scenario["steps"] });
+  const scenarios = [own("a", "http://localhost:3000/x"), own("b", "http://10.0.0.5:8080/")];
+  function run(options: Partial<Parameters<typeof runAudit>[0]> = {}, personas = [mkPersona()]): ReturnType<typeof runAudit> {
+    return runAudit({
+      config: mkConfig({ base_url: "http://localhost:4000", admin_url: "https://admin.internal" }),
+      personas: new Map(personas.map((p) => [p.id, p])),
+      scenarios,
+      matrix: scenarios.flatMap((scenario) => personas.map((p) => ({ scenario, personaId: p.id }))),
+      outputRoot: path.join(tmp, "out"),
+      ...options,
+    });
+  }
+  let scopes: Array<NetGuardScope | undefined>;
+
+  beforeEach(() => {
+    for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "PIXELCHECK_ALLOW_HOSTS"]) vi.stubEnv(name, "");
+    _setSystemProxyForTests(null);
+    scopes = [];
+    mockStepHandler.mockImplementation(async () => {
+      scopes.push(currentNetGuard());
+      return makeStepResult();
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    _setSystemProxyForTests(undefined);
+  });
+
+  it("is off unless the caller asks for it, and the report does not mention it", async () => {
+    const { audit } = await run();
+    expect(scopes).toEqual([undefined, undefined]);
+    expect(audit).not.toHaveProperty("network_guard");
+  });
+
+  it("gives each unit one of its own, open to the addresses in the config and the scenario", async () => {
+    const { audit } = await run({ netGuard: "auto" });
+    expect(new Set(scopes).size).toBe(2);
+    const open = scopes.map((s) => s!.policy.written!.map((r) => `${r.host}:${r.port}`));
+    const config = ["localhost:4000", "admin.internal:80", "admin.internal:443"];
+    expect(open).toEqual([[...config, "localhost:3000"], [...config, "10.0.0.5:8080"]]);
+    expect(audit.network_guard).toMatchObject({ status: "on", blocked: [] });
+    expect(audit.network_guard!.allowed).toEqual(["localhost:4000", "admin.internal", "localhost:3000", "10.0.0.5:8080"]);
+  });
+
+  it("uses the one of the tool call it runs in, whatever the option says", async () => {
+    for (const netGuard of [undefined, "off", "auto"] as const) {
+      scopes = [];
+      const { scope, result } = runWithNetGuard({ allowPrivate: false, allowHosts: [], upstream: { noProxy: [] } }, () => run({ netGuard }));
+      const { audit } = await result;
+      expect(scopes).toEqual([scope, scope]);
+      expect(audit).not.toHaveProperty("network_guard");
+    }
+  });
+
+  it("with \"on\", refuses to start when a persona's proxy cannot carry it, and writes nothing", async () => {
+    vi.stubEnv("PROXY_JP", "https://127.0.0.1:1080");
+    const people = [mkPersona(), mkPersona({ id: "jp", proxy_env: "PROXY_JP" })];
+    await expect(run({ netGuard: "on" }, people)).rejects.toThrow(/persona jp \(PROXY_JP\)/);
+    expect(scopes).toEqual([]);
+    expect(fs.existsSync(path.join(tmp, "out"))).toBe(false);
+    // By default those units run without it, and the report says so.
+    const { audit } = await run({ netGuard: "auto" }, people);
+    expect(scopes.map((s) => s !== undefined).sort()).toEqual([false, false, true, true]);
+    expect(audit.network_guard!.status).toBe("partial");
+    expect(audit.network_guard!.notes!.join()).toContain("persona jp");
+  });
+});
+
+describe("runAudit — custom handlers", () => {
+  const ownCode = mkScenario({ id: "own", name: "Own code", steps: [{ id: "s1", type: "custom", handler: "./h.js" }] as Scenario["steps"] });
+  const run = (allow?: boolean): ReturnType<typeof runAudit> => {
+    const persona = mkPersona();
+    return runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [ownCode],
+      matrix: [{ scenario: ownCode, personaId: persona.id }],
+      outputRoot: tmp,
+      ...(allow === undefined ? {} : { allowCustomHandlers: allow }),
+    });
+  };
+  const allowed = (): unknown[] => mockStepHandler.mock.calls.map(([, ctx]) => (ctx as { allowCustomHandlers?: boolean }).allowCustomHandlers);
+
+  it("are not allowed unless the caller says so, and the run warns which file was not loaded", async () => {
+    const { warnings } = await run();
+    expect(allowed()).toEqual([false]);
+    const text = warnings.join("\n");
+    expect(text).toContain("Own code");
+    expect(text).toContain("./h.js");
+    expect(text).toContain("--allow-custom-handlers");
+  });
+
+  it("are allowed when it does", async () => {
+    const { warnings } = await run(true);
+    expect(allowed()).toEqual([true]);
+    expect(warnings).toEqual([]);
+  });
+});
+
 describe("runAudit — persistent browser profile", () => {
   interface Seen {
     dir?: string;
@@ -344,6 +539,25 @@ describe("runAudit — run warnings", () => {
       outputRoot: tmp,
     });
     expect(warnings).toEqual([]);
+  });
+
+  it("says when screenshots were not compared with their baseline, but not for the first picture", async () => {
+    const shot = (step_type: StepResult["step_type"], reason: string) =>
+      makeStepResult({ step_type, output: { diff: { computed: false, regression: false, reason } } });
+    mockStepHandler.mockReset()
+      .mockResolvedValueOnce(shot("screenshot", BASELINE_CREATED))
+      .mockResolvedValueOnce(shot("assert_visual", "odiff-bin not installed"))
+      .mockResolvedValueOnce(shot("screenshot", "odiff-bin not installed"));
+    const persona = mkPersona();
+    const scenario = mkScenario({ steps: ["a", "b", "c"].map((id) => ({ id, type: "screenshot" })) as Scenario["steps"] });
+    const { warnings } = await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [scenario],
+      matrix: [{ scenario, personaId: persona.id }],
+      outputRoot: tmp,
+    });
+    expect(warnings).toEqual(["Screenshots were not compared with their baseline: odiff-bin not installed"]);
   });
 
   it("collects each session warning once, however many units report it", async () => {
@@ -544,6 +758,22 @@ describe("runAudit — status determination", () => {
         (i) => i.severity === "critical" && /skipped/i.test(i.description),
       ),
     ).toBe(true);
+  });
+
+  it("the log names each step that did not pass, and why", async () => {
+    const seen = [vi.spyOn(getLogger("runner"), "warn"), vi.spyOn(getLogger("runner"), "error")];
+    mockStepHandler.mockReset()
+      .mockResolvedValueOnce(makeStepResult({ step_id: "prices", step_type: "assert_dom", status: "warn", error: "expected count 10, got 2" }))
+      .mockResolvedValueOnce(makeStepResult({ step_id: "a11y", step_type: "assert_a11y", status: "warn", output: { error: "axe-core failed" } }))
+      .mockResolvedValueOnce(makeStepResult({ step_id: "ok" }))
+      .mockResolvedValueOnce(makeStepResult({ step_id: "pay", status: "fail", error: "Timeout" }));
+    const persona = mkPersona();
+    const steps = ["prices", "a11y", "ok", "pay"].map((id) => ({ id, type: "visit", url: "https://example.com", critical: id === "pay" }));
+    const scenario = mkScenario({ steps: steps as Scenario["steps"] });
+    await runAudit({ config: mkConfig(), personas: new Map([[persona.id, persona]]), scenarios: [scenario], matrix: [{ scenario, personaId: persona.id }], outputRoot: tmp });
+    const lines = seen.flatMap((spy) => spy.mock.calls.map((call) => call[0] as unknown as Record<string, unknown>)).map((c) => [c.stepId, c.error]);
+    seen.forEach((spy) => spy.mockRestore());
+    expect(lines).toEqual([["prices", "expected count 10, got 2"], ["a11y", "axe-core failed"], ["pay", "Timeout"]]);
   });
 
   it("aborts subsequent steps after a critical step fails", async () => {
@@ -1605,6 +1835,17 @@ describe("runAudit — runs that start in the same second", () => {
   });
 });
 
+describe("checkedTag", () => {
+  it("writes a tag as a run's id has it", () => {
+    expect(checkedTag("Nightly build #3")).toBe("nightly_build__3");
+    expect(checkedTag("caller-service")).toBe("caller-service");
+  });
+
+  it.each(["caller", "Caller", "CALLER"])("refuses %s, by which the history knows the runs the calling AI judged", (tag) => {
+    expect(() => checkedTag(tag)).toThrow('The tag "caller" is reserved');
+  });
+});
+
 describe("claimRunDir", () => {
   it("uses the name as given when it is free", () => {
     const { runId, runDir } = claimRunDir(tmp, "2026-12-21_095547", "mcp");
@@ -1681,5 +1922,24 @@ describe("runAudit — every persona credential but an account name is a secret 
     const secrets = vi.mocked(createStagehandWrapper).mock.calls[0]?.[0]?.harSecrets?.() ?? [];
     expect(secrets).toEqual(expect.arrayContaining(["pin-value-5d1e", "otp-value-5d1e", "phrase-value-5d1e"]));
     expect(secrets).not.toContain("someone-account-name");
+  });
+
+  it("goes by what the persona says of a credential before its name", async () => {
+    vi.mocked(createStagehandWrapper).mockClear();
+    const persona = mkPersona({
+      test_credentials: { username: "someone-account-name", company: "company-value-5d1e", pin: "pin-value-5d1e" },
+      secret_credentials: { username: true, company: false },
+    });
+    const scenario = mkScenario();
+    await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [scenario],
+      matrix: [{ scenario, personaId: persona.id }],
+      outputRoot: tmp,
+    });
+    const secrets = vi.mocked(createStagehandWrapper).mock.calls[0]?.[0]?.harSecrets?.() ?? [];
+    expect(secrets).toEqual(expect.arrayContaining(["pin-value-5d1e", "someone-account-name"]));
+    expect(secrets).not.toContain("company-value-5d1e");
   });
 });

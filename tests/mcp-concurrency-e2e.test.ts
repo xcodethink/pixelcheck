@@ -157,6 +157,8 @@ describe("Real MCP server stdio: 5 parallel list_personas calls", () => {
       env: {
         ...process.env,
         AUDIT_COST_GUARD_DISABLED: "1", // No real LLM here, but be safe.
+        // The folder is outside the project.
+        PIXELCHECK_SCENARIO_DIRS: tmpPersonasDir,
       },
     });
 
@@ -259,8 +261,8 @@ describe("Real MCP server stdio: 5 parallel list_personas calls", () => {
       const text = r.result?.content?.[0]?.text ?? "";
       const parsed = JSON.parse(text) as Array<{ id: string }>;
       expect(Array.isArray(parsed)).toBe(true);
-      expect(parsed.length).toBe(3);
-      const ids = parsed.map((p) => p.id).sort();
+      // The folder's own come first, before the bundled ones.
+      const ids = parsed.slice(0, 3).map((p) => p.id).sort();
       expect(ids).toEqual(["de-test", "jp-test", "us-test"]);
     }
   }, 30_000);

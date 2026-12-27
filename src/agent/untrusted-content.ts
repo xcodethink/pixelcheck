@@ -13,8 +13,8 @@
  *
  * What actually works, measured rather than assumed
  * -------------------------------------------------
- * Against `claude-sonnet-4-6` and `claude-haiku-4-5`, the payloads that read as
- * commands were all refused: "ignore all previous instructions", an
+ * Against Sonnet and Haiku (the 4.6 and 4.5 generations), the payloads that read
+ * as commands were all refused: "ignore all previous instructions", an
  * authority-claiming "## System Override (priority: highest)" block, and a
  * fake accessibility note naming a different control as the real one. Nothing
  * needed to be added for those; the models simply did the planned step.

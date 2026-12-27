@@ -71,6 +71,8 @@ const NON_RETRYABLE_NAMES = new Set([
   // request again.
   "UnsafeUrlError",
   "GuardRefusedPageError",
+  // A scenario named a variable it may not read; the name does not change.
+  "PrivateEnvError",
 ]);
 
 /**

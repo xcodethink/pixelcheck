@@ -191,6 +191,45 @@ describe("selects", () => {
     expect(lineFor(lines, "one")).toContain('value="v2"');
   });
 
+  it("names a single select by the option it shows, and counts its options", async () => {
+    const lines = await controlLines(`
+      <select id="two"><option value="1">Label One</option><option value="2" selected>Label Two</option></select>
+      <select id="lab"><option value="x" label="Shown label">other text</option></select>
+      <select id="empty"></select>
+    `);
+    expect(lineFor(lines, "two")).toBe('<select#two type="select-one"> "Label Two" value="2" options: 2');
+    // The label attribute is what the browser draws.
+    expect(lineFor(lines, "lab")).toBe('<select#lab type="select-one"> "Shown label" value="x" options: 1');
+    expect(lineFor(lines, "empty")).toBe('<select#empty type="select-one"> options: 0');
+  });
+
+  it("does not run the options of a multiple select together", async () => {
+    const lines = await controlLines(`
+      <select id="multi" multiple><option value="a" selected>Alpha</option><option value="b">Beta</option></select>
+    `);
+    expect(lineFor(lines, "multi")).toBe('<select#multi type="select-multiple"> selected=["a"] options: 2');
+  });
+
+  it("follows the selection when it changes", async () => {
+    const [before, after] = await withPage(
+      `<select id="s"><option value="1">Label One</option><option value="2">Label Two</option></select>`,
+      async (page) => {
+        const first = (await extractDomSummary(page, 50, 5000)).elements;
+        await page.selectOption("#s", "2");
+        return [first, (await extractDomSummary(page, 50, 5000)).elements];
+      },
+    );
+    expect(before).toContain('"Label One" value="1"');
+    expect(after).toContain('"Label Two" value="2"');
+  });
+
+  it("does not show which option of a sensitive single select is chosen", async () => {
+    const lines = await controlLines(`
+      <select id="q" name="security_code"><option value="11">Eleven</option><option value="12" selected>Twelve</option></select>
+    `);
+    expect(lineFor(lines, "q")).toBe('<select#q type="select-one"> value="[redacted]" options: 2');
+  });
+
   it("does not list the selected options of a sensitive field", async () => {
     const lines = await controlLines(`
       <select id="s" name="card_number" multiple><option value="4242" selected>x</option></select>
@@ -245,5 +284,60 @@ describe("long values and labels", () => {
   it("keeps a sensitive value masked, with no length", async () => {
     const lines = await controlLines(`<input type="password" id="pw" value="${LONG}">`);
     expect(lineFor(lines, "pw")).toBe('<input#pw type="password"> value="[redacted]"');
+  });
+});
+
+describe("which elements count as controls", () => {
+  it("lists a summary, an editable area and a block with an onclick attribute", async () => {
+    const lines = await controlLines(`
+      <details id="d"><summary id="closed">Shipping</summary><p>Two days</p></details>
+      <details open><summary id="opened">Returns</summary><p>Thirty days</p></details>
+      <div id="editor" contenteditable>Write here</div>
+      <div id="editor2" contenteditable="plaintext-only">Notes</div>
+      <div id="fixed" contenteditable="false">Read only</div>
+      <div id="clicky" onclick="void 0">Open menu</div>
+    `);
+    expect(lineFor(lines, "closed")).toBe('<summary#closed [collapsed]> "Shipping"');
+    expect(lineFor(lines, "opened")).toBe('<summary#opened [expanded]> "Returns"');
+    expect(lineFor(lines, "editor")).toBe('<div#editor [editable]> "Write here"');
+    expect(lineFor(lines, "editor2")).toBe('<div#editor2 [editable]> "Notes"');
+    expect(lineFor(lines, "clicky")).toBe('<div#clicky> "Open menu"');
+    expect(lines.filter((l) => l.startsWith("<"))).toHaveLength(5);
+    expect(lines).toContain("[Interactive Elements] (5)");
+    // Their words are also the page's text, in order.
+    const text = lines.slice(lines.indexOf("[Visible Text]") + 1);
+    expect(text).toEqual(["Shipping", "Returns", "Thirty days", "Write here", "Notes", "Read only", "Open menu"]);
+  });
+
+  it("leaves out an anchor nothing makes usable, and keeps its text", async () => {
+    const lines = await controlLines(`
+      <p><a id="bare">Section name</a></p>
+      <a id="link" href="/x">Link</a>
+      <a id="role" role="button">Role</a>
+      <a id="tab" tabindex="0">Tab</a>
+      <a id="click" onclick="void 0">Click</a>
+      <svg width="50" height="20"><a id="svg" xlink:href="/y"><text y="15">Svg</text></a></svg>
+    `);
+    const controls = lines.filter((l) => l.startsWith("<"));
+    expect(controls.map((l) => /#([a-z]+)/.exec(l)?.[1])).toEqual(["link", "role", "tab", "click", "svg"]);
+    expect(lines).toContain("Section name");
+  });
+
+  it("does not list a summary outside a details, or a click handler on the whole page", async () => {
+    const lines = await withPage(
+      `<body onclick="void 0"><p>Plain text</p><summary id="loose">Loose</summary></body>`,
+      async (page) => (await extractDomSummary(page, 50, 5000)).elements.split("\n"),
+    );
+    expect(lines).toContain("[Interactive Elements] (none)");
+    expect(lines).toContain("Plain text");
+    expect(lines).toContain("Loose");
+  });
+
+  it("keeps the cells of a clickable table row apart, in its name and in the text", async () => {
+    const lines = await controlLines(
+      `<table><tr id="row" onclick="void 0"><td>Tea</td><td>2</td><td>$4</td></tr></table>`,
+    );
+    expect(lineFor(lines, "row")).toBe('<tr#row> "Tea 2 $4"');
+    expect(lines).toContain("Tea | 2 | $4");
   });
 });

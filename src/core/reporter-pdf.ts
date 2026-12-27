@@ -24,11 +24,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AuditRun, Issue, ScenarioRunResult } from "./types.js";
-import { redactDeep } from "./secrets.js";
+import { buildRedactPatterns, redactDeep } from "./secrets.js";
 import { DEFAULT_LOCALE, t, type Locale } from "./i18n.js";
 import { summarizeWcag, wcagHelpUrl, type WcagSummary } from "./wcag.js";
 import { escapeHtml } from "./html-escape.js";
-import { averageUnitScore, isUnitScored } from "./unit-score.js";
+import { averageUnitScore, isUnitScored, judgedBy } from "./unit-score.js";
+import { stepProblems } from "./step-problems.js";
 
 // Re-exported because this module used to own the definition.
 export { escapeHtml };
@@ -103,7 +104,7 @@ export function renderPdfHtml(
     `<style>${pdfStylesheet(brand, locale)}</style>`,
     PDF_HEADER_CLOSE,
     coverSection(audit, overall, scoreColor, locale, opts.logoDataUri),
-    findingsSection(topFindings, brand, locale),
+    findingsSection(topFindings, audit.results.map((r) => stepsList(r, locale, true)).filter(Boolean).slice(0, maxTopFindings).join("\n"), locale),
     wcagSummary.totalIssues > 0
       ? wcagSection(wcagSummary, locale)
       : "",
@@ -318,6 +319,8 @@ function coverSection(
   const durationStr = `${(audit.duration_ms / 1000).toFixed(1)} s`;
   const cost = `$${audit.summary.total_cost_usd.toFixed(3)}`;
   const anyScored = averageUnitScore(audit.results).average !== null;
+  // An audit saved by an older version does not say how many were planned.
+  const left = (audit.summary.planned ?? 0) - audit.summary.total;
 
   const logo = logoDataUri
     ? `<img src="${logoDataUri}" alt="logo" style="max-height: 36pt; margin-bottom: 18pt;">`
@@ -341,7 +344,7 @@ function coverSection(
     <div class="summary-card">
       <table>
         <tr><td>${escapeHtml(t("total_scenarios", locale))}</td><td>${audit.summary.total}</td></tr>
-        <tr><td>${escapeHtml(t("pass", locale))}</td><td>${audit.summary.pass}</td></tr>
+${left > 0 ? `        <tr><td>${escapeHtml(t("planned_not_run", locale))}</td><td>${left}</td></tr>\n` : ""}        <tr><td>${escapeHtml(t("pass", locale))}</td><td>${audit.summary.pass}</td></tr>
         <tr><td>${escapeHtml(t("pass_with_issues", locale))}</td><td>${audit.summary.pass_with_issues}</td></tr>
         <tr><td>${escapeHtml(t("fail", locale))}</td><td>${audit.summary.fail}</td></tr>
         <tr><td>${escapeHtml(t("critical_issues", locale))}</td><td>${audit.summary.critical_issues}</td></tr>
@@ -354,10 +357,10 @@ function coverSection(
 
 function findingsSection(
   findings: Array<Issue & { run: ScenarioRunResult }>,
-  brand: string,
+  failedSteps: string,
   locale: Locale,
 ): string {
-  if (findings.length === 0) {
+  if (findings.length === 0 && !failedSteps) {
     return `<section class="section findings">
       <h2>${escapeHtml(t("pdf_top_findings_title", locale))}</h2>
       <p>${escapeHtml(t("no_issues_found", locale))}</p>
@@ -378,7 +381,17 @@ function findingsSection(
     <h2>${escapeHtml(t("pdf_top_findings_title", locale))}</h2>
     <p style="color: #555; font-size: 11pt;">${escapeHtml(t("pdf_findings_subtitle", locale))}</p>
     ${items}
+    ${failedSteps}
   </section>`;
+}
+
+/** The steps of a unit that did not pass and the reason of each; empty when there are none. */
+function stepsList(r: ScenarioRunResult, locale: Locale, nameUnit = false): string {
+  const steps = stepProblems(r);
+  if (steps.length === 0) return "";
+  const unit = nameUnit ? `<strong>${escapeHtml(r.scenario_name)}</strong> <span style="color:#555"> · ${escapeHtml(r.persona_display_name)}</span> · ` : "";
+  const items = steps.map((s) => `<p style="margin: 4pt 0;">${escapeHtml(s.text)}</p>`).join("");
+  return `<div class="finding ${steps.some((s) => s.status === "fail") ? "high" : "medium"}" style="margin: 4pt 0;">${unit}${escapeHtml(t("steps_not_passed", locale))}:${items}</div>`;
 }
 
 function wcagSection(summary: WcagSummary, locale: Locale): string {
@@ -495,9 +508,10 @@ function renderScenarioBlock(r: ScenarioRunResult, locale: Locale): string {
         `<tr><td>${escapeHtml(s.dimension)}</td><td>${s.score.toFixed(1)}</td></tr>`,
     )
     .join("");
+  const failedSteps = stepsList(r, locale);
   const issuesText =
     r.issues.length === 0
-      ? `<p style="color:#555; font-size:10pt;">${escapeHtml(t("no_issues_raised", locale))}</p>`
+      ? failedSteps ? "" : `<p style="color:#555; font-size:10pt;">${escapeHtml(t("no_issues_raised", locale))}</p>`
       : r.issues
           .map(
             (i) =>
@@ -525,6 +539,7 @@ function renderScenarioBlock(r: ScenarioRunResult, locale: Locale): string {
     <div class="scenario-meta">${escapeHtml(t("score", locale))} ${isUnitScored(r) ? `${r.overall_score.toFixed(1)} / 10` : escapeHtml(t("not_scored", locale))}  ·  ${escapeHtml(t("cost", locale))} $${r.cost_usd.toFixed(3)}  ·  ${(r.duration_ms / 1000).toFixed(1)} s  ·  ${r.steps.length} ${escapeHtml(t("steps", locale))}</div>
     ${dimRows ? `<table class="dim-table">${dimRows}</table>` : ""}
     ${issuesText}
+    ${failedSteps}
   </div>`;
 }
 
@@ -534,9 +549,14 @@ function methodologySection(
   scenarios: string[],
   locale: Locale,
 ): string {
+  const judge = judgedBy(
+    audit.judged_by === "caller",
+    audit.results.flatMap((r) => r.scores.map((s) => s.dimension)),
+    audit.summary.total_cost_usd,
+  );
   return `<section class="section methodology">
     <h2>${escapeHtml(t("pdf_methodology_title", locale))}</h2>
-    <p>${escapeHtml(t("pdf_methodology_intro", locale))}</p>
+    <p>${escapeHtml(t("pdf_methodology_intro", locale))}${/^(zh|ja)/.test(locale) ? "" : " "}${escapeHtml(t(`pdf_judged_by_${judge ?? "nobody"}`, locale))}</p>
 
     <h3>${escapeHtml(t("pdf_personas_in_run", locale))} (${personas.length})</h3>
     <ul>
@@ -549,7 +569,7 @@ function methodologySection(
     </ul>
 
     <p class="disclaimer">
-      ${escapeHtml(t("pdf_disclaimer", locale))} ${escapeHtml(t("pdf_run_id_archival", locale))}: <code>${escapeHtml(audit.run_id)}</code>.
+      ${judge ? escapeHtml(t("pdf_disclaimer", locale)) : ""} ${escapeHtml(t("pdf_run_id_archival", locale))}: <code>${escapeHtml(audit.run_id)}</code>.
     </p>
   </section>`;
 }
@@ -608,8 +628,7 @@ function uniqueScenarios(audit: AuditRun): string[] {
 }
 
 function applyRedaction(audit: AuditRun): AuditRun {
-  const patterns = audit.redact_patterns ?? [];
-  return patterns.length > 0 ? redactDeep(audit, patterns) : audit;
+  return redactDeep(audit, buildRedactPatterns(audit.redact_patterns ?? []));
 }
 /**
  * Whether reporter-pdf can run in this environment. Always true today;

@@ -7,6 +7,7 @@
  * Docs: https://docs.mail.tm
  */
 
+import { randomBytes } from "node:crypto";
 import { callScopedFetch, callSignal, cancelOr, throwIfCallCancelled } from "./call-scope.js";
 
 const BASE = process.env.MAIL_TM_BASE ?? "https://api.mail.tm";
@@ -126,7 +127,7 @@ export async function createTempInbox(): Promise<TempInbox> {
 
   const local = `audit_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const address = `${local}@${domain}`;
-  const password = `Aud!t_${Math.random().toString(36).slice(2, 12)}`;
+  const password = `Aud!t_${randomBytes(12).toString("base64url")}`;
 
   // Create account
   const account = await api<{ id: string; address: string }>(

@@ -11,7 +11,7 @@
  * then charges the tokens Stagehand's own counters grew by during the call.
  */
 
-import { BudgetExceededError, getCostGuard } from "./cost-guard.js";
+import { chargeCompleted, withBudgetHeld } from "./charged-call.js";
 import { estimateCost } from "./llm.js";
 
 /** The part of a Stagehand v3 instance that counts its tokens. */
@@ -46,6 +46,19 @@ export function pricedModelName(model: string): string {
 }
 
 /**
+ * What one Stagehand call is taken to use at most, while it runs. Its
+ * request is built inside Stagehand, from the whole accessibility tree of
+ * the page, so its real size is not known beforehand; this is an allowance
+ * for a large page, not a bound.
+ */
+const STAGEHAND_CALL = { inputTokens: 50_000, outputTokens: 4_000 } as const;
+
+/** Run `work`, one Stagehand call, while holding what it can cost (see charged-call.ts). */
+export function withStagehandBudget<T>(model: string, work: () => Promise<T>): Promise<T> {
+  return withBudgetHeld({ model: pricedModelName(model), ...STAGEHAND_CALL }, work);
+}
+
+/**
  * Run one Stagehand model call (`act`, `extract` or `observe`) under the
  * cost guard.
  *
@@ -66,9 +79,15 @@ export async function meterStagehandCall<T>(
   run: () => Promise<T>,
   onSpend?: (usd: number) => void,
 ): Promise<T> {
-  const guard = getCostGuard();
-  guard.checkBudget();
-  const priced = pricedModelName(model);
+  return withStagehandBudget(model, () => runAndCharge(stagehand, pricedModelName(model), run, onSpend));
+}
+
+async function runAndCharge<T>(
+  stagehand: StagehandMetricsSource,
+  priced: string,
+  run: () => Promise<T>,
+  onSpend?: (usd: number) => void,
+): Promise<T> {
   const before = await tokensSoFar(stagehand);
 
   const charge = async (): Promise<void> => {
@@ -78,13 +97,7 @@ export async function meterStagehandCall<T>(
     const output = Math.max(0, after.output - before.output);
     if (input === 0 && output === 0) return;
     onSpend?.(estimateCost(priced, input, output));
-    try {
-      // recordUsage adds the tokens to the run and the ledger before it
-      // throws for a crossed cap, so nothing is lost by going on.
-      guard.recordUsage(priced, input, output);
-    } catch (err) {
-      if (!(err instanceof BudgetExceededError)) throw err;
-    }
+    chargeCompleted(priced, input, output);
   };
 
   let value: T;

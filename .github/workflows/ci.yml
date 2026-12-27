@@ -2,7 +2,8 @@
 #
 # Matrix: 4 platforms × 2 Node versions = 8 configurations.
 # Steps: clean install → build → unit tests → schemas idempotence
-#        → dependency audit (production, moderate+, named exceptions).
+#        → dependency audit (production, moderate+, named exceptions)
+#        → unit tests again without the optional component.
 #
 # Why this exists:
 # Pre-T26 the project had ZERO CI workflows running its own tests —
@@ -31,7 +32,7 @@ on:
     # No `branches:` filter — every PR (including stacked PRs whose base
     # is another feature branch) gets a CI matrix run. The earlier
     # `branches: [main]` filter caused stacked-PR chains (e.g. ADR-034's
-    # 5-PR Phase 0 sequence) to ship with only the dogfood smoke test
+    # sequence of five) to ship with only the dogfood smoke test
     # passing, masking platform-specific regressions until the chain
     # eventually rebased onto main.
 
@@ -101,9 +102,11 @@ jobs:
         #
         # Four steps below run once per push rather than once per cell, and
         # they say so by naming the lowest version in this list: lint,
-        # license:check, check:vendor-integrity and check:vendor-drift. Change
-        # this list without re-anchoring them and all four stop running, with
-        # nothing failing to say so.
+        # license:check, check:vendor-integrity and check:vendor-drift. The
+        # run without the optional component and the one with the real
+        # password store name it too, once per platform. Change this list
+        # without re-anchoring them and all six stop running, with nothing
+        # failing to say so.
         node: [22, 24]
     steps:
       - name: Checkout
@@ -130,6 +133,25 @@ jobs:
 
       - name: Unit tests (vitest)
         run: npm test
+
+      - name: Real password store
+        # Everywhere else its tests are skipped, so that they never touch the
+        # passwords of the person who runs them. macOS uses a keychain file
+        # that the test makes. A Linux runner has no desktop, so it gets a
+        # Secret Service of its own for this step.
+        if: matrix.node == 22
+        shell: bash
+        env:
+          PIXELCHECK_TEST_PASSWORD_STORE: "1"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq libsecret-tools gnome-keyring dbus
+            mkdir -p ~/.local/share/keyrings
+            dbus-run-session -- bash -c 'printf scratch | gnome-keyring-daemon --unlock --components=secrets > /dev/null && npx vitest run tests/vault-real-store.test.ts'
+          else
+            npx vitest run tests/vault-real-store.test.ts
+          fi
 
       - name: Schemas idempotence
         # `npm run schemas` regenerates docs/schemas/*.json from the
@@ -167,6 +189,9 @@ jobs:
         # 17 LOW advisories below the gate (one root cause,
         # @ai-sdk/provider-utils).
         # SECURITY.md has the current state.
+        #
+        # It also audits agent-component/package-lock.json, which
+        # `pixelcheck install agent` installs.
         run: npm run check:audit
 
       - name: License compliance (allowlist)
@@ -183,7 +208,7 @@ jobs:
         # manifest (src/vendor/stealth-core/integrity.json). Needs no
         # upstream source, so unlike the drift check below it is never a
         # no-op — it catches in-place edits, corruption, or added/removed
-        # vendored files. See ADR-032 + src/vendor/stealth-core/PROVENANCE.md (F4).
+        # vendored files. See ADR-032 + src/vendor/stealth-core/PROVENANCE.md.
         if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: npm run check:vendor-integrity
 
@@ -200,3 +225,18 @@ jobs:
         env:
           AUDIT_VENDOR_DRIFT_SKIP_IF_MISSING: "1"
         run: npm run check:vendor-drift
+
+      - name: Unit tests without the optional component
+        # Stagehand is an optional peer dependency: a plain install does not
+        # have it. The suite above ran with it, as a dev dependency; here it
+        # is taken out and the suite runs again. One Node version on every
+        # platform is enough, since whether a package is found does not
+        # depend on the Node version. Last, because it changes node_modules.
+        # tests/agent-component.test.ts fails if a copy is found after all.
+        if: matrix.node == 22
+        shell: bash
+        env:
+          PIXELCHECK_TEST_WITHOUT_AGENT: "1"
+        run: |
+          npm uninstall --no-save --ignore-scripts --no-audit --no-fund @browserbasehq/stagehand
+          npx vitest run

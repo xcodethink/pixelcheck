@@ -1,0 +1,237 @@
+/**
+ * What a host name or address refers to: this machine, a private network,
+ * cloud metadata, or a public place.
+ *
+ * The host is normalised before it is classified. The same address has many
+ * spellings — `[::ffff:127.0.0.1]`, `[::ffff:7f00:1]`, `app.localhost`,
+ * `localhost.` — and a check that compares spellings lets every one it did not
+ * list through to a browser that resolves them all to the same place.
+ * IPv4 spellings (decimal, octal, hex, short forms) are already canonicalised
+ * to dotted-decimal by the WHATWG URL parser; IPv6 hosts are expanded here and
+ * any IPv4 address embedded in them is classified as IPv4.
+ *
+ * Imports nothing, so that every part of the guard can use it.
+ */
+
+/**
+ * What a host refers to, when it is not a public address.
+ * `metadata` is blocked under every configuration; `link-local` opens only
+ * where PIXELCHECK_ALLOW_HOSTS names the address itself; the others are
+ * allowed by `allowPrivate`.
+ */
+export type HostClass =
+  | "loopback"
+  | "unspecified"
+  | "private"
+  | "link-local"
+  | "shared"
+  | "metadata";
+
+/**
+ * Cloud instance-metadata endpoints. They hand out credentials for the
+ * machine's cloud account, so no setting allows them.
+ */
+const METADATA_IPV4 = new Set([
+  "169.254.169.254", // AWS, GCP, Azure, Oracle, DigitalOcean, OpenStack
+  "169.254.170.2", // AWS ECS task metadata
+  "169.254.170.23", // AWS EKS Pod Identity agent
+  "100.100.100.200", // Alibaba Cloud
+  "169.254.0.23", // Tencent Cloud (metadata.tencentyun.com)
+  "169.254.10.10", // Tencent Cloud (metadata.tencentyun.com)
+  "168.63.129.16", // Azure WireServer, which the VM agent talks to
+  "192.0.0.192", // Oracle Cloud, the older Compute Classic metadata
+]);
+const METADATA_HOSTNAMES = new Set([
+  "metadata.google.internal",
+  "metadata.google.com",
+  "metadata", // GCP resolves the bare name through its search domain
+  "metadata.tencentyun.com", // Tencent Cloud
+]);
+/** Metadata over IPv6, as eight 16-bit groups. */
+const METADATA_IPV6 = [
+  [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254], // AWS IMDS, fd00:ec2::254
+  [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0023], // AWS EKS Pod Identity agent, fd00:ec2::23
+  [0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254], // GCP, fd20:ce::254 (IPv6-only instances)
+  [0xfd00, 0x00c1, 0, 0, 0, 0, 0xa9fe, 0xa9fe], // Oracle Cloud, fd00:c1::a9fe:a9fe (IPv6-only VNICs)
+];
+
+/** Parse a dotted-decimal IPv4 string into four octets, or null. */
+function parseIPv4(host: string): [number, number, number, number] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null;
+  const octets = m.slice(1).map(Number) as [number, number, number, number];
+  return octets.every((o) => o <= 255) ? octets : null;
+}
+
+function classifyIPv4([a, b, c, d]: [number, number, number, number]): HostClass | null {
+  if (METADATA_IPV4.has(`${a}.${b}.${c}.${d}`)) return "metadata";
+  if (a === 127) return "loopback";
+  if (a === 0) return "unspecified"; // 0.0.0.0/8 reaches this host
+  if (a === 10) return "private";
+  if (a === 172 && b >= 16 && b <= 31) return "private";
+  if (a === 192 && b === 168) return "private";
+  if (a === 169 && b === 254) return "link-local";
+  if (a === 100 && b >= 64 && b <= 127) return "shared"; // RFC 6598 carrier-grade NAT
+  return null;
+}
+
+/**
+ * Expand an IPv6 literal (no brackets, no zone) into eight 16-bit groups.
+ * Accepts a trailing dotted IPv4 part. Returns null if it is not valid.
+ */
+function parseIPv6(host: string): number[] | null {
+  let text = host;
+  const tail: number[] = [];
+  const v4 = /:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(text);
+  if (v4) {
+    const octets = parseIPv4(v4[1]!);
+    if (!octets) return null;
+    tail.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+    text = text.slice(0, v4.index + 1) + "0:0"; // two placeholder groups, replaced below
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const toGroups = (s: string): number[] | null => {
+    if (s === "") return [];
+    const parts = s.split(":");
+    const out: number[] = [];
+    for (const p of parts) {
+      if (!/^[0-9a-f]{1,4}$/i.test(p)) return null;
+      out.push(parseInt(p, 16));
+    }
+    return out;
+  };
+  const head = toGroups(halves[0]!);
+  const rest = halves.length === 2 ? toGroups(halves[1]!) : [];
+  if (!head || !rest) return null;
+  let groups: number[];
+  if (halves.length === 2) {
+    const fill = 8 - head.length - rest.length;
+    if (fill < 1) return null;
+    groups = [...head, ...new Array<number>(fill).fill(0), ...rest];
+  } else {
+    groups = head;
+  }
+  if (tail.length > 0) {
+    if (groups.length !== 8) return null;
+    // The last two groups are the placeholders; put the IPv4 part there.
+    groups = [...groups.slice(0, 6), ...tail];
+  }
+  return groups.length === 8 ? groups : null;
+}
+
+function embeddedIPv4(hi: number, lo: number): [number, number, number, number] {
+  return [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff];
+}
+
+function classifyIPv6(g: number[]): HostClass | null {
+  if (METADATA_IPV6.some((m) => g.every((x, i) => x === m[i]))) return "metadata";
+  const zeros = (from: number, to: number): boolean =>
+    g.slice(from, to).every((x) => x === 0);
+
+  if (zeros(0, 8)) return "unspecified"; // ::
+  if (zeros(0, 7) && g[7] === 1) return "loopback"; // ::1
+
+  // Forms that carry an IPv4 address: classify that address.
+  // ::ffff:a.b.c.d (IPv4-mapped)
+  if (zeros(0, 5) && g[5] === 0xffff) return classifyIPv4(embeddedIPv4(g[6]!, g[7]!));
+  // ::ffff:0:a.b.c.d (IPv4-translated)
+  if (zeros(0, 4) && g[4] === 0xffff && g[5] === 0) {
+    return classifyIPv4(embeddedIPv4(g[6]!, g[7]!));
+  }
+  // ::a.b.c.d (IPv4-compatible, deprecated)
+  if (zeros(0, 6)) return classifyIPv4(embeddedIPv4(g[6]!, g[7]!));
+  // 64:ff9b::/96 (NAT64 well-known prefix): the IPv4 address is the last
+  // 32 bits.
+  if (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6)) {
+    return classifyIPv4(embeddedIPv4(g[6]!, g[7]!));
+  }
+  // 64:ff9b:1::/48 (NAT64 local-use, RFC 8215) is not globally reachable, so
+  // the whole range is private. Where the IPv4 address sits depends on the
+  // prefix length the network chose (RFC 6052: /48, /56, /64 or /96), so a
+  // metadata address in any of those positions is refused as metadata.
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) {
+    const b = (i: number): number => (i % 2 === 0 ? g[i >> 1]! >> 8 : g[i >> 1]! & 0xff);
+    const layouts: Array<[number, number, number, number]> = [
+      [b(6), b(7), b(9), b(10)], // /48: bits 48-63 and 72-87
+      [b(7), b(9), b(10), b(11)], // /56: bits 56-63 and 72-95
+      [b(9), b(10), b(11), b(12)], // /64: bits 72-103
+      [b(12), b(13), b(14), b(15)], // /96: bits 96-127
+    ];
+    return layouts.some((v4) => classifyIPv4(v4) === "metadata") ? "metadata" : "private";
+  }
+  // 2002::/16 (6to4): the IPv4 address sits in groups 1-2
+  if (g[0] === 0x2002) return classifyIPv4(embeddedIPv4(g[1]!, g[2]!));
+
+  if ((g[0]! & 0xffc0) === 0xfe80) return "link-local"; // fe80::/10
+  if ((g[0]! & 0xfe00) === 0xfc00) return "private"; // fc00::/7 unique local
+  return null;
+}
+
+/**
+ * Classify a URL hostname (as `new URL(...).hostname` returns it). Returns
+ * null for a public host.
+ */
+export function classifyHost(hostname: string): HostClass | null {
+  // A trailing dot names the same host ("localhost." is localhost).
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+
+  if (host.startsWith("[") && host.endsWith("]")) {
+    const groups = parseIPv6(host.slice(1, -1).split("%")[0]!);
+    // Unparseable brackets cannot be a public name either.
+    return groups ? classifyIPv6(groups) : "private";
+  }
+
+  const v4 = parseIPv4(host);
+  if (v4) return classifyIPv4(v4);
+
+  if (METADATA_HOSTNAMES.has(host)) return "metadata";
+  // Browsers resolve localhost and every *.localhost name to loopback.
+  if (host === "localhost" || host.endsWith(".localhost")) return "loopback";
+  return null;
+}
+
+/**
+ * The loopback spellings opened by default: `localhost`, a literal
+ * 127.0.0.0/8 address and `[::1]`. Other spellings that reach this machine
+ * (`localhost.`, `app.localhost`, `[::ffff:127.0.0.1]`, `0.0.0.0`, `[::]`)
+ * are not, so an unusual form cannot stand in for one of these.
+ */
+export function isExplicitLoopback(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (host === "localhost" || host === "[::1]") return true;
+  const v4 = parseIPv4(host);
+  return v4 !== null && v4[0] === 127;
+}
+
+/**
+ * `localhost` or a `*.localhost` name: this machine, and a name the browser
+ * treats as a secure origin, so its requests carry Fetch Metadata even over
+ * plain http. Other names that resolve to this machine do not.
+ */
+export function isLocalhostName(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  return host === "localhost" || host.endsWith(".localhost");
+}
+
+/** PIXELCHECK_BLOCK_LOOPBACK=1 refuses this machine's addresses, whatever else is set. */
+export function loopbackBlocked(): boolean {
+  return process.env.PIXELCHECK_BLOCK_LOOPBACK === "1";
+}
+
+/**
+ * Whether a host of this class connects to this machine: loopback, and
+ * 0.0.0.0/8 and `[::]`, which the operating system sends to it as well.
+ * These are what PIXELCHECK_BLOCK_LOOPBACK refuses.
+ */
+export function reachesThisMachine(cls: HostClass): boolean {
+  return cls === "loopback" || cls === "unspecified";
+}
+
+/**
+ * An entry naming a host allows it at whatever private address the name
+ * resolves to, now or later, so a hint that suggests one says so: whoever
+ * controls the name's DNS can point it at another machine on the network.
+ */
+export const NAME_FOLLOWS_DNS =
+  "An entry for a name allows it at any private address the name resolves to, now or later, so add one only for a name you control.";

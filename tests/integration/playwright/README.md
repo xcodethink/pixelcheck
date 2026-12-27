@@ -78,7 +78,9 @@ lifecycle, parallelism, screenshots, traces, and retries.
 
 ## CI integration
 
-Playwright Test runs on `ubuntu-latest` only (chromium pre-installed via
-`actions/setup-node`). The default `npm test` does NOT include this suite —
+The whole suite runs on Ubuntu; the smoke and `guard-` tests also run on
+macOS and Windows. A test that passes only on its retry fails the run on CI:
+make it stable instead of raising the retries. The default `npm test` does
+NOT include this suite —
 it's `npm run test:integration:playwright` for explicit invocation. CI gate
 configured in `.github/workflows/integration.yml`.

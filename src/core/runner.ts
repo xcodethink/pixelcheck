@@ -1,10 +1,10 @@
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import pLimit from "p-limit";
 import type { Page } from "playwright";
 import { getLogger } from "./logger.js";
 import { deleteAtExit, keepAtExit } from "./delete-at-exit.js";
+import { createOwnedTempDir } from "./temp-dir.js";
 
 const log = getLogger("runner");
 import type {
@@ -16,16 +16,20 @@ import type {
   StepResult,
   Issue,
   DimensionScore,
+  UnitNotRun,
 } from "./types.js";
 import { createStagehandWrapper } from "./stagehand-wrapper.js";
+import { agentNeed, requireAgentFor } from "./needs-agent.js";
 import { Recorder } from "./recorder.js";
 import { screenshotMasked } from "./masked-screenshot.js";
 import { PAGE_READ_LIMIT_MS } from "./page-read-limit.js";
 import { executeStep, type StepContext } from "../handlers/index.js";
 import { readInterpolatedEnvKeys } from "./scenario.js";
-import { resolvePersonaSecrets } from "./persona.js";
+import { RunGuard, type NetGuardMode } from "./net-guard/run-guard.js";
+import { writtenUrls } from "./written-urls.js";
+import { handlersNotLoaded } from "./custom-handlers.js";
+import { isSecretCredential, resolvePersonaSecrets } from "./persona.js";
 import { ensureReportsGitignore } from "./report-dir.js";
-import { isSecretCredentialName } from "./url-redaction.js";
 import { createTempInbox } from "./email.js";
 import { OriginThrottle, originOf } from "./throttle.js";
 import {
@@ -34,7 +38,8 @@ import {
   buildRedactPatterns,
 } from "./secrets.js";
 import type { CriticResult } from "./critic.js";
-import type { DiffResult } from "./visual-diff.js";
+import { stepReason } from "./step-problems.js";
+import { BASELINE_CREATED, type DiffResult } from "./visual-diff.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 import { getCostGuard, withCostRun } from "./cost-guard.js";
 import {
@@ -45,12 +50,20 @@ import {
   STOPPED_WORK_WAIT_MS,
 } from "./call-scope.js";
 import { pageAbandoned } from "./abandoned-pages.js";
+import { uniqueIssues } from "./unique-issues.js";
+import { checkedTag, claimRunDir, runStamp } from "./run-dir.js";
+import { overallScore, runSummary, unitStatus } from "./unit-result.js";
+import { budgetSpent } from "./not-run.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
+import { redactEvent } from "../observer/redact-event.js";
 import { SessionStore } from "../observer/session-store.js";
 import { SessionRegistry } from "../observer/session-registry.js";
 import { startScreencast, type ScreencastHandle } from "../observer/screencast.js";
 import { runAutonomousLoop } from "../agent/agent-loop.js";
+import { reportProgress } from "./jobs/progress.js";
+
+export { claimRunDir } from "./run-dir.js";
 
 export interface RunnerOptions {
   config: ProjectConfig;
@@ -72,6 +85,19 @@ export interface RunnerOptions {
   observerPort?: number;
   /** Verbose event logging. Default: false */
   verbose?: boolean;
+  /**
+   * The network guard (src/core/net-guard/run-guard.ts): each unit's pages
+   * reach the addresses in the config and the scenario, and no other private
+   * or local address. `auto` guards every unit it can be used for, `on`
+   * throws when it cannot be used, `off` (the default) opens everything.
+   * Inside an MCP tool call the call's own guard applies whatever this says.
+   */
+  netGuard?: NetGuardMode;
+  /**
+   * Load the handler files that `custom` steps name, and run their code on
+   * this machine. Default false: such a step fails and says how to allow it.
+   */
+  allowCustomHandlers?: boolean;
 }
 
 /**
@@ -125,18 +151,27 @@ async function runAuditInner(
   /** What the run could not do, one line each, without duplicates (e.g. no video). */
   warnings: string[];
 }> {
+  await requireAgentFor(opts.matrix.map((m) => m.scenario));
+  // Before anything is written: with "on", a run the guard cannot be used for does not start.
+  const guard = await RunGuard.prepare(
+    opts.netGuard ?? "off",
+    new Set(opts.matrix.flatMap((m) => opts.personas.get(m.personaId) ?? [])),
+  );
+
   const concurrency = opts.concurrency ?? opts.config.default_concurrency;
   const limit = pLimit(concurrency);
   const throttle = new OriginThrottle();
   const budget = opts.budgetUsd ?? opts.config.budget_usd;
 
+  const tag = checkedTag(opts.tag ?? opts.config.project_name);
   const { runId, runDir } = claimRunDir(
     opts.outputRoot,
-    timestamp(),
-    (opts.tag ?? opts.config.project_name).replace(/[^a-z0-9_-]/gi, "_").toLowerCase(),
+    runStamp(),
+    tag,
   );
   // Reports land in the user's project by default; keep them out of git.
   ensureReportsGitignore(opts.outputRoot);
+  reportProgress({ doing: "opening the site", partial: { files: runDir } });
 
   const stripeSecrets = getStripeSecrets();
   const redactPatterns = buildRedactPatterns(opts.config.redact_patterns);
@@ -187,8 +222,19 @@ async function runAuditInner(
   const results: ScenarioRunResult[] = [];
   const executionFailures: UnitExecutionFailure[] = [];
   const runWarnings = new Set<string>();
+  if (!opts.allowCustomHandlers) {
+    for (const { scenario } of opts.matrix) {
+      const notLoaded = handlersNotLoaded(scenario);
+      if (notLoaded) runWarnings.add(notLoaded);
+    }
+  }
   const totalCost = { value: 0 };
   let stoppedForBudget = false;
+  const notRun: UnitNotRun[] = [];
+  const leaveOut = (scenario: Scenario, personaId: string, reason: string): void => {
+    const persona_display_name = opts.personas.get(personaId)?.display_name ?? personaId;
+    notRun.push({ scenario_id: scenario.id, scenario_name: scenario.name, persona_id: personaId, persona_display_name, reason });
+  };
 
   const tasks = opts.matrix.map(({ scenario, personaId }) =>
     limit(async () => {
@@ -197,6 +243,7 @@ async function runAuditInner(
           { scenarioId: scenario.id, personaId, reason: "budget_exceeded" },
           `unit skipped`,
         );
+        leaveOut(scenario, personaId, budgetSpent(budget));
         return;
       }
       const persona = opts.personas.get(personaId);
@@ -205,6 +252,7 @@ async function runAuditInner(
           { scenarioId: scenario.id, personaId },
           `persona not found for scenario`,
         );
+        leaveOut(scenario, personaId, `No persona has the id "${personaId}".`);
         return;
       }
       const origin = originOf(opts.config.base_url);
@@ -212,25 +260,38 @@ async function runAuditInner(
       const unitBus = runEventBus
         ? new AgentEventBus(`${runId}__${personaId}__${scenario.id}`)
         : undefined;
-      // Forward unit events to run-level bus
+      const unitPersona = resolvePersonaSecrets(persona);
+      // Forward unit events to run-level bus, whose subscribers write them to
+      // files, stream them to the dashboard and log them: without secrets.
       if (unitBus && runEventBus) {
-        unitBus.on("*", (event) => runEventBus.emit("*", event));
+        const personaSecrets = personaSecretValues(unitPersona);
+        unitBus.on("*", (event) =>
+          runEventBus.emit(
+            "*",
+            redactEvent(event, withInterpolatedEnvValues([...redactPatterns, ...personaSecrets])),
+          ),
+        );
       }
       const { result, executionFailure } = await throttle.run(origin, () =>
-        runOne({
-          config: opts.config,
-          persona: resolvePersonaSecrets(persona),
-          scenario,
-          runDir,
-          headless: opts.headless ?? true,
-          stripeSecrets,
-          redactPatterns,
-          baselineDir: opts.baselineDir,
-          recordTrace: opts.recordTrace ?? false,
-          eventBus: unitBus,
-          observer,
-          warnings: runWarnings,
-        }),
+        guard.run(
+          { persona: unitPersona, scenarioId: scenario.id, urls: () => writtenUrls(opts.config, scenario, unitPersona, stripeSecrets) },
+          () =>
+            runOne({
+              config: opts.config,
+              persona: unitPersona,
+              scenario,
+              runDir,
+              headless: opts.headless ?? true,
+              stripeSecrets,
+              redactPatterns,
+              baselineDir: opts.baselineDir,
+              recordTrace: opts.recordTrace ?? false,
+              eventBus: unitBus,
+              observer,
+              warnings: runWarnings,
+              allowCustomHandlers: opts.allowCustomHandlers ?? false,
+            }),
+        ),
       );
       totalCost.value += result.cost_usd;
       if (totalCost.value >= budget) {
@@ -263,30 +324,7 @@ async function runAuditInner(
   }
 
   const finishedAt = new Date().toISOString();
-  const summary = {
-    // What the matrix asked for, alongside what came back.
-    //
-    // A unit skipped on budget, or dropped because its persona was missing,
-    // returns without pushing a result, so `total` is the executed count. A
-    // three-unit matrix truncated after the first records `total: 1`, which
-    // is indistinguishable from a one-unit matrix that ran to completion —
-    // and if that unit passed, from a clean audit of all three.
-    //
-    // The CLI has printed the shortfall since it could compute it from the
-    // matrix it holds. Nothing in the artefact carried it, so a CI job
-    // reading audit.json rather than the terminal could not see it at all.
-    planned: opts.matrix.length,
-    total: results.length,
-    pass: results.filter((r) => r.status === "pass").length,
-    pass_with_issues: results.filter((r) => r.status === "pass_with_issues").length,
-    fail: results.filter((r) => r.status === "fail").length,
-    total_cost_usd: totalCost.value,
-    total_issues: results.reduce((s, r) => s + r.issues.length, 0),
-    critical_issues: results.reduce(
-      (s, r) => s + r.issues.filter((i) => i.severity === "critical").length,
-      0,
-    ),
-  };
+  const summary = runSummary(results, opts.matrix.length, totalCost.value);
 
   const audit: AuditRun = {
     schema_version: RESULT_SCHEMA_VERSION,
@@ -297,6 +335,7 @@ async function runAuditInner(
     finished_at: finishedAt,
     duration_ms: Date.now() - startMs,
     results,
+    ...(notRun.length > 0 && { not_run: notRun }),
     summary,
     config: opts.config,
   };
@@ -308,7 +347,7 @@ async function runAuditInner(
         {
           scenarioId: r.scenario_id,
           personaId: r.persona_id,
-          reproCmd: `npm run audit -- --scenario ${r.scenario_id} --persona ${r.persona_id} --headed`,
+          reproCmd: `pixelcheck run --scenario ${r.scenario_id} --persona ${r.persona_id} --headed`,
         },
         `repro hint for failed unit`,
       );
@@ -333,6 +372,9 @@ async function runAuditInner(
     );
   }
 
+  const guardSummary = opts.netGuard === undefined ? undefined : guard.summary();
+  if (guardSummary) audit.network_guard = guardSummary;
+
   audit.redact_patterns = withInterpolatedEnvValues(redactPatterns);
   return { audit, eventBus: runEventBus, executionFailures, warnings: [...runWarnings] };
 }
@@ -353,15 +395,15 @@ function withInterpolatedEnvValues(patterns: readonly string[]): string[] {
 }
 
 /**
- * The persona's resolved test credentials that are secret (every one but an
- * account name, such as `google_password` or `pin`; see
- * `isSecretCredentialName`). A value still holding its `${VAR}` placeholder
+ * The persona's resolved test credentials that are secret (as its file says,
+ * else every one but an account name, such as `google_password` or `pin`; see
+ * `isSecretCredential`). A value still holding its `${VAR}` placeholder
  * was never resolved and is skipped.
  */
 function personaSecretValues(persona: Persona): string[] {
   const out: string[] = [];
   for (const [key, value] of Object.entries(persona.test_credentials ?? {})) {
-    if (isSecretCredentialName(key) && value.length >= 4 && !/\$\{[A-Z0-9_]+\}/.test(value)) {
+    if (isSecretCredential(persona, key) && value.length >= 4 && !/\$\{[A-Z0-9_]+\}/.test(value)) {
       out.push(value);
     }
   }
@@ -383,6 +425,7 @@ interface RunOneOpts {
   observer?: ObserverServer;
   /** The run's warnings; the unit adds what it could not do. */
   warnings?: Set<string>;
+  allowCustomHandlers: boolean;
 }
 
 /** Best-effort screenshot of the page at the point a unit stopped. */
@@ -416,7 +459,6 @@ async function runOne(
     opts.runDir,
     `${opts.persona.id}__${opts.scenario.id}`,
   );
-  fs.mkdirSync(unitDir, { recursive: true, mode: 0o700 });
 
   const startedAt = new Date().toISOString();
   const startMs = Date.now();
@@ -499,6 +541,10 @@ async function runOne(
 
   const work = runInCallScope(unitSignal, async (): Promise<void> => {
   try {
+    // In here, so that a full disk fails this unit and not the whole run
+    // with what its other units have found and cost.
+    fs.mkdirSync(unitDir, { recursive: true, mode: 0o700 });
+
     // Build admin/session cookies only when the scenario targets admin AND an
     // explicit admin_url is configured whose host matches the audit target.
     // Never inject a (possibly global, ADMIN_COOKIE) session cookie
@@ -535,7 +581,7 @@ async function runOne(
     // synced, archived and shared): it lives in a temporary folder only this
     // user can open, and is deleted when the unit ends.
     if (opts.scenario.persistent_storage) {
-      profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "pixelcheck-profile-"));
+      profileDir = createOwnedTempDir("pixelcheck-profile-");
       // Deleted at exit too, should a stop signal end the process before the unit does.
       deleteAtExit(profileDir);
     }
@@ -546,6 +592,7 @@ async function runOne(
       artifactsDir: unitDir,
       modelName: opts.config.models.default,
       apiKey: process.env.ANTHROPIC_API_KEY,
+      agent: agentNeed(opts.scenario),
       headless: opts.headless,
       cookies: adminCookies,
       userDataDir,
@@ -588,6 +635,7 @@ async function runOne(
       stripeSecrets: opts.stripeSecrets,
       baselineDir: opts.baselineDir,
       diffResults,
+      allowCustomHandlers: opts.allowCustomHandlers,
     };
 
     // ── Mode branching: scripted vs autonomous ──────────────────
@@ -656,11 +704,14 @@ async function runOne(
             {
               scenarioId: opts.scenario.id,
               stepId: step.id,
-              error: result.error ?? null,
+              error: stepReason(result) ?? null,
             },
             `critical step failed — aborting unit`,
           );
           break;
+        }
+        if (result.status === "fail" || result.status === "warn") {
+          log.warn({ scenarioId: opts.scenario.id, stepId: step.id, stepType: step.type, status: result.status, error: stepReason(result) ?? null }, "step did not pass");
         }
 
         // A skipped CRITICAL step means the user could not complete the action
@@ -790,18 +841,16 @@ async function runOne(
       arr.push(s.score);
       dimensionMap.set(s.dimension, arr);
     }
-    issues.push(...cr.issues);
   }
+  issues.push(...uniqueIssues(criticResults.flatMap((cr) => cr.issues)));
   const scores: DimensionScore[] = Array.from(dimensionMap.entries()).map(
     ([dimension, arr]) => ({
       dimension,
       score: arr.reduce((a, b) => a + b, 0) / arr.length,
-      justification: `Aggregated across ${arr.length} critic call(s)`,
+      justification: arr.length === 1 ? "From one check" : `Average of ${arr.length} checks`,
     }),
   );
-  const overall = scores.length
-    ? scores.reduce((s, x) => s + x.score, 0) / scores.length
-    : 0;
+  const overall = overallScore(scores);
 
   // Add visual regression issues
   const regressions = diffResults.filter((d) => d.regression);
@@ -816,14 +865,17 @@ async function runOne(
     });
   }
 
+  // A comparison that could not be made is no regression, and no pass either.
+  for (const step of stepResults) {
+    if (step.step_type !== "screenshot" && step.step_type !== "assert_visual") continue;
+    const diff = (step.output as { diff?: DiffResult } | undefined)?.diff;
+    if (diff && !diff.computed && diff.reason !== BASELINE_CREATED) {
+      opts.warnings?.add(`Screenshots were not compared with their baseline: ${diff.reason ?? "no reason was given"}`);
+    }
+  }
+
   // Determine final status
-  const hasCrit = issues.some((i) => i.severity === "critical");
-  const hasFailStep = stepResults.some((s) => s.status === "fail");
-  const status: ScenarioRunResult["status"] = hasCrit || hasFailStep
-    ? "fail"
-    : issues.length > 0 || stepResults.some((s) => s.status === "warn")
-      ? "pass_with_issues"
-      : "pass";
+  const status = unitStatus(issues, stepResults);
 
   opts.eventBus?.emitEvent("session:end", {
     scenario_id: opts.scenario.id,
@@ -887,126 +939,4 @@ function printUnitSummary(r: ScenarioRunResult): void {
     },
     `unit complete`,
   );
-}
-
-/**
- * Create the run's own folder under `outputRoot` and return its name, which
- * is the run's id: `<stamp>_<tag>`.
- *
- * The stamp is the start time to the second, so two runs that start in the
- * same second with the same tag want the same folder: an AI client sends
- * parallel `audit_url` calls milliseconds apart. Shared, they wrote one
- * `audit.json`, overwrote each other's screenshots and corrupted the
- * network log, and every caller was pointed at the same report. The folder
- * is now created exclusively; when the name is taken, the next free one of
- * `<stamp>-2_<tag>`, `<stamp>-3_<tag>` and so on is used. The number goes
- * with the time, not after the tag, because the history database reads the
- * tag as everything after the time.
- */
-export function claimRunDir(
-  outputRoot: string,
-  stamp: string,
-  tag: string,
-): { runId: string; runDir: string } {
-  makeReportsFolder(outputRoot);
-  for (let n = 1; n <= 1000; n++) {
-    const runId = n === 1 ? `${stamp}_${tag}` : `${stamp}-${n}_${tag}`;
-    const runDir = path.join(outputRoot, runId);
-    try {
-      fs.mkdirSync(runDir, { mode: 0o700 });
-      return { runId, runDir };
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-    }
-  }
-  throw new Error(
-    `No free run folder for ${stamp}_${tag} in ${outputRoot}: 1000 runs started in the same second.`,
-  );
-}
-
-/**
- * Create the reports folder and its parents, or say which folder could not
- * be written and how to choose another. Node's recursive mkdir reports a
- * parent it could not create as ENOENT on the folder itself ("no such file
- * or directory, mkdir '/reports/mcp'"), which reads as if the folder were
- * only missing.
- */
-function makeReportsFolder(dir: string): void {
-  // A folder that exists needs nothing made. On Windows, mkdir of a drive
-  // root fails with EPERM even where the drive is writable.
-  if (isFolder(dir)) return;
-  try {
-    // mode 0o700 — owner-only: per-run reports may contain
-    // screenshots / DOM / LLM responses about user-private content.
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code ?? "an error";
-    const parent = nearestExistingFolder(dir);
-    // A permission error names the folder it was creating in, also where
-    // the access check cannot see the rule that refused it (an ACL on
-    // Windows); Node's ENOENT for a parent it could not create is caught by
-    // the access check.
-    const denied = DENIED_CODES.has(code) || !writable(parent);
-    // Line 1 stays short, since an MCP reply keeps only its first 200
-    // characters; the next line is kept whole.
-    const head = denied
-      ? `Could not create the reports folder: ${parent} is not writable by this process (${code}).`
-      : `Could not create the reports folder: ${(err as Error).message}`;
-    const cwd = process.cwd();
-    const fix = isInside(dir, cwd)
-      ? `Reports go under the working directory, ${cwd}. Run from a folder you can write to, give the CLI another folder with --out, ` +
-        "or set the MCP server's working directory (cwd) in the client's configuration."
-      : "Choose a folder this process can write to.";
-    throw new Error(`${head}\nThe reports folder is ${dir}. ${fix}`, { cause: err });
-  }
-}
-
-const DENIED_CODES = new Set(["EACCES", "EPERM", "EROFS"]);
-
-function isFolder(dir: string): boolean {
-  try {
-    return fs.statSync(dir).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-/** The nearest folder above `dir` that exists. */
-function nearestExistingFolder(dir: string): string {
-  let d = path.dirname(dir);
-  while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
-  return d;
-}
-
-function writable(dir: string): boolean {
-  try {
-    fs.accessSync(dir, fs.constants.W_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function isInside(dir: string, parent: string): boolean {
-  const rel = path.relative(parent, dir);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-}
-
-function timestamp(): string {
-  const d = new Date();
-  return (
-    d.getFullYear() +
-    "-" +
-    pad(d.getMonth() + 1) +
-    "-" +
-    pad(d.getDate()) +
-    "_" +
-    pad(d.getHours()) +
-    pad(d.getMinutes()) +
-    pad(d.getSeconds())
-  );
-}
-
-function pad(n: number): string {
-  return String(n).padStart(2, "0");
 }

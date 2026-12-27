@@ -1,9 +1,8 @@
 /**
- * Generate fixture PR diff Markdown + JSON for T7c (GitHub PR diff manual
- * verification). Committed to docs/integration/fixture-diff.md and
- * docs/integration/fixture-diff.json so a v1.0-rc1 reviewer can paste
- * the markdown into a real GitHub PR comment to manually verify
- * GFM rendering.
+ * Generate the example of a pull request comment, to look at how GitHub
+ * shows it: docs/integration/fixture-diff.md, and the same as JSON in
+ * fixture-diff.json. tests/reporter-diff-fixture.test.ts fails when the
+ * committed files are not what this script writes.
  *
  * Usage:
  *   npx tsx scripts/gen-diff-fixture.ts
@@ -119,7 +118,7 @@ const docsDir = path.join(process.cwd(), "docs/integration");
 fs.mkdirSync(docsDir, { recursive: true });
 
 const md = renderDiffMarkdown(diff);
-const json = renderDiffJson(diff);
+const json = renderDiffJson(diff).replace(/("rendered_at": )"[^"]*"/, '$1"2026-05-01T12:20:09.859Z"');
 
 const mdPath = path.join(docsDir, "fixture-diff.md");
 const jsonPath = path.join(docsDir, "fixture-diff.json");

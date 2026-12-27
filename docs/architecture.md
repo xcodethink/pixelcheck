@@ -19,7 +19,7 @@
 │  └─ L4: Auto Computer Use    (Sonnet lightweight / Opus critical)│
 ├──────────────────────────────────────────────────────────────────┤
 │  Core services                                                    │
-│  ├─ Stagehand wrapper  (Stagehand 3.x + opt-in stealth)          │
+│  ├─ Audit browser      (Playwright; Stagehand attached if needed)│
 │  ├─ Computer Use loop  (Playwright-backed action handlers)       │
 │  ├─ Vision critic      (Claude vision + 5-dim scoring)           │
 │  ├─ axe-core engine    (WCAG accessibility analysis)             │
@@ -34,7 +34,7 @@
 │  stealth-core          (vendored, see ADR-032)                   │
 │  ├─ 9 device fingerprints (4 desktop / 2 tablet / 3 mobile)      │
 │  ├─ 15 anti-detection JS patches                                 │
-│  ├─ buildStealthLaunchOptions() — Stagehand-compatible           │
+│  ├─ buildStealthLaunchOptions() — launch switches                │
 │  └─ withRetry() — classification-based exponential backoff       │
 ├──────────────────────────────────────────────────────────────────┤
 │  Playwright (chromium)                                           │
@@ -45,10 +45,10 @@
 
 1. **Resolve** — load persona YAML, scenario YAML, project config
 2. **Resolve fingerprint** — pick a device profile matching `persona.ua_class` or `device_class`
-3. **Build launch opts** — `stealth-core.buildStealthLaunchOptions()` produces a Stagehand-compatible config (proxy, viewport, locale, timezone, recordHar, recordVideo, args including `--user-agent=...`)
-4. **Construct Stagehand** — `new Stagehand({ env: "LOCAL", localBrowserLaunchOptions, modelName: "claude-sonnet-4-6", ... })`
-5. **Init Stagehand** — Stagehand launches its own Chromium with our launch args (the stealth ones only when `PIXELCHECK_STEALTH=1`)
-6. **Inject 15 stealth patches, only when `PIXELCHECK_STEALTH=1`** — `stagehand.context.addInitScript(buildStealthScript(fp))`
+3. **Decide whether the run needs Stagehand** — `src/core/needs-agent.ts`: a scenario with an `act`, `extract` or `observe` step, or an autonomous one, needs it; a `custom` step gets it when it is installed; nothing else does. When it is needed and not installed, the run stops here, before any browser opens
+4. **Open the browser** — `src/core/browser/launch-context.ts` launches Chromium with Playwright for this unit: proxy, viewport, locale, timezone, user agent, video and HAR (the stealth switches and script only when `PIXELCHECK_STEALTH=1`). A debugging port is opened only when Stagehand is going to attach
+5. **Attach Stagehand, only when the run needs it** — `src/core/stagehand-wrapper.ts` connects it to that browser over the debugging port. Both drive the same pages, so the cookies and page state are shared
+6. **Hand both to the handlers** — `ctx.page` is the Playwright page; `ctx.stagehand` works only in a run that attached it
 7. **Inject cookies** — admin cookies if scenario targets `/admin`
 8. **Inject temp inbox** — if scenario has any `check_email` step, create a mail.tm inbox upfront
 9. **Attach Recorder** — listen to `console`/`pageerror`/`requestfailed` on the page
@@ -56,19 +56,35 @@
 11. **Visual diff** — every screenshot is compared against the baseline (if `--baseline` is set)
 12. **Critical fail** — if a critical step fails, abort the scenario early
 13. **Aggregate** — collect critic scores, console errors, diff regressions
-14. **Close** — stop tracing, close Stagehand (which closes the browser), save video/HAR
+14. **Close** — stop tracing, close Stagehand if it was attached, close the browser, save video/HAR
 
-## Why we let Stagehand own the browser
+## Why Stagehand is optional and attaches to our browser
 
-Stagehand 3.x's `init()` does not accept a BYO `BrowserContext`. We have three options:
+Playwright records the video, the HAR and the console of every audit, so PixelCheck launches the browser itself and Stagehand joins it. Stagehand 3.x can join a running browser in one way, over Chromium's debugging port, and any program on the machine can connect to that port while it is open. So the port is opened only for a run that uses Stagehand; every other run is driven over a pipe.
 
-| Option | Pros | Cons |
-|---|---|---|
-| Launch our own browser, use Stagehand `cdpUrl` to attach | Full control over stealth | Requires opening a CDP port; concurrency complications |
-| Let Stagehand launch via `localBrowserLaunchOptions` + post-init `addInitScript` | One process, parallel-safe, all features work | Lose access to setting raw `userAgent` (workaround: `--user-agent=...` Chromium arg) |
-| Use a fork of Stagehand | Full control | Maintenance burden |
+Stagehand would also nearly double the size of the install, so it is an optional peer dependency. `src/core/agent-component.ts` is the one place that loads it: the copy next to PixelCheck first, then the one `pixelcheck install agent` put in `~/.pixelcheck/agent`. See [ADR-035](decisions/ADR-035-stagehand-v3-migration.md) for the bridge and [ADR-040](decisions/ADR-040-optional-natural-language-component.md) for making it optional.
 
-We chose option 2. The `--user-agent=...` Chromium CLI flag fully equates to Playwright's `userAgent` context option, so we lose nothing.
+## Browsers other than Chromium
+
+`see` and `act` take `browser`. `src/core/browser/browser-name.ts` has the names and refuses what only Chromium can do (`refuseUnsupported`: natural-language steps, a persona's network speed, a session's `sites` and `profile`), so that a result is never about something else than what was asked for. `src/core/browser/other-browsers.ts` starts the others:
+
+- **Never downloaded by a call.** `findBrowser` looks for the executable of the bundled Playwright's build; a missing one is an error that names `pixelcheck install <name>`.
+- **A home folder of its own.** Both keep files outside their profile. Firefox reads and writes settings in the user's home whatever its profile is, so `HOME` and `CFFIXED_USER_HOME` name a new temporary folder (`pixelcheck-home-…`). It is deleted once the browser's process group has ended: Firefox says that it is gone about 0.3 s before that, and then still writes there. WebKit's network process is outside the group and ends a moment later, so the folder also waits for the browser's pipes to close. A folder whose owner was killed is deleted by the next server (`src/core/temp-dir.ts`). In a test run it is the runner's process that starts the browsers, so what it loads first does the same there (`src/core/test-runner/browser-folders.ts`).
+- **Ends with its owner.** Preferences shorten the minute Firefox gives a stuck page when it closes, so that it ends within about two seconds after the process that started it is killed.
+
+**Which pages WebKit opens.** The guard's proxy does not see every request of WebKit, so `src/core/net-guard/local-pages.ts` limits its tabs to pages of this machine and hosts in `PIXELCHECK_ALLOW_HOSTS`: an address elsewhere is refused before the browser starts, and a tab that goes elsewhere is stopped, or left when a redirect took it there. `page-sites.ts` has what this shares with the `sites` of a session. Only pages are limited, not what they load. On macOS WebKit sends a `ws://` WebSocket to the proxy as a plain request, where the other browsers open a tunnel; `proxy.ts` carries both, by the same rules. A synchronous `XMLHttpRequest` comes from WebKit without Fetch Metadata, so its `Origin`, or a `Referer` on the very site it asks, says that a page here sent it. And WebKit takes a chunked answer from a proxy for whole when the connection is only closed, so for WebKit the guard resets it when a site's answer is cut off (`resetWhenCut`).
+
+What the browsers say differently is brought to Chromium's words, so that one page gives one result:
+
+- `src/core/firefox-console.ts`: Firefox reports a failed request in the console once more in its own words, wraps script errors, and prints logged objects without their content.
+- `src/core/webkit-console.ts`: WebKit reports a request that another site did not allow in up to three messages, one of them without the address. They become one entry.
+- Both cancel the requests of a page that is left before they report the navigation, where Chromium does it afterwards. `console-errors.ts` takes an entry for one back when the navigation follows.
+- `errorPageOf` in `browser-name.ts`: after a failed navigation a Firefox tab keeps the address and shows a page of its own; only the document tells. A WebKit tab keeps the page it had. A port that browsers do not open, WebKit refuses with only a console message, on which `src/core/goto-dropped.ts` ends the navigation.
+- `src/core/net-guard/challenge.ts`: Firefox reports the guard's own password question (407) as an answer to the page's first request. It is left out of the console errors and the network log.
+- `src/core/block-page.ts`: a page in WebKit cannot read the HTTP status it came with, so the tab's requests tell it.
+- What a browser does not measure is `null` in `diagnostics.performance`, not 0.
+
+`tests/integration/other-browsers.test.ts` compares what `see` returns for the same pages in each browser and in Chromium.
 
 ## How Computer Use is wired
 
@@ -96,7 +112,7 @@ The handler covers all 16 action types from `computer_20251124`: screenshot, lef
 
 ## 4-Layer Reliability Stack
 
-The reliability stack targets 98-99% step success rate (up from ~75% with Stagehand alone). Each layer only fires when the previous one fails:
+The reliability stack targets 98-99% step success rate (up from ~75% with Stagehand alone). Each layer only fires when the previous one failed without doing anything to the page:
 
 ```
 Request arrives at handleAct()
@@ -107,16 +123,22 @@ Request arrives at handleAct()
   │
   ├── L2: stagehand.act(instruction)    ��� primary Stagehand semantic action
   │     If success → return
-  │     If fail → cascade
+  │     If the error proves nothing was done → next layer
+  │     Any other error → stop (see "When a layer may follow another")
   │
   ├── L3a: Selector Hint                ← direct Playwright click via step.selector_hint
-  │     If selector_hint exists and element is visible → click → return
+  │     If selector_hint exists, a click is all the instruction asks
+  │     for, and the element can be clicked → click → return
   │     Cost: 0. No LLM call.
   │
   ├── L3b: Instruction Mutation         ← rephrase/decompose/specify the instruction
   │     Uses DOM context to generate targeted variants.
-  │     Tries each variant with Stagehand in order.
-  │     Cost: 0 (local string manipulation, no LLM call).
+  │     Tries each variant with Stagehand in order. A split instruction
+  │     counts only when all its parts were done.
+  │     Cost: ~$0.001 for the LLM rewrite; the local variants are free.
+  │
+  ├── L3c: Auto Selector                ← stagehand.observe(), then a click
+  │     Only elements observe() names a click for.
   │
   └── L4: Computer Use                  ← autonomous pixel-level fallback
         Non-critical: Sonnet, 3 iterations (cheap, fast)
@@ -135,11 +157,19 @@ Request arrives at handleAct()
 | L4    | Computer Use | +3-4% (catches remaining edge cases) |
 | **Total** | | **~98-99%** |
 
+### When a layer may follow another
+
+Every layer after the first does the action again. If the first attempt did it and only then failed, that sends a form twice. So `src/core/act-fallback.ts` lets the next layer run only for an error that proves nothing was done: the element was not found or not visible, or Stagehand was not running. A timeout, a navigation, a lost connection and any error it does not know end the step with `ActMaybeAppliedError`, whose message starts with `timeout_maybe_applied`. The same holds for a rewritten instruction and for a click on a selector: once a click has been sent, a failure ends the step.
+
+When Stagehand answers `success: false`, the step ends as well, because some of the reported actions may have run.
+
+The two selector layers can only click, so they run only for an instruction that a click carries out in full. Everything else goes to the layers that read the instruction.
+
 ### Execution method tracking
 
 Every `StepResult` now includes an `execution_method` field:
 - `"stagehand"` — primary path succeeded
-- `"selector_hint"` — Layer 3a direct Playwright fallback
+- `"selector_hint"` — Layer 3a or 3c, a direct Playwright click
 - `"instruction_mutation"` — Layer 3b rephrased instruction succeeded
 - `"computer_use"` — Layer 4 autonomous fallback
 
@@ -226,20 +256,23 @@ All report formats pass through the redaction layer (`secrets.redactDeep`) befor
 |---|---|
 | `server.ts` | Transport lifecycle, secret bootstrap, ALL_TOOLS catalog, ListTools mapping, CallTool dispatcher (`makeCallToolHandler`: builds each call's context, wraps the call in `withCostRun` + try/catch, adds the server's notices). |
 | `registry.ts` | `ToolDefinition` record, `ToolCallContext` (what a handler gets besides its arguments) + `ToolRegistry` class (register / get / has / list / size / describe). Side-effect-free, trivially unit-testable. |
-| `result.ts` | `ToolResult` shape (text blocks, or text and image blocks for a tool that declares it) + `textResult` / `errorResult` / `stampedTextResult`. Last one stamps `schema_version` and runs `validateResult` per [ADR-007](decisions/ADR-007-result-schema-versioning.md). |
+| `result.ts` | `ToolResult` shape (text blocks, or text and image blocks for a tool that declares it) + `textResult` / `errorResult` / `stampedTextResult`. Last one stamps `schema_version`, runs `validateResult` per [ADR-007](decisions/ADR-007-result-schema-versioning.md), and passes the result through `reply-shape.ts`. |
+| `tool-groups.ts` | The groups of tools and which of them `PIXELCHECK_TOOLS` leaves on. The registry, the server instructions and `list_capabilities` ask it. |
+| `page-args.ts` | Input-schema entries that several page tools take. `see` describes them; the others take them undescribed and say where to look, which keeps `tools/list` short. |
+| `reply-shape.ts` | The one place that decides which fields of a result a reply leaves out, and `PIXELCHECK_REPLY=v4`, which leaves none out. Library results and files are whole. |
 | `helpers.ts` | `requireString` (argument coercion) + `resolvePersona` (id → persona with sensible fallback). |
 | `tools/<name>.ts` | One file per tool. Exports a `ToolDefinition` with `name` / `description` / `inputSchema` / `kind` / optional `resultSchema` / `handler`. |
 
 **Tool kinds** (used today by the catalog, surfaced by `list_capabilities`):
 
-- **preset** — composed pipelines. Today: `audit_url` (full audit) and `explore_url` (autonomous goal-driven run).
-- **primitive** — single-capability building blocks. Today: `see` (N-1 — see [ADR-011](decisions/ADR-011-see-primitive.md)), `act` (N-2 — see [ADR-012](decisions/ADR-012-act-primitive.md)), `extract` (N-4 — see [ADR-013](decisions/ADR-013-extract-primitive.md)), `judge` + `compare` (N-8 + N-3 — see [ADR-014](decisions/ADR-014-judge-and-compare-primitives.md)).
-- **meta** — introspection / discovery. Today: `list_personas`, `list_scenarios`, `list_capabilities` (see [ADR-016](decisions/ADR-016-mcp-self-describe.md)), `get_last_report`, `calibrate_critic`.
+- **preset** — composed pipelines. Today: `audit_url` (full audit) and `explore_url` (goal-driven run), each done by a model or, without a key, by the calling AI (`src/core/caller-audit/`), and `run_tests` (the project's own Playwright tests, see [running-tests.md](running-tests.md)).
+- **primitive** — single-capability building blocks. Today: `see` (see [ADR-011](decisions/ADR-011-see-primitive.md)), `act` (see [ADR-012](decisions/ADR-012-act-primitive.md)), `extract` (see [ADR-013](decisions/ADR-013-extract-primitive.md)), `judge` + `compare` (see [ADR-014](decisions/ADR-014-judge-and-compare-primitives.md)).
+- **meta** — introspection / discovery. Today: `list_personas`, `list_scenarios`, `list_capabilities` (see [ADR-016](decisions/ADR-016-mcp-self-describe.md)), `get_last_report`, `calibrate_critic`, `job_status` and `job_cancel` (long calls, below).
 
 **Adding a new tool**:
 
 1. Drop a file under `src/mcp/tools/<name>.ts` exporting a `ToolDefinition`.
-2. Push it into `ALL_TOOLS` in `server.ts`.
+2. Push it into `ALL_TOOLS` in `server.ts`, and its name into a group in `tool-groups.ts`. Its description names only tools of `core` and of its own group.
 
 That's it — `tools/list` and the dispatcher both pick it up automatically. No switch-case edit, no inline JSON Schema in `server.ts`.
 
@@ -254,7 +287,9 @@ That's it — `tools/list` and the dispatcher both pick it up automatically. No 
 
 The SDK does not send a reply to a cancelled request, so whatever a cancelled handler returns is dropped.
 
-**Time limit.** A call to `see`, `act`, `extract`, `judge`, `compare` or `diagnose` runs under a limit for the whole call (`src/mcp/call-time-limit.ts`), the sum of three parts. The page waits its arguments allow: `timeout_ms` (default 30 s) for each page it opens, twice when `wait_for` is a CSS selector, since the element is waited for after the load (`compare` opens two pages; `judge`, or a `compare` side, opens none when it has a usable capture, which wins over `url`), and in `act` each step's own wait (its `timeout_ms` on the step types that use it, otherwise the call's; a `wait` step's `ms`; at least Playwright's 30 s for a `scroll` to an element). The time each model request the call can make may take within its own limits: `PIXELCHECK_LLM_TIMEOUT_MS` (default 120 s) for each of the 3 attempts the client makes (`LLM_MAX_RETRIES` + 1) and 8 s for each wait between them, 376 s by default. `see` makes 2 requests with a `goal` and none without, `judge` 1, `diagnose` 2 (visual scoring and the diagnosis), `extract` 2 (Stagehand's extraction and its completeness check), `compare` 3 (each side's judge and the comparison; 1 in `fast` mode), and `act` 1 for each `note` step and 4 for each `act` step (Stagehand's action, a second one for an action done in two steps, and a new try after each that fails). Stagehand's requests have no timeout of their own and are given the same time. And 120 s for starting and closing the browser, settling and reading the page, and the screenshots: the reads of a page that keeps a script running, each limited to 10 s, used to add up with nothing limiting their sum. A slow model answer that would have arrived within its own limits therefore still does. A `timeout_ms` of 0 leaves a call that opens a page without a limit. The limit starts once the call has its place in the queue below, and aborts the call's signal, so it stops the call as a cancel does; the reply is an error that gives the limit and how it was made up. Once the signal aborts, by the limit or a cancel, the dispatcher waits at most 10 s for the handler (`STOPPED_WORK_WAIT_MS`), then replies and gives back the call's place: work still waiting on something the cancel cannot reach, such as a model request Stagehand makes itself, ends in the background. An audit unit stopped by its own deadline is waited for the same way.
+**Time limit.** A call to `see`, `act`, `extract`, `judge`, `compare` or `diagnose` runs under a limit for the whole call (`src/mcp/call-time-limit.ts`), the sum of three parts. The page waits its arguments allow: `timeout_ms` (default 30 s) for each page it opens, twice when `wait_for` is a CSS selector, since the element is waited for after the load (`compare` opens two pages; `judge`, or a `compare` side, opens none when it has a usable capture, which wins over `url`), and in `act` each step's own wait (its `timeout_ms` on the step types that use it, otherwise the call's; a `wait` step's `ms`). The time each model request the call can make may take within its own limits: `PIXELCHECK_LLM_TIMEOUT_MS` (default 120 s) for each of the 3 attempts the client makes (`LLM_MAX_RETRIES` + 1) and 8 s for each wait between them, 376 s by default. `see` makes 2 requests with a `goal` and none without, `judge` 1, `diagnose` 2 (visual scoring and the diagnosis), `extract` 2 (Stagehand's extraction and its completeness check), `compare` 3 (each side's judge and the comparison; 1 in `fast` mode), and `act` 1 for each `note` step and 4 for each `act` step (Stagehand's action, a second one for an action done in two steps, and a new try after each that fails). Stagehand's requests have no timeout of their own and are given the same time. And 120 s for starting and closing the browser, settling and reading the page, and the screenshots: the reads of a page that keeps a script running, each limited to 10 s, used to add up with nothing limiting their sum. A slow model answer that would have arrived within its own limits therefore still does. Every call therefore has a limit: before anything else reads them, the dispatcher puts the numbers a caller gives within a range (`src/mcp/bounded-args.ts`: `timeout_ms` 100 ms to 10 minutes, a `wait` step 0 to 60 s, each side of the viewport 200 to 4,000 px) and the reply names the ones it changed. The limit starts once the call has its place in the queue below, and aborts the call's signal, so it stops the call as a cancel does; the reply is an error that gives the limit and how it was made up. Once the signal aborts, by the limit or a cancel, the dispatcher waits at most 10 s for the handler (`STOPPED_WORK_WAIT_MS`), then replies and gives back the call's place: work still waiting on something the cancel cannot reach, such as a model request Stagehand makes itself, ends in the background. An audit unit stopped by its own deadline is waited for the same way.
+
+**Long calls.** `run_tests`, and `audit_url`, `explore_url` and `diagnose` when a model does the work, reply after 45 seconds with a job id if they are not done (`src/mcp/job-calls.ts`), and the same work goes on: nothing is started a second time, and its cost run, network guard, place in the queue and time limit stay. Only its cancel signal is the job's own from the start; until the first reply the client's cancel is passed on to it. What the work reports about itself (`src/core/jobs/progress.ts`) goes into `~/.pixelcheck/jobs/<id>/state.json`, written to a draft and renamed. The process that runs the job is the only one that writes it. When that process is gone, which each reader checks by its pid and start time, the reader marks the job `interrupted`; it is not run again. A cancel from another process is a file next to the record.
 
 **Page calls at once.** The dispatcher runs at most four calls to tools that launch a browser (`requires.browser`: `see`, `act`, `extract`, `judge`, `compare`, `diagnose`, `audit_url`, `explore_url`, `doctor`) at once (`src/mcp/page-call-queue.ts`). Further calls wait and start in the order they arrived, one each time a running call ends, whether it returned or threw. A call holds one place whatever it opens: `compare` opens two browsers on one place, because a place per browser could leave two `compare` calls each holding one and waiting for a second. A call cancelled while it waits leaves the queue with `CallCancelledError` and never reaches its tool. The wait comes before the handler, so the limits a tool sets (`timeout_ms`, an audit unit's deadline) start when the call starts. Other tools never wait.
 
@@ -272,9 +307,13 @@ Per-tool dynamic imports keep the cold-start path lean: heavy modules (`runner`,
 
 The URL guard (`src/core/url-guard.ts`) refuses non-http(s) schemes and classifies a host as loopback, private, link-local, shared (100.64/10), unspecified or cloud metadata. `assertSafeUrlResolved`, which the eight URL tools call, also judges a host name by the addresses it resolves to (`src/core/net-guard/judge.ts`): a metadata address refuses it under every setting; otherwise the first address that passes is used. `localhost`, a literal 127.0.0.0/8 address and `[::1]` are opened by default (`isExplicitLoopback`); other spellings of this machine are refused unless, for a `*.localhost` name, an allow entry names it with its port (then behind the chain rules below); `PIXELCHECK_ALLOW_PRIVATE=1` opens private networks, not this machine, and `PIXELCHECK_BLOCK_LOOPBACK=1` refuses all of them. Link-local addresses open only for an entry naming the address; `PIXELCHECK_ALLOW_PRIVATE` does not open them.
 
-What the page does after that goes through the network guard (`src/core/net-guard/`, ADR-038). The dispatcher runs each tool call in a guard scope (an `AsyncLocalStorage`) holding the policy read from the environment (`PIXELCHECK_ALLOW_PRIVATE`, `PIXELCHECK_ALLOW_HOSTS`, `PIXELCHECK_BLOCK_LOOPBACK`, `PIXELCHECK_UPSTREAM_RESOLVES`, `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`). When the page factory or the audit session launcher finds a scope, it starts a guard proxy for that browser context: an HTTP proxy in this process on 127.0.0.1, a random port, with a user name and password made up for it. Every plain request and every `CONNECT` tunnel (https, wss, and ws, which Chromium also tunnels) is judged before it is made, and the proxy connects to the address it judged, directly or through an `http://` upstream proxy (as a `CONNECT` tunnel to that address, plain http included, so the upstream cannot resolve the name again; a name this machine cannot resolve is not sent; `PIXELCHECK_UPSTREAM_RESOLVES=1` sends the upstream names instead). Refused requests are recorded in the scope; the dispatcher adds a notice listing them to the reply and closes every proxy the call started. Outside a scope (CLI, library, tests that drive a browser directly) no proxy is started.
+What the page does after that goes through the network guard (`src/core/net-guard/`, ADR-038). The dispatcher runs each tool call in a guard scope (an `AsyncLocalStorage`) holding the policy read from the environment (`PIXELCHECK_ALLOW_PRIVATE`, `PIXELCHECK_ALLOW_HOSTS`, `PIXELCHECK_BLOCK_LOOPBACK`, `PIXELCHECK_UPSTREAM_RESOLVES`, `PIXELCHECK_USE_SYSTEM_PROXY`, `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY`). When the page factory or the audit session launcher finds a scope, it starts a guard proxy for that browser context: an HTTP proxy in this process on 127.0.0.1, a random port, with a user name and password made up for it. Every plain request and every `CONNECT` tunnel (https, wss, and ws, which Chromium also tunnels) is judged before it is made, and the proxy connects to the address it judged, directly or through an `http://` or `socks5://` upstream proxy (as a tunnel to that address, plain http included, so the upstream cannot resolve the name again; a name this machine cannot resolve is not sent; `PIXELCHECK_UPSTREAM_RESOLVES=1` sends the upstream names instead). Refused requests are recorded in the scope; the dispatcher adds a notice listing them to the reply and closes every proxy the call started. Outside a scope (the library, `--no-guard`, tests that drive a browser directly) no proxy is started.
 
 Loopback that no setting allows goes through chain rules in the proxy instead of a plain refusal. Each explicit navigation (the tool's `url` in `openGuardedPage`, an `act` goto step, a scenario's visit, an explore run's start) calls `beginChain` on its context's proxy (`registerGuard` / `beginChainFor` in `scope.ts`), which remembers the loopback origin it names, as `scheme:port`. A plain request to an explicit loopback host passes when its `Sec-Fetch-Site` is `same-origin` or `same-site`, when its `Origin` is an explicit loopback host (a local page under the other spelling, such as `localhost` calling `127.0.0.1`), or when it is a top-level document navigation (`none` or `cross-site`) back to a remembered origin; anything else, including a request without Fetch Metadata, is refused. A `CONNECT` tunnel to loopback is answered first and decided on its first bytes: TLS passes only to a remembered `https` origin, a WebSocket handshake by its `Origin`, and a plain request by the same rules. Non-explicit spellings and names that resolve to loopback never get chain rules.
+
+**Runs.** `pixelcheck run`, `explore` and `benchmark` have the guard too (`src/core/net-guard/run-guard.ts`); `runAudit` and `runBenchmark` have it when `netGuard` is `auto` or `on`. `RunGuard.prepare` finds out whether it can be used: the proxy must be an `http://` one, and the system's own network settings must name none (`system-proxy.ts`), since a browser with a proxy of its own no longer uses that one. When it cannot, `auto` runs the unit without a guard and notes why, and `on` throws before anything starts. `RunGuard.run` gives each unit (a scenario with a persona, a benchmark task) a scope of its own, closed when the unit ends; inside an MCP call the call's scope is used instead. The policy of such a scope carries the addresses the user wrote for the unit (`written`, collected by `src/core/written-urls.ts` and `writtenRules`), each open on its port to every request, metadata excepted. A `${store.x}` that chooses the host is what a page or an email gave, so it is not among them, and a visit to it begins no chain. In a run, every name that leads to this machine goes by the chain rules, not only the explicit spellings, so a page at `myapp.test` can call `localhost:4000`; plain http to such a name carries no Fetch Metadata, so there the `Origin` decides. A request the chain rules would refuse for want of an `Origin` (an image, a link, a redirect to another local server under another name) is held for up to a second while the proxy asks `SeenRequests` (`seen-requests.ts`), which `registerGuard` feeds from the context's `request` events: it passes when every redirect on its way was on this machine and so was the page its `Referer` names. An `https` port here opens the same way, by host and port. A top-level page such a request opens is remembered like a `beginChain` origin, so a sign-in elsewhere can come back to it. The address check before a run (`src/core/url-preflight.ts`) asks through the same guard (`probe.ts`), which judges each redirect. What a unit was refused becomes `network_guard` in `audit.json`, is shown by every report and the terminal, and is left out of the page's own errors (`refusedBy` in `scope.ts`).
+
+**Custom handlers and folders.** A `custom` step's file is imported only when `allowCustomHandlers` is set (`--allow-custom-handlers`); otherwise the step fails with `CustomHandlerRefusedError` (`src/core/custom-handlers.ts`). Folders an MCP client names go through `assertFolderAllowed` (`src/mcp/allowed-folder.ts`).
 
 ### Primitives
 
@@ -282,11 +321,11 @@ Primitives live under `src/core/primitives/<name>.ts` and are intentionally **de
 
 The shipped primitives are:
 
-- **`see` (N-1)** — a one-shot navigation snapshot. See [ADR-011](decisions/ADR-011-see-primitive.md) for the design trade-offs (why no Stagehand, why `callVision` instead of `runCritic`, why per-call artefact subdirectories). The MCP-side wrapper in `src/mcp/tools/see.ts` translates snake-case JSON args into `SeeOptions`.
-- **`act` (N-2)** — execute a sequence of actions. Step kinds split into deterministic (`goto` / `click` / `fill` / `press` / `wait` / `wait_for` / `scroll` / `screenshot`) and AI-driven (`act` for natural-language Stagehand calls, `note` for one vision call). The engine auto-selects per call: pure-deterministic step lists run on raw Playwright (~1 s cold start, no LLM key needed), Stagehand only spins up if any step is `act`. See [ADR-012](decisions/ADR-012-act-primitive.md) for rationale (mixed-kind contract, auto engine, stop-on-error semantics, why no inline retry stack).
-- **`extract` (N-4)** — schema-bound structured extraction. Caller passes a JSON Schema (subset whitelist: object/array/string/number/integer/boolean/null + properties/required/items/enum/description/nullable; `oneOf`/`$ref`/`const` rejected with a precise path-locator error). The primitive converts to Zod internally, runs Stagehand's `page.extract()`, and returns matching `data` plus the same envelope as see/act. Single-engine: Stagehand only — there is no deterministic alternative for arbitrarily-shaped schema-bound extraction. Stagehand metrics are read post-call to compute USD cost via `estimateCost(model, deltaIn, deltaOut)` and feed `getCostGuard().recordUsage()` (closes the cost-tracking gap that `act`'s `act` step left open). See [ADR-013](decisions/ADR-013-extract-primitive.md) for rationale.
-- **`judge` (N-8)** — single-page rubric-driven critic. Captures (or accepts) a page snapshot, then runs ONE vision call against the chosen rubric(s) and returns per-criterion verdicts (0..10 score + rationale + evidence) plus severity-graded findings with on-screen locations. Rubrics are reified data in `src/core/critics/{aesthetic.ts,dark-pattern.ts}` — 8 aesthetic criteria + 12 dark-pattern criteria, plus caller-supplied `customCriteria`. Score direction is uniform (higher = better, even for dark-pattern criteria where 10 = no DP detected) so `overall_score` stays monotonic across mixed rubrics. Decoupled from `runCritic` (which is persona × scenario × dimension scoring) so it works without project setup. See [ADR-014](decisions/ADR-014-judge-and-compare-primitives.md) for rationale.
-- **`compare` (N-3)** — A/B comparison primitive built on top of `judge`. Default mode `double_blind` judges each side independently in parallel with the same rubric, then runs ONE synthesis vision call that sees both screenshots side-by-side with the prior judgements as context — 3 vision calls total (wall-clock ≈ 2 calls), free of anchoring bias (commercial UX-review practice from Nielsen Norman / Baymard). `fast` mode collapses to 1 vision call seeing both sides — cheaper but anchored. Embedded JudgeResult per side in double_blind mode enables future result-cache reuse (judge once, compare many times). See [ADR-014](decisions/ADR-014-judge-and-compare-primitives.md).
+- **`see`** — a one-shot navigation snapshot. See [ADR-011](decisions/ADR-011-see-primitive.md) for the design trade-offs (why no Stagehand, why `callVision` instead of `runCritic`, why per-call artefact subdirectories). The MCP-side wrapper in `src/mcp/tools/see.ts` translates snake-case JSON args into `SeeOptions`.
+- **`act`** — execute a sequence of actions. Step kinds split into deterministic (`goto` / `click` / `fill` / `press` / `wait` / `wait_for` / `scroll` / `screenshot`) and AI-driven (`act` for natural-language Stagehand calls, `note` for one vision call). The engine auto-selects per call: pure-deterministic step lists run on raw Playwright (~1 s cold start, no LLM key needed), Stagehand only spins up if any step is `act`. See [ADR-012](decisions/ADR-012-act-primitive.md) for rationale (mixed-kind contract, auto engine, stop-on-error semantics, why no inline retry stack).
+- **`extract`** — schema-bound structured extraction. Caller passes a JSON Schema (subset whitelist: object/array/string/number/integer/boolean/null + properties/required/items/enum/description/nullable; `oneOf`/`$ref`/`const` rejected with a precise path-locator error). The primitive converts to Zod internally, runs Stagehand's `page.extract()`, and returns matching `data` plus the same envelope as see/act. Single-engine: Stagehand only — there is no deterministic alternative for arbitrarily-shaped schema-bound extraction. Stagehand metrics are read post-call to compute USD cost via `estimateCost(model, deltaIn, deltaOut)` and feed `getCostGuard().recordUsage()` (closes the cost-tracking gap that `act`'s `act` step left open). See [ADR-013](decisions/ADR-013-extract-primitive.md) for rationale.
+- **`judge`** — single-page rubric-driven critic. Captures (or accepts) a page snapshot, then runs ONE vision call against the chosen rubric(s) and returns per-criterion verdicts (0..10 score + rationale + evidence) plus severity-graded findings with on-screen locations. Rubrics are reified data in `src/core/critics/{aesthetic.ts,dark-pattern.ts}` — 8 aesthetic criteria + 12 dark-pattern criteria, plus caller-supplied `customCriteria`. Score direction is uniform (higher = better, even for dark-pattern criteria where 10 = no DP detected) so `overall_score` stays monotonic across mixed rubrics. Decoupled from `runCritic` (which is persona × scenario × dimension scoring) so it works without project setup. See [ADR-014](decisions/ADR-014-judge-and-compare-primitives.md) for rationale.
+- **`compare`** — A/B comparison primitive built on top of `judge`. Default mode `double_blind` judges each side independently in parallel with the same rubric, then runs ONE synthesis vision call that sees both screenshots side-by-side with the prior judgements as context — 3 vision calls total (wall-clock ≈ 2 calls), free of anchoring bias (commercial UX-review practice from Nielsen Norman / Baymard). `fast` mode collapses to 1 vision call seeing both sides — cheaper but anchored. Embedded JudgeResult per side in double_blind mode enables future result-cache reuse (judge once, compare many times). See [ADR-014](decisions/ADR-014-judge-and-compare-primitives.md).
 
 Adding a new primitive is a four-commit recipe: schema entry in `result-schema.ts` (+ `npm run schemas`), primitive module under `src/core/primitives/`, MCP tool wrapper under `src/mcp/tools/` with `kind: "primitive"`, ADR + CHANGELOG.
 
@@ -355,22 +394,26 @@ The CLI rendering layer (`src/cli.ts`) provides `safePrint` / `safeError` helper
 Every Anthropic API call is intercepted by a process-wide cost guard (`src/core/cost-guard.ts`) that enforces two limits:
 
 - **Per-run** — single audit / MCP tool invocation. Reset by `runAudit()` at run start and by the MCP `CallToolRequestSchema` dispatcher at the start of every tool call.
-- **Per-day** — UTC-day total persisted to a JSON ledger (default `~/.pixelcheck/cost-ledger.json`, override via `AUDIT_COST_LEDGER_PATH`). Survives process restart and is shared across concurrent processes via last-write-wins atomic temp + rename.
+- **Per-day** — UTC-day total persisted to a JSON ledger (default `~/.pixelcheck/cost-ledger.json`, override via `AUDIT_COST_LEDGER_PATH`). Survives process restart and is shared across concurrent processes; every change is made under a lock file.
 
 Hook pattern at every call site:
 
 ```ts
-const guard = getCostGuard();
-guard.checkBudget();                                    // pre: throw if already over
+const hold = guard.checkBudget(planned);                // pre: throw if over, else hold the most it can cost
 const response = await client.messages.create({ ... }); // the only thing that costs money
-guard.recordUsage(model, in_tokens, out_tokens);        // post: persist + throw if this call straddled the cap
+guard.recordUsage(model, in_tokens, out_tokens);        // post: add it to the ledger
+hold.release();                                         // whatever happened: give back what was held
 ```
 
-Six call sites are wrapped this way: `core/llm.ts:callVision`, `core/computer-use.ts` beta loop, `core/instruction-mutator.ts:llmRewrite`, `agent/planner.ts` (`createPlan` + `microReplan`), `agent/navigator.ts:decideNextStep`. Convergence's visual criterion check inherits via `callVision`.
+`chargedCall` in `core/charged-call.ts` does this. What is held is also written to `<ledger>.held.json` (`core/cost-holds.ts`), checked and written in one turn at the ledger's lock, so calls of several processes cannot pass the daily cap together. An entry whose process is gone was cut off: the next process books it as spent, at the most it could cost. An entry runs out after an hour. When the lock or the file cannot be used, a process holds only its own calls against each other and logs that once.
+
+These call sites are wrapped this way: `core/llm.ts:callVision`, `core/computer-use.ts` beta loop, `core/instruction-mutator.ts:llmRewrite`, `agent/planner.ts` (`createPlan` + `microReplan`), `agent/navigator.ts:decideNextStep`. Convergence's visual criterion check inherits via `callVision`.
 
 `BudgetExceededError` carries a `kind` (`run-usd` / `run-tokens` / `daily-usd` / `daily-tokens`), the `current` total, and the `limit`. The error message includes the exact env var name to override and the `AUDIT_COST_GUARD_DISABLED=1` bypass for CI / tests.
 
-Ledger is stamped with `COST_LEDGER_SCHEMA_VERSION = "1.0.0"` (per ADR-007's SemVer rules) and auto-prunes entries older than 30 days at every write. A missing ledger file is a first run. A ledger file that is there but cannot be read or parsed (empty, cut off, not JSON) is never written over: `checkBudget` refuses with a `BudgetExceededError` whose message names the file and says that moving it aside starts a new ledger, whose total will not include the old file's spend. A file that fails to open is read again under the ledger lock first; if that fails too, the refusal gives the error code instead of that advice.
+Ledger is stamped with `COST_LEDGER_SCHEMA_VERSION = "1.0.0"` (per ADR-007's SemVer rules) and auto-prunes entries older than 30 days at every write. A missing ledger file is a first run. A ledger file that is there but cannot be read or parsed (empty, cut off, not JSON) is never written over: `checkBudget` refuses with a `BudgetExceededError` whose message names the file and says that moving it aside starts a new ledger, whose total will not include the old file's spend. A file that fails to open is read again under the ledger lock first; if that fails too, the refusal gives the error code instead of that advice. When the ledger cannot be written (a full disk, a read-only folder), the process keeps the spend, counts it toward the daily cap, and adds it to its day in the ledger with the first write that works; it is lost only if the process ends before that, and one warning in the log says so.
+
+A request that got no answer (no connection, a broken one, a time-out) has no usage to record. `core/llm.ts:noAnswerError` says so in the error: when the service may have charged for it, its cost is unknown and in no total.
 
 This layer is independent of the runner's `budget_usd` setting, which is a unit-scheduling hint that stops *new* units from starting; the cost guard is a hard cap at the LLM-call boundary that also catches direct MCP tool calls and computer-use loops not orchestrated by the runner.
 
@@ -400,7 +443,7 @@ See ADR-015 for the full design rationale.
 
 ## Test coverage
 
-Unit tests run with `vitest`; coverage is provided by `@vitest/coverage-v8` and gated through `vitest.config.ts > coverage.thresholds`. `npm run test:coverage` writes a `./coverage/index.html` report; `npm run test:coverage:check` enforces the thresholds (CI gate).
+Unit tests run with `vitest`; coverage is provided by `@vitest/coverage-v8` and gated through `vitest.config.ts > coverage.thresholds`. `npm run test:coverage` writes a `./coverage/index.html` report; `npm run test:coverage:check` enforces the thresholds (CI gate). `npm run test:coverage:all` adds what the browser suite reaches in Node and writes one merged report; it is slow and not part of CI. Functions that run inside a web page are counted by neither.
 
 **What's counted.** `src/**/*.ts` minus entry-points (`cli.ts` / `index.ts` / `mcp/server.ts`) and pure-type contracts (`core/types.ts` / `core/result-schema.ts`). The exclusions are tested through consumer paths (CLI subcommand smoke + MCP `tools/list` handshake + schema round-trip tests); counting them again would dilute the signal without telling us anything about logic correctness.
 

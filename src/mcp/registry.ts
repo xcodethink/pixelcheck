@@ -13,7 +13,7 @@
  *     schema name, and handler all live in one record per tool.
  *   - self-describe (`list_capabilities`) just iterates the registry.
  *   - Kind discrimination (`preset` vs `primitive`) lets clients show
- *     audit_url etc. as composed presets and the new N-1~N-4 primitives
+ *     audit_url etc. as composed presets and the primitives
  *     as building blocks.
  *
  * The registry deliberately does NOT wrap handlers in `withCostRun` or
@@ -30,9 +30,10 @@ import type { TextContent, ToolContent, ToolResult } from "./result.js";
  * `preset`: a curated combination of primitives shipped as one tool
  *           (e.g. `audit_url` runs the full audit pipeline).
  * `primitive`: a single capability building block (`see`, `act`,
- *           `extract`, `compare` — populated by N-1~N-4).
+ *           `extract`, `compare`).
  * `meta`: introspection / discovery (list_personas, list_scenarios,
- *         get_last_report, list_capabilities).
+ *         get_last_report, list_capabilities), and what looks after the
+ *         server itself (session, doctor).
  */
 export type ToolKind = "preset" | "primitive" | "meta";
 
@@ -67,13 +68,17 @@ export interface ToolCostEstimate {
  * dependency get a normal error from the tool body.
  */
 export interface ToolRequirements {
-  /** Env var names this tool's code path will read. */
+  /** Env var names of the keys this tool does not work without. */
   apiKeys: string[];
+  /**
+   * Keys the tool uses when they are set and works without: the AI that
+   * called it then does the part a model would have done. In `act`, two
+   * types of step fail without one.
+   */
+  optionalApiKeys?: string[];
   /** Whether the handler launches a Chromium instance. */
   browser: boolean;
-  /** Whether the project is expected to ship a personas/ directory. */
-  personasDir?: boolean;
-  /** Whether the project is expected to ship a scenarios/ directory. */
+  /** Whether the project has to have a scenarios/ directory. */
   scenariosDir?: boolean;
 }
 
@@ -87,7 +92,9 @@ export interface ToolRequirements {
 export interface ToolCallContext {
   /**
    * Aborted when the client cancels this call (`notifications/cancelled`),
-   * the connection to the client closes, or the call's time limit passes.
+   * the connection to the client closes, or the call's time limit passes. In
+   * a call that has replied and goes on as a job (job-calls.ts), `job_cancel`
+   * takes the place of the client's cancel.
    */
   signal: AbortSignal;
   /**
@@ -96,6 +103,8 @@ export interface ToolCallContext {
    * and does nothing otherwise. `progress` must grow from one report to
    * the next, as MCP requires; a report that does not grow is dropped. A
    * report that cannot be sent is dropped too: progress never fails a call.
+   * So is one after the call has replied and goes on as a job; what a job
+   * says about itself it reports through core/jobs/progress.ts.
    */
   sendProgress: (progress: number, total?: number, message?: string) => Promise<void>;
   /** The client's name and version from `initialize`, when it sent them. */
@@ -130,6 +139,12 @@ export interface ToolDefinition<C extends ToolContent = TextContent> {
    * optionally `required`).
    */
   inputSchema: Record<string, unknown>;
+  /**
+   * Arguments that clients are shown in fewer words than `inputSchema` has,
+   * where those would repeat what stands next to them. A call is still
+   * checked against `inputSchema`.
+   */
+  shownArgs?: Record<string, Record<string, unknown>>;
   /** Discrimination for client UX and `list_capabilities`. */
   kind: ToolKind;
   /**

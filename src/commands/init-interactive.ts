@@ -14,9 +14,11 @@
  * The wizard:
  *   1. Asks for project name (default: current dir name)
  *   2. Asks for base URL (default: http://localhost:3000)
- *   3. Detects ANTHROPIC_API_KEY in env; if missing, instructs how to set it
- *   4. Offers to create a sample scenario (homepage smoke)
- *   5. Optionally runs `pixelcheck doctor` at the end to sanity-check
+ *   3. Detects ANTHROPIC_API_KEY in env; if missing, says what needs it
+ *   4. Offers a second scenario (homepage-smoke.yaml)
+ *   5. Optionally runs the quick checks of `pixelcheck doctor` at the end
+ *
+ * The answers may also come through a pipe, one line for each question.
  *
  * The wizard delegates to the same scaffolding logic the non-interactive
  * `init <dir>` already uses — see `scaffoldProject()`.
@@ -46,19 +48,37 @@ export interface InitInteractiveOptions {
 }
 
 /**
- * Default prompt using readline. Returns the trimmed answer; falls back
- * to the supplied default if the user just hits enter.
+ * A prompt that returns the trimmed answer, or the default for an empty one.
+ * Lines that arrive before their question (piped or pasted) are kept for it,
+ * which `rl.question` does not do. When the input ends, or on Ctrl+C, the
+ * open question throws.
  */
-async function readlinePrompt(
+function readlinePrompt(
   rl: readline.Interface,
-  question: string,
-  defaultAnswer?: string,
-): Promise<string> {
-  const suffix = defaultAnswer !== undefined ? ` [${defaultAnswer}]` : "";
-  const raw = await rl.question(`${question}${suffix}: `);
-  const trimmed = raw.trim();
-  if (trimmed === "" && defaultAnswer !== undefined) return defaultAnswer;
-  return trimmed;
+): NonNullable<InitInteractiveOptions["promptFn"]> {
+  const lines = rl[Symbol.asyncIterator]();
+  let closed = false;
+  rl.once("close", () => (closed = true));
+  return async (question, defaultAnswer) => {
+    const text = `${question}${defaultAnswer !== undefined ? ` [${defaultAnswer}]` : ""}: `;
+    if (closed) {
+      output.write(text);
+    } else {
+      rl.setPrompt(text);
+      rl.prompt();
+    }
+    const line = await lines.next();
+    if (line.done) {
+      output.write("\n");
+      throw new Error(
+        `No answer to "${question}", so nothing was written. ` +
+          "To set up a project without questions: pixelcheck init <dir> --name <name> --url <url>",
+      );
+    }
+    // A terminal shows what is typed; a pipe does not.
+    if (!input.isTTY) output.write(`${line.value}\n`);
+    return line.value.trim() || (defaultAnswer ?? "");
+  };
 }
 
 /**
@@ -81,8 +101,8 @@ export async function runInitInteractive(
   if (opts.promptFn) {
     promptOnce = opts.promptFn;
   } else {
-    rl = readline.createInterface({ input, output });
-    promptOnce = (q, d) => readlinePrompt(rl!, q, d);
+    rl = readline.createInterface({ input, output, terminal: Boolean(input.isTTY && output.isTTY) });
+    promptOnce = readlinePrompt(rl);
   }
 
   try {
@@ -93,7 +113,7 @@ export async function runInitInteractive(
       "",
       "This wizard creates a new audit project with:",
       "  - config.yaml (project name + base URL + model defaults)",
-      "  - scenarios/ (at least one starter scenario)",
+      "  - scenarios/00-smoke.yaml (a starter scenario)",
       "",
       "Press Enter to accept the default in [brackets].",
       "",
@@ -117,13 +137,13 @@ export async function runInitInteractive(
     );
 
     const createSampleAnswer = await promptOnce(
-      "Create a sample 'homepage smoke' scenario? (y/n)",
+      "Also write scenarios/homepage-smoke.yaml, a sample with an accessibility check? (y/n)",
       "y",
     );
     const createSampleScenario = /^y/i.test(createSampleAnswer);
 
     const runDoctorAnswer = await promptOnce(
-      "Run `pixelcheck doctor` after setup to verify environment? (y/n)",
+      "Check the environment afterwards, without starting the browser? (y/n)",
       "y",
     );
     const runDoctorAfter = /^y/i.test(runDoctorAnswer);
@@ -132,10 +152,13 @@ export async function runInitInteractive(
       console.log("");
       console.log("Note: ANTHROPIC_API_KEY is not set in your environment.");
       console.log(
-        "      Get one at https://console.anthropic.com and set it before",
+        "      It is needed only for steps a model does, such as assert_visual in the",
       );
       console.log(
-        "      running an audit:  export ANTHROPIC_API_KEY=sk-ant-...",
+        "      starter scenario. Get one at https://console.anthropic.com, then:",
+      );
+      console.log(
+        "      export ANTHROPIC_API_KEY=sk-ant-...",
       );
     }
 

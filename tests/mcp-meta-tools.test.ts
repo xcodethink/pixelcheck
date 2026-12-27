@@ -59,6 +59,19 @@ describe("MCP meta tool: doctor", () => {
     mockRender.mockReturnValue(["[OK] Node", "[OK] API key"]);
   });
 
+  it("names a setting of the server that cannot be used", async () => {
+    mockRunDoctor.mockResolvedValue({ checks: [], exitCode: 0 });
+    vi.stubEnv("PIXELCHECK_REPLY", "v3");
+    try {
+      const { content, isError } = await doctorTool.handler({});
+      expect(isError).toBeUndefined();
+      expect(content.at(-1)!.text).toMatch(/^PIXELCHECK_REPLY is "v3", /);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect((await doctorTool.handler({})).content).toHaveLength(1);
+  });
+
   it("launches the browser and checks the key, but starts no second MCP server", async () => {
     mockRunDoctor.mockResolvedValue({ checks: [], exitCode: 0 });
     await doctorTool.handler({});
@@ -70,17 +83,28 @@ describe("MCP meta tool: doctor", () => {
 
   it("is an error only when the page tools are not ready", async () => {
     mockRunDoctor.mockResolvedValue({
-      checks: [{ name: "ANTHROPIC_API_KEY", status: "fail", message: "not set", section: "audit" }],
+      checks: [{ name: "ANTHROPIC_API_KEY accepted", status: "fail", message: "rejected", section: "audit" }],
       exitCode: 1,
+    });
+    const rejected = await doctorTool.handler({});
+    expect(rejected.isError).toBeUndefined();
+    expect(rejected.content[0]!.text).toContain(
+      "Page tools, and reviews and audits you do, ready: yes. Model calls ready: no.",
+    );
+    // The exit-code line must not contradict "ready: yes".
+    expect(rejected.content[0]!.text).toContain(
+      "exitCode: 1 for everything (`pixelcheck doctor`), 0 for the page tools alone",
+    );
+
+    // No key is not a failure, and audits are still not ready.
+    mockRunDoctor.mockResolvedValue({
+      checks: [{ name: "ANTHROPIC_API_KEY", status: "skip", message: "not set", section: "audit" }],
+      exitCode: 0,
     });
     const keyless = await doctorTool.handler({});
     expect(keyless.isError).toBeUndefined();
     expect(keyless.content[0]!.text).toContain(
-      "Page tools ready: yes. Audits and model calls ready: no.",
-    );
-    // The exit-code line must not contradict "ready: yes".
-    expect(keyless.content[0]!.text).toContain(
-      "exitCode: 1 for everything (`pixelcheck doctor`), 0 for the page tools alone",
+      "Page tools, and reviews and audits you do, ready: yes. Model calls ready: no.",
     );
 
     mockRunDoctor.mockResolvedValue({
@@ -89,7 +113,7 @@ describe("MCP meta tool: doctor", () => {
     });
     const broken = await doctorTool.handler({});
     expect(broken.isError).toBe(true);
-    expect(broken.content[0]!.text).toContain("Page tools ready: no.");
+    expect(broken.content[0]!.text).toContain("Page tools, and reviews and audits you do, ready: no.");
   });
 
   it("passes fix/skip_network flags through to runDoctor", async () => {

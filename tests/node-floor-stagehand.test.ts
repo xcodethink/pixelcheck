@@ -9,7 +9,6 @@
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { createRequire } from "node:module";
 import { _MIN_NODE_FOR_TESTS, meetsNodeFloor } from "../src/commands/doctor.js";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -36,9 +35,10 @@ describe("Node floor", () => {
   });
 
   it("is not below the floor Stagehand declares for its newest major", () => {
-    const require = createRequire(path.join(root, "package.json"));
-    const stagehand = readJson(require.resolve("@browserbasehq/stagehand/package.json"));
-    const theirs = lowerBound(enginesNode(stagehand));
+    // From the lockfile, which records what each package declares: the suite
+    // also runs with this optional package not installed.
+    const lock = readJson(path.join(root, "package-lock.json")) as { packages: Record<string, Record<string, unknown>> };
+    const theirs = lowerBound(enginesNode(lock.packages["node_modules/@browserbasehq/stagehand"]!));
     const ours = lowerBound(enginesNode(readJson(path.join(root, "package.json"))));
     const cmp = ours[0] - theirs[0] || ours[1] - theirs[1] || ours[2] - theirs[2];
     expect(cmp, `package.json allows Node ${ours.join(".")}, Stagehand needs ${theirs.join(".")}`).toBeGreaterThanOrEqual(0);

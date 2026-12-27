@@ -3,7 +3,7 @@
  *
  * With PIXELCHECK_ALLOW_HOSTS naming a private address (`10.0.0.5:8080`),
  * the guard let in any name that resolved to it, and it looks a name up
- * again for every request. A site could answer with its own public address
+ * again once the address it kept is 30 seconds old. A site could answer with its own public address
  * first, so its page loaded, then point its name at 10.0.0.5 (DNS
  * rebinding): the page's next request to its own origin reached the
  * private server, and over plain http the page read the answer as its
@@ -20,6 +20,7 @@ import * as net from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { _setResolverForTests } from "../src/core/net-guard/judge.js";
+import { _setLookupKeepForTests } from "../src/core/net-guard/lookups.js";
 import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
 import { _setDialForTests, type GuardProxy } from "../src/core/net-guard/proxy.js";
 import { addGuardRecord } from "../src/core/net-guard/records.js";
@@ -42,6 +43,9 @@ let port: number;
 let paths: string[];
 
 beforeEach(async () => {
+  // A public address is kept for 30 seconds; these tests are about the
+  // lookup after that, so nothing is kept here.
+  _setLookupKeepForTests(0);
   answers = [];
   dialed = [];
   paths = [];
@@ -62,6 +66,7 @@ beforeEach(async () => {
   port = (server.address() as net.AddressInfo).port;
 });
 afterEach(async () => {
+  _setLookupKeepForTests(null);
   _setResolverForTests(null);
   _setDialForTests(null);
   server.closeAllConnections();
@@ -144,6 +149,18 @@ function tunnel(g: GuardProxy, target: string): Promise<number> {
 }
 
 describe("a name that led to a public address earlier in the call", () => {
+  it("keeps that address while it is kept, whatever the name leads to by then", async () => {
+    _setLookupKeepForTests(null);
+    answers = [[PUBLIC], [PRIVATE]];
+    await inCall(policy(), async () => {
+      const g = await guard();
+      await get(g, `http://${NAME}:${port}/`);
+      expect((await get(g, `http://${NAME}:${port}/second`)).status).toBe(200);
+    });
+    expect(dialed).toEqual([PUBLIC, PUBLIC]);
+    expect(answers).toEqual([[PRIVATE]]);
+  });
+
   it("is refused when it then leads to a private address only an entry for the address opens", async () => {
     answers = [[PUBLIC], [PRIVATE]];
     let second: Awaited<ReturnType<typeof get>> | undefined;

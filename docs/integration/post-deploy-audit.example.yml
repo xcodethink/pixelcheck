@@ -13,7 +13,7 @@
 #   TEST_GOOGLE_<LOCALE>             - per-locale OAuth test accounts
 #   TEST_GOOGLE_<LOCALE>_PASSWORD    - per-locale OAuth passwords
 # Optional:
-#   AUDIT_SLACK_WEBHOOK              - Slack notifications
+#   SLACK_WEBHOOK                    - Slack notifications
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID - Telegram notifications
 
 name: Post-Deploy AI Audit
@@ -62,6 +62,11 @@ jobs:
         # pixelcheck runs (a bare `npx playwright install` can pull a mismatch).
         run: npx playwright install-deps chromium && npx pixelcheck install
 
+      - name: Install the natural-language component
+        # Only for scenarios with act, extract or observe steps; remove it if
+        # yours have none.
+        run: pixelcheck install agent
+
       - name: Run audit
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -69,22 +74,18 @@ jobs:
           TEST_GOOGLE_US_PASSWORD: ${{ secrets.TEST_GOOGLE_US_PASSWORD }}
           TEST_GOOGLE_JP: ${{ secrets.TEST_GOOGLE_JP }}
           TEST_GOOGLE_JP_PASSWORD: ${{ secrets.TEST_GOOGLE_JP_PASSWORD }}
-          SLACK_WEBHOOK: ${{ secrets.AUDIT_SLACK_WEBHOOK }}
+          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # As variables, so that what somebody types is never run as a command.
+          SCENARIOS: ${{ inputs.scenarios }}
+          PERSONAS: ${{ inputs.personas }}
+          BUDGET: ${{ inputs.budget || '3.0' }}
         run: |
-          ARGS="--project ./pixelcheck-config --tag ci-${{ github.run_id }} --budget ${{ inputs.budget || '3.0' }}"
-          if [ -n "${{ inputs.scenarios }}" ]; then
-            for s in $(echo "${{ inputs.scenarios }}" | tr ',' ' '); do
-              ARGS="$ARGS --scenario $s"
-            done
-          fi
-          if [ -n "${{ inputs.personas }}" ]; then
-            for p in $(echo "${{ inputs.personas }}" | tr ',' ' '); do
-              ARGS="$ARGS --persona $p"
-            done
-          fi
-          pixelcheck run $ARGS
+          ARGS=(--project ./pixelcheck-config --tag "ci-$GITHUB_RUN_ID" --budget "$BUDGET")
+          for s in ${SCENARIOS//,/ }; do ARGS+=(--scenario "$s"); done
+          for p in ${PERSONAS//,/ }; do ARGS+=(--persona "$p"); done
+          pixelcheck run "${ARGS[@]}"
 
       - name: Upload audit report
         if: always()

@@ -74,7 +74,7 @@ Point at a real deployed URL you control:
 
 ```bash
 export BASE_URL=https://your-staging-site.example
-pixelcheck run --scenario smoke --personas uk-english-power-desktop --budget 0.5
+pixelcheck run --scenario smoke --persona uk-english-power-desktop --budget 0.5
 ```
 
 - [ ] Browser launches, reaches target URL
@@ -98,8 +98,7 @@ pixelcheck benchmark --tasks benchmarks/local-mini \
 ## Critic calibration smoke (~$0.20)
 
 ```bash
-pixelcheck calibrate --fixtures tests/fixtures/critic-calibration \
-  --model claude-sonnet-4-6
+pixelcheck calibrate --fixtures tests/fixtures/critic-calibration
 ```
 
 - [ ] Exits 0 (gate passes) OR exits 1 with specific violation list
@@ -160,10 +159,11 @@ pixelcheck persona list-countries
 - [ ] **Export YAML** downloads a syntactically valid scenario file
 - [ ] File parses through `ScenarioSchema` when loaded with `pixelcheck run --scenario <file>`
 - [ ] Password fields were NOT captured (inspect the YAML)
+- [ ] Nothing you typed is in the YAML: each field has a `${env.TEST_…}` in its place
 
 ## Rollback check
 
 - [ ] `git diff main..HEAD -- src/core/types.ts` shows only additive schema changes
-- [ ] Existing v0.2 scenarios still parse (run `pixelcheck validate` on a v0.2 project)
+- [ ] The scenarios of a project made with the last release still parse (`pixelcheck run --dry-run` there)
 - [ ] `tsc --noEmit` clean
 - [ ] `npm test` full suite passes

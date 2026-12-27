@@ -10,33 +10,30 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   loadPersonas,
+  loadProjectPersonas,
   loadPersonaFile,
   resolvePersonaSecrets,
   resolveEnvPlaceholders,
-  resolvePersonasDir,
   resolveBundledPersonasDir,
   defaultPersona,
+  isSecretCredential,
 } from "../src/core/persona.js";
 import type { Persona } from "../src/core/types.js";
 
-describe("resolvePersonasDir (— MCP/global fallback)", () => {
-  it("falls back to the bundled personas/ when no userPath exists", () => {
-    const dir = resolvePersonasDir();
-    expect(dir).toBe(resolveBundledPersonasDir());
-    expect(fs.existsSync(dir)).toBe(true);
-    const yamls = fs.readdirSync(dir).filter((f) => f.endsWith(".yaml"));
-    expect(yamls.length).toBeGreaterThan(0); // the shipped personas
+describe("the personas of a project", () => {
+  it("are the bundled ones when it has no folder of its own", () => {
+    const bundled = loadPersonas(resolveBundledPersonasDir()!);
+    expect(bundled.size).toBeGreaterThan(5);
+    expect(loadProjectPersonas("/nonexistent/personas/xyz")).toEqual(bundled);
   });
 
-  it("falls back to bundled when the user path does not exist", () => {
-    const dir = resolvePersonasDir("/nonexistent/personas/xyz");
-    expect(dir).toBe(resolveBundledPersonasDir());
-  });
-
-  it("prefers an existing user-supplied path", () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "personas-pref-"));
-    expect(resolvePersonasDir(tmp)).toBe(path.resolve(tmp));
-    fs.rmSync(tmp, { recursive: true, force: true });
+  it("are its own as well when it has one", () => {
+    const own = path.join(scratch, "personas");
+    fs.mkdirSync(own);
+    fs.writeFileSync(path.join(own, "u1.yaml"), minimalPersona);
+    const all = loadProjectPersonas(own);
+    expect(all.get("u1")?.display_name).toBe("Tester");
+    expect(all.size).toBe(loadPersonas(resolveBundledPersonasDir()!).size + 1);
   });
 });
 
@@ -115,6 +112,33 @@ describe("loadPersonaFile", () => {
     expect(err!.message).toMatch(/display_name/);
     expect(err!.message).toMatch(/country/);
     expect(err!.message).toMatch(/locale/);
+  });
+});
+
+describe("a credential that says whether it is secret", () => {
+  const load = (credentials: string): Persona => loadPersonaFile(writePersona("said.yaml", `${minimalPersona}test_credentials:\n${credentials}`));
+
+  it("keeps its value where it was, and what it says beside it", () => {
+    const p = load('  email: a@example.test\n  company:\n    value: "${COMPANY}"\n    secret: false\n  account:\n    value: x-1\n    secret: true\n  note:\n    value: hello\n');
+    expect(p.test_credentials).toEqual({ email: "a@example.test", company: "${COMPANY}", account: "x-1", note: "hello" });
+    expect(p.secret_credentials).toEqual({ company: false, account: true });
+
+    process.env.COMPANY = "Acme";
+    const resolved = resolvePersonaSecrets(p);
+    expect(resolved.test_credentials?.company).toBe("Acme");
+    expect(["email", "company", "account", "note"].map((name) => isSecretCredential(resolved, name))).toEqual([false, false, true, true]);
+  });
+
+  it("goes by its name when it says nothing", () => {
+    const p = load("  email: a@example.test\n  company: Acme\n");
+    expect(p.secret_credentials).toBeUndefined();
+    expect(["email", "company", "toString"].map((name) => isSecretCredential(p, name))).toEqual([false, true, true]);
+  });
+
+  it("can say so only at the credential", () => {
+    const p = loadPersonaFile(writePersona("beside.yaml", `${minimalPersona}secret_credentials:\n  password: false\ntest_credentials:\n  password: x\n`));
+    expect(p.secret_credentials).toBeUndefined();
+    expect(isSecretCredential(p, "password")).toBe(true);
   });
 });
 

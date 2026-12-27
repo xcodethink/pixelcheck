@@ -40,3 +40,14 @@ export function averageUnitScore(
 export function isRunScored(entry: { dimensionAverages: Record<string, number> }): boolean {
   return Object.keys(entry.dimensionAverages).length > 0;
 }
+
+/**
+ * Who gave a run its scores: the AI that called PixelCheck, a model, or
+ * null when no AI did. That is a run without scores, or with only the
+ * accessibility score, which `assert_a11y` counts by rules at no cost.
+ */
+export function judgedBy(byCaller: boolean, dimensions: readonly string[], costUsd: number): "caller" | "model" | null {
+  if (byCaller) return "caller";
+  const byRules = costUsd === 0 && dimensions.every((d) => d === "accessibility");
+  return dimensions.length === 0 || byRules ? null : "model";
+}

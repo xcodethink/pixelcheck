@@ -3,7 +3,7 @@
  * from a single Playwright BrowserContext + main Page over the lifetime
  * of one primitive call (see / act / extract / compare).
  *
- * Per ADR-034 (Phase 0), the collector runs ALWAYS — no short-circuit
+ * Per ADR-034, the collector runs ALWAYS — no short-circuit
  * on success path. Listeners are zero-cost (just register on browser
  * events); the actual serialization happens in `collect()` at the end
  * of the primitive's run, by which time all events are accumulated.
@@ -54,14 +54,17 @@
  * architecture rather than that project's persistent session model.
  */
 
-import type { BrowserContext, Page } from "playwright";
+import type { BrowserContext, Page, Request } from "playwright";
+import { isMocked } from "./mocks.js";
+import { isProxyChallenge } from "./net-guard/challenge.js";
 import {
   DEFAULT_SENSITIVE_KEY_PATTERNS,
   isSensitiveKey,
   redactByKey,
 } from "./secrets.js";
 import { redactText, redactUrl } from "./url-redaction.js";
-import { PageNotAnsweringError, withinReadLimit } from "./page-read-limit.js";
+import { ownTitle, PageNotAnsweringError, withinReadLimit } from "./page-read-limit.js";
+import { removableListeners } from "./removable-listeners.js";
 
 // ─────────────────────────────────────────────────────────────
 // Caps and constants (exported so primitives + tests can reference them)
@@ -132,6 +135,8 @@ export interface NetworkRequestEntry {
   duration_ms: number | null;
   size_bytes: number | null;
   from_cache?: boolean;
+  /** A rule of the call (`mocks`) answered it; it did not reach the server. */
+  mocked?: true;
 }
 
 export interface NetworkFailureEntry {
@@ -139,6 +144,8 @@ export interface NetworkFailureEntry {
   method: string;
   resource_type?: string;
   error_text: string;
+  /** A rule of the call (`mocks`) failed it; it did not reach the server. */
+  mocked?: true;
 }
 
 export interface NetworkLog {
@@ -215,11 +222,11 @@ export class WhiteboxCollector {
     number,
     { last_seen_url: string; last_seen_title: string }
   >();
-  /** True if attach() has been called. */
-  private attached = false;
+  /** Takes the listeners off again; set while they are on. */
+  private listening: Array<{ removeAll(): void }> | undefined;
 
   // network tracking — keyed by Playwright Request identity
-  private readonly requests = new Map<unknown, RequestRecord>();
+  private readonly requests = new Map<Request, RequestRecord>();
   /** Total requests observed (may exceed NETWORK_REQUEST_CAP). */
   private requestCount = 0;
   /** Total failures observed. */
@@ -243,13 +250,15 @@ export class WhiteboxCollector {
 
   /** Register listeners on the context + main page. Idempotent. */
   attach(): void {
-    if (this.attached) return;
-    this.attached = true;
+    if (this.listening) return;
+    const context = removableListeners(this.context);
+    const mainPage = removableListeners(this.mainPage);
+    this.listening = [context, mainPage];
 
     // Popup tracking — captures secondary pages opened by main or by
     // other popups. Listener is attached AFTER mainPage exists so the
     // main page itself isn't counted.
-    this.context.on("page", (p: Page) => {
+    context.on("page", (p: Page) => {
       if (this.popups.length >= POPUP_CAP) {
         // Eagerly close — prevents resource leak from runaway
         // window.open() loops. Silent: a console.warn would violate
@@ -262,7 +271,7 @@ export class WhiteboxCollector {
     });
 
     // Network — request started.
-    this.mainPage.on("request", (req) => {
+    mainPage.on("request", (req) => {
       if (this.requestCount >= NETWORK_REQUEST_CAP) {
         // Past cap: still bump counter so `truncated_count` is accurate;
         // but don't store per-entry data.
@@ -283,9 +292,14 @@ export class WhiteboxCollector {
     });
 
     // Network — response arrived.
-    this.mainPage.on("response", (resp) => {
+    mainPage.on("response", (resp) => {
       const rec = this.requests.get(resp.request());
       if (!rec) return;
+      if (isProxyChallenge(resp)) {
+        this.requests.delete(resp.request());
+        this.requestCount--;
+        return;
+      }
       rec.status = resp.status();
       rec.end_ms = Date.now();
       // Best-effort cache signal: Playwright surfaces service-worker
@@ -306,7 +320,7 @@ export class WhiteboxCollector {
     });
 
     // Network — request failed (DNS / TLS / aborted / etc).
-    this.mainPage.on("requestfailed", (req) => {
+    mainPage.on("requestfailed", (req) => {
       this.failureCount++;
       const rec = this.requests.get(req);
       if (rec) {
@@ -314,6 +328,15 @@ export class WhiteboxCollector {
         rec.end_ms = Date.now();
       }
     });
+  }
+
+  /**
+   * Take the listeners off again, for a browser that stays open after the
+   * call. What was gathered until then can still be collected.
+   */
+  detach(): void {
+    for (const target of this.listening ?? []) target.removeAll();
+    this.listening = undefined;
   }
 
   /**
@@ -353,15 +376,17 @@ export class WhiteboxCollector {
 
   private async snapshotPopup(p: Page, index: number): Promise<PopupSnapshot> {
     if (p.isClosed()) {
-      const cached = this.popupHistory.get(index);
+      // Closed before its page was ever read: its last address is still known.
+      const lastUrl = this.popupHistory.get(index)?.last_seen_url ?? p.url();
+      const title = this.popupHistory.get(index)?.last_seen_title;
       return {
         index,
         url: "",
         title: "",
         body_text: "",
         closed: true,
-        last_seen_url: cached ? redactUrl(cached.last_seen_url) : undefined,
-        last_seen_title: cached ? redactText(cached.last_seen_title) : undefined,
+        last_seen_url: lastUrl && lastUrl !== "about:blank" ? redactUrl(lastUrl) : undefined,
+        last_seen_title: title === undefined ? undefined : redactText(title),
       };
     }
     // Best-effort: give popup time to navigate past about:blank, then read state.
@@ -372,7 +397,7 @@ export class WhiteboxCollector {
     // A popup that does not answer has no title or text to give; its body
     // is not asked for once its title went unanswered.
     let answering = true;
-    const title = await withinReadLimit(p.title(), "reading a popup's title").catch((err: unknown) => {
+    const title = await withinReadLimit(ownTitle(p), "reading a popup's title").catch((err: unknown) => {
       if (err instanceof PageNotAnsweringError) answering = false;
       return "";
     });
@@ -407,13 +432,15 @@ export class WhiteboxCollector {
   private serializeNetwork(): NetworkLog {
     const requests: NetworkRequestEntry[] = [];
     const failures: NetworkFailureEntry[] = [];
-    for (const rec of this.requests.values()) {
+    for (const [request, rec] of this.requests) {
+      const mocked = isMocked(request) ? { mocked: true as const } : {};
       if (rec.failure_text !== null) {
         failures.push({
           url: redactUrl(rec.url),
           method: rec.method,
           resource_type: rec.resource_type,
           error_text: rec.failure_text,
+          ...mocked,
         });
       } else {
         const duration =
@@ -426,6 +453,7 @@ export class WhiteboxCollector {
           duration_ms: duration,
           size_bytes: rec.size_bytes,
           from_cache: rec.from_cache,
+          ...mocked,
         });
       }
     }
@@ -449,17 +477,12 @@ export class WhiteboxCollector {
 
   private async collectCookies(): Promise<CookieData[]> {
     const raw = (await this.context.cookies().catch(() => [])).slice(0, COOKIE_CAP);
-    // Raw mode only: build a map of {name: value} so we can apply
-    // redactByKey, then re-zip into the per-cookie shape.
-    const redactedValues: Record<string, unknown> = {};
-    if (this.rawValues) {
-      const valueMap: Record<string, string> = {};
-      for (const c of raw) valueMap[c.name] = c.value;
-      Object.assign(redactedValues, redactByKey(valueMap, this.sensitiveKeyPatterns));
-    }
+    // Each cookie by itself: two sites can use the same name.
+    const shown = (c: { name: string; value: string }): string =>
+      this.rawValues && !isSensitiveKey(c.name, this.sensitiveKeyPatterns) ? c.value : COOKIE_VALUE_REDACTED;
     return raw.map((c) => ({
       name: c.name,
-      value: this.rawValues ? String(redactedValues[c.name] ?? c.value) : COOKIE_VALUE_REDACTED,
+      value: shown(c),
       domain: c.domain,
       path: c.path,
       expires: c.expires,

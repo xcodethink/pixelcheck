@@ -11,11 +11,13 @@
  * `describeError` returns:
  *   - line 1: that summary, at most {@link ERROR_LINE_MAX} characters;
  *   - line 2, when the error was recognised: `Detail:` and Playwright's own
- *     first line, so nothing it said is lost;
+ *     first line, so nothing it said is lost, and what a browser that did not
+ *     start wrote itself;
  *   - for an unrecognised error: its own lines, with the call log, the
  *     install banner and the colour codes removed.
  */
 
+import { sentBeforeTimeout, UnconfirmedKeyError } from "./action-timeout.js";
 import { MISSING_API_KEY_MESSAGE } from "./llm.js";
 
 export const ERROR_LINE_MAX = 200;
@@ -70,6 +72,34 @@ function callLog(message: string): string {
   return at === -1 ? "" : plain.slice(at);
 }
 
+/** What a browser that did not start wrote before it ended, such as a library it lacks. */
+function browserWords(message: string): string {
+  if (!/^browserType\.launch/.test(message)) return "";
+  const said = [...message.matchAll(/^\[pid=\d+\]\[err\] (.*\S)/gm)].map((m) => m[1]!);
+  return [...new Set(said)].slice(0, 2).join(" ");
+}
+
+/** The `error_code` of a step that did not happen because something lies over its element. */
+export const COVERED = "covered";
+
+const blockerIn = (log: string): string | undefined => /- (<.+?>) intercepts pointer events/.exec(log)?.[1];
+
+/** The element that lay over the one an action was for until its time ran out; undefined for any other failure. */
+export function coveredBy(err: unknown): string | undefined {
+  if (!(err instanceof Error) || sentBeforeTimeout(err)) return undefined;
+  return /^\w+\.\w+: Timeout \d+ms exceeded/.test(firstLine(cleanMessage(err.message))) ? blockerIn(callLog(err.message)) : undefined;
+}
+
+/** Whether time ran out before any element matched: the page has none, or it did not answer. */
+export function foundNothing(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return /^\w+\.\w+: Timeout \d+ms exceeded/.test(firstLine(cleanMessage(err.message))) && matchedNothing(callLog(err.message));
+}
+
+function matchedNothing(log: string): boolean {
+  return !/locator resolved to/.test(log) && /waiting for/.test(log);
+}
+
 function firstLine(text: string): string {
   return (
     text
@@ -88,12 +118,74 @@ const NET_REASONS: Array<[RegExp, string]> = [
   [/^(INTERNET_DISCONNECTED|NETWORK_CHANGED|ADDRESS_UNREACHABLE|NETWORK_ACCESS_DENIED)$/, "the network is not reachable. Retry when the machine is online."],
   [/^TOO_MANY_REDIRECTS$/, "the page redirects in a loop. Retrying will not help; check the address."],
   [/^ABORTED$/, "the page started another navigation or a download. Retry once."],
+  [
+    /^(CONTENT_LENGTH_MISMATCH|INCOMPLETE_CHUNKED_ENCODING)$/,
+    "the server closed the connection in the middle of the page. Retry once; if it fails again, check the server.",
+  ],
   [/^(EMPTY_RESPONSE|CONNECTION_RESET|CONNECTION_CLOSED)$/, "the server closed the connection without a page. Retry once; if it fails again, check the server."],
 ];
 
-function netReason(code: string): string {
-  for (const [pattern, reason] of NET_REASONS) if (pattern.test(code)) return reason;
-  return `the browser could not load it (net::ERR_${code}). Retry once; if it fails again, check the address.`;
+/** Firefox's names for failures Chromium names in {@link NET_REASONS}. */
+const FIREFOX_CODES: Array<[RegExp, string]> = [
+  [/^NS_ERROR_UNKNOWN_HOST$/, "NAME_NOT_RESOLVED"],
+  [/^NS_ERROR_CONNECTION_REFUSED$/, "CONNECTION_REFUSED"],
+  [/^NS_ERROR_PORT_ACCESS_NOT_ALLOWED$/, "UNSAFE_PORT"],
+  [/^NS_ERROR_NET_TIMEOUT$/, "TIMED_OUT"],
+  [/^(SSL|SEC|MOZILLA_PKIX)_ERROR_/, "CERT_INVALID"],
+  [/^NS_ERROR_OFFLINE$/, "INTERNET_DISCONNECTED"],
+  [/^NS_ERROR_REDIRECT_LOOP$/, "TOO_MANY_REDIRECTS"],
+  [/^NS_BINDING_ABORTED$/, "ABORTED"],
+  [/^NS_ERROR_NET_PARTIAL_TRANSFER$/, "INCOMPLETE_CHUNKED_ENCODING"],
+  [/^NS_ERROR_NET_(RESET|INTERRUPT|EMPTY_RESPONSE)$/, "EMPTY_RESPONSE"],
+];
+
+/**
+ * WebKit's words for the same: its own, and those of the network library it
+ * has on macOS, Linux (GLib and libsoup) and Windows (libcurl). The first
+ * that fits counts: on Linux "Could not connect to <host>: " comes before
+ * the reason.
+ */
+const WEBKIT_REASONS: Array<[RegExp, string]> = [
+  [/ in the middle of the page$|^Transferred a partial file/, "INCOMPLETE_CHUNKED_ENCODING"],
+  [/hostname could not be found|\bError resolving |could(n't| not) resolve/i, "NAME_NOT_RESOLVED"],
+  [/\b(certificate|TLS|SSL)\b/, "CERT_INVALID"],
+  [/\btimed out\b|^Timeout was reached/i, "TIMED_OUT"],
+  [/appears to be offline|network is unreachable|no route to host/i, "INTERNET_DISCONNECTED"],
+  [/connection was lost|terminated unexpectedly|reset by peer|broken pipe|returned nothing|\bdata (from|to) the peer/i, "EMPTY_RESPONSE"],
+  [/^Could(n't| not) connect/i, "CONNECTION_REFUSED"],
+  [/^Not allowed to use restricted network port\b/, "UNSAFE_PORT"],
+  [/\bredirects\b/i, "TOO_MANY_REDIRECTS"],
+  [/^Aborted: |cancelled(; maybe frame was detached\?)?$|^Frame load interrupted/i, "ABORTED"],
+];
+/** What is wrong with a proxy is said in the same words, and not the site's fault. */
+const WEBKIT_PROXY = /\bproxy (server|name)\b/i;
+/** Where they stand when a page did not open. */
+const WEBKIT_LOAD_ERROR = /^page\.(?:goto|reload|goBack|goForward): (.+?)(?: at \S+)?$/;
+
+/** Why a page did not open in WebKit; undefined for a message that is not its own. */
+function webkitReason(line: string): string | undefined {
+  const words = WEBKIT_LOAD_ERROR.exec(line)?.[1];
+  if (words === undefined || WEBKIT_PROXY.test(words)) return undefined;
+  const code = WEBKIT_REASONS.find(([pattern]) => pattern.test(words))?.[1];
+  return code && NET_REASONS.find(([pattern]) => pattern.test(code))?.[1];
+}
+
+/** What was simulated when a page did not open, or not in time, as a sentence. */
+const simulated = new WeakMap<Error, { why: string; url?: string }>();
+
+/** Say that `why`, which the caller asked for, is the reason for `err`, and not the site. */
+export function blame(err: Error, why: string | undefined, url?: string): void {
+  if (why !== undefined) simulated.set(err, { why, url });
+}
+
+/** How a page that did not open is named: by Chromium anywhere in the message, by Firefox right after the action. */
+const LOAD_ERROR = /(net::ERR_[A-Z0-9_]+)(?: at (\S+))?|^\S+: ((?:NS|SSL|SEC|MOZILLA_PKIX)_[A-Z0-9_]+)(?: at (\S+))?/;
+
+/** `name` is what the browser calls the failure, such as net::ERR_ABORTED or NS_BINDING_ABORTED. */
+export function netReason(name: string): string {
+  const code = name.startsWith("net::ERR_") ? name.slice("net::ERR_".length) : FIREFOX_CODES.find(([pattern]) => pattern.test(name))?.[1];
+  for (const [pattern, reason] of NET_REASONS) if (code !== undefined && pattern.test(code)) return reason;
+  return `the browser could not load it (${name}). Retry once; if it fails again, check the address.`;
 }
 
 /** What to do about each error type the Anthropic API returns. */
@@ -164,12 +256,20 @@ function modelErrorSummary(err: unknown, raw: string): string | null {
 
 /** "click" → "Click", for the start of a sentence. */
 function capitalized(word: string): string {
-  return word.length === 0 ? word : word[0]!.toUpperCase() + word.slice(1);
+  return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
-function summarize(message: string, log: string, ctx: ErrorContext): string | null {
-  const url = ctx.url ? clipText(ctx.url, 80) : undefined;
+/** What to do after an action that may have taken effect although its time ran out: not the same again. */
+const MAY_HAVE_TAKEN_EFFECT =
+  "and it may have taken effect. Look at the page before you repeat it: a second try could do it twice.";
 
+function summarize(message: string, log: string, ctx: ErrorContext, sent: boolean, asked?: { why: string; url?: string }): string | null {
+  const url = ctx.url ?? asked?.url ? clipText((ctx.url ?? asked?.url)!, 80) : undefined;
+
+  if (asked) {
+    const late = /: Timeout (\d+)ms exceeded/.exec(firstLine(message));
+    return late ? `Opening ${url} timed out after ${late[1]} ms. ${asked.why}` : `Could not open ${url}: ${asked.why}`;
+  }
 
   const missing = /Executable doesn't exist at ([^\n]+)/.exec(message);
   if (missing) {
@@ -177,6 +277,15 @@ function summarize(message: string, log: string, ctx: ErrorContext): string | nu
     return headless
       ? "The browser is not installed. Call the doctor tool with fix: true (or run `pixelcheck install` in a terminal), then retry."
       : "The visible browser (full Chromium) is not installed. Ask the user to run `pixelcheck install --headed` in a terminal, or retry with headless: true.";
+  }
+
+  // Only as Node says it, at the start: a page can show the same words.
+  if (/^(ENOSPC|EDQUOT): /.test(message)) {
+    return "The disk is full, so PixelCheck could not save its files. Free some space, then retry; retrying without that fails the same way.";
+  }
+
+  if (/Host system is missing dependencies to run browsers/.test(message)) {
+    return "The browser cannot start: this system lacks libraries it needs. Ask the user to run `npx playwright install-deps` in a terminal, then retry.";
   }
 
   // The browser itself did not start (it crashed, hung, or could not be
@@ -188,10 +297,25 @@ function summarize(message: string, log: string, ctx: ErrorContext): string | nu
       : "The browser could not start. Call the doctor tool to find out why, then retry.";
   }
 
-  const net = /net::ERR_([A-Z0-9_]+)(?: at (\S+))?/.exec(message);
+  if (/^\S+: Download is starting/.test(firstLine(message))) {
+    return `${url ?? "The address"} is a file to download, not a page, and PixelCheck saves no files. Open the page that links to it instead.`;
+  }
+
+  const net = LOAD_ERROR.exec(message);
   if (net) {
-    const where = url ?? (net[2] ? clipText(net[2], 80) : "the page");
-    return `Could not open ${where}: ${netReason(net[1]!)}`;
+    const at = net[2] ?? net[4];
+    const where = url ?? (at ? clipText(at, 80) : "the page");
+    return `Could not open ${where}: ${netReason((net[1] ?? net[3])!)}`;
+  }
+
+  const inWebKit = webkitReason(firstLine(message));
+  if (inWebKit) return `Could not open ${url ?? "the page"}: ${inWebKit}`;
+
+  if (/Cannot take screenshot larger than/.test(firstLine(message))) {
+    return "The page is too long for one screenshot in Firefox (over 32767 px). Pass full_page: false, or zoom on a part of it, or leave out `browser`.";
+  }
+  if (/Screenshot clip dimensions are too large/.test(firstLine(message))) {
+    return "The page is too long for one screenshot. Pass full_page: false, or zoom on a part of it.";
   }
 
   if (/Emulation\.setDeviceMetricsOverride|width and height values must be positive/i.test(message)) {
@@ -222,7 +346,8 @@ function summarize(message: string, log: string, ctx: ErrorContext): string | nu
     }
     const action = ctx.action ?? method;
     const sel = clipText(ctx.selector ?? /waiting for (locator\(.*?\)|getBy\w+\(.*?\))/.exec(log)?.[1] ?? "the target", 50);
-    const blocker = /- (<.+?>) intercepts pointer events/.exec(log)?.[1];
+    if (sent) return `${capitalized(action)} on ${sel} did not finish within ${ms} ms, ${MAY_HAVE_TAKEN_EFFECT}`;
+    const blocker = blockerIn(log);
     if (blocker) {
       return `${capitalized(action)} on ${sel} did not happen: ${clipText(blocker, 50)} is covering it. Dismiss that first (its close or accept button, or Escape), then retry.`;
     }
@@ -239,7 +364,18 @@ function summarize(message: string, log: string, ctx: ErrorContext): string | nu
     if (/element is not editable/.test(log)) {
       return `${sel} is read-only, so it cannot be typed into. Do what makes it editable first, if the page has such a step; otherwise target another field.`;
     }
-    if (!/locator resolved to/.test(log) && /waiting for/.test(log)) {
+    if (method === "waitForSelector") {
+      const found = /^\s*(?:- |\d+ × )locator resolved to (hidden|visible|(\d+) elements)\b/m.exec(log);
+      const longer = "raise timeout_ms if the page needs longer.";
+      if (!found) return `No element matches ${sel} after ${ms} ms. Check the selector against dom.summary, or ${longer}`;
+      if (/^\s*- waiting for .* to be hidden$/m.test(log)) return `${sel} is still visible after ${ms} ms. Look at what keeps it there, or ${longer}`;
+      if (found[1] !== "visible") {
+        const which = found[2] ? `The first of ${found[2]} elements ${sel} matches` : sel;
+        const other = ctx.action ? 'wait with state: "attached"' : "wait for something else";
+        return `${which} is on the page, but still hidden or empty after ${ms} ms. Do what shows it first, or ${other}.`;
+      }
+    }
+    if (matchedNothing(log)) {
       return `No element matches ${sel} after ${ms} ms. Check the selector against dom.summary; if the element appears later, add a wait_for step first.`;
     }
     return `${capitalized(action)} on ${sel} timed out after ${ms} ms. Retry once; if it fails again, check the selector against dom.summary.`;
@@ -259,9 +395,13 @@ export function describeError(err: unknown, ctx: ErrorContext = {}): string {
   // same layout): keep it, so describing twice changes nothing.
   if (/^Detail: /m.test(cleaned)) return clipFirstLine(cleaned);
   const summary =
-    modelErrorSummary(err, raw) ?? summarize(raw.replace(ANSI_PATTERN, ""), callLog(raw), ctx);
+    err instanceof UnconfirmedKeyError
+      ? `The key press did not finish within ${err.limitMs} ms, ${MAY_HAVE_TAKEN_EFFECT}`
+      : (modelErrorSummary(err, raw) ??
+        summarize(raw.replace(ANSI_PATTERN, ""), callLog(raw), ctx, sentBeforeTimeout(err), err instanceof Error ? simulated.get(err) : undefined));
   if (summary) {
-    const detail = firstLine(cleaned);
+    const said = browserWords(cleaned);
+    const detail = `${firstLine(cleaned)}${said && `. The browser said: ${said}`}`;
     const head = clipText(summary, ERROR_LINE_MAX);
     return detail ? `${head}\nDetail: ${clipText(detail, 300)}` : head;
   }

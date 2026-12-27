@@ -87,8 +87,14 @@ describe("a page that does not answer", () => {
     expect(Date.now() - started).toBeLessThan(60_000);
     expect(r.status).toBe("error");
     expect(r.steps.map((s) => s.status)).toEqual(["error", "error"]);
-    expect(r.steps[1]!.error).toMatch(/^The page did not answer within 10 s while pressing a key/);
-    expect(r.error).toMatch(/The page did not answer within 10 s while reading its title/);
+    // The key was sent, so the step says not to repeat it blindly, and then why it was not confirmed.
+    expect(r.steps[1]!.error_code).toBe("timeout_maybe_applied");
+    expect(r.steps[1]!.error).toMatch(/^The key press did not finish within 10000 ms, and it may have taken effect\. Look at the page before you repeat it/);
+    expect(r.steps[1]!.error).toMatch(/The page did not answer within 10 s while pressing a key/);
+    expect(r.steps[1]!.error).not.toContain("Retry");
+    // The reads after it fail too. That the key may have taken effect matters more than which read failed first.
+    expect(r.error_code).toBe("timeout_maybe_applied");
+    expect(r.error).toMatch(/^step 1 \(press\): The key press did not finish within 10000 ms, and it may have taken effect/);
   }, 90_000);
 
   it("diagnostics of a page and a popup that do not answer end with what could be read", async () => {

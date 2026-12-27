@@ -53,7 +53,7 @@ runtime.
 
 ### Chromium (mixed BSD + LGPL components) — bundled by playwright
 
-`playwright@^1.49.0` is **Apache-2.0**, but it downloads **Chromium**
+`playwright@^1.66.1` is **Apache-2.0**, but it downloads **Chromium**
 binaries as part of its postinstall script. Chromium contains code under
 multiple licenses:
 
@@ -69,6 +69,28 @@ multiple licenses:
 **Chromium source + license**:
 - Upstream: https://chromium.googlesource.com/chromium/src
 - License: https://chromium.googlesource.com/chromium/src/+/main/LICENSE
+
+### Firefox (MPL-2.0), downloaded on request
+
+`pixelcheck install firefox` has Playwright download its build of
+**Firefox**, which is under the Mozilla Public License 2.0, with components
+under other licenses. Nothing downloads it without that command, and we do
+not redistribute it.
+
+**Firefox source + license**:
+- Upstream: https://github.com/mozilla-firefox/firefox
+- License: https://www.mozilla.org/en-US/MPL/2.0/
+
+### WebKit (LGPL-2.1 + BSD-2-Clause), downloaded on request
+
+`pixelcheck install webkit` has Playwright download its build of **WebKit**.
+Parts of it are under the GNU Lesser General Public License 2.1 and parts
+under the two-clause BSD license. Nothing downloads it without that command,
+and we do not redistribute it.
+
+**WebKit source + license**:
+- Upstream: https://github.com/WebKit/WebKit
+- License: https://webkit.org/licensing-webkit/
 
 ### axe-core (MPL-2.0)
 
@@ -88,7 +110,10 @@ Apache-2.0 is fully compatible with MIT redistribution.
 
 ### Stagehand (MIT)
 
-`@browserbasehq/stagehand@^2.0.0` is **MIT**. No special concerns.
+`@browserbasehq/stagehand` is **MIT**. It is an optional peer dependency:
+`npm install pixelcheck` does not install it, and `pixelcheck install agent`
+does. `tests/agent-lock.test.ts` checks the licences of every package that
+command installs.
 
 ### Other non-MIT packages (verified safe)
 

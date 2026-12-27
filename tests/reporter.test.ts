@@ -234,7 +234,7 @@ describe("writeMarkdownSummary", () => {
     expect(md).toContain("| visual_polish | 7.5 |");
   });
 
-  it("escapes pipes / backticks / newlines so audit-derived text can't corrupt tables (H9)", () => {
+  it("escapes pipes / backticks / newlines so audit-derived text can't corrupt tables", () => {
     const audit = mkAudit();
     audit.results[0] = makeUnit({
       scenario_name: "Check|out",
@@ -590,12 +590,12 @@ describe("writeHtmlReport — renderAgentSummary", () => {
 // ─────────────────────────────────────────────────────────────
 
 describe("writeHtmlReport — renderTrendSection", () => {
-  function seedHistory(reportsDir: string, projectName: string, n: number): void {
+  function seedHistory(reportsDir: string, projectName: string, n: number, runId = (i: number) => `run-${i}`): void {
     fs.mkdirSync(reportsDir, { recursive: true });
     for (let i = 0; i < n; i++) {
       const audit = mkAudit({
         project_name: projectName,
-        run_id: `run-${i}`,
+        run_id: runId(i),
         started_at: new Date(Date.UTC(2026, 4, 1 + i, 12, 0, 0)).toISOString(),
         finished_at: new Date(Date.UTC(2026, 4, 1 + i, 12, 0, 5)).toISOString(),
         summary: {
@@ -645,6 +645,14 @@ describe("writeHtmlReport — renderTrendSection", () => {
     // Data point dots — one circle per history entry
     const circleMatches = html.match(/<circle cx=/g) ?? [];
     expect(circleMatches.length).toBe(4);
+  });
+
+  it("leaves out runs the calling AI judged, whose scores are not comparable", () => {
+    const reportsDir = path.join(tmp, "reports");
+    seedHistory(reportsDir, "demo-project", 2);
+    seedHistory(reportsDir, "demo-project", 3, (i) => `2026-05-0${i + 1}_120000_caller`);
+    const html = fs.readFileSync(writeHtmlReport(mkAudit(), tmp, reportsDir), "utf8");
+    expect(html).toContain("Quality Trend (Last 2 Runs)");
   });
 
   it("renders the history table with up to 10 rows", () => {

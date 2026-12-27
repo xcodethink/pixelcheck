@@ -222,6 +222,30 @@ describe("redactUrl", () => {
   it("keeps parameters without a value and empty values as they were", () => {
     expect(redactUrl("https://example.com/?token&debug=&token=")).toBe("https://example.com/?token&debug=&token=");
   });
+
+  describe("with an address the reader wrote", () => {
+    it("keeps the values that are in it, wherever they are, and redacts the others", () => {
+      const given = `https://example.com/invite/a1b2c3d4e5f6a7b8c9?key=k%2Fey-1&hash=xy==#sid=s1`;
+      expect(redactUrl(given, given)).toBe(given);
+      expect(redactUrl("https://example.com/next?key=k%2Fey-1&token=new-one#sid=s1&state=st", given)).toBe(
+        "https://example.com/next?key=k%2Fey-1&token=[redacted]#sid=s1&state=[redacted]",
+      );
+      expect(redactUrl("https://example.com/reset/a1b2c3d4e5f6a7b8c9", given)).toBe("https://example.com/reset/a1b2c3d4e5f6a7b8c9");
+      expect(redactUrl("https://example.com/reset/ffffc3d4e5f6a7b8c9", given)).toBe("https://example.com/reset/[redacted]");
+      expect(redactUrl(`https://example.com/?view=${JWT}`, `https://example.com/${JWT}`)).toBe(`https://example.com/?view=${JWT}`);
+      expect(redactUrl(`https://example.com/?view=${JWT}`, given)).toBe("https://example.com/?view=[redacted]");
+    });
+
+    it("does not take a part of a value for the value", () => {
+      expect(redactUrl("https://example.com/?token=abc", "https://example.com/?token=abcdef")).toBe("https://example.com/?token=[redacted]");
+      expect(redactUrl("https://example.com/?token=abc", "not an address, but it says abc")).toBe("https://example.com/?token=[redacted]");
+    });
+
+    it("still removes a name and password before the host", () => {
+      const given = "https://me:pw@example.com/";
+      expect(redactUrl(given, given)).toBe("https://example.com/");
+    });
+  });
 });
 
 describe("isSensitiveParamName / looksLikeSecretValue", () => {
@@ -266,6 +290,12 @@ describe("redactText", () => {
       "Email us at help@example.com.",
     ];
     for (const t of texts) expect(redactText(t)).toBe(t);
+  });
+
+  it("leaves an address that was redacted before as it is", () => {
+    for (const text of ["at https://a.example/?token=[redacted]", "(https://a.example/?token=[redacted]).", "https://a.example/reset/[redacted], then"]) {
+      expect(redactText(text)).toBe(text);
+    }
   });
 
   it("never throws on odd input", () => {

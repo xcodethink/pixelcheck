@@ -171,7 +171,7 @@ describe("renderDiffMarkdown — structure", () => {
     expect(md).toContain("| Duration |");
   });
 
-  it("uses ▲/▼ trend arrows with [WARN] polarity for regressions (CLAUDE.md 铁律 #10 — 通知禁 emoji)", () => {
+  it("uses ▲/▼ trend arrows with [WARN] polarity for regressions, not emoji", () => {
     const md = renderDiffMarkdown(regressionDiff());
     // score down by 0.5 → ▼ + [WARN]
     expect(md).toMatch(/▼ -0\.5 \[WARN\]/);
@@ -277,7 +277,7 @@ describe("renderDiffHtml — structure", () => {
     expect(html).toContain("AI Browser Audit Diff — demo-shop");
   });
 
-  it("sets <html lang> to the report locale, not a hardcoded en (H5)", () => {
+  it("sets <html lang> to the report locale, not a hardcoded en", () => {
     expect(renderDiffHtml(regressionDiff())).toContain('<html lang="en">');
     expect(renderDiffHtml(regressionDiff(), { locale: "zh-CN" })).toContain(
       '<html lang="zh-CN">',
@@ -543,10 +543,10 @@ describe("writeDiffReport", () => {
 describe("renderDiff — i18n integration", () => {
   it("renders Markdown diff in zh-CN", () => {
     const md = renderDiffMarkdown(regressionDiff(), { locale: "zh-CN" });
-    expect(md).toContain("## AI 浏览器审计差异");
+    expect(md).toContain("## AI 浏览器审计对比");
     expect(md).toContain("（基准）");
     expect(md).toContain("（本次）");
-    expect(md).toContain("| 指标 | 之前 | 之后 | 差异 |");
+    expect(md).toContain("| 指标 | 之前 | 之后 | 变化 |");
     expect(md).toContain("总评分");
     expect(md).toContain("各维度变化");
     expect(md).toContain("[NEW] 新增问题");
@@ -556,7 +556,7 @@ describe("renderDiff — i18n integration", () => {
 
   it("renders Markdown diff in ja", () => {
     const md = renderDiffMarkdown(regressionDiff(), { locale: "ja" });
-    expect(md).toContain("## AIブラウザ監査差分");
+    expect(md).toContain("## AIブラウザ監査の比較");
     expect(md).toContain("（ベースライン）");
     expect(md).toContain("総合スコア");
     expect(md).toContain("**[致命的]**");
@@ -564,7 +564,7 @@ describe("renderDiff — i18n integration", () => {
 
   it("renders Markdown diff in es", () => {
     const md = renderDiffMarkdown(improvementDiff(), { locale: "es" });
-    expect(md).toContain("## Diferencias de Auditoría AI Browser");
+    expect(md).toContain("## Comparación de auditorías web con IA");
     expect(md).toContain("(referencia)");
     expect(md).toContain("Puntuación general");
     expect(md).toContain("[RESOLVED] Incidencias resueltas");
@@ -572,20 +572,20 @@ describe("renderDiff — i18n integration", () => {
 
   it("renders HTML diff in de with German labels", () => {
     const html = renderDiffHtml(regressionDiff(), { locale: "de" });
-    expect(html).toContain("KI-Browser-Audit-Differenz");
+    expect(html).toContain("KI-Browser-Audit-Vergleich");
     expect(html).toContain("Gesamtpunktzahl");
-    expect(html).toContain("Kerngrößen"); // Headline metrics
+    expect(html).toContain("Wichtigste Kennzahlen"); // Headline metrics
     expect(html).toContain("Änderungen pro Dimension");
   });
 
   it("translates the no-changes message", () => {
     const md = renderDiffMarkdown(noChangeDiff(), { locale: "zh-CN" });
-    expect(md).toContain("两次运行之间未检测到有意义的体验变化");
+    expect(md).toContain("两次运行之间没有发现明显的体验变化");
   });
 
   it("translates the cross-project warning", () => {
     const md = renderDiffMarkdown(crossProjectDiff(), { locale: "ja" });
-    expect(md).toContain("プロジェクト間差分");
+    expect(md).toContain("プロジェクト間の比較");
   });
 
   it("preserves the GitHub link in the footer (i18n-independent)", () => {
@@ -611,7 +611,7 @@ describe("renderDiff — i18n integration", () => {
       { locale: "zh-CN" },
     );
     const content = fs.readFileSync(out, "utf8");
-    expect(content).toContain("AI 浏览器审计差异");
+    expect(content).toContain("AI 浏览器审计对比");
   });
 });
 

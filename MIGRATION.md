@@ -8,11 +8,262 @@ breaking changes only land in major version bumps.
 
 ## Table of contents
 
+- [v4.x → v5.0.0](#v4x--v500)
 - [v3.x → v4.0.0](#v3x--v400)
 - [v2.x → v3.0.0](#v2x--v300)
 - [v1.x → v2.0.0](#v1x--v200)
 - [v0.3.x → v1.0.0](#v03x--v100)
 - [General upgrade tips](#general-upgrade-tips)
+
+---
+
+## v4.x → v5.0.0
+
+If an AI uses PixelCheck through MCP without an API key, there is nothing to
+do but update and restart the client. What follows matters if you
+
+- run scenarios, `explore` or `benchmark`, or use steps in words;
+- use an API key;
+- have scripts that read the replies;
+- set `AUDIT_HOME`.
+
+### Install and environment
+
+- **Natural-language steps need one more command.** Stagehand, which carries
+  them out, is no longer installed with PixelCheck. If you use any of these,
+  run `pixelcheck install agent` once per machine, and once per CI job before
+  the run:
+  - scenario steps `act`, `extract` and `observe`, and autonomous scenarios;
+  - the commands `pixelcheck explore` and `pixelcheck benchmark`;
+  - the MCP tools `audit_url`, `explore_url` and `extract` with an API key,
+    and `act` calls that contain an `act` step.
+
+  Without it they stop with a message that names the command, before any
+  browser opens. Everything else works without it: `see`, `judge`, `compare`,
+  `diagnose`, `act` with fixed steps, audits an AI does itself, and
+  scenarios made of the other steps.
+- **The command does not touch your project.** It installs into
+  `~/.pixelcheck/agent` (`$PIXELCHECK_HOME/agent` when that is set in your
+  environment). If your project already lists `@browserbasehq/stagehand` in
+  the range `~3.7.4`, that copy is used and there is nothing to do.
+- **A project with another Stagehand version** can no longer install
+  PixelCheck next to it: npm stops with `ERESOLVE`. Install PixelCheck
+  globally, or in a folder of its own, and use `pixelcheck install agent`.
+- **Code that imports `@browserbasehq/stagehand` and relied on PixelCheck to
+  bring it** has to list it itself.
+- **PixelCheck needs Playwright 1.66.1 or later** in the 1.x line. A project
+  with an older one keeps it, and npm installs a second copy for PixelCheck.
+  Browsers of the new version are downloaded at install time.
+- **`AUDIT_HOME` is no longer read.** It was the name of `PIXELCHECK_HOME`
+  before 1.0, and warned at every use since. If you still set it, set
+  `PIXELCHECK_HOME` to the same folder. Otherwise PixelCheck uses
+  `~/.pixelcheck/`, with a spend history and caches of its own, and says so
+  once.
+
+### Commands
+
+- **`pixelcheck run`, `explore` and `benchmark` have the network guard on.**
+  A page they open can no longer reach a private or local address that you
+  did not name. Most setups need no change:
+  - The addresses you wrote open as before, on your machine and your network
+    too: `base_url`, `admin_url`, `start_url`, each step's `url`, a benchmark
+    task's URLs and `--url`.
+  - A page on your machine may use your other local servers.
+
+  What is refused is another private address that a page or a redirect leads
+  to, such as an internal API or image server your scenario does not
+  mention. The run goes on without it, **exits with code 1**, and the
+  terminal and the report name the address and the setting that opens it:
+  `PIXELCHECK_ALLOW_HOSTS=10.0.0.5:8080`. `--no-guard` runs as 4.x did;
+  `--guard` stops the run where the guard cannot be used. Cloud metadata
+  addresses are never opened.
+
+  These commands now use the proxy in `HTTPS_PROXY` and `HTTP_PROXY` when it
+  is an `http://` or a `socks5://` one, and leave out what `NO_PROXY` names.
+  Behind another kind of proxy they run without the guard and say so. So they
+  do behind one in the network settings of macOS, Windows or GNOME, unless
+  `PIXELCHECK_USE_SYSTEM_PROXY=1` lets the guard use it (macOS and Windows).
+  `runAudit` in your own program is unchanged unless you pass `netGuard`.
+- **`pixelcheck run` asks for a key only when a model has work to do.** A
+  run whose scenarios have no `act`, `extract`, `observe`, `assert_visual` or
+  `computer_use` step, and are not autonomous, needs no `ANTHROPIC_API_KEY`
+  and does not ask for consent, since it sends no page to anybody.
+- **`custom` steps do not run unless you allow them.** Add
+  `--allow-custom-handlers` to `pixelcheck run` (in a program,
+  `runAudit({ allowCustomHandlers: true })`) if your scenarios have such
+  steps. Without it the file they name is not loaded and the step fails.
+- **`pixelcheck run` exits with 0 when functional scenarios pass.** A run
+  without any step that gives a score exited with 1 also when every step had
+  passed. A job that expected 1 there sees 0 now.
+- **`pixelcheck run` exits with 1 when planned units did not run**: when there
+  was nothing to run, and also when the budget was spent before every unit
+  had started, even if the units that ran passed. A job that relied on 0
+  there has to raise `--budget` (or `budget_usd`), or choose fewer units with
+  `--scenario` or `--persona`.
+- **`pixelcheck init` without a folder exits with 1 when its input ends before
+  the last question.** It wrote nothing before either, but exited with 0. In a
+  script, give the folder: `pixelcheck init <dir> --name <name> --url <url>`.
+- **`pixelcheck doctor` exits with 0 without an API key.** A missing key was a
+  failure before. A script that used the exit code to look for the key has to
+  look at the variable itself.
+- **`pixelcheck run --tag caller` is refused.** The history uses that tag for
+  audits an AI judged itself.
+
+### Scenarios and personas
+
+- **Some `act` steps that used to pass in a scenario no longer do.** When the
+  main attempt failed, a click on `selector_hint` counted as the whole step,
+  also for "Type hello into the name box". It is now used only for
+  instructions that are a click. And after a timeout or a lost connection
+  the step ends with `timeout_maybe_applied` and does not try the action
+  again. See [When an `act` step
+  fails](docs/writing-scenarios.md#when-an-act-step-fails).
+- **A check that never checked anything no longer passes.** It either finds
+  something now, or its file does not load and the error says what to write:
+
+  | In 4.0.x this passed whatever the page showed | Now |
+  |---|---|
+  | `assert_dom` with a `selector` and no `expected` | Passes when the element is on the page. For an element that must be absent, write `expected: { count: 0 }`. |
+  | A field that an `assert_…` or `check_email` step does not have, on the step or in its `expected`, such as `expect:` or `contains:` | Does not load. Use the field the error names. A note belongs in `description`. |
+  | A `network`, `performance`, `error` or `interaction` criterion with no limit in `expected`, or with a misspelled one | Does not load. |
+  | `success_criteria` in a scenario without `mode: autonomous` | Does not load. |
+
+  Every other scenario loads as before. Where a dropped field changes what is
+  tested, such as `expected` on an `act` step, the run prints a warning.
+- **Three settings that did nothing in 4.0.x now work.** Look at them if your
+  scenarios have them:
+  - `exclude` in `assert_a11y`: what it names is no longer checked, so there
+    can be fewer violations and a higher score.
+  - `timeout` in `assert_dom`: the check waits up to that long, once, and
+    `retry` is not used. Without it, nothing changes.
+  - `dimensions` in `assert_visual`: the critic scores these in that step.
+    Before, it scored the scenario's `scoring_dimensions` in every step. To
+    keep that, remove `dimensions`.
+- **Your `personas/` folder no longer hides the bundled personas.** If a
+  scenario's `applies_to` names a bundled persona that your folder does not
+  have, the scenario was skipped for it and now runs. Remove the id from
+  `applies_to` if you do not want that.
+- **`--personas` with a folder that is not there exits with 1.** Leave the
+  option out if the project has no personas of its own.
+- **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
+  letters, digits, `-`, `_` and `.`, and does not start with `.`. A file
+  with another id does not load, and the error names the file. Change the
+  id there, and in the `applies_to` lists of the scenarios that name it.
+- **Scenarios and personas cannot read PixelCheck's own secrets.** A file
+  that names `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ADMIN_COOKIE`,
+  `SLACK_WEBHOOK`, `TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID`, in
+  `${env.…}`, `test_credentials` or `proxy_env`, does not load. If the site
+  under test needs the same value, set it under another name.
+
+### Models and scores
+
+- **New default models.** They are used only with an API key and only where you
+  name no model. The `config.yaml` that `pixelcheck init` of 4.x wrote names
+  three: take out its `models:` part to use the new ones. To keep all those of
+  4.x, write them in `config.yaml`:
+
+  ```yaml
+  models:
+    critic: claude-sonnet-4-6
+    computer_use: claude-opus-4-6
+    planner: claude-opus-4-6
+    navigator: claude-sonnet-4-6
+    replan: claude-sonnet-4-6
+    navigator_economy: claude-haiku-4-5-20251001
+  ```
+
+  In an MCP call, pass `model: "claude-sonnet-4-6"` to `judge`, `compare` or
+  `diagnose`; for `pixelcheck calibrate`, `--model`. Scores of two models are
+  not the same scale: compare a page's score only with scores the same model
+  gave, and record a calibration baseline again after the change. A
+  conversation passed to the library's `chat` can no longer end with an
+  `assistant` message, which the new models refuse.
+- **`compare` counts criteria for its overall winner**, instead of taking the
+  model's word: the side that won more of them wins. A criterion that a
+  picture cannot show is listed under `not_scored` and leaves the total of
+  `judge` alone. Totals can differ from those of 4.x.
+
+### MCP tools
+
+- **Without an API key, the tools that review a page no longer fail.** `judge`,
+  `compare`, `diagnose`, `extract`, and `see` with a `goal` reply with
+  `status: "awaiting_judgement"`, and `audit_url` and `explore_url` with
+  `status: "awaiting_walkthrough"`: the AI that called does the judging and
+  calls again. An AI agent is told what to do in the reply. A script has to
+  handle these, or pass `judge_by: "model"` to get the error as before. With
+  a key in the server's environment nothing changes;
+  `PIXELCHECK_JUDGE_BY=caller` hands the judging to the AI there too.
+- **Long MCP calls reply after 45 seconds, before they are done.**
+  `audit_url`, `explore_url` and `diagnose` with an API key then reply with
+  `status: "running"` and a `job_id`, and `job_status` has the result later.
+  The replies tell an AI agent what to do. A script that calls these tools
+  must do the same, or pass `wait: true` to get one reply at the end, as
+  before.
+- **MCP replies of `see` and `act` carry a summary of the page diagnostics.**
+  `diagnostics.network`, `cookies`, `storage` and `performance` moved to the
+  JSON file named by `diagnostics.file`; the reply keeps a line of counts,
+  the first failed requests and any pop-ups. To keep the full object in the
+  reply, pass `diagnostics: "full"` on the call, or set
+  `PIXELCHECK_DIAGNOSTICS=full` in the MCP server's environment. The result
+  contract is 3.0.0. The library and the command line are not affected.
+- **MCP replies leave out fields that an AI does not use.** If a script of
+  yours reads one of these, set `PIXELCHECK_REPLY=v4` in the MCP server's
+  environment: replies then have all of them, and the full page diagnostics.
+  The setting goes away in 6.0. The library, the command line and report
+  files are not affected.
+  - In every reply: `schema_version`. `list_capabilities` has
+    `result_schema_version`.
+  - In `see`, `act`, `extract`, `judge`, `compare` and `diagnose`:
+    `artifacts_dir`, `loaded_at`, `started_at`, `finished_at`; `url_input`
+    unless the page is at another address; `persona_id` unless the call
+    named a persona; `sha256`, `bytes`, `width` and `height` of every
+    screenshot; `dom.headings` unless `dom.summary` was cut before the last
+    of them.
+  - In `act`: `steps[].cost_usd` when the call cost nothing.
+  - In `extract`: `schema_used`, `instruction_used`, `selector_used`.
+  - In `judge`: `diagnostics.visual`, and `diagnostics` when nothing else is
+    in it.
+  - In `compare`: from `judge` in `side_a` and `side_b`, `schema_version`,
+    `diagnostics.visual`, and `url_input`, `url_final`, `title`,
+    `screenshot`, `page_problem`, `rubrics`, `criteria` and `model` where the
+    side or the comparison says the same.
+  - In `diagnose`: `findings_by_dimension`.
+  - In `list_capabilities`: `default` of a variable that has none.
+- **MCP replies are JSON without indentation.** Code that parses them needs
+  no change.
+- **Page summaries include what is in frames and open shadow roots**, so
+  `dom.summary` has more lines on a page that uses them.
+- **`report_json` and `report_html` can be missing from an `audit_url`
+  reply.** When the disk is full, the reply has the result and its cost, and
+  `warnings` names the file that could not be written. The call used to fail
+  instead, and what it had cost was not said.
+- **`timeout_ms: 0` no longer means "no limit".** The page tools keep
+  `timeout_ms` between 100 ms and 10 minutes, an `act` `wait` step between 0
+  and 60 seconds, and each side of the viewport between 200 and 4,000
+  pixels. A number outside its range is replaced by the nearest accepted
+  one, and the reply says so. For a longer pause, use several `wait` steps
+  or wait for an element with `wait_for`.
+- **A page opened as a `4g` or `3g` persona loads at that speed.** The
+  persona's `network_profile` was ignored before. Pass
+  `network_profile: "none"` on the call to load at full speed, or raise
+  `timeout_ms` for a heavy page.
+- **`diagnose` loads the page up to three times** and reports the load in the
+  middle, since one load is chance. In a program, `loads: 1` keeps it to one.
+- **`scenarios_dir` and `personas_dir` of the MCP tools stay in the
+  project.** A folder elsewhere is refused unless `PIXELCHECK_SCENARIO_DIRS`
+  names it in the MCP server's environment. `list_scenarios` and
+  `list_personas` count the files that do not load instead of naming them.
+- **`audit_url` has no `scenario` argument.** It was listed and never
+  used: every call ran the built-in audit. A call that still passes it runs
+  as before, and the reply says that the argument was ignored. To run a
+  scenario file, use `pixelcheck run`.
+
+### Your own programs
+
+- **Type declarations of internal files are no longer in the package.** Those
+  of the public entry are, with all they refer to. A program that imported
+  types from a path such as `pixelcheck/dist/core/…` takes them from
+  `pixelcheck` instead.
 
 ---
 

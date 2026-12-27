@@ -135,11 +135,18 @@ describe("loadGlobalEnvFile", () => {
     HOME: "the system's",
     USERPROFILE: "the system's",
     LOCALAPPDATA: "the system's (Windows)",
+    SystemRoot: "the system's (Windows)",
     TMPDIR: "the system's",
+    PATH: "the system's: where the program of a password store is",
+    DISPLAY: "the system's (Linux): whether there is a screen",
+    WAYLAND_DISPLAY: "the system's (Linux): whether there is a screen",
     CI: "set by CI services",
+    DEBUG: "the debug package's: Playwright writes down what it does with it",
     NODE_ENV: "Node's convention",
     NODE_EXTRA_CA_CERTS: "Node's own, read as Node starts",
     PLAYWRIGHT_BROWSERS_PATH: "Playwright's own",
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "Playwright's own",
+    XDG_CURRENT_DESKTOP: "the desktop's (Linux)",
   };
 
   it("accepts every variable the source reads by name", () => {

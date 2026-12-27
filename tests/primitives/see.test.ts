@@ -1,5 +1,5 @@
 /**
- * Tests for the `see` primitive (N-1).
+ * Tests for the `see` primitive.
  *
  * Two layers:
  *   1. Unit tests with the `_open` test seam — fast, no real browser. Verify
@@ -239,6 +239,22 @@ describe("see — schema field plumbing", () => {
   });
 });
 
+describe("see — which browser", () => {
+  it("opens the page in the one asked for, and names it unless it is Chromium", async () => {
+    const asked: unknown[] = [];
+    const open: OpenFn = async (cfg) => {
+      asked.push(cfg.browser);
+      return fakeOpen({})(cfg);
+    };
+    const run = (browser?: SeeOptions["browser"]) =>
+      see({ url: "https://target.example/", artifactsRoot: workspace, _open: open, ...(browser ? { browser } : {}) });
+    expect((await run("firefox")).browser).toBe("firefox");
+    expect(await run("chromium")).not.toHaveProperty("browser");
+    expect(await run()).not.toHaveProperty("browser");
+    expect(asked).toEqual(["firefox", "chromium", undefined]);
+  });
+});
+
 describe("see — error path", () => {
   it("captures navigation failures into status='error' without throwing", async () => {
     const r = await see({
@@ -311,6 +327,20 @@ describe("see — note synthesis", () => {
     expect(r.note).toBe("Yes.");
     expect(r.visual_state).toBeUndefined();
     expect(r.key_elements).toBeUndefined();
+    expect(r.cost_usd).toBeCloseTo(0.0042, 6);
+  });
+
+  it("says why when the model gives no answer to the goal, and keeps the cost", async () => {
+    const r = await see({
+      url: "https://x/",
+      goal: "Is there a Sign Up button visible?",
+      artifactsRoot: workspace,
+      _open: fakeOpen({}),
+      _callVision: async () => ({ text: "", noAnswer: "The model declined this request.", inputTokens: 9, outputTokens: 0, costUsd: 0.0042 }),
+    });
+    expect(r.status).toBe("error");
+    expect(r.note).toBeNull();
+    expect(r.error).toMatch(/The model declined this request/);
     expect(r.cost_usd).toBeCloseTo(0.0042, 6);
   });
 
@@ -568,26 +598,23 @@ describe("see — artifacts directory", () => {
   it("falls back to ~/.pixelcheck/sees when no env override is set", () => {
     const prev = process.env.AUDIT_SEES_DIR;
     const prevHome = process.env.PIXELCHECK_HOME;
-    const prevLegacyHome = process.env.AUDIT_HOME;
     try {
       delete process.env.AUDIT_SEES_DIR;
       delete process.env.PIXELCHECK_HOME;
-      delete process.env.AUDIT_HOME;
       const root = defaultArtifactsRoot();
       expect(root.endsWith(path.join(".pixelcheck", "sees"))).toBe(true);
     } finally {
       if (prev !== undefined) process.env.AUDIT_SEES_DIR = prev;
       if (prevHome !== undefined) process.env.PIXELCHECK_HOME = prevHome;
-      if (prevLegacyHome !== undefined) process.env.AUDIT_HOME = prevLegacyHome;
     }
   });
 });
 
 // ─────────────────────────────────────────────────────────────
-// PR-D / ADR-034 — visualScoring wiring (no real LLM)
+// ADR-034 — visualScoring wiring (no real LLM)
 // ─────────────────────────────────────────────────────────────
 
-describe("see — visualScoring (PR-D)", () => {
+describe("see — visualScoring", () => {
   it("does not emit diagnostics.visual when visualScoring is omitted (default 'off')", async () => {
     const r = await see({
       url: "https://target.example/page",

@@ -3,7 +3,7 @@
  * The live stdio transport is covered by manual smoke (MCP client integration).
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { textResult, errorResult, stampedTextResult } from "../src/mcp/result.js";
 import { installProcessGuards } from "../src/mcp/server.js";
 import { requireString, resolvePersona } from "../src/mcp/helpers.js";
@@ -107,7 +107,7 @@ describe("resolvePersona", () => {
   });
 });
 
-describe("installProcessGuards (D2-L2)", () => {
+describe("installProcessGuards", () => {
   it("installs unhandledRejection + uncaughtException guards", () => {
     // Before the fix the long-lived MCP server had no process-level guards,
     // so a stray async rejection (e.g. a screencast frame callback firing
@@ -135,8 +135,8 @@ describe("installProcessGuards (D2-L2)", () => {
 });
 
 describe("stampedTextResult", () => {
-  it("stamps schema_version onto an object payload at the top of the JSON", () => {
-    const r = stampedTextResult("AuditUrlResult", AuditUrlResultSchema, {
+  it("stamps schema_version onto an object payload at the top of the JSON, for replies as 4.0 had them", () => {
+    const value = {
       status: "pass" as const,
       overall_score: 8.0,
       cost_usd: 0.1,
@@ -144,12 +144,18 @@ describe("stampedTextResult", () => {
       critical_issues: 0,
       report_json: "/tmp/audit.json",
       report_html: "/tmp/audit.html",
-    });
-    const body = r.content[0]!.text;
-    const parsed = JSON.parse(body);
-    expect(parsed.schema_version).toBe(RESULT_SCHEMA_VERSION);
-    // schema_version should be the first key in the serialized JSON.
-    expect(body.startsWith(`{\n  "schema_version":`)).toBe(true);
+    };
+    const reply = () => stampedTextResult("AuditUrlResult", AuditUrlResultSchema, value).content[0]!.text;
+    expect(JSON.parse(reply())).toEqual(value);
+    vi.stubEnv("PIXELCHECK_REPLY", "v4");
+    try {
+      const body = reply();
+      expect(JSON.parse(body)).toEqual({ ...value, schema_version: RESULT_SCHEMA_VERSION });
+      // schema_version should be the first key in the serialized JSON.
+      expect(body.startsWith(`{"schema_version":`)).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("does not wrap arrays — passes them through verbatim", () => {
@@ -172,6 +178,6 @@ describe("stampedTextResult", () => {
       { cost_usd: -1 } as unknown as { cost_usd: number },
     );
     expect(r.isError).toBeUndefined();
-    expect(r.content[0]!.text).toContain("schema_version");
+    expect(r.content[0]!.text).toBe('{"cost_usd":-1}');
   });
 });

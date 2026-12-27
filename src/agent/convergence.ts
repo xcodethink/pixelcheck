@@ -11,6 +11,8 @@ import * as crypto from "node:crypto";
 import type { Page } from "playwright";
 import type { SuccessCriterion } from "../core/types.js";
 import { callVision } from "../core/llm.js";
+import { getLogger } from "../core/logger.js";
+import { textForModel } from "../core/model-text.js";
 import { NetworkSignalCollector, type NetworkMatcher } from "./signals/network.js";
 import {
   PerformanceSignalCollector,
@@ -201,7 +203,7 @@ export async function checkDomCriterion(
     const expected = criterion.expected ?? {};
 
     if (expected.visible !== undefined) {
-      const isVisible = await locator.first().isVisible().catch(() => false);
+      const isVisible = await locator.first().isVisible();
       if (isVisible !== expected.visible) return false;
     }
 
@@ -261,13 +263,14 @@ export async function checkVisualCriterion(
       systemPrompt:
         "You are evaluating whether a success criterion is met based on a screenshot. " +
         "Answer with ONLY a JSON object: { \"met\": true } or { \"met\": false, \"reason\": \"...\" }",
-      userPrompt: `Is this criterion met? "${criterion.description}"`,
+      userPrompt: `Is this criterion met? "${textForModel(criterion.description)}"`,
       imageBase64: screenshotBase64,
       imageMediaType: "image/jpeg",
       maxTokens: 256,
     });
 
     cost.value += response.costUsd;
+    if (response.noAnswer) getLogger("convergence").warn({ criterion: criterion.id, reason: response.noAnswer }, "criterion counted as not met: the model gave no answer");
 
     const parsed = JSON.parse(
       response.text.match(/\{[\s\S]*\}/)?.[0] ?? '{"met": false}',

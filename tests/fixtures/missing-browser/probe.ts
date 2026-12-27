@@ -10,6 +10,7 @@
  */
 import { buildDefaultRegistry } from "../../../src/mcp/server.js";
 import { _setEnsureHeadlessShellForTests } from "../../../src/core/browser-install.js";
+import { textOf } from "../../helpers/reply-text.js";
 
 const registry = buildDefaultRegistry();
 // No browser opens, so nothing is ever sent to this address. A loopback
@@ -23,7 +24,7 @@ delete process.env.PIXELCHECK_BLOCK_LOOPBACK;
 
 async function call(tool: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string }> {
   const r = await registry.get(tool)!.handler(args);
-  return { isError: r.isError === true, text: r.content[0]!.text };
+  return { isError: r.isError === true, text: textOf(r.content[0]) };
 }
 
 let healCalls = 0;

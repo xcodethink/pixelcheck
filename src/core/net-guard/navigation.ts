@@ -26,32 +26,39 @@
  * where the browser would have shown the guard's 502 as the page.
  * Outside a guard scope `gotoChecked` is `page.goto`.
  *
+ * In both cases it tries once more when the browser's own error page got in
+ * the way: Chromium shows one for an address that failed to open, and while
+ * that is still arriving the next navigation fails, whatever its address.
+ *
+ * The pages of a scope can also be held to some sites (page-sites.ts): a
+ * browser session's list, or the few that WebKit opens. A navigation to any
+ * other site is cancelled, and the same two functions throw a
+ * {@link RefusedSiteError} for it. The tab then still has the page it had, and
+ * keeps it. The browser is not asked about every way there: in Chromium not
+ * about a page it had fetched ahead because the site told it to (speculation
+ * rules), in WebKit not about a redirect. Such a page is left as soon as it
+ * opens, and a new tab with it is closed.
+ *
  * Only the guard's own records count, matched to the page's own top-level
  * navigation: a site that sends the guard's headers itself changes nothing,
  * because the guard has no record of refusing it, and a refusal or failure
  * of something else the page asked for (a fetch, an image) is not blamed
  * for a navigation that failed for its own reasons.
  */
-import type { Page, Request, Response } from "playwright";
+import type { Frame, Page, Request, Response } from "playwright";
 
+import { browserNameOf, errorPageOf } from "../browser/browser-name.js";
+import { withCause } from "../failed-load.js";
+import { DroppedPageError, gotoUnlessDropped, type OnStay } from "../goto-dropped.js";
 import {
   CLASS_TEXT,
   NO_ANSWER_HEADER,
-  FETCHED_BY_NAME_FIX,
-  fetchedByName,
-  REFUSED_BY_NAME_FIX,
-  refusedByName,
-  refusedTunnel,
-  UNREADABLE_UPSTREAM,
-  UNREADABLE_UPSTREAM_FIX,
   UNRESOLVED_HEADER,
-  UNRESOLVED_HERE,
-  UNRESOLVED_HERE_FIX,
   UNSUPPORTED_UPSTREAM,
-  UPSTREAM_RESOLVES_HINT,
   type BlockedRequest,
   type FailedRequest,
 } from "./proxy.js";
+import { upstreamFix, whereSet } from "./upstream-fix.js";
 import {
   clipTarget,
   guardRecordLatest,
@@ -60,10 +67,27 @@ import {
   guardRecordSince,
   type GuardRecordMark,
 } from "./records.js";
+import type { PageSites } from "./page-sites.js";
 import { currentNetGuard, type NetGuardScope } from "./scope.js";
 
-/** How a refused or failed tunnel shows up in the browser: the guard answered 403 or 502, or closed it. */
-const REFUSED_TUNNEL = /net::ERR_(TUNNEL_CONNECTION_FAILED|EMPTY_RESPONSE|CONNECTION_CLOSED|CONNECTION_RESET|SSL_PROTOCOL_ERROR)\b/;
+/** How a refused or failed tunnel shows up in Chromium and Firefox: the guard answered 403 or 502, or closed it. */
+const REFUSED_TUNNEL = new RegExp(
+  [
+    "net::ERR_(TUNNEL_CONNECTION_FAILED|EMPTY_RESPONSE|CONNECTION_CLOSED|CONNECTION_RESET|SSL_PROTOCOL_ERROR)\\b",
+    // Firefox
+    "\\bNS_ERROR_(PROXY_FORBIDDEN|PROXY_BAD_GATEWAY|NET_RESET)\\b",
+  ].join("|"),
+);
+
+/**
+ * Whether `text`, the browser's word for a request that failed, can mean a
+ * tunnel the guard refused or could not open. WebKit has words of its own on
+ * each system, some of them for any failure, so there the guard's records
+ * decide alone.
+ */
+function mayBeTunnel(page: Partial<Pick<Page, "context">>, text: string): boolean {
+  return REFUSED_TUNNEL.test(text) || (browserNameOf(page) === "webkit" && !/Timeout \d+ms exceeded/.test(text));
+}
 
 const MAX_PLACE_CHARS = 60;
 const MAX_URL_CHARS = 80;
@@ -104,22 +128,43 @@ export class NoAnswerError extends Error {
   }
 }
 
+/** The page was to go to a site that its session, or WebKit, does not open. */
+export class RefusedSiteError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RefusedSiteError";
+  }
+}
+
 /**
  * Whether `err` says the page went where the guard refused, or where the
  * upstream proxy, DNS or the site itself gave no answer: what was read of
- * the page after that may be the guard's own answer, not the page.
+ * the page after that may be the guard's own answer, not the page. Or that
+ * it was to go to a site that is not opened here: then what was read is not
+ * the page the call was after.
  */
 export function isGuardStop(err: unknown): boolean {
   return (
     err instanceof GuardRefusedPageError ||
     err instanceof UpstreamProxyError ||
     err instanceof UnresolvedHostError ||
-    err instanceof NoAnswerError
+    err instanceof NoAnswerError ||
+    err instanceof RefusedSiteError
   );
 }
 
 /** The page methods the watch uses; a Playwright `Page` has them all. */
-type WatchedPage = Pick<Page, "goto" | "on" | "mainFrame">;
+type WatchedPage = Pick<Page, "goto" | "on" | "mainFrame" | "close"> & Partial<Pick<Page, "context">>;
+
+/** What `gotoPastErrorPage` uses: a page that has only `goto` is opened as it is. */
+type OpenablePage = Pick<Page, "goto"> & Partial<Pick<Page, "on" | "off" | "mainFrame" | "waitForURL" | "url" | "evaluate" | "context">>;
+
+/** The page was to go to a site that is not opened here. `left` is there when it did go: it settles once the tab has left it. */
+interface SiteStop {
+  kind: "site";
+  url: string;
+  left?: Promise<void>;
+}
 
 /** Why a top-level navigation did not open: the guard refused it, the upstream proxy could not carry it, or the site was not there to answer. */
 type Stop =
@@ -127,7 +172,8 @@ type Stop =
   | { kind: "failed"; entry: FailedRequest; detail: string }
   | { kind: "unresolved"; host: string; detail: string }
   | { kind: "unanswered"; host: string; reason: string; detail: string }
-  | { kind: "pushedOut"; target: string; detail: string };
+  | { kind: "pushedOut"; target: string; detail: string }
+  | SiteStop;
 
 /** The page's navigation since the last `gotoChecked`. */
 interface Landing {
@@ -144,6 +190,8 @@ interface Landing {
   /** Top-level requests since it began: the URL, each redirect, and any navigation the page made. */
   hops: string[];
   stop?: Stop;
+  /** The page opened this tab, and nothing has opened in it yet. */
+  newTab?: boolean;
 }
 
 type Route = "self" | "redirect" | "sent";
@@ -175,7 +223,7 @@ function clip(text: string, max: number): string {
  * say what was refused. A long host is cut, never the scheme or the port,
  * so the message still says which port was refused.
  */
-function placeOf(target: string): string {
+export function placeOf(target: string): string {
   if (!target.includes("://")) {
     const m = /^(.*):(\d+)$/.exec(target);
     return m ? clipHost("", m[1]!, `:${m[2]}`) : clip(target, MAX_PLACE_CHARS);
@@ -236,21 +284,11 @@ function pushedOut(url: string, target: string, detail: string): GuardRefusedPag
 
 function proxyFailure(url: string, entry: FailedRequest, detail: string): UpstreamProxyError {
   const head = `Could not open ${clip(url, MAX_URL_CHARS)}: the proxy ${entry.via} ${entry.reason}.`;
-  const setBy = entry.from === "persona" ? "the persona's proxy" : "HTTPS_PROXY, HTTP_PROXY or ALL_PROXY";
+  const setBy = whereSet(entry, "HTTPS_PROXY, HTTP_PROXY or ALL_PROXY");
   const fix =
     entry.reason === UNSUPPORTED_UPSTREAM
-      ? `Set ${setBy} to an http:// proxy${entry.from === "persona" ? ", or none" : ", or name the host in NO_PROXY"}.`
-      : entry.reason === UNREADABLE_UPSTREAM
-        ? UNREADABLE_UPSTREAM_FIX
-        : entry.reason === UNRESOLVED_HERE
-        ? UNRESOLVED_HERE_FIX
-        : fetchedByName(entry.reason)
-        ? FETCHED_BY_NAME_FIX
-        : refusedByName(entry.reason)
-        ? REFUSED_BY_NAME_FIX
-        : refusedTunnel(entry.reason)
-          ? `The network guard opens a tunnel to the address it checked, and this proxy may allow tunnels only to names or to port 443. ${UPSTREAM_RESOLVES_HINT}`
-          : `Check that the proxy (${setBy}) is running and reachable from this machine, then retry.`;
+      ? `Set ${setBy} to an http:// or socks5:// proxy${entry.from === "persona" ? ", or none" : ", or name the host in NO_PROXY"}.`
+      : (upstreamFix(entry) ?? `Check that the proxy (${setBy}) is running and reachable from this machine, then retry.`);
   return new UpstreamProxyError(`${head}\nDetail: ${fix} ${detail}`.trimEnd());
 }
 
@@ -268,8 +306,38 @@ function unanswered(url: string, host: string, reason: string, detail: string): 
   return new NoAnswerError(detail ? `${head}\nDetail: ${detail}` : head);
 }
 
+/**
+ * The page at `url` could not be opened, or, when it is not `opening`, was
+ * there and tried to go on: to a site that is not one of `sites`.
+ */
+function refusedSite(sites: PageSites, url: string, { url: to, left }: SiteStop, opening: boolean): RefusedSiteError {
+  sites.tell(to);
+  const place = placeOf(to);
+  const head =
+    opening && !left
+      ? `Could not open ${clip(url, MAX_URL_CHARS)}: ` +
+        (targetOf(to) === targetOf(url) ? sites.cannotOpen(place) : `it led to ${place}, which ${sites.refusal}.`)
+      : `The page ${left ? "went" : "tried to go"} to ${place}, which ${sites.refusal}, and was ${left ? "closed" : "stopped"}.`;
+  const now = left ? "The tab is empty now. " : opening ? "" : "The tab still has the page it had. ";
+  return new RefusedSiteError(`${head}\nDetail: ${now}${sites.list} ${sites.advice(place)}`);
+}
+
+/** What `sites` refused that no error has said, as sentences for the reply, once. */
+export function untoldRefusals(sites: PageSites | undefined): string[] {
+  const refused = sites?.takeUntold() ?? [];
+  return [false, true].flatMap((opened) => {
+    // Named by their address without the path, which the page chose.
+    const places = refused
+      .filter((r) => (r.opened === true) === opened)
+      .map(({ url, newTab }) => `${placeOf(url)}${newTab ? ", in a new tab" : ""}`);
+    if (places.length === 0) return [];
+    const [went, was] = opened ? ["went", "closed again"] : ["tried to go", "stopped"];
+    return `A page ${went} to ${sites!.another}, and was ${was}: ${[...new Set(places)].join("; ")}. ${sites!.list}`;
+  });
+}
+
 /** The error for a stop; `detail` replaces the stop's own, as the browser's error line does. */
-function errorFor(url: string, stop: Stop, detail = stop.detail): Error {
+function errorFor(url: string, stop: Exclude<Stop, SiteStop>, detail = stop.detail): Error {
   if (stop.kind === "unresolved") return unresolved(url, stop.host, detail);
   if (stop.kind === "unanswered") return unanswered(url, stop.host, stop.reason, detail);
   if (stop.kind === "pushedOut") return pushedOut(url, stop.target, detail);
@@ -390,7 +458,7 @@ function pushedOutStop(landing: Landing, url: string, r: Route, text: string): S
   return dropped ? { kind: "pushedOut", target: key, detail: `${ROUTE[r]}the browser reported ${text}.` } : undefined;
 }
 
-function isTopLevel(page: WatchedPage, req: Request): boolean {
+function isTopLevel(page: Pick<Page, "mainFrame">, req: Request): boolean {
   try {
     return req.isNavigationRequest() && req.frame() === page.mainFrame();
   } catch {
@@ -398,14 +466,39 @@ function isTopLevel(page: WatchedPage, req: Request): boolean {
   }
 }
 
+/** `url` is what the tab shows now. Leave it when that is not one of the sites its scope is held to. */
+function leaveOtherSite(page: WatchedPage, url: string): void {
+  const landing = landings.get(page);
+  const sites = landing?.scope.sites;
+  // A tab in which nothing has opened, such as one that was closed at once, has no address.
+  if (!landing || !sites || !url) return;
+  if (sites.allows(url)) {
+    if (/^https?:/.test(url)) landing.newTab = false;
+    return;
+  }
+  const newTab = landing.newTab === true;
+  sites.refuse({ url, newTab, opened: true });
+  landing.stop = { kind: "site", url, left: newTab ? page.close().catch(() => {}) : leave(page) };
+}
+
 /** Follow the page's top-level navigations into its current landing; once per page. */
-function watch(page: WatchedPage): void {
+function watch(page: WatchedPage, scope: NetGuardScope): void {
   if (watched.has(page)) return;
   watched.add(page);
   page.on("request", (req) => {
-    const landing = landings.get(page);
-    if (landing && landing.hops.length < MAX_HOPS && isTopLevel(page, req)) landing.hops.push(req.url());
+    let landing = landings.get(page);
+    if (!landing || !isTopLevel(page, req)) return;
+    const url = req.url();
+    // Where a person went is not kept, and an address they left again does not fail the next call.
+    if (landing.scope.withPerson && !req.redirectedFrom()) landings.set(page, (landing = newLanding(landing.scope, url)));
+    if (landing.hops.length < MAX_HOPS) landing.hops.push(url);
+    if (landing.scope.sites?.allows(url) === false) landing.stop ??= { kind: "site", url };
   });
+  if (scope.sites) {
+    page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame()) leaveOtherSite(page, frame.url());
+    });
+  }
   page.on("response", (res) => {
     const landing = landings.get(page);
     if (!landing || landing.stop || !isTopLevel(page, res.request())) return;
@@ -415,7 +508,7 @@ function watch(page: WatchedPage): void {
     const landing = landings.get(page);
     if (!landing || landing.stop || !isTopLevel(page, req)) return;
     const text = req.failure()?.errorText ?? "";
-    if (!REFUSED_TUNNEL.test(text)) return;
+    if (!mayBeTunnel(page, text)) return;
     const r = route(landing, req.url(), req.redirectedFrom() !== null);
     landing.stop = tunnelStop(landing, req.url(), r, text) ?? pushedOutStop(landing, req.url(), r, text);
   });
@@ -433,28 +526,154 @@ function hopStop(landing: Landing, text: string): Stop | undefined {
   return stops.find((s) => s.kind === "refused") ?? stops[0] ?? (last === undefined ? undefined : pushedOutStop(landing, last, "self", text));
 }
 
-/** `page.goto`, failing with {@link GuardRefusedPageError} when the guard refused the document. */
+function newLanding(scope: NetGuardScope, url: string): Landing {
+  return { scope, url, from: guardRecordMark(scope.blocked), fromFailed: guardRecordMark(scope.failed), hops: [] };
+}
+
+/**
+ * Follow the top-level navigations of a page `gotoChecked` did not open, in
+ * a browser that stays open between calls: a tab the site opened, or the
+ * page an earlier call left behind. A page that is followed already keeps
+ * what it recorded, so a refusal between two calls is thrown in the next.
+ * The answer to a new tab's first request arrives before the tab is known,
+ * so its address is looked up in what the guard has refused. `newTab` says
+ * that the site opened it.
+ */
+export function followPage(page: WatchedPage & Pick<Page, "url">, newTab = false): void {
+  const scope = currentNetGuard();
+  if (!scope || landings.has(page)) return;
+  watch(page, scope);
+  const url = page.url();
+  const landing = newLanding(scope, url);
+  const target = targetOf(url);
+  const entry = target === undefined ? undefined : guardRecordSince(scope.blocked, { index: 0, seq: 0 }, target);
+  if (entry) landing.stop = { kind: "refused", entry, detail: "the guard answered 403 in its place." };
+  landing.newTab = newTab;
+  landings.set(page, landing);
+  leaveOtherSite(page, url);
+}
+
+/** Playwright's error for a navigation that Chromium's error page for an earlier address replaced. */
+const ERROR_PAGE_IN_THE_WAY = /is interrupted by another navigation to "chrome-error:/;
+
+/** A failure the browser shows an error page for, as Chromium and Firefox name it; an aborted navigation (a download, a 204) has none. */
+const SHOWS_ERROR_PAGE = /net::ERR_(?!ABORTED\b)|\b(NS|SSL|SEC|MOZILLA_PKIX)_ERROR_/;
+
+/** Playwright's error for a port that Firefox does not open: it shows its error page at the address asked for, at once. */
+const INTERRUPTED_BY_ITSELF = /: Navigation to "(.+)" is interrupted by another navigation to "\1"$/;
+
+/** How long the browser gets to show its error page, or to finish the navigation that page interrupted. */
+const ERROR_PAGE_WAIT_MS = 2_000;
+
+/** Waits until the page's main frame goes somewhere: after a failed `goto`, to the error page. At most `ms`. */
+async function errorPageShown(page: OpenablePage, ms: number): Promise<void> {
+  if (!page.on) return;
+  await new Promise<void>((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      page.off?.("framenavigated", onNavigated);
+      resolve();
+    };
+    const onNavigated = (frame: Frame): void => {
+      if (frame === page.mainFrame?.()) done();
+    };
+    const timer = setTimeout(done, ms);
+    page.on?.("framenavigated", onNavigated);
+  });
+}
+
+/**
+ * `page.goto` that is not disturbed by Chromium's error page, leaves none on
+ * its way for the next one, and ends when the connection is lost mid-page
+ * or the page went elsewhere and stays (`isStopped`, `onStay`: see
+ * {@link gotoUnlessDropped}).
+ *
+ * `goto` fails before the browser shows its error page, and a navigation
+ * started in between is reported as interrupted by it. So a failure is
+ * thrown only once that page is there. When the error page of a navigation
+ * started elsewhere still gets in the way, and `mayRetry` holds, the
+ * address is opened once more, in the time that is left. The browser goes
+ * on with the interrupted navigation, which would interrupt the second try
+ * in turn, so that one is waited for first.
+ */
+async function gotoPastErrorPage(
+  page: OpenablePage,
+  url: string,
+  options: Parameters<Page["goto"]>[1],
+  mayRetry: () => boolean = () => true,
+  isStopped?: (url: string) => boolean,
+  onStay?: OnStay,
+): Promise<Response | null> {
+  const started = Date.now();
+  // A timeout of 0 means none.
+  const limited = (options?.timeout ?? 0) > 0;
+  const left = (): number => (limited ? Math.max(1, options!.timeout! - (Date.now() - started)) : ERROR_PAGE_WAIT_MS);
+  try {
+    try {
+      return await gotoUnlessDropped(page, url, options, isStopped, onStay);
+    } catch (err) {
+      if (!ERROR_PAGE_IN_THE_WAY.test(messageOf(err)) || !mayRetry()) throw err;
+      await page
+        .waitForURL?.((u) => u.protocol !== "chrome-error:", {
+          waitUntil: "commit",
+          timeout: Math.min(left(), ERROR_PAGE_WAIT_MS),
+        })
+        .catch(() => undefined);
+      return await gotoUnlessDropped(page, url, limited ? { ...options, timeout: left() } : options, isStopped, onStay);
+    }
+  } catch (err) {
+    const message = messageOf(err);
+    if (SHOWS_ERROR_PAGE.test(message) && !(err instanceof DroppedPageError)) await errorPageShown(page, ERROR_PAGE_WAIT_MS);
+    if (INTERRUPTED_BY_ITSELF.test(message) && /\be=deniedPortAccess\b/.test((await errorPageOf(page)) ?? "")) {
+      throw new Error(`page.goto: NS_ERROR_PORT_ACCESS_NOT_ALLOWED at ${url}`, { cause: err });
+    }
+    throw err;
+  }
+}
+
+/** The first line of an error's message, which is Playwright's own; the call log follows it. */
+function messageOf(err: unknown): string {
+  return firstLine(err instanceof Error ? err.message : String(err));
+}
+
+/**
+ * `page.goto`, failing with {@link GuardRefusedPageError} when the guard
+ * refused the document. A caller that shows the page as it is, also when it
+ * went on to a download before it had loaded, passes `onStay`.
+ */
 export async function gotoChecked(
   page: WatchedPage,
   url: string,
   options?: Parameters<Page["goto"]>[1],
+  onStay?: OnStay,
 ): Promise<Response | null> {
   const scope = currentNetGuard();
-  if (!scope) return page.goto(url, options);
-  watch(page);
-  const landing: Landing = { scope, url, from: guardRecordMark(scope.blocked), fromFailed: guardRecordMark(scope.failed), hops: [] };
+  if (!scope) return gotoPastErrorPage(page, url, options, undefined, undefined, onStay);
+  watch(page, scope);
+  const landing = newLanding(scope, url);
   landings.set(page, landing);
   let response: Response | null;
   try {
-    response = await page.goto(url, options);
+    response = await gotoPastErrorPage(
+      page,
+      url,
+      options,
+      () => landing.stop === undefined,
+      (to) => scope.sites?.allows(to) === false,
+      onStay,
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const tunnel = REFUSED_TUNNEL.test(message);
+    const tunnel = mayBeTunnel(page, message);
     // A refused top-level request explains the failure, whatever the browser
     // called it (a timeout, an interrupted navigation). For a refused tunnel,
     // only a hop of this navigation counts, never another request's refusal.
     const stop = landing.stop ?? (tunnel ? hopStop(landing, firstLine(message)) : undefined);
-    if (!stop) throw err;
+    if (!stop) throw withCause(cutOff(scope, landing.hops.at(-1) ?? url) ?? err, page as Page, url);
+    if (stop.kind === "site") {
+      await stay(page, scope, stop);
+      throw refusedSite(scope.sites!, url, stop, true);
+    }
     landings.delete(page);
     await leave(page);
     throw tunnel ? errorFor(url, stop, firstLine(message)) : errorFor(url, stop);
@@ -462,7 +681,20 @@ export async function gotoChecked(
   // The navigation's final response; a URL other than the one asked for was a redirect.
   if (!landing.stop && response) landing.stop = answered(landing, response, true);
   await throwIfGuardRefused(page);
+  const cut = response && cutOff(scope, response.url());
+  if (cut) throw withCause(cut, page as Page, url);
   return response;
+}
+
+/**
+ * The error for a page whose site stopped answering in the middle of it, as
+ * the guard's proxy saw it. It keeps that for WebKit alone, which on Linux
+ * has the same words for a connection closed without a page, and on Windows
+ * shows the half that arrived as the page.
+ */
+function cutOff(scope: NetGuardScope, url: string): Error | undefined {
+  if (!scope.proxies.some((proxy) => proxy.wasCut(url))) return undefined;
+  return new DroppedPageError(`page.goto: The connection was lost in the middle of the page at ${url}`);
 }
 
 /**
@@ -471,10 +703,31 @@ export async function gotoChecked(
  * or the page sending the browser somewhere while it settled. Leaves the
  * page first. Callers run it once the page has settled, before they read it.
  */
-export async function throwIfGuardRefused(page: Pick<Page, "goto">): Promise<void> {
+export async function throwIfGuardRefused(page: Pick<Page, "goto"> & Partial<Pick<Page, "url">>): Promise<void> {
   const landing = landings.get(page);
   if (!landing?.stop) return;
+  const { scope, stop } = landing;
+  if (stop.kind === "site") {
+    await stay(page, scope, stop);
+    throw refusedSite(scope.sites!, landing.url, stop, false);
+  }
   landings.delete(page);
   await leave(page);
-  throw errorFor(landing.url, landing.stop);
+  throw errorFor(landing.url, stop);
+}
+
+/** The tab keeps what it has now, which is nothing once it has left a page, and is followed on from there. */
+async function stay(page: object & Partial<Pick<Page, "url">>, scope: NetGuardScope, stop: SiteStop): Promise<void> {
+  await stop.left;
+  landings.set(page, newLanding(scope, page.url?.() ?? "about:blank"));
+}
+
+/**
+ * Do not fail the next call for a site the page tried to go to since the
+ * last one: the page is still there to be read, or the tab is empty. The
+ * session tells it as a notice.
+ */
+export async function passOverRefusedSite(page: object & Partial<Pick<Page, "url">>): Promise<void> {
+  const landing = landings.get(page);
+  if (landing?.stop?.kind === "site") await stay(page, landing.scope, landing.stop);
 }

@@ -3,16 +3,18 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Page, Frame } from "playwright";
 import type { ConsoleError } from "./types.js";
-import { ConsoleErrorLog, listenForConsoleErrors } from "./console-errors.js";
+import { ConsoleErrorLog, failedAddressOf, listenForConsoleErrors } from "./console-errors.js";
 // The previous version of the redaction pass swallowed its failures under a
 // comment saying the caller should log them, to avoid coupling this file to
 // the logger. No caller did, so a security control could fail for the life of
 // the code without saying so. runner.ts and stagehand-wrapper.ts both import
 // this; the coupling is the house style and costs less than the silence.
 import { getLogger } from "./logger.js";
+import { currentNetGuard, refusedBy } from "./net-guard/scope.js";
 import { scrollForLazyContent } from "./lazy-scroll.js";
 import { takeMaskingTurn } from "./masking-turn.js";
-import { SENSITIVE_FIELD_HINT } from "../agent/dom-summary.js";
+import { FIELD_TERMS } from "../agent/dom-summary.js";
+import { findClosedRoots, type ClosedRoot, type ClosedRoots } from "./closed-shadow.js";
 
 const log = getLogger("recorder");
 
@@ -30,14 +32,20 @@ export class Recorder {
     private readonly artifactsDir: string,
   ) {
     // mode 0o700 — artifacts contain screenshots that may include sensitive
-    // content from the audited page. T22.
+    // content from the audited page.
     fs.mkdirSync(artifactsDir, { recursive: true, mode: 0o700 });
     this.attachListeners();
   }
 
   private attachListeners(): void {
-    // Each problem once, as `see` and `act` collect them.
-    listenForConsoleErrors(this.page, (entry) => this.consoleErrors.add(entry));
+    // Each problem once, as `see` and `act` collect them. What the network
+    // guard refused is not the page's problem: the run reports it itself.
+    const guard = currentNetGuard();
+    listenForConsoleErrors(this.page, (entry) => {
+      const failed = guard && failedAddressOf(entry);
+      if (guard && failed && refusedBy(guard, failed)) return;
+      this.consoleErrors.add(entry);
+    });
   }
 
   async screenshot(
@@ -462,18 +470,13 @@ export function shouldRedactInputs(callerOpt: boolean | undefined): boolean {
  * would race the next step. Audit primitives that need the original
  * value (e.g., extract) should run BEFORE redaction.)
  *
- * Heuristic dimensions — redact a field if ANY match:
+ * A field is redacted if ANY of these holds:
  *
- *   1. `<input type="password">`
- *   2. `autocomplete` ∈ HTML autocomplete sensitive set:
- *        - current-password / new-password / one-time-code
- *        - cc-number / cc-csc / cc-exp / cc-exp-month / cc-exp-year
- *   3. `name` / `id` / `aria-label` / `placeholder` matches the
- *      sensitive-name regex covering 12 patterns:
- *        password / secret / token / api[_-]?key / otp / pin /
- *        recovery|backup[_-]?code / mfa|2fa /
- *        (aws|access)[_-]?key / private[_-]?key / passphrase /
- *        ssn|social[_-]?security / cardnumber|cc[_-]?number / cvv|cvc
+ *   1. it is an `<input type="password">`
+ *   2. it was filled from the user's password store
+ *   3. its `name`, `id`, `autocomplete`, `aria-label`, `placeholder` or
+ *      label matches the list the page summary uses: see
+ *      SENSITIVE_FIELD_HINT and FIELD_TERMS in src/agent/dom-summary.ts
  *
  * Notes vs prior versions (closes v1.0 documented gap):
  * - Recovery / backup codes are now redacted (recovery_code, backup_code
@@ -510,6 +513,130 @@ export interface RedactionPass {
  */
 const REDACT_MARKER = "data-pixelcheck-redacted";
 
+/** What {@link maskFields} is given. */
+interface MaskArg {
+  marker: string;
+  terms: typeof FIELD_TERMS;
+  passId: string;
+  /** A closed shadow root to begin at, in place of the document. */
+  root?: ParentNode;
+}
+
+/** Mask the sensitive fields of a document. Returns the values they had, and how many fields there are. Runs in the page. */
+function maskFields(arg: MaskArg): { originals: string[]; fields: number } {
+  // The page summary masks the values of fields matching the same
+  // list, so a field is masked in both or in neither.
+  const { terms } = arg;
+  const SENSITIVE_NAME_RE = new RegExp(terms.hint, "i");
+  const SAFE_WORDS_RE = new RegExp(terms.safeWords, "gi");
+
+  // Walked with an explicit stack rather than a recursive helper.
+  // esbuild wraps named functions in `__name(...)` to preserve
+  // Function.name, and that helper does not exist inside the page —
+  // the whole pass throws `ReferenceError: __name is not defined` and
+  // redacts nothing. It fails only on the tsx path, so a build would
+  // have hidden it.
+  const found: Element[] = [];
+  const walked: ParentNode[] = [];
+  const roots: ParentNode[] = [arg.root ?? document];
+  while (roots.length > 0) {
+    const root = roots.pop()!;
+    walked.push(root);
+    found.push(...Array.from(root.querySelectorAll("input, textarea")));
+    for (const el of Array.from(root.querySelectorAll("*"))) {
+      const sr = (el as Element & { shadowRoot?: ShadowRoot | null })
+        .shadowRoot;
+      if (sr) roots.push(sr);
+    }
+  }
+
+  // The `<label>` elements of each field, found in one pass when the first
+  // one is needed: `labels` of a field looks through the whole page each time.
+  let labelsOf: Map<Element, Element[]> | null = null;
+  const originals: string[] = [];
+  for (const el of found) {
+    const input = el as HTMLInputElement | HTMLTextAreaElement;
+    // Masked by a pass that has not put it back yet; that pass
+    // restores it, and its value here is the mask.
+    if (input.hasAttribute(arg.marker)) continue;
+    // Only inputs that show typed text. A file input also refuses a text
+    // value: setting one throws, which used to end the pass for the
+    // whole frame with the fields after it unmasked.
+    if (!input.matches(terms.labelled) || !input.value) continue;
+    // Read as in the page summary: see SAFE_FIELD_WORDS and FIELD_TERMS.
+    let label = "";
+    if (!labelsOf) {
+      labelsOf = new Map();
+      for (const root of walked) {
+        for (const one of Array.from(root.querySelectorAll("label"))) {
+          if (one.control) labelsOf.set(one.control, [...(labelsOf.get(one.control) ?? []), one]);
+        }
+      }
+    }
+    for (const by of [...(labelsOf.get(input) ?? []), ...(input.ariaLabelledByElements ?? [])]) {
+      const end = label.length + terms.labelMax;
+      const texts = document.createTreeWalker(by, NodeFilter.SHOW_TEXT);
+      while (label.length < end && texts.nextNode()) {
+        if (!texts.currentNode.parentElement?.closest(terms.notWords)) label += (texts.currentNode.nodeValue ?? "").replace(/\s+/g, " ");
+      }
+      label += " ";
+    }
+    let sensitive = input.type === "password" || input.hasAttribute(terms.secretMarker);
+    for (const raw of [
+      input.getAttribute("autocomplete") || "",
+      input.getAttribute("name") || "",
+      input.getAttribute("id") || "",
+      input.getAttribute("aria-label") || "",
+      input.getAttribute("placeholder") || "",
+      label,
+    ]) {
+      if (sensitive) break;
+      const split = raw.replace(/\s+/g, "_").replace(/([a-z])([A-Z])/g, "$1\n$2").replace(SAFE_WORDS_RE, "");
+      sensitive = SENSITIVE_NAME_RE.test(split.replace(/\n/g, "_")) || SENSITIVE_NAME_RE.test(split.replace(/\n/g, ""));
+    }
+    if (sensitive) {
+      const original = input.value;
+      try {
+        input.value = "********";
+      } catch {
+        // A field that refuses the mask keeps its value; the rest of
+        // the frame is still masked.
+        continue;
+      }
+      input.setAttribute(arg.marker, `${arg.passId}:${originals.length}`);
+      originals.push(original);
+    }
+  }
+  return { originals, fields: found.length };
+}
+
+/** Put the values of the pass `passId` back. Runs in the page. */
+function unmaskFields(arg: { marker: string; passId: string; values: string[]; root?: ParentNode }): void {
+  // Same explicit stack, same reason.
+  const found: Element[] = [];
+  const roots: ParentNode[] = [arg.root ?? document];
+  while (roots.length > 0) {
+    const root = roots.pop()!;
+    found.push(
+      ...Array.from(root.querySelectorAll(`[${arg.marker}]`)),
+    );
+    for (const el of Array.from(root.querySelectorAll("*"))) {
+      const sr = (el as Element & { shadowRoot?: ShadowRoot | null })
+        .shadowRoot;
+      if (sr) roots.push(sr);
+    }
+  }
+  for (const el of found) {
+    const input = el as HTMLInputElement | HTMLTextAreaElement;
+    const mark = input.getAttribute(arg.marker) || "";
+    const sep = mark.indexOf(":");
+    if (mark.slice(0, sep) !== arg.passId) continue;
+    const original = arg.values[Number(mark.slice(sep + 1))];
+    if (original !== undefined) input.value = original;
+    input.removeAttribute(arg.marker);
+  }
+}
+
 /**
  * Replace sensitive field values with `********` everywhere in the page,
  * returning a handle that puts them back.
@@ -520,9 +647,9 @@ const REDACT_MARKER = "data-pixelcheck-redacted";
  *    iframe kept its value (`4111111111111111`), as did a password inside
  *    an open shadow root — while the comment above named Stripe, which
  *    renders its fields in exactly such a frame. Every frame and every open
- *    shadow root is walked now. Closed shadow roots are not reached: this
- *    pass works through the DOM, which they keep out of reach, so masking
- *    their fields would need a different mechanism.
+ *    shadow root is walked now. The page's scripts cannot get into a closed
+ *    one, so in Chromium those are reached through the developer protocol
+ *    (closed-shadow.ts).
  *
  * 2. The replacement was permanent. A scenario that fills a password, takes
  *    a screenshot, then submits, submitted `********` — measured end to end.
@@ -539,7 +666,7 @@ const REDACT_MARKER = "data-pixelcheck-redacted";
  * screenshot to any DOM dump.
  */
 async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
-  const perFrame: Array<{ frame: Frame; values: string[] }> = [];
+  const masked: Array<{ in: ClosedRoot; values: string[] }> = [];
   let unreachableFrames = 0;
   const passId = crypto.randomBytes(6).toString("hex");
 
@@ -556,104 +683,13 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
     unreachableFrames++;
   }
 
+  const mask = { marker: REDACT_MARKER, terms: FIELD_TERMS, passId };
+  let fields = 0;
   for (const frame of frames) {
     try {
-      const values = await frame.evaluate(([marker, hint, passId]) => {
-        // The page summary masks the values of fields matching the same
-        // list, so a field is masked in both or in neither.
-        const SENSITIVE_NAME_RE = new RegExp(hint, "i");
-
-        const SENSITIVE_AUTOCOMPLETE = new Set([
-          "current-password",
-          "new-password",
-          "one-time-code",
-          "cc-number",
-          "cc-csc",
-          "cc-exp",
-          "cc-exp-month",
-          "cc-exp-year",
-        ]);
-
-        // Walked with an explicit stack rather than a recursive helper.
-        // esbuild wraps named functions in `__name(...)` to preserve
-        // Function.name, and that helper does not exist inside the page —
-        // the whole pass throws `ReferenceError: __name is not defined` and
-        // redacts nothing. It fails only on the tsx path, so a build would
-        // have hidden it.
-        const found: Element[] = [];
-        const roots: Array<Document | ShadowRoot> = [document];
-        while (roots.length > 0) {
-          const root = roots.pop() as Document | ShadowRoot;
-          found.push(...Array.from(root.querySelectorAll("input, textarea")));
-          for (const el of Array.from(root.querySelectorAll("*"))) {
-            const sr = (el as Element & { shadowRoot?: ShadowRoot | null })
-              .shadowRoot;
-            if (sr) roots.push(sr);
-          }
-        }
-
-        // Inputs that show no typed text. A file input also refuses a text
-        // value: setting one throws, which used to end the pass for the
-        // whole frame with the fields after it unmasked.
-        const NO_TYPED_TEXT = new Set([
-          "file",
-          "checkbox",
-          "radio",
-          "submit",
-          "button",
-          "reset",
-          "image",
-          "hidden",
-          "range",
-          "color",
-        ]);
-
-        const originals: string[] = [];
-        for (const el of found) {
-          const input = el as HTMLInputElement | HTMLTextAreaElement;
-          // Masked by a pass that has not put it back yet; that pass
-          // restores it, and its value here is the mask.
-          if (input.hasAttribute(marker)) continue;
-          const type =
-            (input.getAttribute("type") || "").toLowerCase() || "text";
-          if (NO_TYPED_TEXT.has(type)) continue;
-          // Each name is also read split at every lowercase-to-uppercase
-          // step, as in the page summary, so `userPin` is read as `user_Pin`.
-          let named = false;
-          for (const raw of [
-            input.getAttribute("autocomplete") || "",
-            input.getAttribute("name") || "",
-            input.getAttribute("id") || "",
-            input.getAttribute("aria-label") || "",
-            input.getAttribute("placeholder") || "",
-          ]) {
-            if (SENSITIVE_NAME_RE.test(raw) || SENSITIVE_NAME_RE.test(raw.replace(/([a-z])([A-Z])/g, "$1_$2"))) {
-              named = true;
-              break;
-            }
-          }
-          const sensitive =
-            type === "password" ||
-            SENSITIVE_AUTOCOMPLETE.has(
-              (input.getAttribute("autocomplete") || "").toLowerCase(),
-            ) ||
-            named;
-          if (sensitive && input.value && input.value.length > 0) {
-            const original = input.value;
-            try {
-              input.value = "********";
-            } catch {
-              // A field that refuses the mask keeps its value; the rest of
-              // the frame is still masked.
-              continue;
-            }
-            input.setAttribute(marker, `${passId}:${originals.length}`);
-            originals.push(original);
-          }
-        }
-        return originals;
-      }, [REDACT_MARKER, SENSITIVE_FIELD_HINT, passId] as [string, string, string]);
-      if (values.length > 0) perFrame.push({ frame, values });
+      const pass = await frame.evaluate(maskFields, mask);
+      fields += pass.fields;
+      if (pass.originals.length > 0) masked.push({ in: { call: (fn, arg) => frame.evaluate(fn as never, arg as never) }, values: pass.originals });
     } catch {
       // A frame that navigated or detached mid-pass. Counted rather than
       // swallowed: an operator running with redaction on needs to know a
@@ -662,47 +698,33 @@ async function redactSensitiveInputs(page: Page): Promise<RedactionPass> {
     }
   }
 
+  let closed: ClosedRoots | undefined;
+  try {
+    if (frames.length > 0) closed = await findClosedRoots(page, fields);
+    for (const root of closed?.roots ?? []) {
+      const { originals } = await root.call(maskFields, mask);
+      if (originals.length > 0) masked.push({ in: root, values: originals });
+    }
+  } catch {
+    // The page went away under the search.
+    unreachableFrames++;
+  }
+
   let restored = false;
   return {
-    redacted: perFrame.reduce((n, f) => n + f.values.length, 0),
+    redacted: masked.reduce((n, f) => n + f.values.length, 0),
     unreachableFrames,
     async restore(): Promise<void> {
       if (restored) return;
       restored = true;
-      for (const { frame, values } of perFrame) {
+      for (const { in: place, values } of masked) {
         try {
-          await frame.evaluate(
-            ([marker, vals, pass]) => {
-              // Same explicit stack, same reason.
-              const found: Element[] = [];
-              const roots: Array<Document | ShadowRoot> = [document];
-              while (roots.length > 0) {
-                const root = roots.pop() as Document | ShadowRoot;
-                found.push(
-                  ...Array.from(root.querySelectorAll(`[${marker}]`)),
-                );
-                for (const el of Array.from(root.querySelectorAll("*"))) {
-                  const sr = (el as Element & { shadowRoot?: ShadowRoot | null })
-                    .shadowRoot;
-                  if (sr) roots.push(sr);
-                }
-              }
-              for (const el of found) {
-                const input = el as HTMLInputElement | HTMLTextAreaElement;
-                const mark = input.getAttribute(marker as string) || "";
-                const sep = mark.indexOf(":");
-                if (mark.slice(0, sep) !== pass) continue;
-                const original = (vals as string[])[Number(mark.slice(sep + 1))];
-                if (original !== undefined) input.value = original;
-                input.removeAttribute(marker as string);
-              }
-            },
-            [REDACT_MARKER, values, passId] as [string, string[], string],
-          );
+          await place.call(unmaskFields, { marker: REDACT_MARKER, passId, values });
         } catch {
           // The frame is gone, so there is nothing left to restore in it.
         }
       }
+      await closed?.done();
     },
   };
 }

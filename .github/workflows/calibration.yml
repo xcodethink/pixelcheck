@@ -54,7 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -69,7 +69,14 @@ jobs:
       - name: Run calibration
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TAG: ${{ github.event.inputs.tag || 'manual' }}
         run: |
+          # The tag is typed in by hand. It reaches the shell as a variable,
+          # never as part of the script, and only in this form.
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9._-]{1,40}$ ]]; then
+            echo "::error::The tag may hold letters, digits, dot, underscore and hyphen, up to 40 characters."
+            exit 1
+          fi
           # Without a key nothing is measured. That used to end the job
           # green ("skipping calibration"), which reads as a passing
           # calibration. This workflow only runs on a schedule or by hand,
@@ -80,7 +87,7 @@ jobs:
             exit 1
           fi
           npx tsx src/cli.ts calibrate \
-            --tag "${{ github.event.inputs.tag || 'manual' }}" \
+            --tag "$TAG" \
             --out reports/calibration
 
       # Always upload — even on failure — so a maintainer can inspect

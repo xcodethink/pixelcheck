@@ -344,7 +344,12 @@ describe("a model-written visit", () => {
    */
   function drivenPage(ctx: StepContext, at: string) {
     const mainFrame = {};
-    const listeners: Record<string, Array<(arg: unknown) => void>> = { response: [], framenavigated: [] };
+    const listeners: Record<string, Array<(arg: unknown) => void>> = {
+      response: [],
+      framenavigated: [],
+      request: [],
+      requestfailed: [],
+    };
     const state = { current: at };
     const emit = (event: string, arg: unknown) => {
       for (const l of [...listeners[event]!]) l(arg);

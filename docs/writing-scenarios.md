@@ -5,7 +5,7 @@ A scenario is a YAML file in `scenarios/` that describes a goal-oriented user jo
 ## Schema
 
 ```yaml
-id: 01-google-oauth-signup                   # required, unique
+id: 01-google-oauth-signup                   # required, unique: 1 to 80 letters, digits, "-", "_" and ".", not starting with "."
 name: Google OAuth Signup End-to-End         # required, human readable
 priority: P0                                 # P0 | P1 | P2 | P3
 goal: |                                      # required, fed to the critic for context
@@ -44,10 +44,16 @@ steps:
 | `wait_for` | Wait for selector / text / time | Playwright | no |
 | `assert_visual` | Vision critic scores screenshot | Claude vision | yes |
 | `assert_dom` | Deterministic DOM check | Playwright | no |
+| `assert_a11y` | Accessibility check against WCAG | axe-core | no |
 | `check_email` | Wait for an email in the temp inbox | mail.tm | no |
 | `screenshot` | Explicit checkpoint capture | Playwright | no |
 | `computer_use` | Full Computer Use task | Computer Use API | yes |
 | `custom` | TypeScript file with default-exported handler | user code | depends |
+
+The three Stagehand steps need the optional natural-language component. Run
+`npx pixelcheck install agent` once; without it, a run that contains one of
+them stops before any browser opens. A `custom` step gets the component as
+`ctx.stagehand` when it is installed.
 
 ## Common step fields
 
@@ -57,14 +63,62 @@ steps:
   description: Optional human note
   critical: false                   # if true, fail aborts the scenario
   critical_review: false            # if true, escalate critic to Computer Use second pass
-  retry: 2                          # 0..5, exponential backoff; ignored (0) for act, computer_use, custom, and assert_visual with critical_review
-  timeout: 15000                    # per-step timeout in ms (overrides default)
+  retry: 2                          # 0..5, exponential backoff; ignored (0) for act, computer_use, custom, assert_visual with critical_review, and assert_dom with timeout
+  timeout: 15000                    # in ms, on visit (default 30000), wait_for (15000) and assert_dom (none); a custom handler can read it
   fallback: computer_use            # what to do on terminal failure: computer_use | skip | fail
 ```
 
+### `assert_dom`
+
+```yaml
+- id: prices
+  type: assert_dom
+  selector: ".price"                # alone: at least one such element is on the page
+  expected:                         # optional; all that is given must hold
+    visible: true                   # or false: hidden, or not on the page
+    text_contains: USD              # in the first match
+    count: 3                        # exactly; 0 for none
+  timeout: 5000                     # optional: wait up to 5 s for all of this, then fail
+```
+
+A field that a check does not have is an error when the file is loaded, since
+the check would pass without it. Put notes in `description`.
+
+### When an `act` step fails
+
+`act` steps also take a `selector_hint`, a CSS selector for the element:
+
+```yaml
+- id: save
+  type: act
+  instruction: Click Save
+  selector_hint: "#save"
+```
+
+- **Another way is tried only after an error that proves nothing was done**,
+  such as an element that was not found or not visible. The step then goes on
+  to the hint, to a rewritten instruction, to a selector found on the page,
+  and to `fallback`.
+- **After any other error the action may already have happened**: a timeout, a
+  navigation, a lost connection, a failed model call. The step ends, is not a
+  pass, and its error starts with `timeout_maybe_applied`, also with
+  `fallback: skip`. Look at the page before you run it again.
+- **When Stagehand answers that it could not perform the action**, the step
+  ends with that answer, or is skipped with `fallback: skip`. No other way is
+  tried.
+- **The hint is for clicks.** It is used when the instruction starts with
+  click, tap, press, open, choose or check and asks for nothing more. For
+  "Type hello into the name box" a click would do only half of it, so the hint
+  is not used. "Check" ticks a checkbox and leaves one alone that is already
+  ticked.
+
 ## Template substitution
 
-Strings inside any step value support these placeholders:
+These placeholders are filled in every text of a step that is used on the
+page, in the mailbox, by a model or by a custom handler: URLs, instructions,
+tasks, selectors, the text to wait for or expect, `exclude`, `dimensions`,
+`label` and `inputs`. Names (`id`, `store_as`, `handler`), `description` and
+the `schema` of `extract` are taken as written.
 
 | Placeholder | Resolves to |
 |---|---|
@@ -74,6 +128,8 @@ Strings inside any step value support these placeholders:
 | `${stripe.exp}` | Stripe test card expiration |
 | `${stripe.cvc}` | Stripe test card CVC |
 | `${stripe.pk_test}` | Stripe test publishable key |
+| `${store.temp_inbox_address}` | The address of the scenario's temp inbox (see `check_email`) |
+| `${store.name}` | A text that a custom handler kept in `ctx.store.name` |
 
 An unresolved placeholder is left in the string as written.
 
@@ -85,11 +141,15 @@ an account name. A credential whose name ends in a word for the account
 has no word such as `password`, `pw`, `pin`, `code`, `key` or `session` in
 it is filled in; every other one, such as `google_password`, `user_pw`,
 `otp_code`, `session_id` or a name PixelCheck does not know, is held back,
-and its value is also removed from the run's HAR.
+and its value is also removed from the run's HAR. A credential that says
+`secret: true` or `secret: false` in the [persona file](writing-personas.md)
+goes by that, whatever its name.
 The model sees the placeholder `%VAR_NAME%` (or
 `%persona.test_credentials.<name>%`); an `act` or `computer_use` step fills
-in the value on this machine as it types it into the page. A `visit` URL and
-a `check_email` match use the value itself.
+in the value on this machine as it types it into the page. A URL, a selector,
+a text to wait for or expect, and the `inputs` of a custom handler have the
+value itself, since no model reads them. In the step's error and output, and in
+the file name a `label` gives, the placeholder stands for it.
 
 The placeholder keeps the value out of the text a model reads, not out of
 what the page shows. A password field shows dots, but a field that shows
@@ -103,14 +163,20 @@ API key, the `PIXELCHECK_` and `AUDIT_` settings and the other variables
 PixelCheck reads itself, such as the `STRIPE_TEST_*` values behind
 `${stripe.*}`); any other variable kept there is not loaded.
 
+PixelCheck's own secrets cannot be read: a scenario or persona that names
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ADMIN_COOKIE`, `SLACK_WEBHOOK`,
+`TELEGRAM_BOT_TOKEN` or `TELEGRAM_CHAT_ID` does not load. If the site under
+test needs the same value, set it under another name.
+
 ### Treat a scenario you did not write as code
 
-`${env.VAR_NAME}` reads any variable this process can read — there is no
-allowlist — and the result can go into a URL, an `act` instruction, an email
-assertion or a `computer_use` task. A step declaring
+`${env.VAR_NAME}` reads any other variable this process can read, and the
+result can go into a URL, an `act` instruction, an email assertion or a
+`computer_use` task. A step declaring
 
 ```yaml
-- action: visit
+- id: open
+  type: visit
   url: https://example.test/?k=${env.AWS_SECRET_ACCESS_KEY}
 ```
 
@@ -130,6 +196,10 @@ somewhere. Read the scenario, or run it with only the variables it needs in the
 environment.
 
 ## Example: critical visual assertion with escalation
+
+`dimensions` is what the critic scores in this step. Without it, the
+scenario's `scoring_dimensions` are used. Here any name is allowed. In the
+report, each dimension is the average of the checks that scored it.
 
 ```yaml
 - id: rate-checkout
@@ -184,13 +254,20 @@ The auditor automatically creates a mail.tm temp inbox at scenario start if any 
 ```yaml
 - id: install-extension
   type: custom
-  handler: ../scenarios/handlers/install-extension.js
+  handler: ./handlers/install-extension.js   # seen from this scenario file
   inputs:
     extension_path: ../../my-extension/dist
 ```
 
-Custom handlers are loaded at runtime via `await import(handlerPath)`, so the
-file must be runnable JavaScript on your Node (ship `.js`/`.mjs`, not `.ts`,
+A handler is a program that runs on your machine, so a run loads none unless
+you pass `--allow-custom-handlers` to `pixelcheck run` (in a program,
+`runAudit({ allowCustomHandlers: true })`). Without it the file is not loaded,
+the step fails, and the message names the file. The network guard does not
+cover connections a handler opens by itself.
+
+A path is seen from the folder of the scenario file; an absolute path, a
+`file://` URL and the name of an installed package work too. The file is loaded
+with `import()`, so it must be runnable JavaScript on your Node (ship `.js`/`.mjs`, not `.ts`,
 unless you run pixelcheck under a TS loader). Don't import from pixelcheck's
 internal `src/` — only `dist/` is published, so such imports dangle for
 installed users; the step/context shapes are duck-typed at runtime. See the
@@ -222,7 +299,7 @@ The point is that Stagehand looks at the accessibility tree and figures out the 
 
 ### 2. Use `critical_review` sparingly
 
-Each `critical_review: true` step potentially adds an Opus 4.6 + Computer Use call (~$0.30-1.00). Use it for the 1-2 most important moments per scenario, not every screenshot.
+Each `critical_review: true` step potentially adds an Opus + Computer Use call (~$0.30-1.00). Use it for the 1-2 most important moments per scenario, not every screenshot.
 
 ### 3. Use `wait_for` instead of fixed sleeps
 

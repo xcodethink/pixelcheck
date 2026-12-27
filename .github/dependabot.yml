@@ -60,7 +60,9 @@ updates:
     # change the answer. Group PRs are exempt from that failure mode — the bot
     # states plainly that closing one ignores nothing — so they are left alone.
     ignore:
-      # Stagehand v3 is a dedicated migration task, so don't auto-PR
+      # A Stagehand major is a dedicated migration task, so don't auto-PR. After
+      # a bump within 3.x, run `npm run agent:lock`: tests/agent-lock.test.ts
+      # is red until agent-component/ has the same versions.
       - dependency-name: "@browserbasehq/stagehand"
         update-types: ["version-update:semver-major"]
       # Zod v4 is a dedicated evaluation task

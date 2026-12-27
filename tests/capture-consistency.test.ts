@@ -2,10 +2,12 @@
  * Unit tests for the parts of src/core/page-capture.ts that keep a
  * result's screenshot and page reads in agreement:
  *
- * - `changedSinceCaptureStart` says whether the page moved, retitled or
- *   changed its content after the screenshot began, so the result can say
- *   it may still be loading; it never throws, and a page that does not
- *   answer is not taken as changed.
+ * - `changeSinceCapture` says what became of the page after the screenshot
+ *   began: nothing, a change to its title or content, or another page in its
+ *   place; it never throws, and a page that does not answer is not taken as
+ *   changed.
+ * - `readWhole` reads a page again when another one took its place while it
+ *   was read, and only then, and three times at most.
  * - `captureLayout` adds the viewport capture when the full-page capture is
  *   wider than the viewport at the page's pixel ratio, even when the scroll
  *   width says the page fits.
@@ -14,13 +16,14 @@
  * tests/integration/capture-consistency.test.ts.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { Page } from "playwright";
 
-import { captureLayout, changedSinceCaptureStart, startCaptureWatch, type CaptureStart } from "../src/core/page-capture.js";
-import { PAGE_READ_LIMIT_MS } from "../src/core/page-read-limit.js";
+import { captureLayout, changeSinceCapture, readWhole, startCapture, type CaptureChange, type CaptureStart } from "../src/core/page-capture.js";
+import { PAGE_READ_LIMIT_MS, PageNotAnsweringError } from "../src/core/page-read-limit.js";
 
 /** A handle whose in-page read answers `answer`, or fails with it. */
 function handle(answer: { changes: number; title: string } | Error | "never") {
@@ -35,60 +38,154 @@ function handle(answer: { changes: number; title: string } | Error | "never") {
 
 const pageAt = (url: string) => ({ url: () => url }) as unknown as Page;
 
-describe("changedSinceCaptureStart", () => {
+describe("changeSinceCapture", () => {
   const start = { url: "https://example.test/", title: "Orders" };
 
-  it("is false when the address, the title and the content are as they were", async () => {
+  it("is none when the address, the title and the content are as they were", async () => {
     const { handle: h, dispose } = handle({ changes: 0, title: "Orders" });
-    expect(await changedSinceCaptureStart(pageAt(start.url), { ...start, changes: h })).toBe(false);
+    expect(await changeSinceCapture(pageAt(start.url), { ...start, changes: h })).toBe("none");
     expect(dispose).toHaveBeenCalled();
   });
 
   it.each([
-    ["the content changed", { changes: 3, title: "Orders" }, start.url],
-    ["the title changed", { changes: 0, title: "Orders (2)" }, start.url],
-    ["the address changed", { changes: 0, title: "Orders" }, "https://example.test/?page=2"],
-  ] as const)("is true when %s", async (_label, answer, url) => {
+    ["the content changed", { changes: 3, title: "Orders" }, start.url, "content"],
+    ["the title changed", { changes: 0, title: "Orders (2)" }, start.url, "content"],
+    ["the place on the page changed", { changes: 0, title: "Orders" }, "https://example.test/#part-2", "content"],
+    ["the address changed", { changes: 0, title: "Orders" }, "https://example.test/?page=2", "page"],
+  ] as const)("when %s", async (_label, answer, url, change) => {
     const { handle: h } = handle(answer);
-    expect(await changedSinceCaptureStart(pageAt(url), { ...start, changes: h })).toBe(true);
+    expect(await changeSinceCapture(pageAt(url), { ...start, changes: h })).toBe(change);
   });
 
-  it("is true when the document it watched is gone", async () => {
-    const { handle: h } = handle(new Error("Execution context was destroyed, most likely because of a navigation"));
-    expect(await changedSinceCaptureStart(pageAt(start.url), { ...start, changes: h })).toBe(true);
+  it("is another page when the document it watched is gone, at the same address or not", async () => {
+    for (const url of [start.url, "https://example.test/#part-2", "https://example.test/b"]) {
+      const { handle: h } = handle(new Error("Execution context was destroyed, most likely because of a navigation"));
+      expect(await changeSinceCapture(pageAt(url), { ...start, changes: h })).toBe("page");
+    }
   });
 
   it("compares only the address when no count could be started", async () => {
-    expect(await changedSinceCaptureStart(pageAt(start.url), { ...start, changes: null })).toBe(false);
-    expect(await changedSinceCaptureStart(pageAt("https://example.test/b"), { ...start, changes: null })).toBe(true);
+    expect(await changeSinceCapture(pageAt(start.url), { ...start, changes: null })).toBe("none");
+    expect(await changeSinceCapture(pageAt("https://example.test/b"), { ...start, changes: null })).toBe("page");
   });
 
-  it("is false, and returns, when the page does not answer", async () => {
+  it("is none, and returns, when the page does not answer", async () => {
     vi.useFakeTimers();
     try {
       const { handle: h } = handle("never");
-      const pending = changedSinceCaptureStart(pageAt(start.url), { ...start, changes: h });
+      const pending = changeSinceCapture(pageAt(start.url), { ...start, changes: h });
       await vi.advanceTimersByTimeAsync(PAGE_READ_LIMIT_MS + 1);
-      expect(await pending).toBe(false);
+      expect(await pending).toBe("none");
     } finally {
       vi.useRealTimers();
     }
   });
 });
 
-describe("startCaptureWatch", () => {
+describe("startCapture", () => {
+  const page = (over: object): Page => ({ url: () => "https://example.test/", title: async () => "Orders", ...over }) as unknown as Page;
+
   it("starts no count on a page that cannot hold one, and does not throw", async () => {
-    expect(await startCaptureWatch(pageAt("https://example.test/"), { url: "u", title: "t" })).toEqual({
-      url: "u",
-      title: "t",
-      changes: null,
-    });
-    const failing = {
+    expect(await startCapture(page({}), "https://asked.test/")).toEqual({ url: "https://example.test/", title: "Orders", changes: null });
+    const failing = page({
       evaluateHandle: async () => {
         throw new Error("Target page, context or browser has been closed");
       },
-    } as unknown as Page;
-    expect((await startCaptureWatch(failing, { url: "u", title: "t" })).changes).toBeNull();
+    });
+    expect((await startCapture(failing, "https://asked.test/")).changes).toBeNull();
+  });
+
+  it("gives the address that was asked for when the page has none", async () => {
+    const gone = page({
+      url: () => {
+        throw new Error("gone");
+      },
+    });
+    expect((await startCapture(gone, "https://asked.test/")).url).toBe("https://asked.test/");
+    expect((await startCapture(page({ url: () => "" }), "https://asked.test/")).url).toBe("https://asked.test/");
+  });
+
+  it("reads the address and the title once the count runs: a page on its way elsewhere is read where it arrives", async () => {
+    let arrived = false;
+    const { handle: h } = handle({ changes: 0, title: "Account" });
+    const start = await startCapture(
+      page({
+        url: () => (arrived ? "https://example.test/account" : "https://example.test/login"),
+        title: async () => (arrived ? "Account" : "Sign in"),
+        evaluateHandle: async () => {
+          arrived = true;
+          return h;
+        },
+      }),
+      "https://example.test/login",
+    );
+    expect(start).toEqual({ url: "https://example.test/account", title: "Account", changes: h });
+  });
+
+  it("says that a page does not answer after one wait, not one per read", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = startCapture(page({ evaluateHandle: () => new Promise(() => {}) }), "https://asked.test/").catch((err: unknown) => err);
+      await vi.advanceTimersByTimeAsync(PAGE_READ_LIMIT_MS + 1);
+      expect(await pending).toBeInstanceOf(PageNotAnsweringError);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("readWhole", () => {
+  /** A page that asks for another document while it is read for the nth time, for each n in `asksIn`. */
+  const reading = (changes: CaptureChange[], settled = true, asksIn: number[] = []) => {
+    const did: string[] = [];
+    const page = Object.assign(new EventEmitter(), { mainFrame: () => frame }) as unknown as Page & EventEmitter;
+    const frame = {};
+    const request = { isNavigationRequest: () => true, frame: () => frame, resourceType: () => "document" };
+    let n = 0;
+    const result = readWhole(page, {
+      read: async () => {
+        did.push("read");
+        if (asksIn.includes(++n)) page.emit("request", request);
+        return changes.shift()!;
+      },
+      settle: async () => {
+        did.push("settle");
+        return settled;
+      },
+    });
+    return result.then((r) => {
+      expect(page.listenerCount("request")).toBe(0);
+      return { ...r, did };
+    });
+  };
+
+  it("reads once a page that stays, whether its content changes or not", async () => {
+    expect(await reading(["none"])).toEqual({ again: false, changing: false, did: ["read"] });
+    expect(await reading(["content"])).toEqual({ again: false, changing: true, did: ["read"] });
+  });
+
+  it("reads again, once it has settled, the page that took its place", async () => {
+    expect(await reading(["page", "none"])).toEqual({ again: true, changing: false, did: ["read", "settle", "read"] });
+  });
+
+  it("reads again a page that asked for another document, whatever its address and content say", async () => {
+    // The answer to a form comes at the address of the form, and may have only begun to arrive.
+    expect(await reading(["none", "none"], true, [1])).toEqual({ again: true, changing: false, did: ["read", "settle", "read"] });
+    expect(await reading(["content", "none"], true, [1])).toMatchObject({ again: true, changing: false });
+  });
+
+  it("reads the third page when the second one was on its way to it", async () => {
+    // Read twice only, a reply had the address of the second page and the text of the third.
+    const did = ["read", "settle", "read", "settle", "read"];
+    expect(await reading(["page", "page", "none"])).toEqual({ again: true, changing: false, did });
+    expect(await reading(["none", "none", "none"], true, [1, 2])).toEqual({ again: true, changing: false, did });
+  });
+
+  it("says so when that one had not settled, or changed as well, and does not go on for ever", async () => {
+    expect(await reading(["page", "none"], false)).toMatchObject({ again: true, changing: true });
+    expect(await reading(["page", "content"])).toMatchObject({ again: true, changing: true });
+    expect(await reading(["page", "page", "page", "none"])).toEqual({ again: true, changing: true, did: ["read", "settle", "read", "settle", "read"] });
+    expect(await reading(["none", "none", "none", "none"], true, [1, 2, 3])).toMatchObject({ again: true, changing: true });
   });
 });
 

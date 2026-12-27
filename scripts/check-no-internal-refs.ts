@@ -42,6 +42,7 @@
  *   - docs/decisions/ — architecture decision records, which are written once
  *     and superseded rather than revised, and legitimately describe the
  *     context a decision was taken in
+ *   - docs/schemas/archive/ — the schemas as each version published them
  *
  * Exits 0 (clean) / 1 (offenders found).
  */
@@ -51,7 +52,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isEntryPoint } from "./lib/is-entry-point.js";
+import { isEntryPoint } from "../src/core/entry-point.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(__filename), "..");
@@ -116,7 +117,10 @@ export const BANNED: Array<{ label: string; pattern: RegExp; instead: string }> 
     // where the `T` follows `}` rather than a digit and the leading exclusion
     // does not help.
     label: "internal task id",
-    pattern: /(?<![\w-])T(?:-NEW(?:-\d+)?|\d{1,3}(?:\.\d+)?)(?![\w.-])(?!:\d)/,
+    //
+    // A letter may follow the number (`T7d`), and a full stop that ends the
+    // sentence: `.` was excluded whole, which hid a second one in the recorder.
+    pattern: /(?<![\w-])T(?:-NEW(?:-\d+)?|\d{1,3}(?:\.\d+)?[a-d]?)(?![\w-]|\.\w)(?!:\d)/,
     instead: "describe the change, or link an issue / ADR",
   },
   {
@@ -144,6 +148,37 @@ export const BANNED: Array<{ label: string; pattern: RegExp; instead: string }> 
     instead: "describe the change, or link an issue / ADR",
   },
   {
+    // `D2-M1`, `D3-M1`: a finding's number in a review of the code.
+    label: "audit finding id",
+    pattern: /(?<![\w-])D\d-[A-Z]\d+(?![\w-])/,
+    instead: "say what went wrong without the change",
+  },
+  {
+    // `(E6)`, `(F4 follow-up to ...)`, `(H8)`. Only in brackets, and without
+    // the letters and digits that mean something: A4, D65, ES5, P1, and H1 to
+    // H4, which are headings.
+    label: "bracketed id",
+    pattern: /\((?:[EF]\d|H[5-9])(?=[\s),;:])/,
+    instead: "drop it: the sentence says the rest",
+  },
+  {
+    // `N-1` to `N-8`, the numbers the first MCP tools were planned under.
+    label: "tool number",
+    pattern: /(?<![\w-])N-\d{1,2}(?![\w-])/,
+    instead: "the tool's name; for a count, write `N - 1`",
+  },
+  {
+    // `PR-B`: a pull request by its place in a plan, not by its number.
+    label: "planned pull request",
+    pattern: /(?<![\w-])PR-[A-Z](?![\w-])/,
+    instead: "name what it added, or link the pull request",
+  },
+  {
+    label: "planning phase",
+    pattern: /\bPhase 0\b/,
+    instead: "name what was added",
+  },
+  {
     label: "iteration label",
     pattern: /\bWave \d+/,
     instead: "name what shipped, not which batch it was in",
@@ -166,7 +201,7 @@ export const BANNED: Array<{ label: string; pattern: RegExp; instead: string }> 
  * here for the same reason a release record does: an ADR is superseded by a
  * later ADR, never edited to say something it did not say.
  */
-const EXEMPT_PREFIXES = ["docs/releases/", "docs/decisions/"];
+const EXEMPT_PREFIXES = ["docs/releases/", "docs/decisions/", "docs/schemas/archive/"];
 
 /**
  * This gate's own test, which has to contain the identifiers it detects — a

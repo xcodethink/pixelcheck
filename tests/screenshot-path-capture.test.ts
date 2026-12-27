@@ -25,7 +25,8 @@ import type { VisionRequest } from "../src/core/llm.js";
 const POSIX = process.platform !== "win32";
 const REPO = path.resolve(__dirname, "..");
 const SECRET = "private-line-that-must-not-reach-the-model";
-const NOT_AN_IMAGE = /not a PNG, JPEG or WebP image/;
+/** What every unusable path is told, whatever is there. */
+const NOT_AN_IMAGE = /as a screenshot: it must be a readable PNG, JPEG or WebP file of at most 64 MiB\.$/;
 
 let workspace: string;
 
@@ -157,7 +158,7 @@ describe("judge and compare refuse a screenshot_path that is not an image", () =
     fs.truncateSync(p, 64 * 1024 * 1024 + 1);
     const { r, requests } = await judgeCapture(p);
     expect(r.status).toBe("error");
-    expect(r.error).toMatch(/too large|over the \d+-byte limit/);
+    expect(r.error).toMatch(NOT_AN_IMAGE);
     expect(requests).toHaveLength(0);
   });
 
@@ -181,6 +182,46 @@ describe("judge and compare refuse a screenshot_path that is not an image", () =
     expect(JSON.stringify(r)).not.toContain(SECRET);
     expect(vision.requests).toHaveLength(0);
   });
+});
+
+/**
+ * The reply must not tell whether a file is there, nor give a hash of it
+ * that could be compared with the hash of a guessed content.
+ */
+describe("a reply about a path that is not an image", () => {
+  /** What differs between any two calls: the run's folder and the times. */
+  function comparable(reply: unknown, target: string): string {
+    return JSON.stringify(reply)
+      .replaceAll(JSON.stringify(target).slice(1, -1), "<path>")
+      .replace(/\d{4}-\d\d-\d\dT[\d:.-]+Z(?:-[0-9a-f]+)?/g, "<time>")
+      .replace(/"(\w*(?:duration|elapsed|latency)\w*)":\d+/g, '"$1":0');
+  }
+
+  async function compareCapture(target: string) {
+    return compare({
+      a: { capture: capture(target) },
+      b: { capture: capture(target) },
+      mode: "fast",
+      customCriteria: CRITERIA,
+      rubrics: ["custom"],
+      artifactsRoot: workspace,
+      _callVision: recordingVision().fn,
+    });
+  }
+
+  for (const [tool, call] of [
+    ["judge", async (target: string) => (await judgeCapture(target)).r],
+    ["compare", compareCapture],
+  ] as const) {
+    it(`${tool} says the same of a text file and of no file, with no hash`, async () => {
+      const text = writeText("notes.png");
+      const missing = path.join(workspace, "nothing.png");
+      const ofText = comparable(await call(text), text);
+      expect(ofText).toBe(comparable(await call(missing), missing));
+      expect(ofText).toContain("as a screenshot: it must be a readable");
+      expect(ofText).not.toMatch(/sha256|[0-9a-f]{64}/);
+    });
+  }
 });
 
 /**
@@ -221,7 +262,7 @@ describe.skipIf(!POSIX)("a named pipe as screenshot_path", () => {
       const { r, reply } = runProbe(mode, pipe);
       expect(r.signal, `the call waited on the pipe until it was ended\n${r.stderr}`).toBeNull();
       expect(reply.status).toBe("error");
-      expect(reply.error).toMatch(/named pipe, not a regular file/);
+      expect(reply.error).toMatch(NOT_AN_IMAGE);
       expect(reply.visionCalls).toBe(0);
     });
   }

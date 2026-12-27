@@ -51,8 +51,12 @@ export default defineConfig({
       "**/dist/**",
       "**/.claude/worktrees/**",
       "tests/integration/file-lock-race.test.ts",
+      "tests/integration/jobs-killed-writer.test.ts",
+      "tests/integration/jobs.test.ts",
       "tests/integration/playwright/**",
       "tests/integration/agent-loop-e2e.test.ts",
+      "tests/integration/caller-audit.test.ts",
+      "tests/integration/caller-judged.test.ts",
       "tests/integration/signals-e2e.test.ts",
       "tests/integration/whitebox-collector.test.ts",
       "tests/integration/whitebox-act-redaction.test.ts",
@@ -65,10 +69,24 @@ export default defineConfig({
       "tests/integration/lazy-load-scroll-bound.test.ts",
       "tests/integration/dom-summary-content.test.ts",
       "tests/integration/dom-summary-controls.test.ts",
+      "tests/integration/dom-summary-frames.test.ts",
       "tests/integration/dom-summary-unread.test.ts",
       "tests/integration/dom-summary-under-tsx.test.ts",
       "tests/integration/act-fill-readback.test.ts",
+      "tests/integration/act-operations.test.ts",
+      "tests/integration/see-zoom.test.ts",
+      "tests/integration/zoom-keeps-page.test.ts",
+      "tests/integration/act-targets.test.ts",
+      "tests/integration/see-refs.test.ts",
+      "tests/integration/block-page.test.ts",
       "tests/integration/act-dialogs.test.ts",
+      "tests/integration/act-waits-after-step.test.ts",
+      "tests/integration/page-replaced-while-read.test.ts",
+      "tests/integration/act-step-timeouts.test.ts",
+      "tests/integration/goto-after-error-page.test.ts",
+      "tests/integration/sensitive-field-names.test.ts",
+      "tests/integration/lcp-breakdown.test.ts",
+      "tests/integration/persona-network-speed.test.ts",
       "tests/integration/har-scrub.test.ts",
       "tests/integration/screenshot-size.test.ts",
       "tests/integration/error-replies.test.ts",
@@ -77,12 +95,18 @@ export default defineConfig({
       "tests/integration/primitives-real-browser.test.ts",
       "tests/integration/compare-fast-capture.test.ts",
       "tests/integration/page-not-answering.test.ts",
+      "tests/integration/dropped-connection.test.ts",
       "tests/integration/mcp-failure-replies.test.ts",
       "tests/integration/audit-without-ffmpeg.test.ts",
       "tests/integration/mcp-stdio-see.test.ts",
       "tests/integration/net-guard.test.ts",
+      "tests/integration/other-browsers.test.ts",
       "tests/integration/net-guard-loopback.test.ts",
       "tests/integration/net-guard-flood.test.ts",
+      "tests/integration/net-guard-command-line.test.ts",
+      "tests/integration/net-guard-local-setups.test.ts",
+      "tests/integration/cli-network-guard.test.ts",
+      "tests/integration/run-without-key.test.ts",
       "tests/integration/mcp-page-text.test.ts",
       "tests/integration/cancel-browser.test.ts",
       "tests/integration/unit-deadline-launch.test.ts",
@@ -98,8 +122,30 @@ export default defineConfig({
       "tests/integration/whitebox-storage-bounds.test.ts",
       "tests/integration/console-errors-once.test.ts",
       "tests/integration/capture-consistency.test.ts",
+      "tests/integration/inline-image.test.ts",
+      "tests/integration/temp-dirs-after-kill.test.ts",
+      "tests/integration/mcp-client-gone.test.ts",
+      "tests/integration/browser-sessions.test.ts",
+      "tests/integration/session-process-end.test.ts",
+      "tests/integration/step-commands.test.ts",
+      "tests/integration/mcp-sessions.test.ts",
+      "tests/integration/session-sites.test.ts",
+      "tests/integration/saved-login.test.ts",
+      "tests/integration/handoff.test.ts",
+      "tests/integration/evidence-export.test.ts",
+      "tests/integration/fill-secret.test.ts",
       "tests/integration/tool-screenshot-masking.test.ts",
       "tests/integration/dom-summary-shown.test.ts",
+      "tests/integration/dom-summary-names.test.ts",
+      "tests/integration/scripted-without-agent.test.ts",
+      "tests/integration/act-step-once.test.ts",
+      "tests/integration/check-steps.test.ts",
+      "tests/integration/test-runner.test.ts",
+      "tests/integration/test-runner-browsers.test.ts",
+      "tests/integration/mcp-run-tests.test.ts",
+      "tests/integration/mocks.test.ts",
+      "tests/integration/record.test.ts",
+      "tests/integration/save-test.test.ts",
     ],
     // cassette tests (tests/integration/llm-cassettes.test.ts) self-
     // skip when neither AUDIT_E2E_REPLAY=1 nor AUDIT_E2E_RECORD=1 is
@@ -171,7 +217,7 @@ export default defineConfig({
         //     (agent-loop +8 tests for criterion verification dispatcher /
         //      screenshot catch / micro-replan escalate; agent-loop 77.35→88.46%;
         //      vendor exclude per ADR-032 keeps coverage signal focused)
-        //   Audit 2026-06-02 (D6-M1/M2): the floor had drifted to ~13-15pts
+        //   2026-06-02: the floor had drifted to ~13-15pts
         //     below the actual baseline (79.1 / 67.64 / 80.67 / 80.59), so a
         //     large regression wouldn't trip it — defeating the gate. Re-set
         //     to ~5pts below actual, restoring ADR-017's "a few points below"
@@ -180,10 +226,18 @@ export default defineConfig({
         //     tools 5-10%→20-94%, observer dashboards/doctor 0/22%→100%,
         //     get_last_report/see→94%. Baseline rose to 81.1 / 69.8 / 82.86 /
         //     82.67; ratchet the floor +2 (keeping the same ~5-6pt gap).
-        statements: 76,
-        branches: 64,
-        functions: 77,
-        lines: 77,
+        //   Error paths, limits and odd input, the cost and network guards
+        //     first: 83.86 / 75.48 / 84.95 / 85.84 → 87.53 / 81.19 / 87.11 /
+        //     89.00, and 86.55 / 80.57 / 86.26 / 88.08 with the background
+        //     program and saved passwords, which are tested with a browser.
+        //     The floor is now one point below what the run reaches. Of the
+        //     untested branches, 1,421 run inside a web page, where Node
+        //     cannot count them; the browser suite tests that code.
+        //     `npm run test:coverage:all` counts both runs.
+        statements: 85,
+        branches: 79,
+        functions: 85,
+        lines: 87,
       },
     },
   },

@@ -12,6 +12,7 @@
  */
 
 import type { Page } from "playwright";
+import { gotoChecked } from "../core/net-guard/navigation.js";
 import type { BenchmarkTask, TaskEval, ReferenceAnswers } from "./task.js";
 
 export interface TaskRunOutcome {
@@ -161,7 +162,7 @@ export async function evaluateProgramHtml(
     try {
       // Navigate to the check URL if we're not already there.
       if (!page.url().includes(check.url)) {
-        await page.goto(check.url, { waitUntil: "domcontentloaded", timeout: 15_000 });
+        await gotoChecked(page, check.url, { waitUntil: "domcontentloaded", timeout: 15_000 });
       }
       const locator = page.locator(check.locator);
       const count = await locator.count();

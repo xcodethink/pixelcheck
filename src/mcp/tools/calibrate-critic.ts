@@ -8,6 +8,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CalibrateCriticResultSchema } from "../../core/result-schema.js";
+import { DEFAULT_MODELS } from "../../core/models.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import type { ToolDefinition } from "../registry.js";
 
@@ -20,10 +21,10 @@ const inputSchema = {
     fixtures_dir: {
       type: "string",
       description:
-        "Folder of labeled screenshots: a PNG and a JSON label file per sample. " +
-        `Default: ${DEFAULT_FIXTURES_DIR}, which exists only in a clone of the PixelCheck repository.`,
+        "Folder: a PNG and a JSON label file per sample. " +
+        `Default: ${DEFAULT_FIXTURES_DIR}, which only a clone of the repository has.`,
     },
-    model: { type: "string", description: "Critic model id override." },
+    model: { type: "string" },
   },
 };
 
@@ -62,7 +63,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const isDefault = typeof args.fixtures_dir !== "string";
   const fixturesDir = isDefault ? DEFAULT_FIXTURES_DIR : (args.fixtures_dir as string);
   assertSamplesFolder(path.resolve(fixturesDir), isDefault);
-  const model = typeof args.model === "string" ? args.model : "claude-sonnet-4-6";
+  const model = typeof args.model === "string" ? args.model : DEFAULT_MODELS.critic;
   const { runCalibration, scoreReport } = await import(
     "../../calibration/runner.js"
   );
@@ -82,13 +83,14 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     fully_aligned_rate: gate.computed.fully_aligned_rate,
     total_cost_usd: report.total_cost_usd,
     report_dir: outDir,
+    ...(report.warnings ? { warnings: report.warnings } : {}),
   });
 }
 
 export const calibrateCriticTool: ToolDefinition = {
   name: "calibrate_critic",
   description:
-    "Run the critic calibration gate against labeled screenshot fixtures. Returns pass/fail + metrics.",
+    "Check the model that scores pages against labeled screenshots: pass or fail, and metrics. Needs ANTHROPIC_API_KEY.",
   kind: "meta",
   resultSchema: "CalibrateCriticResult",
   cacheable: false,

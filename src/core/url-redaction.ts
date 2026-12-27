@@ -28,6 +28,8 @@
  *   - Any parameter value or path segment that has the shape of a credential
  *     whatever it is called: a JWT, an AWS access key id, GitHub, Slack,
  *     Stripe and Anthropic key prefixes.
+ *   - Any value of the user's password store that PixelCheck has typed
+ *     (known-secrets.ts), wherever it is and however it is encoded.
  *
  * Parameters that are not redacted keep their original bytes: the query is
  * edited in place, not re-serialised.
@@ -35,6 +37,7 @@
  * Runs in Node only. Code that runs inside the page (`page.evaluate`) cannot
  * import it; such code returns raw URLs and the Node side redacts them.
  */
+import { withoutKnownSecrets } from "./known-secrets.js";
 
 export const REDACTED = "[redacted]";
 
@@ -231,6 +234,17 @@ function decodeComponent(raw: string): string {
   }
 }
 
+/** The values the reader of an address has already, decoded. */
+type Known = ReadonlySet<string>;
+
+const NOTHING_KNOWN: Known = new Set();
+
+/** The path segments and the parameters' values in an address someone wrote. */
+function valuesIn(address: string): Known {
+  const pieces = address.split(/[/?#&]/);
+  return new Set(pieces.flatMap((piece) => [piece, piece.slice(piece.indexOf("=") + 1)]).map(decodeComponent));
+}
+
 interface ParamPart {
   raw: string;
   name: string;
@@ -258,7 +272,7 @@ function splitParams(raw: string): ParamPart[] {
  * without its `#`). `oauthPath` says whether the URL's path looks like an
  * OAuth endpoint, which makes `code` sensitive.
  */
-function redactParamString(raw: string, oauthPath: boolean, siblingNames: Set<string>): string {
+function redactParamString(raw: string, oauthPath: boolean, siblingNames: Set<string>, known: Known = NOTHING_KNOWN): string {
   const parts = splitParams(raw);
   const names = new Set([...siblingNames, ...parts.map((p) => p.name.toLowerCase())]);
   const codeIsSecret = oauthPath || names.has("state");
@@ -267,8 +281,8 @@ function redactParamString(raw: string, oauthPath: boolean, siblingNames: Set<st
     .map((p) => {
       // A credential where the name would be: a bare token with no `=`, or
       // one whose base64 padding `=` was read as the separator.
-      if (looksLikeSecretValue(p.name)) return REDACTED;
-      if (!p.hasValue || p.value === "") return p.raw;
+      if (looksLikeSecretValue(p.name)) return known.has(decodeComponent(p.raw)) ? p.raw : REDACTED;
+      if (!p.hasValue || p.value === "" || known.has(p.value)) return p.raw;
       const lower = p.name.toLowerCase();
       const sensitive =
         isSensitiveParamName(p.name) ||
@@ -346,7 +360,7 @@ const TOKEN_SHAPE = /^(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{16,}$/;
  * confirmation, invitation or similar one-time link. Elsewhere such a
  * segment is left alone: a commit hash or an order id is not a secret.
  */
-function redactPathSegments(path: string): string {
+function redactPathSegments(path: string, known: Known): string {
   const segments = path.split("/");
   return segments
     .map((segment, i) => {
@@ -356,6 +370,7 @@ function redactPathSegments(path: string): string {
       const suffix = i === segments.length - 1 ? (LINE_SUFFIX.exec(segment)?.[0] ?? "") : "";
       const bare = suffix ? segment.slice(0, -suffix.length) : segment;
       const decoded = decodeComponent(bare);
+      if (known.has(decoded)) return segment;
       if (looksLikeSecretValue(decoded)) return REDACTED + suffix;
       const before = i > 0 ? decodeComponent(segments[i - 1]!) : "";
       return before && namesOneTimeLink(before) && TOKEN_SHAPE.test(decoded) ? REDACTED + suffix : segment;
@@ -374,16 +389,16 @@ function redactPathSegments(path: string): string {
  *   - a route or anchor alone: `#/reset/<token>`, `#install`, judged by
  *     shape segment by segment.
  */
-function redactFragment(raw: string, oauthPath: boolean, queryNames: Set<string>): string {
+function redactFragment(raw: string, oauthPath: boolean, queryNames: Set<string>, known: Known): string {
   if (raw === "") return raw;
   const q = raw.indexOf("?");
   if (q !== -1 && !raw.slice(0, q).includes("=")) {
     const route = raw.slice(0, q);
     const routeIsOauth = oauthPath || isOauthPath(route);
-    return `${redactPathSegments(route)}?${redactParamString(raw.slice(q + 1), routeIsOauth, queryNames)}`;
+    return `${redactPathSegments(route, known)}?${redactParamString(raw.slice(q + 1), routeIsOauth, queryNames, known)}`;
   }
-  if (raw.includes("=")) return redactParamString(raw, oauthPath, queryNames);
-  return redactPathSegments(raw);
+  if (raw.includes("=")) return redactParamString(raw, oauthPath, queryNames, known);
+  return redactPathSegments(raw, known);
 }
 
 function queryNamesOf(search: string): Set<string> {
@@ -394,9 +409,12 @@ function queryNamesOf(search: string): Set<string> {
 /**
  * Return `input` with credentials removed. A string that does not parse as
  * an absolute URL gets only the value-shape check, applied to the whole
- * string. Never throws.
+ * string. `givenBy`, an address the reader wrote, keeps the values it holds:
+ * they are no news to the reader, and an address without them would not
+ * open the same page. Never throws.
  */
-export function redactUrl(input: string): string {
+export function redactUrl(input: string, givenBy?: string): string {
+  const known = givenBy ? valuesIn(givenBy) : NOTHING_KNOWN;
   let url: URL;
   try {
     url = new URL(input);
@@ -417,20 +435,28 @@ export function redactUrl(input: string): string {
   const queryNames = queryNamesOf(rawQuery);
 
   const head = hierarchical ? `${url.protocol}//${url.host}` : url.protocol;
-  const path = hierarchical ? redactPathSegments(url.pathname) : redactShapes(url.pathname);
-  const query = rawQuery ? redactParamString(rawQuery, oauthPath, new Set()) : "";
-  const fragment = redactFragment(rawFragment, oauthPath, queryNames);
+  const path = hierarchical ? redactPathSegments(url.pathname, known) : redactShapes(url.pathname);
+  const query = rawQuery ? redactParamString(rawQuery, oauthPath, new Set(), known) : "";
+  const fragment = redactFragment(rawFragment, oauthPath, queryNames, known);
 
   // Rebuilt by hand: assigning `url.search` would re-encode the brackets of
   // the marker and normalise the parameters that were left alone.
-  return head + path + (url.search ? `?${query}` : "") + (url.hash ? `#${fragment}` : "");
+  return withoutKnownSecrets(head + path + (url.search ? `?${query}` : "") + (url.hash ? `#${fragment}` : ""));
 }
 
-/** An absolute URL in running text: a scheme, `//`, then up to whitespace or a quote. */
-const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>`]+/gi;
+/**
+ * An absolute URL in running text: a scheme, `//`, then up to whitespace or a
+ * quote. A page chooses the text, so the scheme's length is bounded: without
+ * that, the time taken grows with the square of the text's length.
+ */
+const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]{0,100}:\/\/[^\s"'<>`]+/gi;
 
-/** Punctuation that ends a sentence rather than the URL before it. */
-const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/;
+/** The punctuation at the end of `text` that ends a sentence rather than the URL before it. The marker's own bracket belongs to the URL. */
+function trailingPunctuation(text: string): string {
+  let end = text.length;
+  while (end > 0 && ".,;:!?)]}".includes(text[end - 1]!) && !text.endsWith(REDACTED, end)) end--;
+  return text.slice(end);
+}
 
 /**
  * Return free text (a log line, a popup's body text) with credentials
@@ -442,7 +468,7 @@ const TRAILING_PUNCTUATION = /[.,;:!?)\]}]+$/;
 export function redactText(text: string): string {
   if (!text) return text;
   const withUrls = text.replace(URL_IN_TEXT, (match) => {
-    const trail = TRAILING_PUNCTUATION.exec(match)?.[0] ?? "";
+    const trail = trailingPunctuation(match);
     // `user:pass@` is cut as written (up to the last `@` of the authority).
     const candidate = (trail ? match.slice(0, -trail.length) : match).replace(
       /^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i,
@@ -458,7 +484,7 @@ export function redactText(text: string): string {
 
 /** Replace every credential-shaped run in free text. */
 function redactShapes(text: string): string {
-  let out = text;
+  let out = withoutKnownSecrets(text);
   for (const shape of SECRET_VALUE_SHAPES) {
     out = out.replace(new RegExp(shape.source, "g"), REDACTED);
   }

@@ -19,7 +19,8 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-import { SERVER_INSTRUCTIONS } from "../src/mcp/instructions.js";
+import { TOOL_GROUPS } from "../src/mcp/tool-groups.js";
+import { serverInstructions } from "../src/mcp/instructions.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -49,11 +50,11 @@ function env(): Record<string, string> {
 }
 
 /** Connect a client to `entry`, collecting the server's stderr. */
-async function connect(entry: string): Promise<{ client: Client; stderr: () => string; close: () => Promise<void> }> {
+async function connect(entry: string, more: Record<string, string> = {}): Promise<{ client: Client; stderr: () => string; close: () => Promise<void> }> {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [entry],
-    env: env(),
+    env: { ...env(), ...more },
     stderr: "pipe",
   });
   let stderr = "";
@@ -69,11 +70,45 @@ describe("pixelcheck-mcp handshake and startup", () => {
   it("initialize returns the instructions, and stderr says it is running", async () => {
     const s = await connect(SERVER_ENTRY);
     try {
-      expect(s.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+      expect(s.client.getInstructions()).toBe(serverInstructions());
       expect(s.client.getServerVersion()?.version).toBe(VERSION);
       expect(s.stderr()).toContain(`pixelcheck-mcp ${VERSION} running on stdio, waiting for an MCP client`);
       // Not a terminal: no "run by hand" line.
       expect(s.stderr()).not.toContain("not run by hand");
+    } finally {
+      await s.close();
+    }
+  }, 30_000);
+});
+
+describe("PIXELCHECK_TOOLS", () => {
+  it("offers the groups it names, tells of them, and says how to turn on the others", async () => {
+    const s = await connect(SERVER_ENTRY, { PIXELCHECK_TOOLS: "core,tset" });
+    try {
+      const names = (await s.client.listTools()).tools.map((tool) => tool.name);
+      expect(names.sort()).toEqual([...TOOL_GROUPS.core].sort());
+      expect(s.client.getInstructions()).not.toMatch(/run_tests|audit_url|judge, compare/);
+      expect(s.stderr()).toContain('PIXELCHECK_TOOLS names "tset", which is no tool group, so this server offers the tools of core.');
+      const off = (await s.client.callTool({ name: "run_tests", arguments: {} })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(off.isError).toBe(true);
+      expect(off.content[0]!.text).toContain("set PIXELCHECK_TOOLS=core,test in the environment of this MCP server");
+      // The job tools are there with core alone: a job outlives the server that started it.
+      const job = (await s.client.callTool({ name: "job_status", arguments: { job_id: "job_000000000000" } })) as { content: Array<{ text: string }> };
+      expect(job.content[0]!.text).toMatch(/job_id/);
+    } finally {
+      await s.close();
+    }
+  }, 30_000);
+});
+
+describe("a setting it cannot use", () => {
+  it("is said on stderr and by list_capabilities, and the server works", async () => {
+    const s = await connect(SERVER_ENTRY, { PIXELCHECK_REPLY: "v3" });
+    try {
+      const { content } = (await s.client.callTool({ name: "list_capabilities", arguments: {} })) as { content: Array<{ text: string }> };
+      const said = 'PIXELCHECK_REPLY is "v3", which it does not know, so replies have their usual fields. Its one value is v4: the fields of 4.0.';
+      expect((JSON.parse(content[0]!.text) as { warnings: string[] }).warnings).toEqual([said]);
+      expect(s.stderr()).toContain(`${said}\n`);
     } finally {
       await s.close();
     }

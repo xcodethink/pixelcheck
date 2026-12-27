@@ -24,10 +24,10 @@ Set these in your GitHub repo Settings → Secrets and variables → Actions:
 
 | Secret | Purpose |
 |---|---|
-| `ANTHROPIC_API_KEY` | LLM access for Stagehand, critic, Computer Use |
+| `ANTHROPIC_API_KEY` | For the steps a model does: `act`, `extract`, `observe`, `assert_visual`, `computer_use`. Leave it out when your scenarios have none |
 | `TEST_GOOGLE_US`, `TEST_GOOGLE_US_PASSWORD` | Dedicated Google OAuth test account for `01-google-oauth-signup` (US persona) |
 | `TEST_GOOGLE_JP`, `TEST_GOOGLE_JP_PASSWORD` | Same for JP persona |
-| `AUDIT_SLACK_WEBHOOK` | Optional, for completion notifications |
+| `SLACK_WEBHOOK` | Optional, for completion notifications |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional Telegram alerts |
 
 If your scenarios depend on app-specific secrets (admin session cookies, Stripe test keys, etc.), add them to the secret list and reference them in your scenario YAMLs.
@@ -57,9 +57,19 @@ The CLI emits CI-friendly exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | All scenarios pass |
-| 1 | One or more scenarios failed (critical issues or critical step failures) |
+| 1 | One or more scenarios failed (critical issues or critical step failures), the network guard refused an address a page asked for, or planned units did not run |
 | 2 | All scenarios passed but with warn-level issues |
 | 3 | Quality-gate regression: overall score below `--min-score` (no hard failure) |
+
+The network guard refuses private and local addresses that your config and
+scenarios do not name. The terminal and the report list each one with the
+`PIXELCHECK_ALLOW_HOSTS` entry that opens it; set that variable on the job, or
+pass `--no-guard` to run without the guard.
+
+A run whose budget is spent starts no more units. It exits 1 also when every
+unit that ran passed, since the others were not checked. The terminal and the
+reports say how many and why, `audit.json` names them in `not_run`, and
+`junit.xml` lists each as skipped.
 
 A hard scenario failure (1) takes precedence over a gate regression (3), which
 takes precedence over warnings (2). Code 3 lets CI distinguish a score
@@ -68,7 +78,9 @@ regression from a functional failure.
 The overall score is the average of the units that were scored. A unit with
 no score (a functional scenario with no visual review, or one whose review
 failed) is left out rather than counted as 0, and the gate message says how
-many units were scored. A run in which no unit was scored exits 1.
+many units were scored. A run whose scenarios should have given a score and
+gave none, for example because the model could not be reached, exits 1. A run
+of functional scenarios only is judged by its steps.
 
 GitHub Actions will mark the job as failed for non-zero codes. You may want to allow exit code 2 to pass (warning-only) in your workflow:
 
@@ -102,9 +114,14 @@ For preview deployments, you can run a smaller subset on every PR. Add a job tha
 
 ## Cost management
 
-Default `budget_usd: 3.0` covers a full 27-unit run with several Computer Use escalations. Override with `--budget` per run.
+A scenario without model steps costs nothing. For the others, run one scenario
+with one persona and read the cost in the terminal or in `audit.json`, then
+multiply by the number of units.
 
-To predict cost without running: each unit averages ~$0.08 (Sonnet 4.6 only) to ~$0.40 (with Opus 4.6 critical_review escalations). Multiply by matrix size.
+`budget_usd` in `config.yaml` (default 3) or `--budget` keeps new units from
+starting once a run has spent that much. If that leaves units out, the run
+exits 1. `AUDIT_COST_MAX_RUN_USD` (default 5) and `AUDIT_COST_MAX_DAILY_USD`
+(default 50) stop the model calls themselves.
 
 ## Slack / Telegram notifications
 
@@ -119,15 +136,15 @@ Total cost: $1.342
 Duration: 487.2s
 ```
 
-Failure summaries include the minimum repro command for each failing unit so on-call can rerun locally.
+To run a failing unit again on your machine, use its scenario and persona:
+`pixelcheck run --scenario <id> --persona <id>`.
 
 ## Troubleshooting
 
 | Symptom | Likely cause |
 |---|---|
-| All units fail with "Stagehand not installed" | npm install didn't run, or `--with-deps` flag missing on `playwright install` |
+| The run stops with "Stagehand not installed" | A scenario has a natural-language step (`act`, `extract`, `observe`), and the optional component is not on the runner. Add `npx pixelcheck install agent` before the run |
 | OAuth scenarios fail with "captcha" | Google challenged the test account; rotate or rerun later |
 | Localization scenario reports false English mixins | Brand names like your product name should be in the critic's exempt list — verify the prompt template |
-| Budget exhausted before all units run | Increase `--budget` or use `--scenario` to filter |
+| The run says that planned units did not run | The budget was spent before they could start. Increase `--budget` or use `--scenario` to filter |
 | Same scenario flaky across runs | Increase `retry` on the unstable step, or add `wait_for` before it |
-| Console errors flood the report | The auditor records ALL console errors; if your app is noisy, set per-step `expected_console_noise` (TODO) |

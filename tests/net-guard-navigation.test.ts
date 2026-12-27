@@ -52,7 +52,7 @@ interface Moves {
  * `hops` as page events, then answers or throws. `settle()` does the same
  * for what the page does after it loaded.
  */
-function fakePage(outcome: Moves & { answer?: FakeResponse | null; error?: Error; afterLoad?: Moves }) {
+function fakePage(outcome: Moves & { answer?: FakeResponse | null; error?: Error; afterLoad?: Moves }, browser = "chromium") {
   const visited: string[] = [];
   const listeners: Record<string, Array<(x: unknown) => void>> = {};
   const emit = (event: string, x: unknown): void => {
@@ -84,7 +84,8 @@ function fakePage(outcome: Moves & { answer?: FakeResponse | null; error?: Error
   const on = (event: string, fn: (x: unknown) => void): void => {
     (listeners[event] ??= []).push(fn);
   };
-  const page = { goto, on, mainFrame: () => TOP };
+  const context = () => ({ browser: () => ({ browserType: () => ({ name: () => browser }) }) });
+  const page = { goto, on, mainFrame: () => TOP, context };
   return { page: page as never, visited, settle: () => play(outcome.afterLoad ?? {}) };
 }
 
@@ -118,23 +119,70 @@ describe("gotoChecked", () => {
     expect(err.message.split("\n")[1]).toBe("Detail: the guard answered 403 in its place.");
   });
 
-  it("explains a refused https document from the tunnel the guard refused", async () => {
+  it.each([
+    "net::ERR_TUNNEL_CONNECTION_FAILED",
+    // Firefox: the guard answered 403, and closed a tunnel it had opened to look at it.
+    "NS_ERROR_PROXY_FORBIDDEN",
+    "NS_ERROR_NET_RESET",
+  ])("explains a refused https document from the tunnel the guard refused: %s", async (failure) => {
     const { page, visited } = fakePage({
       blocks: [{ target: "10.0.0.1:443", cls: "private" }],
-      hops: [
-        { url: "https://127.0.0.1:3000/go" },
-        { url: "https://10.0.0.1/", redirected: true, failure: "net::ERR_TUNNEL_CONNECTION_FAILED" },
-      ],
-      error: new Error("page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://127.0.0.1:3000/go\nCall log:\n  - navigating"),
+      hops: [{ url: "https://127.0.0.1:3000/go" }, { url: "https://10.0.0.1/", redirected: true, failure }],
+      error: new Error(`page.goto: ${failure} at https://127.0.0.1:3000/go\nCall log:\n  - navigating`),
     });
     const err = (await inScope(() => gotoChecked(page, "https://127.0.0.1:3000/go")).catch((e: unknown) => e)) as Error;
     expect(err).toBeInstanceOf(GuardRefusedPageError);
     expect(err.message.split("\n")).toEqual([
       "Could not open https://127.0.0.1:3000/go: PixelCheck's network guard refused 10.0.0.1:443 " +
         "(a private network address), so there is no page to read. Retrying will not help.",
-      "Detail: page.goto: net::ERR_TUNNEL_CONNECTION_FAILED at https://127.0.0.1:3000/go",
+      `Detail: page.goto: ${failure} at https://127.0.0.1:3000/go`,
     ]);
     expect(visited.at(-1)).toBe("about:blank");
+  });
+
+  it.each<[string, Parameters<typeof fakePage>[0]]>([
+    ["shows the half that arrived, as on Windows", { answer: response("http://127.0.0.1:3000/half") }],
+    ["has the words of a connection closed without a page, as on Linux", { hops: [{ url: "http://127.0.0.1:3000/half" }], error: new Error("page.goto: Error receiving data: Connection reset by peer") }],
+  ])("fails for a page whose site stopped in the middle of it, also when WebKit %s", async (_what, moves) => {
+    const { page } = fakePage(moves, "webkit");
+    const cut = new Set(["http://127.0.0.1:3000/half"]);
+    const visit = (): Promise<unknown> =>
+      inScope(() => {
+        currentNetGuard()!.proxies.push({ wasCut: (url: string) => cut.delete(url), close: async () => undefined } as never);
+        return gotoChecked(page, "http://127.0.0.1:3000/half");
+      }).catch((e: unknown) => e);
+    expect(((await visit()) as Error).message).toContain("The connection was lost in the middle of the page at http://127.0.0.1:3000/half");
+    // Once: what the site answers the next time is another page.
+    const again = await visit();
+    expect(again instanceof Error ? again.message : "").not.toContain("in the middle of the page");
+  });
+
+  describe("in WebKit, which has other words for it on each system", () => {
+    const refused = "The operation couldn’t be completed. (kCFErrorDomainCFNetwork error 310.)";
+    const visit = async (moves: Parameters<typeof fakePage>[0]) => {
+      const { page } = fakePage(moves, "webkit");
+      return (await inScope(() => gotoChecked(page, "https://localhost:3000/go")).catch((e: unknown) => e)) as Error;
+    };
+
+    it("explains a refused https document from the guard's record alone", async () => {
+      const err = await visit({
+        blocks: [{ target: "10.0.0.1:443", cls: "private" }],
+        hops: [{ url: "https://localhost:3000/go" }, { url: "https://10.0.0.1/", redirected: true, failure: refused }],
+        error: new Error(`page.goto: ${refused}`),
+      });
+      expect(err).toBeInstanceOf(GuardRefusedPageError);
+      expect(err.message).toContain("refused 10.0.0.1:443 (a private network address)");
+    });
+
+    it("does not blame the guard for a failure it has no record of", async () => {
+      const failure = "A TLS error caused the secure connection to fail.";
+      const err = await visit({
+        blocks: [{ target: "10.0.0.1:443", cls: "private" }],
+        hops: [{ url: "https://localhost:3000/go", failure }],
+        error: new Error(`page.goto: ${failure}`),
+      });
+      expect(err.message).toBe(`page.goto: ${failure}`);
+    });
   });
 
   it("keeps the port of a refused place whose host is long, cutting only the host", async () => {

@@ -36,12 +36,18 @@ import {
   CalibrateCriticResultSchema,
   ListPersonasResultSchema,
   ListScenariosResultSchema,
+  HandoffResultSchema,
+  JobResultSchema,
+  SessionResultSchema,
   HistoryEntrySchema,
+  RunTestsResultSchema,
   PersonaSummarySchema,
   ConsoleErrorSchema,
   SeeResultSchema,
   ActResultSchema,
   ExtractResultSchema,
+  AuditBriefSchema,
+  JudgementRequestSchema,
   JudgeResultSchema,
   CompareResultSchema,
   DiagnoseResultSchema,
@@ -160,42 +166,56 @@ const ENTRIES: SchemaEntry[] = [
     slug: "see-result",
     title: "SeeResult",
     description:
-      "MCP tool envelope returned by `see` (N-1 primitive). One-shot navigation snapshot: DOM summary, console errors, screenshot, and an optional vision note.",
+      "MCP tool envelope returned by `see`. One-shot navigation snapshot: DOM summary, console errors, screenshot, and an optional vision note.",
     schema: SeeResultSchema,
   },
   {
     slug: "act-result",
     title: "ActResult",
     description:
-      "MCP tool envelope returned by `act` (N-2 primitive). Per-step outcome of an action sequence (goto / click / fill / press / wait / wait_for / scroll / screenshot / act / note) plus a final DOM summary, console errors, and screenshot.",
+      "MCP tool envelope returned by `act`. Per-step outcome of an action sequence (goto / click / fill / press / wait / wait_for / scroll / screenshot / act / note) plus a final DOM summary, console errors, and screenshot.",
     schema: ActResultSchema,
   },
   {
     slug: "extract-result",
     title: "ExtractResult",
     description:
-      "MCP tool envelope returned by `extract` (N-4 primitive). Schema-bound structured extraction: caller passes a JSON Schema describing the desired shape, the primitive runs Stagehand's extract() and returns matching `data` plus DOM summary, console errors, and screenshot.",
+      "MCP tool envelope returned by `extract`. Schema-bound structured extraction: caller passes a JSON Schema describing the desired shape, the primitive runs Stagehand's extract() and returns matching `data` plus DOM summary, console errors, and screenshot.",
     schema: ExtractResultSchema,
   },
   {
     slug: "judge-result",
     title: "JudgeResult",
     description:
-      "MCP tool envelope returned by `judge` (N-8 primitive). Single-page rubric-driven critic — captures a screenshot+DOM and runs one vision call against the chosen rubric(s) (aesthetic, dark_pattern, custom), returning per-criterion verdicts (0..10 score + rationale + evidence) and severity-graded findings.",
+      "MCP tool envelope returned by `judge`. Single-page rubric-driven critic — captures a screenshot+DOM and runs one vision call against the chosen rubric(s) (aesthetic, dark_pattern, custom), returning per-criterion verdicts (0..10 score + rationale + evidence) and severity-graded findings.",
     schema: JudgeResultSchema,
+  },
+  {
+    slug: "judgement-request",
+    title: "JudgementRequest",
+    description:
+      "First reply of `judge`, `compare`, `diagnose` and `extract` when the AI that called judges instead of a model: what to judge, by which criteria, the page's images or text, and the format of the answer to send back with `judgement_id`.",
+    schema: JudgementRequestSchema,
+  },
+  {
+    slug: "audit-brief",
+    title: "AuditBrief",
+    description:
+      "First reply of `audit_url` and `explore_url` when the AI that called does the audit instead of a model: who to be, what to try, the browser session to do it in, what to score, and the format of the verdict to send back with `audit_id`.",
+    schema: AuditBriefSchema,
   },
   {
     slug: "compare-result",
     title: "CompareResult",
     description:
-      "MCP tool envelope returned by `compare` (N-3 primitive). A/B comparison primitive. Default mode is `double_blind`: judges each side independently with the same rubric, then runs a synthesis vision call that sees both screenshots and emits per-criterion winners. `fast` mode collapses to a single side-by-side call (cheaper but susceptible to anchoring bias).",
+      "MCP tool envelope returned by `compare`. A/B comparison primitive. `single_pass`: the AI that called scored both pages. With a model the default mode is `double_blind`: judges each side independently with the same rubric, then runs a synthesis vision call that sees both screenshots and emits per-criterion winners. `fast` mode collapses to a single side-by-side call (cheaper but susceptible to anchoring bias).",
     schema: CompareResultSchema,
   },
   {
     slug: "diagnose-result",
     title: "DiagnoseResult",
     description:
-      "MCP tool envelope returned by `diagnose` (PR-E preset / ADR-034). Holistic page-health diagnosis. Captures the URL with eager visual scoring, reads every diagnostics dimension (performance / network / popups / cookies / storage / visual), and returns a commercial-grade structured report: per-finding severity + dimension + confidence + evidence_refs + standards_mapping (Core Web Vitals / WCAG / OWASP / GDPR), a 0-100 overall_health_score, per-dimension drill-down scores, and a CTO-readable executive_summary.",
+      "MCP tool envelope returned by `diagnose` (ADR-034). Holistic page-health diagnosis. Captures the URL with eager visual scoring, reads every diagnostics dimension (performance / network / popups / cookies / storage / visual), and returns a commercial-grade structured report: per-finding severity + dimension + confidence + evidence_refs + standards_mapping (Core Web Vitals / WCAG / OWASP / GDPR), a 0-100 overall_health_score, per-dimension drill-down scores, and a CTO-readable executive_summary.",
     schema: DiagnoseResultSchema,
   },
   {
@@ -211,10 +231,37 @@ const ENTRIES: SchemaEntry[] = [
     schema: ListScenariosResultSchema,
   },
   {
+    slug: "session-result",
+    title: "SessionResult",
+    description:
+      "MCP tool envelope returned by `session`: the browsers that `see` and `act` keep open under a name, and which of them the call closed.",
+    schema: SessionResultSchema,
+  },
+  {
+    slug: "handoff-result",
+    title: "HandoffResult",
+    description: "MCP tool envelope returned by `handoff` and `wait_for_human`: whether a person has a session's browser, or how that ended.",
+    schema: HandoffResultSchema,
+  },
+  {
+    slug: "job-result",
+    title: "JobResult",
+    description:
+      "MCP tool envelope returned by a long call that is not done in time (`run_tests`; `audit_url`, `explore_url` and `diagnose` with a model), and by `job_status` and `job_cancel`: how far the call is, and how it ended.",
+    schema: JobResultSchema,
+  },
+  {
     slug: "history-entry",
     title: "HistoryEntry",
     description: "Compact summary of a historical audit run as returned by get_last_report.",
     schema: HistoryEntrySchema,
+  },
+  {
+    slug: "run-tests-result",
+    title: "RunTestsResult",
+    description:
+      "MCP tool envelope returned by `run_tests`: how a run of the project's Playwright tests went, with the failures, the number of assertions in the test files, and the Playwright that ran them.",
+    schema: RunTestsResultSchema,
   },
   {
     slug: "persona-summary",
@@ -330,7 +377,7 @@ function main(): void {
 
   const index = {
     $schema: "http://json-schema.org/draft-07/schema#",
-    title: "AI Browser Auditor — result schemas index",
+    title: "PixelCheck result schemas",
     "x-result-schema-version": RESULT_SCHEMA_VERSION,
     description:
       "Index of every public result schema. Generated from src/core/result-schema.ts; do not edit by hand. See docs/contracts/RESULT_SCHEMA.md for the SemVer policy.",

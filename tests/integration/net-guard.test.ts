@@ -7,7 +7,8 @@
  * name that resolves to it, a private LAN address, and a top-level 302. The
  * secret service must receive nothing, the page's own resources must load,
  * and the reply must say what was refused. (A page on 127.0.0.1 itself may
- * reach the machine's other ports; see net-guard-loopback.test.ts.)
+ * reach the machine's other ports; see net-guard-loopback.test.ts.) The same
+ * holds behind a SOCKS5 proxy, which is asked for site.test's address alone.
  */
 import * as dgram from "node:dgram";
 import * as http from "node:http";
@@ -17,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { _setResolverForTests } from "../../src/core/net-guard/judge.js";
 import { _setDialForTests } from "../../src/core/net-guard/proxy.js";
 import { buildDefaultRegistry, makeCallToolHandler } from "../../src/mcp/server.js";
+import { startSocks5Server, type Socks5Server } from "../fixtures/socks5-server.js";
 
 let page: http.Server;
 let secret: http.Server;
@@ -82,6 +84,12 @@ beforeAll(async () => {
       return;
     }
     const s = `http://127.0.0.1:${SECRET}`;
+    if (req.url === "/fetches") {
+      // Goes for a file while its picture still loads.
+      const go = `<script>setTimeout(() => { location.href = "${s}/file.csv"; }, 200)</script>`;
+      res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>Fetches</title><h1>Fetches</h1><img src="/slow.png">${go}`);
+      return;
+    }
     res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>Guard page</title>
 <h1>Guard page</h1>
 <img src="/ok.png">
@@ -123,75 +131,111 @@ async function call(name: string, args: Record<string, unknown>): Promise<{ isEr
   return { isError: reply.isError === true, text: reply.content.map((c) => c.text ?? "").join("\n") };
 }
 
-describe("the network guard in a real browser", () => {
-  it("lets the page load its own resources and refuses every way it reaches the other port", async () => {
-    secretHits.length = 0;
-    pageHits.length = 0;
-    const r = await call("see", { url: `http://site.test:${PAGE}/`, wait_for: "networkidle" });
-    expect(r.isError, r.text).toBe(false);
-    expect(pageHits).toContain("/ok.png");
-    expect(secretHits).toEqual([]);
-    // The notice names where each refused request went, not its path.
-    for (const place of [
-      `http://127.0.0.1:${SECRET}`,
-      `http://evil.test:${SECRET}`,
-      "http://10.0.0.1",
-      `127.0.0.1:${SECRET}`,
-    ]) {
-      expect(r.text, place).toContain(`- ${place} (`);
-    }
-    expect(r.text).not.toMatch(/- http:\/\/127\.0\.0\.1:\d+\/(img|frame|fetch) \(/);
-    expect(r.text).toContain("resolved to 127.0.0.1");
-  }, 90_000);
-
-  it("refuses a top-level redirect to the other port before it is made", async () => {
-    secretHits.length = 0;
-    const r = await call("see", { url: `http://site.test:${PAGE}/go` });
-    expect(secretHits).toEqual([]);
-    expect(r.text).toContain(`- http://127.0.0.1:${SECRET} (this machine (loopback))`);
-  }, 90_000);
-
-  it("covers a goto step in act the same way", async () => {
-    secretHits.length = 0;
-    const r = await call("act", {
-      url: `http://site.test:${PAGE}/ok.png`,
-      steps: [{ type: "goto", url: `http://site.test:${PAGE}/go` }],
+describe.each([
+  ["connecting directly", false],
+  ["behind a socks5:// proxy", true],
+])("%s", (_how, behind) => {
+  let socks: Socks5Server;
+  beforeAll(async () => {
+    socks = await startSocks5Server({
+      dial: (host, port) => (host === SITE_ADDRESS && port === PAGE ? { host: "127.0.0.1", port } : undefined),
     });
-    expect(secretHits).toEqual([]);
-    expect(r.text).toContain(`- http://127.0.0.1:${SECRET} (`);
-  }, 90_000);
+    vi.stubEnv("ALL_PROXY", behind ? socks.url.href : "");
+  });
+  afterAll(async () => {
+    vi.stubEnv("ALL_PROXY", "");
+    // The proxy is asked for the page's own site alone, at the judged address: nothing refused, and no name.
+    expect([...new Set(socks.asked)]).toEqual(behind ? [`ip4 ${SITE_ADDRESS}:${PAGE}`] : []);
+    await socks.close();
+  });
 
-  it("refuses a URL whose name resolves to a private address before starting a browser", async () => {
-    secretHits.length = 0;
-    const r = await call("see", { url: `http://evil.test:${SECRET}/` });
-    expect(r.isError).toBe(true);
-    expect(r.text).toContain("resolves to 127.0.0.1");
-    expect(secretHits).toEqual([]);
-  }, 30_000);
-});
-
-describe("browser settings inside a guarded call", () => {
-  it("sends no WebRTC UDP to this machine", async () => {
-    udpHits.length = 0;
-    const r = await call("see", { url: `http://site.test:${PAGE}/rtc` });
-    expect(r.isError, r.text).toBe(false);
-    // Give ICE gathering time to send anything it was going to send.
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    expect(udpHits).toEqual([]);
-  }, 90_000);
-
-  it("keeps this machine behind the guard when Playwright is told not to proxy loopback", async () => {
-    // Playwright routes loopback through a context's proxy unless this is set;
-    // a page from elsewhere must not reach this machine either way.
-    vi.stubEnv("PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK", "1");
-    try {
+  describe("the network guard in a real browser", () => {
+    it("lets the page load its own resources and refuses every way it reaches the other port", async () => {
       secretHits.length = 0;
+      pageHits.length = 0;
       const r = await call("see", { url: `http://site.test:${PAGE}/`, wait_for: "networkidle" });
       expect(r.isError, r.text).toBe(false);
+      expect(pageHits).toContain("/ok.png");
+      expect(secretHits).toEqual([]);
+      // The notice names where each refused request went, not its path.
+      for (const place of [
+        `http://127.0.0.1:${SECRET}`,
+        `http://evil.test:${SECRET}`,
+        "http://10.0.0.1",
+        `127.0.0.1:${SECRET}`,
+      ]) {
+        expect(r.text, place).toContain(`- ${place} (`);
+      }
+      expect(r.text).not.toMatch(/- http:\/\/127\.0\.0\.1:\d+\/(img|frame|fetch) \(/);
+      expect(r.text).toContain("resolved to 127.0.0.1");
+    }, 90_000);
+
+    it("refuses a top-level redirect to the other port before it is made", async () => {
+      secretHits.length = 0;
+      const r = await call("see", { url: `http://site.test:${PAGE}/go` });
+      expect(secretHits).toEqual([]);
+      expect(r.text).toContain(`- http://127.0.0.1:${SECRET} (this machine (loopback))`);
+    }, 90_000);
+
+    it("covers a goto step in act the same way", async () => {
+      secretHits.length = 0;
+      const r = await call("act", {
+        url: `http://site.test:${PAGE}/ok.png`,
+        steps: [{ type: "goto", url: `http://site.test:${PAGE}/go` }],
+      });
       expect(secretHits).toEqual([]);
       expect(r.text).toContain(`- http://127.0.0.1:${SECRET} (`);
-    } finally {
-      vi.stubEnv("PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK", "");
-    }
-  }, 90_000);
+    }, 90_000);
+
+    it("says that it refused the file a page went for before it had loaded, not that the page stayed", async () => {
+      secretHits.length = 0;
+      const url = `http://site.test:${PAGE}/fetches`;
+      const refused = `Could not open ${url}: PixelCheck's network guard refused http://127.0.0.1:${SECRET} (this machine (loopback)), so there is no page to read.`;
+      const replies = await Promise.all([
+        call("see", { url }),
+        call("act", { url, steps: [{ type: "wait", ms: 10 }] }),
+        call("act", { url: `http://site.test:${PAGE}/ok.png`, steps: [{ type: "goto", url }] }),
+      ]);
+      for (const r of replies) {
+        expect(r.isError, r.text).toBe(true);
+        expect(r.text).toContain(refused);
+        expect(r.text).not.toMatch(/download|It stayed as it was/);
+      }
+      expect(secretHits).toEqual([]);
+    }, 90_000);
+
+    it("refuses a URL whose name resolves to a private address before starting a browser", async () => {
+      secretHits.length = 0;
+      const r = await call("see", { url: `http://evil.test:${SECRET}/` });
+      expect(r.isError).toBe(true);
+      expect(r.text).toContain("resolves to 127.0.0.1");
+      expect(secretHits).toEqual([]);
+    }, 30_000);
+  });
+
+  describe("browser settings inside a guarded call", () => {
+    it("sends no WebRTC UDP to this machine", async () => {
+      udpHits.length = 0;
+      const r = await call("see", { url: `http://site.test:${PAGE}/rtc` });
+      expect(r.isError, r.text).toBe(false);
+      // Give ICE gathering time to send anything it was going to send.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(udpHits).toEqual([]);
+    }, 90_000);
+
+    it("keeps this machine behind the guard when Playwright is told not to proxy loopback", async () => {
+      // Playwright routes loopback through a context's proxy unless this is set;
+      // a page from elsewhere must not reach this machine either way.
+      vi.stubEnv("PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK", "1");
+      try {
+        secretHits.length = 0;
+        const r = await call("see", { url: `http://site.test:${PAGE}/`, wait_for: "networkidle" });
+        expect(r.isError, r.text).toBe(false);
+        expect(secretHits).toEqual([]);
+        expect(r.text).toContain(`- http://127.0.0.1:${SECRET} (`);
+      } finally {
+        vi.stubEnv("PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK", "");
+      }
+    }, 90_000);
+  });
 });

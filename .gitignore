@@ -5,6 +5,7 @@ baselines/
 tmp/
 downloads/
 coverage/
+.vitest-reports/
 docs/perf-current.json
 docs/perf-memory.json
 docs/api/

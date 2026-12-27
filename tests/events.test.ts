@@ -99,7 +99,7 @@ describe("AgentEventBus", () => {
     await bus.waitIfPaused(); // Should not hang
   });
 
-  it("resume releases ALL concurrent waiters, not just the last (D2-M1)", async () => {
+  it("resume releases ALL concurrent waiters, not just the last", async () => {
     const bus = new AgentEventBus("test");
     bus.pause();
 
@@ -155,7 +155,7 @@ describe("AgentEventBus", () => {
     expect(bus.takeover).toBe(false);
   });
 
-  it("endTakeover releases ALL concurrent waiters (D2-M1)", async () => {
+  it("endTakeover releases ALL concurrent waiters", async () => {
     const bus = new AgentEventBus("test");
     bus.startTakeover();
 

@@ -26,11 +26,11 @@
  */
 
 import * as path from "node:path";
-import * as os from "node:os";
 import * as crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import type { Migration } from "../core/db-migrate.js";
 import { OptionalDatabase } from "../core/db-fallback.js";
+import { pixelcheckHome } from "../core/home-dir.js";
 import { getLogger } from "../core/logger.js";
 import type { Plan } from "./planner.js";
 import type { Persona } from "../core/types.js";
@@ -97,12 +97,7 @@ export class PlanCache {
     this._dbPath =
       opts.dbPath ??
       process.env.AUDIT_PLAN_CACHE_PATH ??
-      path.join(
-        process.env.PIXELCHECK_HOME ??
-          process.env.AUDIT_HOME ??
-          path.join(os.homedir(), ".pixelcheck"),
-        "plan-cache.db",
-      );
+      path.join(pixelcheckHome(), "plan-cache.db");
     this._db = new OptionalDatabase({
       dbPath: this._dbPath,
       migrations: MIGRATIONS,
@@ -197,7 +192,10 @@ export class PlanCache {
    */
   store(input: CacheKeyInput, plan: Plan): void {
     if (this._disabled) return;
-    this._db.run("store", undefined, (db) => this._storeIn(db, input, plan));
+    this._db.run("store", undefined, (db) => {
+      this._pruneIn(db);
+      this._storeIn(db, input, plan);
+    });
   }
 
   private _storeIn(db: Database.Database, input: CacheKeyInput, plan: Plan): void {
@@ -248,18 +246,17 @@ export class PlanCache {
     });
   }
 
-  /**
-   * Prune expired entries. Called opportunistically, not on a schedule.
-   */
+  /** Delete expired plans. `store` does it first, so that they do not pile up. */
   prune(): number {
     if (this._disabled) return 0;
-    return this._db.run("prune", 0, (db) => {
-      const result = db.prepare(
-        `DELETE FROM plan_cache
-         WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds`,
-      ).run();
-      return result.changes;
-    });
+    return this._db.run("prune", 0, (db) => this._pruneIn(db));
+  }
+
+  private _pruneIn(db: Database.Database): number {
+    return db.prepare(
+      `DELETE FROM plan_cache
+       WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds`,
+    ).run().changes;
   }
 
   /**

@@ -9,8 +9,11 @@
  * with links followed, it is a regular file no larger than
  * {@link MAX_SCREENSHOT_BYTES} that starts like a PNG, JPEG or WebP image.
  * It looks at the file's type before opening it and opens it without
- * waiting, so no path can hold the call up. A refused file's contents are
- * not repeated in the error.
+ * waiting, so no path can hold the call up.
+ *
+ * Every refused path gets the same sentence, whether the file is missing,
+ * private or something else than an image: which of them it was would tell
+ * the caller what is on the machine. The reason is the error's `cause`.
  */
 
 import * as fs from "node:fs";
@@ -55,16 +58,16 @@ function errorCode(err: unknown): string {
 }
 
 /**
- * The bytes of the screenshot at `p`, or an error that says which check
- * the file failed: it is not a regular file, it is too large, or it is
- * not a PNG, JPEG or WebP image.
+ * The bytes of the screenshot at `p`, or an error that says what a usable
+ * file is. Its `cause` says which check the file failed.
  */
 export function readScreenshotFile(p: string): Buffer {
-  const refuse = (why: string): Error => new Error(`Cannot use ${p} as a screenshot: ${why}.`);
-  const notRegular = (st: fs.Stats): Error =>
-    refuse(`it is ${kindOf(st)}, not a regular file; pass the path of a PNG, JPEG or WebP image`);
-  const tooLarge = (size: number): Error =>
-    refuse(`it is ${size} bytes, over the ${MAX_SCREENSHOT_BYTES}-byte limit for a screenshot`);
+  const refuse = (why: string): Error =>
+    new Error(`Cannot use ${p} as a screenshot: it must be a readable PNG, JPEG or WebP file of at most 64 MiB.`, {
+      cause: new Error(why),
+    });
+  const notRegular = (st: fs.Stats): Error => refuse(`it is ${kindOf(st)}, not a regular file`);
+  const tooLarge = (size: number): Error => refuse(`it is ${size} bytes, over the ${MAX_SCREENSHOT_BYTES}-byte limit`);
 
   let real: string;
   let st: fs.Stats;

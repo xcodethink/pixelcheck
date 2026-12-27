@@ -1,11 +1,15 @@
 /**
- * `compare` — N-3 primitive: A/B page comparison.
+ * `compare` primitive: A/B page comparison.
  *
  * MCP-side wrapper for `src/core/primitives/compare.ts`. Translates the
  * incoming JSON arguments into CompareOptions, runs the primitive, and
  * returns a stamped JSON ToolResult (envelope).
  *
- * Mode: default `double_blind` (3 vision calls — 2 parallel judges then
+ * Who judges (`judge_by`): with an API key a vision model; without one the
+ * reply is a `JudgementRequest`, and the AI that called sends its answer in
+ * a second call (judgement-reply.ts).
+ *
+ * Mode, when a model judges: default `double_blind` (3 vision calls — 2 parallel judges then
  * 1 synthesis call; free of anchoring bias). `fast` collapses to a
  * single side-by-side call for cost-sensitive batch use.
  *
@@ -15,11 +19,16 @@
  * server process see independent per-run counters.
  */
 
+import { whoJudges } from "../../core/judgement/request.js";
 import {
+  answerCompare,
   compare,
+  requestCompare,
   type CompareOptions,
+  type CompareResult,
   type CompareSideInput,
 } from "../../core/primitives/compare.js";
+import { explainProblem } from "../../core/block-page.js";
 import type { ExistingCapture } from "../../core/primitives/judge.js";
 import type { WaitFor } from "../../core/primitives/see.js";
 import {
@@ -28,92 +37,54 @@ import {
   type JudgeCriterionSpec,
   type JudgeRubricKind,
 } from "../../core/result-schema.js";
-import { stampedTextResult, type ToolResult } from "../result.js";
+import {
+  followUpReply,
+  isFollowUp,
+  JUDGEMENT_ARGS,
+  refuseLoneAnswer,
+  requestReply,
+  savedAs,
+} from "../judgement-reply.js";
+import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
+import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { loadPersonaHints, withPersonaNotice, personaArg } from "../helpers.js";
+import { DESCRIBED_IN, undescribedArgs, CAPTURE_ARG, CONTENT_ARGS, CRITERIA_ITEMS, CRITERIA_SHOWN, HEADLESS_ARG, LOADING_ARGS, MODEL_ARG, VIEWER_ARGS } from "../page-args.js";
 import type { ToolDefinition } from "../registry.js";
 
-const sideSchema = {
+/** One page of the two. */
+const SIDE = {
   type: "object",
-  description:
-    "One side of the A/B comparison. Either `url` or `capture` must be present. If both, `capture` wins.",
+  description: "One page. Give `url` or `capture`; `capture` wins.",
   properties: {
     url: { type: "string" },
-    capture: {
-      type: "object",
-      description:
-        "Pre-captured snapshot from a prior `see` / `extract` / `judge` call.",
-      properties: {
-        url_input: { type: "string" },
-        url_final: { type: "string" },
-        title: { type: "string" },
-        screenshot_path: {
-          type: "string",
-          description:
-            "Path of the screenshot file on disk: a PNG, JPEG or WebP image of at most 64 MiB. Any other file is refused.",
-        },
-        loaded_at: { type: "string" },
-      },
-      required: ["url_final", "title", "screenshot_path"],
-    },
-    persona: {
-      type: "string",
-      description:
-        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for THIS side's capture (judge → see).",
-    },
-    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
-    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
+    ...undescribedArgs({ capture: CAPTURE_ARG, persona: VIEWER_ARGS.persona, viewport_width: VIEWER_ARGS.viewport_width, viewport_height: VIEWER_ARGS.viewport_height }),
   },
 };
 
 const inputSchema = {
   type: "object",
   properties: {
-    a: sideSchema,
-    b: sideSchema,
+    a: SIDE,
+    b: SIDE,
     mode: {
       type: "string",
       enum: ["double_blind", "fast"],
       description:
-        "Strategy. `double_blind` (default) judges each side independently then synthesises a comparison — 3 vision calls, free of anchoring bias. `fast` collapses to 1 vision call seeing both screenshots — cheaper but anchored. In `fast` mode, and in the synthesis call of `double_blind`, each side is one image of the whole page scaled down to fit, so small text on a tall page may not be legible there; `double_blind` first judges each side at full resolution, in slices.",
+        "For a model. double_blind (default): 3 vision calls, each side judged alone at full resolution, then compared. fast: 1 call sees both, scaled down: small text may not be legible, and scores are drawn towards the difference.",
     },
     rubrics: {
       type: "array",
       items: { type: "string", enum: ["aesthetic", "dark_pattern", "custom"] },
-      description:
-        "Built-in rubrics to apply to both sides. Default: ['aesthetic']. Same rubric semantics as the `judge` tool.",
     },
     custom_criteria: {
       type: "array",
-      description:
-        "Caller-supplied custom criteria applied to both sides. Each must include `id` (snake_case), `label`, `description`.",
-      items: {
-        type: "object",
-        properties: {
-          id: { type: "string" },
-          label: { type: "string" },
-          description: { type: "string" },
-        },
-        required: ["id", "label", "description"],
-      },
+      items: CRITERIA_ITEMS,
     },
-    full_page: { type: "boolean" },
-    include_dom: { type: "boolean" },
-    include_console: { type: "boolean" },
-    timeout_ms: { type: "number" },
-    wait_for: {
-      type: "string",
-      description:
-        "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle. An explicit value is used as is.",
-    },
-    headless: {
-      type: "boolean",
-      description:
-        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
-    },
-    model: { type: "string", description: "LLM model id used for vision calls. Default 'claude-sonnet-4-6'." },
+    ...undescribedArgs({ ...JUDGEMENT_ARGS, model: MODEL_ARG }),
+    ...undescribedArgs({ network_profile: VIEWER_ARGS.network_profile, ...CONTENT_ARGS, ...LOADING_ARGS }),
+    headless: HEADLESS_ARG,
   },
-  required: ["a", "b"],
 };
 
 const KNOWN_WAIT_LITERALS = new Set(["load", "domcontentloaded", "networkidle"]);
@@ -154,7 +125,11 @@ export function sideOpensPage(v: unknown): boolean {
   return asString(o.url) !== undefined && asCapture(o.capture) === undefined;
 }
 
-async function asSideInput(v: unknown, label: string): Promise<CompareSideInput> {
+async function asSideInput(
+  v: unknown,
+  label: string,
+  networkProfile: unknown,
+): Promise<CompareSideInput> {
   if (!v || typeof v !== "object" || Array.isArray(v)) {
     throw new Error(`compare: side ${label} must be an object`);
   }
@@ -169,7 +144,7 @@ async function asSideInput(v: unknown, label: string): Promise<CompareSideInput>
     await assertSafeUrlResolved(url);
   }
   const personaId = asString(o.persona);
-  const { hints: persona } = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId, networkProfile);
 
   const w = typeof o.viewport_width === "number" ? o.viewport_width : undefined;
   const h = typeof o.viewport_height === "number" ? o.viewport_height : undefined;
@@ -212,12 +187,37 @@ function asCustomCriteria(
   return out.length > 0 ? out : undefined;
 }
 
-async function handler(args: Record<string, unknown>): Promise<ToolResult> {
+/** Which sides are not the page that was asked for. */
+function sidesNotice(result: Partial<CompareResult>): string | null {
+  const lines = (["a", "b"] as const).flatMap((side) => {
+    const problem = result[`side_${side}`]?.page_problem;
+    return problem ? [`Side ${side}: ${explainProblem(problem)}`] : [];
+  });
+  return lines.length > 0 ? lines.join("\n") : null;
+}
+
+/** The reply to an answer: the winners worked out from it, without what the caller already has. */
+function answeredReply(result: CompareResult): ToolResult {
+  const { per_criterion, summary, not_scored, ...pages } = result;
+  const reply = { ...markPageText(pages), criteria: [], per_criterion, summary, not_scored };
+  const first = result.first_side ?? "a";
+  return withNotice(
+    stampedTextResult("CompareResult", CompareResultSchema, reply),
+    `The first page was side ${first}, the second side ${first === "a" ? "b" : "a"}. ${savedAs(result, "compare.json")}`,
+  );
+}
+
+const compareReply = (result: CompareResult): ToolResult =>
+  withNotice(stampedTextResult("CompareResult", CompareResultSchema, markPageText(result)), sidesNotice(result));
+
+async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
+  if (isFollowUp("compare", args)) return followUpReply("compare", args, answerCompare, answeredReply);
+  refuseLoneAnswer("compare", args);
   if (!args.a) throw new Error("compare: `a` is required");
   if (!args.b) throw new Error("compare: `b` is required");
 
-  const a = await asSideInput(args.a, "a");
-  const b = await asSideInput(args.b, "b");
+  const a = await asSideInput(args.a, "a", args.network_profile);
+  const b = await asSideInput(args.b, "b", args.network_profile);
 
   const opts: CompareOptions = {
     a,
@@ -235,27 +235,34 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     model: asString(args.model),
   };
 
+  if (whoJudges(args.judge_by) === "caller") {
+    const asked = await requestCompare(opts);
+    if ("judgement_id" in asked) return requestReply(asked, args.image_part);
+    return compareReply(asked);
+  }
   const result = await compare(opts);
-  return stampedTextResult("CompareResult", CompareResultSchema, markPageText(result));
+  return compareReply(result);
 }
 
-export const compareTool: ToolDefinition = {
+export const compareTool: ToolDefinition<ToolContent> = {
   name: "compare",
   description:
-    "A/B page comparison primitive. Each side is `{url}` or a pre-captured `{capture}`. Default mode `double_blind` judges each side independently with the same rubric (parallel) then runs ONE synthesis vision call seeing both screenshots — 3 vision calls total, free of anchoring bias (commercial UX-review practice). `fast` mode collapses to 1 side-by-side vision call (cheaper, anchored). In `fast` mode and in the synthesis call, each side is one scaled-down image of the whole page, so fine detail on a tall page can be lost there; for tall pages keep the default `double_blind`, whose per-side judges see each page at full resolution, in slices. Built-in rubrics: 'aesthetic' (8 criteria) and 'dark_pattern' (12 criteria); custom criteria also supported. Returns per-criterion winner (a/b/tie) + rationale + per-side scores + overall winner + summary, with the embedded JudgeResult for each side in double_blind mode. Needs ANTHROPIC_API_KEY.",
+    "Compare two pages by a rubric: scores and a winner (a, b or tie) per criterion with a reason, the overall winner and the main difference. No API key: you are the judge. The reply (status awaiting_judgement) shows both pages, in random order, with the criteria and an answer_format; look, then tell your user, or call again with judgement_id and answer to have the winners worked out from your scores, and saved. With ANTHROPIC_API_KEY a vision model judges." +
+    DESCRIBED_IN("see", "judge"),
+  shownArgs: { b: { type: "object", description: "The other page, as `a`." }, custom_criteria: CRITERIA_SHOWN },
   kind: "primitive",
   resultSchema: "CompareResult",
   cacheable: false,
   costEstimateUsd: {
     typical: 0.06,
-    min: 0.01,
+    min: 0,
     max: 0.18,
     unit: "per_call",
     notes:
-      "double_blind: 2 judge calls + 1 synthesis call (~3× judge cost). fast: 1 side-by-side call (~1× judge cost, anchored). Cache: compare itself is NOT cached, but each side's `judge` sub-call IS cached transparently — repeat compares with the same A & B pay only the synthesis call.",
+      "Free when the caller judges. With a key, double_blind: 2 judge calls + 1 synthesis call (~3× judge cost). fast: 1 side-by-side call (~1× judge cost, anchored). Cache: compare itself is NOT cached, but each side's `judge` sub-call IS cached transparently — repeat compares with the same A & B pay only the synthesis call.",
   },
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
-  requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
+  requires: { apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
   handler: withPersonaNotice(handler, (args) =>
     (["a", "b"] as const).map((side) => {

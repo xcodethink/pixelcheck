@@ -9,10 +9,11 @@
  * real api.anthropic.com from tests).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { findBrowser } from "../src/core/browser/other-browsers.js";
 import {
   renderDoctorReport,
   runDoctor,
@@ -21,6 +22,8 @@ import {
 } from "../src/commands/doctor.js";
 
 let tmpRoot: string;
+/** The folder the shared setup gives every test run. */
+const SHARED_HOME = process.env.PIXELCHECK_HOME;
 
 beforeEach(() => {
   tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-test-"));
@@ -30,10 +33,7 @@ beforeEach(() => {
   delete process.env.NO_PROXY;
   delete process.env.no_proxy;
   delete process.env.NODE_EXTRA_CA_CERTS;
-  // Override AUDIT_HOME (legacy alias for PIXELCHECK_HOME, still
-  // backward-compat-resolved) so we don't touch the user's real
-  // ~/.pixelcheck/ during tests.
-  process.env.AUDIT_HOME = path.join(tmpRoot, "audit-home");
+  process.env.PIXELCHECK_HOME = path.join(tmpRoot, "home");
 });
 
 afterEach(() => {
@@ -42,13 +42,22 @@ afterEach(() => {
   } catch {
     // ignore
   }
-  delete process.env.AUDIT_HOME;
+  // Not deleted: without it, PixelCheck's folder is the user's own.
+  process.env.PIXELCHECK_HOME = SHARED_HOME;
 });
 
 function findCheck(report: DoctorReport, name: string): DoctorCheck {
   const c = report.checks.find((x) => x.name === name);
   if (!c) throw new Error(`Check not found: ${name}`);
   return c;
+}
+
+/** A report with a failed check: PixelCheck's folder is a file, so nothing can be written in it. */
+async function failingDoctor(): Promise<DoctorReport> {
+  fs.writeFileSync(process.env.PIXELCHECK_HOME!, "a file, not a folder");
+  const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
+  expect(findCheck(r, "Data directory writable").status).toBe("fail");
+  return r;
 }
 
 describe("runDoctor — individual checks", () => {
@@ -69,11 +78,18 @@ describe("runDoctor — individual checks", () => {
     expect(c.message).toContain(process.platform);
   });
 
-  it("ANTHROPIC_API_KEY: fails when unset", async () => {
+  it("ANTHROPIC_API_KEY: unset is not a failure, and says what needs it", async () => {
     const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
     const c = findCheck(r, "ANTHROPIC_API_KEY");
-    expect(c.status).toBe("fail");
-    expect(c.remedy).toContain("console.anthropic.com");
+    expect(c.status).toBe("skip");
+    expect(c.message).toMatch(/^not set, and most uses do not need it/);
+    for (const user of ["calibrate_critic", "run", "act and note steps"]) {
+      expect(c.message).toContain(user);
+    }
+    // The calling AI does these without one.
+    expect(c.message).not.toMatch(/audit_url|explore_url/);
+    // Nothing to fix, so nobody is told to go and get a key.
+    expect(c.remedy).toBeUndefined();
   });
 
   it("ANTHROPIC_API_KEY: ok when set with sk-ant- prefix", async () => {
@@ -159,7 +175,7 @@ describe("runDoctor — individual checks", () => {
     expect(c.message).toContain("HTTPS_PROXY");
   });
 
-  it("Data directory writable: ok when AUDIT_HOME is writable", async () => {
+  it("Data directory writable: ok when PIXELCHECK_HOME is writable", async () => {
     const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
     const c = findCheck(r, "Data directory writable");
     expect(c.status).toBe("ok");
@@ -200,6 +216,21 @@ describe("runDoctor — individual checks", () => {
     }
   });
 
+  it.each([["firefox", "Firefox"], ["webkit", "WebKit"]] as const)("lists %s when it is installed", async (name, title) => {
+    const cache = fs.mkdtempSync(path.join(os.tmpdir(), "pw-firefox-"));
+    vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", cache);
+    try {
+      const { executablePath } = findBrowser(name)!;
+      fs.mkdirSync(path.dirname(executablePath), { recursive: true });
+      fs.writeFileSync(executablePath, "");
+      const c = findCheck(await runDoctor({ projectDir: tmpRoot, skipNetwork: true }), `${title} binary`);
+      expect(c).toMatchObject({ status: "ok", section: "mcp", detail: `Path: ${executablePath}` });
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(cache, { recursive: true, force: true });
+    }
+  });
+
   it("Headless-shell missing → FAIL + honest summary (clean-room repro)", async () => {
     // Point Playwright at an empty browser cache to simulate a fresh machine
     // where the headless-shell was never downloaded. This is the exact
@@ -219,6 +250,14 @@ describe("runDoctor — individual checks", () => {
       const chromium = findCheck(r, "Chromium binary");
       expect(chromium.status).toBe("skip");
 
+      // Nor is a browser that only a call that names it needs. It is not
+      // downloaded by --fix, so the report says what does.
+      const firefox = findCheck(r, "Firefox binary");
+      expect(firefox.status).toBe("skip");
+      expect(firefox.message).toMatch(/not installed.*optional.*`pixelcheck install firefox`/);
+      expect(firefox.detail).toContain(emptyCache);
+      expect(findCheck(r, "WebKit binary").message).toMatch(/not installed.*optional.*`pixelcheck install webkit`/);
+
       // The aggregate must be blocking, and the rendered summary must NOT
       // claim audits will work — the core lie this fix removes.
       expect(r.exitCode).toBe(1);
@@ -234,9 +273,13 @@ describe("runDoctor — individual checks", () => {
 });
 
 describe("runDoctor — aggregate exitCode", () => {
-  it("exitCode 1 when ANTHROPIC_API_KEY missing (fail)", async () => {
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
-    expect(r.exitCode).toBe(1);
+  it("exitCode 0 when ANTHROPIC_API_KEY is missing", async () => {
+    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
+    expect(r.exitCode).toBe(0);
+  });
+
+  it("exitCode 1 when a check fails", async () => {
+    expect((await failingDoctor()).exitCode).toBe(1);
   });
 
   it("exitCode 0 when no fails (warnings allowed)", async () => {
@@ -254,22 +297,22 @@ describe("runDoctor — aggregate exitCode", () => {
 });
 
 describe("renderDoctorReport", () => {
-  it("includes [OK] / [WARN] / [FAIL] glyph + name + message per check", async () => {
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
-    const lines = renderDoctorReport(r);
-    const apiLine = lines.find((l) => l.includes("ANTHROPIC_API_KEY"));
-    expect(apiLine).toBeTruthy();
-    expect(apiLine!).toContain("[FAIL]");
-    expect(apiLine!).toContain("not set");
+  it("includes [OK] / [WARN] / [FAIL] / [SKIP] glyph + name + message per check", async () => {
+    const lines = renderDoctorReport(await failingDoctor());
+    expect(lines.find((l) => l.includes("Data directory writable"))).toMatch(/^\[FAIL\] /);
+    expect(lines.find((l) => l.includes("ANTHROPIC_API_KEY:"))).toMatch(/^\[SKIP\] ANTHROPIC_API_KEY: not set/);
+    expect(lines.find((l) => l.includes("config.yaml"))).toMatch(/^\[WARN\] /);
+    expect(lines.find((l) => l.includes("Node.js version"))).toMatch(/^\[OK\] /);
   });
 
   it("includes the remedy on the next line for fail / warn checks", async () => {
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
+    const r = await failingDoctor();
     const lines = renderDoctorReport(r);
-    const idx = lines.findIndex((l) => l.includes("ANTHROPIC_API_KEY"));
-    expect(idx).toBeGreaterThanOrEqual(0);
-    expect(lines[idx + 1]).toContain("→");
-    expect(lines[idx + 1]).toContain("console.anthropic.com");
+    for (const name of ["Data directory writable", "config.yaml"]) {
+      const idx = lines.findIndex((l) => l.includes(`${name}:`));
+      expect(idx, name).toBeGreaterThanOrEqual(0);
+      expect(lines[idx + 1], name).toContain(`→ ${findCheck(r, name).remedy}`);
+    }
   });
 
   it("includes detail line when --verbose AND check has detail", async () => {
@@ -287,9 +330,8 @@ describe("renderDoctorReport", () => {
     expect(lines.find((l) => l.includes("sk-ant-fake"))).toBeUndefined();
   });
 
-  it("ends with summary: '0 blocking failure(s)' when fails exist", async () => {
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
-    const lines = renderDoctorReport(r);
+  it("ends with summary: 'N blocking failure(s)' when fails exist", async () => {
+    const lines = renderDoctorReport(await failingDoctor());
     const tail = lines[lines.length - 1]!;
     expect(tail).toMatch(/blocking failure/);
   });
@@ -410,41 +452,34 @@ describe("runDoctor — edge cases", () => {
     expect(scenarios.message).toMatch(/no \*\.yaml/);
   });
 
-  it("AUDIT_HOME: respects override (data directory writable check uses it)", async () => {
-    const auditHome = path.join(tmpRoot, "custom-audit-home");
-    process.env.AUDIT_HOME = auditHome;
-    try {
-      const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
-      const dataDir = r.checks.find((c) => c.name === "Data directory writable")!;
-      expect(dataDir.status).toBe("ok");
-      expect(dataDir.message).toContain(auditHome);
-    } finally {
-      delete process.env.AUDIT_HOME;
-    }
+  it("PIXELCHECK_HOME: respects override (data directory writable check uses it)", async () => {
+    const home = path.join(tmpRoot, "custom-home");
+    process.env.PIXELCHECK_HOME = home;
+    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
+    const dataDir = r.checks.find((c) => c.name === "Data directory writable")!;
+    expect(dataDir.status).toBe("ok");
+    expect(dataDir.message).toContain(home);
   });
 
-  it("Data directory writable: fails gracefully when AUDIT_HOME is unwritable", async () => {
-    // Create a read-only file at the AUDIT_HOME path so mkdir fails
+  it("Data directory writable: fails gracefully when PIXELCHECK_HOME is unwritable", async () => {
+    // Create a read-only file at the PIXELCHECK_HOME path so mkdir fails
     const blocker = path.join(tmpRoot, "blocker-file");
     fs.writeFileSync(blocker, "x");
-    process.env.AUDIT_HOME = blocker; // file in place of dir → mkdir fails
+    process.env.PIXELCHECK_HOME = blocker; // file in place of dir → mkdir fails
     try {
       const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
       const dataDir = r.checks.find((c) => c.name === "Data directory writable")!;
       expect(dataDir.status).toBe("fail");
-      expect(dataDir.remedy).toMatch(/AUDIT_HOME|writable path|permissions/);
+      expect(dataDir.remedy).toMatch(/PIXELCHECK_HOME|writable path|permissions/);
     } finally {
-      delete process.env.AUDIT_HOME;
       fs.unlinkSync(blocker);
     }
   });
 
   it("renderDoctorReport summary shows fail count when failures present", async () => {
-    delete process.env.ANTHROPIC_API_KEY; // forces 1 fail
-    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true });
-    const lines = renderDoctorReport(r);
+    const lines = renderDoctorReport(await failingDoctor());
     const tail = lines.slice(-3).join("\n");
-    expect(tail).toMatch(/blocking failure/);
+    expect(tail).toMatch(/^1 blocking failure/m);
   });
 
   it("renderDoctorReport ends with 'All checks passed' on a clean project", async () => {

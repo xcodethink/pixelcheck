@@ -1,6 +1,8 @@
 import type { Page } from "playwright";
 import { getAnthropicClient, estimateCost } from "./llm.js";
-import { getCostGuard } from "./cost-guard.js";
+import { chargedCall } from "./charged-call.js";
+import { whyNoAnswer } from "./model-request.js";
+import { needsComputerToolset } from "./models.js";
 
 /**
  * Playwright-backed Claude Computer Use loop.
@@ -19,6 +21,13 @@ import { getCostGuard } from "./cost-guard.js";
 
 const BETA_HEADER = "computer-use-2025-11-24";
 const TOOL_TYPE = "computer_20251124";
+
+/** What the newer models take in its place, without a beta header (see `needsComputerToolset`). */
+const TOOLSET_TYPE = "computer_toolset_20260801";
+/** The answer the toolset prescribes for each call after one that failed in the same reply. */
+const NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed.";
+/** The most presses one `key` call may ask for. */
+const MAX_KEY_REPEAT = 100;
 
 const MAX_LONG_EDGE = 1568;
 const MAX_PIXELS = 1_150_000;
@@ -60,9 +69,28 @@ interface AnyContentBlock {
   // tool_use
   id?: string;
   name?: string;
+  /** On a call to the toolset; `name` is then the action. */
+  toolset_name?: string;
   input?: Record<string, unknown>;
   // text
   text?: string;
+}
+
+type ResultContent = Array<
+  | { type: "text"; text: string }
+  | { type: "image"; source: { type: "base64"; media_type: "image/png"; data: string } }
+>;
+
+/** The page the actions go to, and what is remembered between two of them. */
+interface Screen {
+  page: Page;
+  /** From the page's pixels to those of the screenshots the model is sent. */
+  scale: number;
+  scaledWidth: number;
+  scaledHeight: number;
+  variables: Record<string, string>;
+  /** Where the task last put the cursor, in the page's pixels. */
+  cursor?: [number, number];
 }
 
 function getScaleFactor(width: number, height: number): number {
@@ -80,6 +108,9 @@ function getScaleFactor(width: number, height: number): number {
  *  1. Captures viewport size
  *  2. Loops: send screenshot + history → Claude → execute returned action
  *  3. Stops on no-tool-use response, error, or max iterations
+ *
+ * Throws when a reply ends the task without the model having ended it: it
+ * declined, or was cut off.
  */
 export async function runComputerUseTask(
   opts: ComputerUseOptions,
@@ -98,17 +129,21 @@ export async function runComputerUseTask(
   const scaledWidth = Math.floor(realWidth * scale);
   const scaledHeight = Math.floor(realHeight * scale);
 
-  const tools = [
-    {
-      type: TOOL_TYPE,
-      name: "computer",
-      display_width_px: scaledWidth,
-      display_height_px: scaledHeight,
-      display_number: 1,
-    },
-  ];
+  const toolset = needsComputerToolset(opts.model);
+  const tools = toolset
+    ? [{ type: TOOLSET_TYPE, configs: { zoom: { enabled: false } } }]
+    : [
+        {
+          type: TOOL_TYPE,
+          name: "computer",
+          display_width_px: scaledWidth,
+          display_height_px: scaledHeight,
+          display_number: 1,
+        },
+      ];
 
   const variables = opts.variables ?? {};
+  const screen: Screen = { page, scale, scaledWidth, scaledHeight, variables };
   const names = Object.keys(variables);
 
   // Build initial messages: a screenshot kickoff + the task description.
@@ -132,49 +167,39 @@ export async function runComputerUseTask(
   const history: Array<{ role: string; summary: string }> = [];
 
   for (let iter = 0; iter < maxIter; iter++) {
-    // Cast the SDK to a permissive shape because the beta API surface evolves;
-    // we already pin the beta header explicitly.
-    const c = client as unknown as {
-      beta: {
-        messages: {
-          create(args: Record<string, unknown>): Promise<{
-            content: AnyContentBlock[];
-            stop_reason?: string;
-            usage: { input_tokens: number; output_tokens: number };
-          }>;
-        };
-      };
-    };
+    // Cast the SDK to a permissive shape because the computer tools evolve
+    // faster than its types.
+    type Create = (args: Record<string, unknown>) => Promise<{
+      content: AnyContentBlock[];
+      stop_reason?: string;
+      stop_details?: unknown;
+      usage: { input_tokens: number; output_tokens: number };
+    }>;
+    const c = client as unknown as { messages: { create: Create }; beta: { messages: { create: Create } } };
 
-    const guard = getCostGuard();
-    guard.checkBudget();
-    const response = await c.beta.messages.create({
-      model: opts.model,
-      max_tokens: 4096,
-      system:
-        opts.systemPrompt ??
-        "You are an expert QA engineer auditing a web product. After each step, take a screenshot and verify the outcome before continuing.",
-      tools,
-      messages,
-      betas: [BETA_HEADER],
-    });
-
-    const callCost = estimateCost(
-      opts.model,
-      response.usage.input_tokens,
-      response.usage.output_tokens,
-    );
-    totalCost += callCost;
-    // Counted before the ledger: recordUsage throws when this call crosses
-    // a cap, after charging it, and the caller must still see it.
-    if (opts.spent) opts.spent.value += callCost;
-    guard.recordUsage(
-      opts.model,
-      response.usage.input_tokens,
-      response.usage.output_tokens,
+    const { response } = await chargedCall(
+      {
+        model: opts.model,
+        max_tokens: 4096,
+        system:
+          opts.systemPrompt ??
+          "You are an expert QA engineer auditing a web product. After each step, take a screenshot and verify the outcome before continuing.",
+        tools,
+        messages,
+        ...(toolset ? {} : { betas: [BETA_HEADER] }),
+      },
+      (request) => (toolset ? c.messages.create(request) : c.beta.messages.create(request)),
+      (usage) => {
+        const usd = estimateCost(opts.model, usage.input_tokens, usage.output_tokens);
+        totalCost += usd;
+        if (opts.spent) opts.spent.value += usd;
+      },
     );
 
-    const content = response.content as AnyContentBlock[];
+    const noAnswer = whyNoAnswer(response);
+    if (noAnswer) throw new Error(`Computer use stopped before the task was done. ${noAnswer}`);
+
+    const content = response.content;
     messages.push({ role: "assistant", content });
 
     // Collect text + tool uses
@@ -186,6 +211,9 @@ export async function runComputerUseTask(
     }
 
     if (toolUses.length === 0) {
+      if (response.stop_reason === "max_tokens") {
+        throw new Error("Computer use stopped before the task was done. The model reached the length limit of its reply before it chose an action.");
+      }
       // Done
       return { finalText, iterations: iter + 1, costUsd: totalCost, history, reachedLimit: false };
     }
@@ -194,50 +222,38 @@ export async function runComputerUseTask(
     const toolResults: Array<{
       type: "tool_result";
       tool_use_id: string;
-      content: Array<
-        | { type: "text"; text: string }
-        | { type: "image"; source: { type: "base64"; media_type: "image/png"; data: string } }
-      >;
+      toolset_name?: string;
+      content: ResultContent;
       is_error?: boolean;
     }> = [];
+    let failed = false;
 
     for (const tu of toolUses) {
+      const input = tu.input ?? {};
+      const action = toolset ? tu.name : (input.action as string | undefined);
+      const of = {
+        type: "tool_result" as const,
+        tool_use_id: tu.id ?? "",
+        ...(tu.toolset_name === undefined ? {} : { toolset_name: tu.toolset_name }),
+      };
+      // The toolset's actions build on each other, so none is run after one
+      // that failed. The older tool's model did not ask for that.
+      if (toolset && failed) {
+        toolResults.push({ ...of, content: [{ type: "text", text: NOT_EXECUTED }], is_error: true });
+        history.push({ role: "tool", summary: `${action ?? "unknown"} → not executed` });
+        continue;
+      }
       try {
-        const result = await executeAction(
-          page,
-          tu.input ?? {},
-          scale,
-          realWidth,
-          realHeight,
-          scaledWidth,
-          scaledHeight,
-          variables,
-        );
-        toolResults.push({
-          type: "tool_result",
-          tool_use_id: tu.id ?? "",
-          content: result,
-        });
-        history.push({
-          role: "tool",
-          summary: `${(tu.input?.action as string) ?? "unknown"} → ok`,
-        });
+        toolResults.push({ ...of, content: await executeAction(screen, action, input) });
+        history.push({ role: "tool", summary: `${action ?? "unknown"} → ok` });
       } catch (err) {
+        failed = true;
         toolResults.push({
-          type: "tool_result",
-          tool_use_id: tu.id ?? "",
-          content: [
-            {
-              type: "text",
-              text: `Error: ${err instanceof Error ? err.message : String(err)}`,
-            },
-          ],
+          ...of,
+          content: [{ type: "text", text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
           is_error: true,
         });
-        history.push({
-          role: "tool",
-          summary: `${(tu.input?.action as string) ?? "unknown"} → error`,
-        });
+        history.push({ role: "tool", summary: `${action ?? "unknown"} → error` });
       }
     }
 
@@ -257,106 +273,90 @@ export async function runComputerUseTask(
  * Execute a single Computer Use action against a Playwright page.
  * Coordinates from Claude are in scaled space; we scale them back up.
  */
-async function executeAction(
-  page: Page,
-  input: Record<string, unknown>,
-  scale: number,
-  realWidth: number,
-  realHeight: number,
-  scaledWidth: number,
-  scaledHeight: number,
-  variables: Record<string, string>,
-): Promise<
-  Array<
-    | { type: "text"; text: string }
-    | { type: "image"; source: { type: "base64"; media_type: "image/png"; data: string } }
-  >
-> {
-  const action = input.action as string;
-  const coord = input.coordinate as [number, number] | undefined;
+async function executeAction(screen: Screen, action: string | undefined, input: Record<string, unknown>): Promise<ResultContent> {
+  const { page } = screen;
   const text = input.text as string | undefined;
+  const onPage = (at: unknown): [number, number] | undefined =>
+    Array.isArray(at) ? [Math.round(Number(at[0]) / screen.scale), Math.round(Number(at[1]) / screen.scale)] : undefined;
+  const coord = onPage(input.coordinate);
 
-  const realCoord = coord
-    ? ([Math.round(coord[0] / scale), Math.round(coord[1] / scale)] as [number, number])
-    : undefined;
+  /** The place the call names, else where the cursor is; the cursor is there afterwards. */
+  const place = (): [number, number] => {
+    const at = coord ?? screen.cursor;
+    if (!at) throw new Error(`${action} requires coordinate: the cursor has not been put anywhere yet`);
+    screen.cursor = at;
+    return at;
+  };
+  const screenshot = async (): Promise<ResultContent> => [
+    await takeScaledScreenshot(page, screen.scaledWidth, screen.scaledHeight),
+  ];
+  const click = async (send: (x: number, y: number) => Promise<void>): Promise<ResultContent> => {
+    const [x, y] = place();
+    await withModifiers(page, text, () => send(x, y));
+    return screenshot();
+  };
 
   switch (action) {
-    case "screenshot": {
-      return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
-    }
+    case "screenshot":
+      return screenshot();
     case "left_click": {
-      if (!realCoord) throw new Error("left_click requires coordinate");
-      const modifier = parseModifier(text);
-      if (modifier) {
-        await page.keyboard.down(modifier);
-      }
-      await page.mouse.click(realCoord[0], realCoord[1]);
-      if (modifier) {
-        await page.keyboard.up(modifier);
-      }
+      const [x, y] = place();
+      await withModifiers(page, text, () => page.mouse.click(x, y));
       await page.waitForTimeout(300);
-      return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
+      return screenshot();
     }
-    case "right_click": {
-      if (!realCoord) throw new Error("right_click requires coordinate");
-      await page.mouse.click(realCoord[0], realCoord[1], { button: "right" });
-      return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
-    }
-    case "middle_click": {
-      if (!realCoord) throw new Error("middle_click requires coordinate");
-      await page.mouse.click(realCoord[0], realCoord[1], { button: "middle" });
-      return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
-    }
-    case "double_click": {
-      if (!realCoord) throw new Error("double_click requires coordinate");
-      await page.mouse.dblclick(realCoord[0], realCoord[1]);
-      return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
-    }
-    case "triple_click": {
-      if (!realCoord) throw new Error("triple_click requires coordinate");
-      await page.mouse.click(realCoord[0], realCoord[1], { clickCount: 3 });
-      return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
-    }
+    case "right_click":
+      return click((x, y) => page.mouse.click(x, y, { button: "right" }));
+    case "middle_click":
+      return click((x, y) => page.mouse.click(x, y, { button: "middle" }));
+    case "double_click":
+      return click((x, y) => page.mouse.dblclick(x, y));
+    case "triple_click":
+      return click((x, y) => page.mouse.click(x, y, { clickCount: 3 }));
     case "left_click_drag": {
-      const startCoord = (input.start_coordinate as [number, number]) ?? coord;
-      const endCoord = (input.end_coordinate as [number, number]) ?? undefined;
-      if (!startCoord || !endCoord) {
+      // `coordinate` is where a drag that names its start ends.
+      const start = onPage(input.start_coordinate) ?? coord;
+      const end = onPage(input.end_coordinate) ?? (input.start_coordinate ? coord : undefined);
+      if (!start || !end) {
         throw new Error("left_click_drag requires start and end coordinates");
       }
-      await page.mouse.move(
-        Math.round(startCoord[0] / scale),
-        Math.round(startCoord[1] / scale),
-      );
-      await page.mouse.down();
-      await page.mouse.move(
-        Math.round(endCoord[0] / scale),
-        Math.round(endCoord[1] / scale),
-        { steps: 10 },
-      );
-      await page.mouse.up();
-      return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
+      await withModifiers(page, text, async () => {
+        await page.mouse.move(start[0], start[1]);
+        await page.mouse.down();
+        await page.mouse.move(end[0], end[1], { steps: 10 });
+        await page.mouse.up();
+      });
+      screen.cursor = end;
+      return screenshot();
     }
     case "mouse_move": {
-      if (!realCoord) throw new Error("mouse_move requires coordinate");
-      await page.mouse.move(realCoord[0], realCoord[1]);
+      if (!coord) throw new Error("mouse_move requires coordinate");
+      const [x, y] = place();
+      await page.mouse.move(x, y);
       return [{ type: "text", text: "moved" }];
+    }
+    case "cursor_position": {
+      const [x, y] = place();
+      return [{ type: "text", text: `X=${Math.round(x * screen.scale)}, Y=${Math.round(y * screen.scale)}` }];
     }
     case "type": {
       if (!text) throw new Error("type requires text");
-      await page.keyboard.type(fillPlaceholders(text, variables), { delay: 20 });
-      return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
+      await page.keyboard.type(fillPlaceholders(text, screen.variables), { delay: 20 });
+      return screenshot();
     }
     case "key": {
       if (!text) throw new Error("key requires text");
-      await page.keyboard.press(translateKey(text));
-      return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
+      const times = Math.min(Math.max(Math.trunc(Number(input.repeat ?? 1)) || 1, 1), MAX_KEY_REPEAT);
+      for (let i = 0; i < times; i++) await page.keyboard.press(keysIn(text).join("+"));
+      return screenshot();
     }
     case "hold_key": {
       if (!text) throw new Error("hold_key requires text");
       const duration = (input.duration as number) ?? 1;
-      await page.keyboard.down(translateKey(text));
+      const keys = keysIn(text);
+      for (const key of keys) await page.keyboard.down(key);
       await page.waitForTimeout(duration * 1000);
-      await page.keyboard.up(translateKey(text));
+      for (const key of keys.reverse()) await page.keyboard.up(key);
       return [{ type: "text", text: "held" }];
     }
     case "scroll": {
@@ -364,35 +364,32 @@ async function executeAction(
       const amount = (input.scroll_amount as number) ?? 3;
       const dx = direction === "left" ? -amount * 100 : direction === "right" ? amount * 100 : 0;
       const dy = direction === "up" ? -amount * 100 : direction === "down" ? amount * 100 : 0;
-      if (realCoord) {
-        await page.mouse.move(realCoord[0], realCoord[1]);
+      if (coord) {
+        const [x, y] = place();
+        await page.mouse.move(x, y);
       }
-      await page.mouse.wheel(dx, dy);
+      await withModifiers(page, text, () => page.mouse.wheel(dx, dy));
       await page.waitForTimeout(300);
-      return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
+      return screenshot();
     }
     case "wait": {
       const duration = (input.duration as number) ?? 1;
       await page.waitForTimeout(duration * 1000);
       return [{ type: "text", text: `waited ${duration}s` }];
     }
-    case "left_mouse_down": {
-      if (!realCoord) throw new Error("left_mouse_down requires coordinate");
-      await page.mouse.move(realCoord[0], realCoord[1]);
-      await page.mouse.down();
-      return [{ type: "text", text: "mouse down" }];
-    }
+    case "left_mouse_down":
     case "left_mouse_up": {
-      if (!realCoord) throw new Error("left_mouse_up requires coordinate");
-      await page.mouse.move(realCoord[0], realCoord[1]);
-      await page.mouse.up();
-      return [{ type: "text", text: "mouse up" }];
+      if (coord) {
+        const [x, y] = place();
+        await page.mouse.move(x, y);
+      }
+      if (action === "left_mouse_down") await page.mouse.down();
+      else await page.mouse.up();
+      return [{ type: "text", text: action === "left_mouse_down" ? "mouse down" : "mouse up" }];
     }
-    case "zoom": {
-      // Zoom action: re-screenshot a region. We just take a fresh screenshot
-      // since we don't actually need to zoom — the model can read it natively.
-      return [await takeScaledScreenshot(page, scaledWidth, scaledHeight)];
-    }
+    case "zoom":
+      // Only the older tool can ask for this, and it is not told that it may.
+      return screenshot();
     default:
       throw new Error(`Unsupported computer-use action: ${action}`);
   }
@@ -456,33 +453,52 @@ function fillPlaceholders(text: string, variables: Record<string, string>): stri
   return out;
 }
 
-function parseModifier(text?: string): "Shift" | "Control" | "Alt" | "Meta" | undefined {
-  if (!text) return undefined;
-  const t = text.toLowerCase();
-  if (t === "shift") return "Shift";
-  if (t === "ctrl" || t === "control") return "Control";
-  if (t === "alt") return "Alt";
-  if (t === "super" || t === "meta" || t === "cmd") return "Meta";
-  return undefined;
+/** Run `act` with the modifier keys named in `text` ("shift", "ctrl+shift") held down. */
+async function withModifiers(page: Page, text: string | undefined, act: () => Promise<void>): Promise<void> {
+  const held: string[] = [];
+  try {
+    for (const name of text?.split("+") ?? []) {
+      const key = MODIFIERS[name.trim().toLowerCase()];
+      if (!key) continue;
+      await page.keyboard.down(key);
+      held.unshift(key);
+    }
+    await act();
+  } finally {
+    for (const key of held) await page.keyboard.up(key);
+  }
 }
 
-function translateKey(input: string): string {
-  // Anthropic uses xdotool-style names; Playwright uses its own.
-  const map: Record<string, string> = {
-    Return: "Enter",
-    return: "Enter",
-    ctrl: "Control",
-    super: "Meta",
-    cmd: "Meta",
-    Page_Down: "PageDown",
-    Page_Up: "PageUp",
-  };
-  // Handle combos like "ctrl+s"
-  if (input.includes("+")) {
-    return input
-      .split("+")
-      .map((p) => map[p.trim()] ?? p.trim())
-      .join("+");
-  }
-  return map[input] ?? input;
+const MODIFIERS: Record<string, string> = {
+  shift: "Shift",
+  ctrl: "Control",
+  control: "Control",
+  alt: "Alt",
+  super: "Meta",
+  meta: "Meta",
+  cmd: "Meta",
+};
+
+/** The names the model gives to keys (xdotool's), in lower case, where Playwright has another. */
+const KEYS: Record<string, string> = {
+  ...MODIFIERS,
+  return: "Enter",
+  enter: "Enter",
+  esc: "Escape",
+  escape: "Escape",
+  tab: "Tab",
+  space: "Space",
+  backspace: "Backspace",
+  delete: "Delete",
+  page_down: "PageDown",
+  page_up: "PageUp",
+  left: "ArrowLeft",
+  right: "ArrowRight",
+  up: "ArrowUp",
+  down: "ArrowDown",
+};
+
+/** The keys of a key or a combination ("ctrl+s"), under Playwright's names. */
+function keysIn(text: string): string[] {
+  return (text === "+" ? [text] : text.split("+")).map((name) => KEYS[name.trim().toLowerCase()] ?? name.trim());
 }

@@ -9,13 +9,16 @@
  */
 
 import * as fs from "node:fs";
-import * as path from "node:path";
 import type { BenchmarkTask } from "./task.js";
 import { evaluateTask, type TaskEvalResult } from "./evaluator.js";
 import type { Persona, ProjectConfig } from "../core/types.js";
+import { DEFAULT_MODELS } from "../core/models.js";
 import { defaultPersona } from "../core/persona.js";
 import { RESULT_SCHEMA_VERSION } from "../core/result-schema.js";
 import { ensureReportsGitignore } from "../core/report-dir.js";
+import { writeReports } from "../core/report-files.js";
+import { networkGuardLines, RunGuard, type NetGuardMode } from "../core/net-guard/run-guard.js";
+import type { NetworkGuardSummary } from "../core/types.js";
 
 export interface BenchmarkRunOpts {
   tasks: BenchmarkTask[];
@@ -38,6 +41,11 @@ export interface BenchmarkRunOpts {
    * Default implementation calls the autonomous agent loop.
    */
   execute: (task: BenchmarkTask, config: ProjectConfig, persona: Persona) => Promise<TaskExecution>;
+  /**
+   * The network guard, as for `runAudit`: one per task, open to the addresses
+   * the task names. Default `off`.
+   */
+  netGuard?: NetGuardMode;
 }
 
 export interface TaskExecution {
@@ -97,6 +105,10 @@ export interface BenchmarkReport {
     navigator: string;
     navigator_economy: string;
   };
+  /** What the network guard did, when `netGuard` was given. */
+  network_guard?: NetworkGuardSummary;
+  /** Report files that could not be written, and why. The result is complete without them. */
+  warnings?: string[];
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -109,6 +121,10 @@ export async function runBenchmark(opts: BenchmarkRunOpts): Promise<BenchmarkRep
   let runningCost = 0;
   const totalBudget = opts.totalBudget ?? Infinity;
   const perTaskBudget = opts.perTaskBudget ?? 0.5;
+  const guard = await RunGuard.prepare(
+    opts.netGuard ?? "off",
+    new Set(opts.tasks.flatMap((t) => opts.personas.get(t.persona_id ?? defaultPersonaId(opts.personas)) ?? [])),
+  );
 
   fs.mkdirSync(opts.outputDir, { recursive: true });
   ensureReportsGitignore(opts.outputDir);
@@ -145,61 +161,66 @@ export async function runBenchmark(opts: BenchmarkRunOpts): Promise<BenchmarkRep
       budget_usd: Math.min(perTaskBudget, totalBudget - runningCost),
     };
 
-    const started = Date.now();
-    let exec: TaskExecution | undefined;
-    try {
-      exec = await opts.execute(task, taskConfig, persona);
-      const page = await exec.getPage();
-      const evalResult = await evaluateTask(task, {
-        final_url: exec.final_url,
-        answer: exec.answer,
-        page,
-      });
-      const entry: BenchmarkTaskResult = {
-        schema_version: RESULT_SCHEMA_VERSION,
-        task_id: task.task_id,
-        intent: task.intent,
-        difficulty: task.difficulty,
-        tags: task.tags,
-        passed: evalResult.passed,
-        score: evalResult.score,
-        eval_detail: evalResult,
-        cost_usd: exec.cost_usd,
-        duration_ms: exec.duration_ms,
-        final_url: exec.final_url,
-        convergence_reason: exec.convergence_reason,
-      };
-      taskResults.push(entry);
-      runningCost += exec.cost_usd;
-      opts.onTaskComplete?.(entry);
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      const entry: BenchmarkTaskResult = {
-        ...makeErrorResult(task, errMsg),
-        duration_ms: Date.now() - started,
-      };
-      taskResults.push(entry);
-      opts.onTaskComplete?.(entry);
-    } finally {
-      if (exec) {
-        await exec.cleanup().catch(() => {});
-      }
-    }
+    // The page stays open while the task is evaluated, which may open
+    // another address, so the guard lasts until the browser is closed.
+    const entry = await guard.run({ persona, scenarioId: task.task_id, urls: () => writtenIn(task) }, () =>
+      runTask(task, taskConfig, persona, opts.execute),
+    );
+    taskResults.push(entry);
+    runningCost += entry.cost_usd;
+    opts.onTaskComplete?.(entry);
   }
 
   const finishedAt = new Date();
   const report = summarize(taskResults, opts.tag, opts.config, startedAt, finishedAt);
-  fs.writeFileSync(
-    path.join(opts.outputDir, "benchmark.json"),
-    JSON.stringify(report, null, 2),
-    "utf8",
-  );
-  fs.writeFileSync(
-    path.join(opts.outputDir, "benchmark.md"),
-    renderMarkdown(report),
-    "utf8",
-  );
+  const guardSummary = opts.netGuard === undefined ? undefined : guard.summary();
+  if (guardSummary) report.network_guard = guardSummary;
+  const warnings = writeReports(opts.outputDir, {
+    "benchmark.json": JSON.stringify(report, null, 2),
+    "benchmark.md": renderMarkdown(report),
+  });
+  if (warnings.length > 0) report.warnings = warnings;
   return report;
+}
+
+/** Execute one task and evaluate where it ended. A failure becomes the task's result. */
+async function runTask(
+  task: BenchmarkTask,
+  config: ProjectConfig,
+  persona: Persona,
+  execute: BenchmarkRunOpts["execute"],
+): Promise<BenchmarkTaskResult> {
+  const started = Date.now();
+  let exec: TaskExecution | undefined;
+  try {
+    exec = await execute(task, config, persona);
+    const page = await exec.getPage();
+    const evalResult = await evaluateTask(task, {
+      final_url: exec.final_url,
+      answer: exec.answer,
+      page,
+    });
+    return {
+      schema_version: RESULT_SCHEMA_VERSION,
+      task_id: task.task_id,
+      intent: task.intent,
+      difficulty: task.difficulty,
+      tags: task.tags,
+      passed: evalResult.passed,
+      score: evalResult.score,
+      eval_detail: evalResult,
+      cost_usd: exec.cost_usd,
+      duration_ms: exec.duration_ms,
+      final_url: exec.final_url,
+      convergence_reason: exec.convergence_reason,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    // The task ran, and was paid for, also when its page could not be evaluated.
+    return { ...makeErrorResult(task, errMsg), cost_usd: exec?.cost_usd ?? 0, duration_ms: Date.now() - started };
+  } finally {
+    if (exec) await exec.cleanup().catch(() => {});
+  }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -259,7 +280,7 @@ export function summarize(
       cost_mode: config.cost_mode ?? "balanced",
       planner: config.models.planner,
       navigator: config.models.navigator,
-      navigator_economy: config.models.navigator_economy ?? "claude-haiku-4-5-20251001",
+      navigator_economy: config.models.navigator_economy ?? DEFAULT_MODELS.navigator_economy,
     },
   };
 }
@@ -293,6 +314,13 @@ export function renderMarkdown(report: BenchmarkReport): string {
     lines.push("");
   }
 
+  const guardLines = networkGuardLines(report.network_guard);
+  if (guardLines.length > 0) {
+    lines.push(`## Network guard`);
+    for (const line of guardLines) lines.push(`- ${line}`);
+    lines.push("");
+  }
+
   lines.push(`## Per-task`);
   lines.push(`| id | intent | passed | cost | duration |`);
   lines.push(`|---|---|---|---|---|`);
@@ -301,6 +329,13 @@ export function renderMarkdown(report: BenchmarkReport): string {
     lines.push(`| ${t.task_id} | ${intent} | ${t.passed ? "[OK]" : "[FAIL]"} | $${t.cost_usd.toFixed(3)} | ${t.duration_ms}ms |`);
   }
   return lines.join("\n") + "\n";
+}
+
+/** The addresses a task names: where it starts, and where its evaluation looks. */
+function writtenIn(task: BenchmarkTask): string[] {
+  return [task.start_url, task.eval.reference_url, ...(task.eval.program_html ?? []).map((c) => c.url)].filter(
+    (url): url is string => url !== undefined,
+  );
 }
 
 function makeErrorResult(task: BenchmarkTask, err: string): BenchmarkTaskResult {

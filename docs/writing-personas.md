@@ -1,6 +1,6 @@
 # Writing personas
 
-A persona is a YAML file in `personas/` describing a synthetic user identity. The auditor uses it to:
+A persona is a YAML file in `personas/` describing a synthetic user identity. Your project's files are added to the bundled personas; one with the id of a bundled persona replaces it. A scenario runs as the personas its `applies_to` names. The auditor uses a persona to:
 
 1. Pick a device profile (UA, pixel ratio, touch); its stealth patches (WebGL etc) apply only when `PIXELCHECK_STEALTH=1`
 2. Configure browser locale, timezone, viewport, language, proxy
@@ -10,7 +10,7 @@ A persona is a YAML file in `personas/` describing a synthetic user identity. Th
 ## Schema
 
 ```yaml
-id: jp-japanese-pro-desktop                  # required, kebab-case, unique
+id: jp-japanese-pro-desktop                  # required, kebab-case, unique (see below)
 display_name: 田中花子 (35, 東京, 主婦)        # required, human-readable
 country: JP                                  # required, ISO 3166-1 alpha-2
 language: 日本語                             # required, the language NAME for prompts
@@ -22,6 +22,8 @@ ua_class: macbook                            # optional: macbook | windows | ipa
 viewport:                                    # optional, override fingerprint default
   width: 1440
   height: 900
+network_profile: broadband                   # optional: broadband (not slowed, the default) | 4g | 3g | slow-3g
+                                             #   the MCP page tools load the page at this speed; audits do not
 payment_tier: pro                            # required: free | pro | max | power
 proxy_env: PROXY_JP                          # optional, name of env var holding proxy URL
 mental_model: |                              # required, multi-line; fed to the vision critic
@@ -35,7 +37,14 @@ critical_concerns:                           # required, list of language-/regio
 test_credentials:                            # optional, all values support ${ENV_VAR}
   google_account: ${TEST_GOOGLE_JP}
   google_password: ${TEST_GOOGLE_JP_PASSWORD}
+  member:                                    # say whether it is secret when the name does not tell
+    value: ${TEST_MEMBER_JP}
+    secret: true
 ```
+
+An `id` holds 1 to 80 letters, digits, `-`, `_` and `.`, and does not start
+with `.`: it names the folder the persona's results go to. A file with
+another id does not load.
 
 ## Best practices
 
@@ -77,6 +86,12 @@ The persona then uses that proxy. The `--dry-run` will not validate the proxy re
 
 Never hardcode credentials in YAML. Use `${TEST_GOOGLE_JP}` style placeholders that resolve from `process.env` at runtime. The auditor's secrets layer auto-redacts these from reports.
 
+Which credentials are kept from the model and out of the run's HAR is told
+by their names ([which names](writing-scenarios.md#template-substitution)). A
+credential whose name does not tell can say it: write `value` and
+`secret: true` or `secret: false` in place of the text. In a scenario it is
+used by its name as any other, `${persona.test_credentials.member}`.
+
 ## Adding a new persona
 
 ```bash
@@ -85,7 +100,7 @@ $EDITOR personas/in-hindi-free-mobile.yaml
 # Update id, display_name, locale, timezone, mental_model, critical_concerns
 
 # Verify it loads
-npm run audit -- --dry-run --persona in-hindi-free-mobile
+pixelcheck run --dry-run --persona in-hindi-free-mobile
 ```
 
 If you want it to run any scenario, add its id to that scenario's `applies_to.personas` list.

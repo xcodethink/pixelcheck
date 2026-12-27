@@ -1,5 +1,5 @@
 /**
- * Tests for the `judge` primitive (N-8).
+ * Tests for the `judge` primitive.
  *
  * Layers:
  *   1. resolveCriteria — rubric assembly logic, dedupe, errors.
@@ -323,7 +323,7 @@ describe("judge — computeOverallScore", () => {
     expect(computeOverallScore(v)).toBeCloseTo(7.23, 2);
   });
 
-  it("does not let a missing verdict inflate the score (E6)", () => {
+  it("does not let a missing verdict inflate the score", () => {
     // 3 criteria were expected, but the model only returned 2 (both high).
     // Averaging over the 2 present would read 8.0, and counting the omitted
     // criterion as 0 would read 5.33; neither is a judgment of the page, so
@@ -386,6 +386,18 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
     expect(r.summary).toBe("Looks fine.");
     expect(r.cost_usd).toBeCloseTo(0.005, 5);
     expect(r.schema_version).toBe(RESULT_SCHEMA_VERSION);
+  });
+
+  it.each([true, undefined])("says whether the page was still loading (%s)", async (may_still_be_loading) => {
+    const captured = fakeSee({ screenshot_path: path.join(workspace, "loading.png") });
+    const r = await judge({
+      url: "https://example.com",
+      artifactsRoot: workspace,
+      _see: (async (o: Parameters<typeof captured>[0]) => ({ ...(await captured(o)), may_still_be_loading })) as never,
+      _callVision: visionStub(JSON.stringify({ verdicts: [{ criterion_id: "visual_hierarchy", score: 7, rationale: "ok", evidence: [] }], findings: [], summary: null })),
+    });
+    expect(r.status).toBe("ok");
+    expect(r.may_still_be_loading).toBe(may_still_be_loading);
   });
 
   it("uses pre-existing capture without calling _see", async () => {
@@ -567,6 +579,19 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
     expect(r.model).toBe("claude-haiku-4-5-20251001");
   });
 
+  it("fails with the reason and the cost when the model gives no answer", async () => {
+    const r = await judge({
+      url: "https://example.com",
+      artifactsRoot: workspace,
+      _see: fakeSee({ screenshot_path: path.join(workspace, "ss.png") }),
+      _callVision: async () => ({ ...(await visionStub("", 0.003)()), noAnswer: "The model declined this request." }),
+    });
+    expect(r).toMatchObject({ status: "error", verdicts: [], findings: [] });
+    expect(r.error).toMatch(/gave no judgment\. The model declined/);
+    expect(r.error).not.toMatch(/judge prompt/);
+    expect(r.cost_usd).toBeGreaterThanOrEqual(0.003);
+  });
+
   it("vision returns malformed JSON → status error, no verdicts, no finding about the page", async () => {
     const screenshotPath = path.join(workspace, "ss.png");
     const r = await judge({
@@ -584,7 +609,7 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
     expect(r.cost_usd).toBeCloseTo(0.003, 5);
   });
 
-  it("overall_score is null when the verdicts do not cover the rubric (E6)", async () => {
+  it("overall_score is null when the verdicts do not cover the rubric", async () => {
     const screenshotPath = path.join(workspace, "ss.png");
     const mock = JSON.stringify({
       verdicts: [
@@ -610,8 +635,8 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
     );
   });
 
-  // ── PR-D / ADR-034 — diagnostics.visual mirror ───────────────
-  it("emits diagnostics.visual mirroring its own verdicts/findings/summary (PR-D)", async () => {
+  // ── ADR-034 — diagnostics.visual mirror ───────────────
+  it("emits diagnostics.visual mirroring its own verdicts/findings/summary", async () => {
     const screenshotPath = path.join(workspace, "ss.png");
     const mock = JSON.stringify({
       verdicts: [
@@ -647,7 +672,7 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
     expect(r.diagnostics?.visual?.verdicts[0]?.kind).toBe("aesthetic");
     expect(r.diagnostics?.visual?.findings).toHaveLength(1);
     // One verdict over the full aesthetic rubric: no overall score, and the
-    // summary names the criteria left out before the model's own words (E6).
+    // summary names the criteria left out before the model's own words.
     expect(r.diagnostics?.visual?.summary).toBe(
       `Not scored: ${AESTHETIC_CRITERIA.slice(1)
         .map((c) => c.id)
@@ -656,7 +681,7 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
     expect(r.diagnostics?.visual?.overall_score).toBeNull();
   });
 
-  it("emits a vision_error diagnostics.visual envelope when status='error' (PR-D)", async () => {
+  it("emits a vision_error diagnostics.visual envelope when status='error'", async () => {
     // Force the inner see to fail so the judge result is status='error'.
     const r = await judge({
       url: "https://example.com",

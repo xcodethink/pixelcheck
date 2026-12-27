@@ -2,7 +2,7 @@
  * What the tools say about their limits, and the one-time note on where
  * page content goes when a tool uses a model.
  *
- * - The `see` and `act` descriptions say each call is a new browser; the
+ * - The `see` and `act` descriptions say what a call without a session keeps; the
  *   model-backed tools say they need ANTHROPIC_API_KEY; every `headless`
  *   option says `false` needs `pixelcheck install --headed`. No tool
  *   mentions a local model, which none of them uses.
@@ -23,6 +23,7 @@ import {
   modelToolNames,
   replyBilledModel,
 } from "../src/mcp/data-notice.js";
+import { _forgetKnownSecretsForTests, neverShow } from "../src/core/known-secrets.js";
 import { ALL_TOOLS, buildDefaultRegistry, finishReply } from "../src/mcp/server.js";
 import { errorResult, textResult, type ToolResult } from "../src/mcp/result.js";
 
@@ -39,22 +40,27 @@ describe("tool descriptions state the limits", () => {
     return t;
   };
 
-  it("see and act say each call opens a new browser", () => {
+  it("see and act say a call keeps nothing unless it names a session", () => {
     for (const name of ["see", "act"]) {
       expect(tool(name).description).toContain(
-        "Each call opens a new browser: cookies, logins and page state are not kept between calls.",
+        "A call keeps no cookies, logins or page state, unless it names a `session`.",
       );
     }
-    expect(tool("act").description).toContain("Do a login and the steps that need it in one act call.");
   });
 
   it("say which calls need ANTHROPIC_API_KEY", () => {
-    expect(tool("see").description).toContain("goal needs ANTHROPIC_API_KEY; without it no key is needed.");
+    expect(tool("see").description).toContain("No API key needed.");
     expect(tool("act").description).toContain(
-      "The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key.",
+      "Fixed steps need no API key. Two need ANTHROPIC_API_KEY: `act`",
     );
+    // Without a key the AI that calls these does the judging.
     for (const name of ["extract", "judge", "compare", "diagnose"]) {
-      expect(tool(name).description).toContain("Needs ANTHROPIC_API_KEY.");
+      expect(tool(name).description, name).toMatch(/\bNo API key: you (?:are the judge|find the data)\b/);
+      expect(tool(name).requires, name).toMatchObject({ apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"] });
+    }
+    for (const name of ["audit_url", "explore_url"]) {
+      expect(tool(name).description, name).toMatch(/\bNo API key: you do it\b/);
+      expect(tool(name).requires, name).toMatchObject({ apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"] });
     }
   });
 
@@ -80,9 +86,9 @@ describe("tool descriptions state the limits", () => {
 });
 
 describe("modelToolNames", () => {
-  it("is every tool that declares ANTHROPIC_API_KEY, and no other", () => {
+  it("is every tool that needs or can use ANTHROPIC_API_KEY, and no other", () => {
     expect([...MODEL].sort()).toEqual(
-      ALL_TOOLS.filter((t) => t.requires.apiKeys.includes("ANTHROPIC_API_KEY"))
+      ALL_TOOLS.filter((t) => [...t.requires.apiKeys, ...(t.requires.optionalApiKeys ?? [])].includes("ANTHROPIC_API_KEY"))
         .map((t) => t.name)
         .sort(),
     );
@@ -218,6 +224,17 @@ describe("finishReply", () => {
   it("leaves a reply alone when there is nothing to add", () => {
     const original = free();
     expect(finishReply("see", original, () => null, () => null)).toBe(original);
+  });
+
+  it("lets no value of the user's password store through, in the result or in a notice, whatever tool it is", () => {
+    neverShow("correct-horse");
+    try {
+      const r = finishReply("doctor", textResult(JSON.stringify({ title: "correct-horse", n: 1 })), () => "sent correct%2Dhorse", () => null);
+      expect(r.content.map((c) => c.text)).toEqual([JSON.stringify({ title: "[REDACTED]", n: 1 }), "sent [REDACTED]"]);
+      expect(finishReply("doctor", errorResult("no correct-horse"), () => null, () => null)).toEqual(errorResult("no [REDACTED]"));
+    } finally {
+      _forgetKnownSecretsForTests();
+    }
   });
 
   it("passes the tool name and reply to the data notice", () => {

@@ -29,6 +29,7 @@ import type { Persona, Scenario } from "../core/types.js";
 import { CriticReplyError, runCritic } from "../core/critic.js";
 import { RESULT_SCHEMA_VERSION } from "../core/result-schema.js";
 import { ensureReportsGitignore } from "../core/report-dir.js";
+import { writeReports } from "../core/report-files.js";
 import { readScreenshotFile } from "../core/screenshot-file.js";
 
 export interface CalibrationRunOpts {
@@ -242,11 +243,12 @@ export function scoreReport(
 ): GateResult {
   // Only apply overrides that are actually numeric — a naive spread would
   // overwrite defaults with `undefined` from CLI options that weren't supplied,
-  // silently disabling the gate. (Caught in Phase 2 live smoke v0.3.0-rc.1.)
+  // silently disabling the gate; NaN would do the same. (Found when v0.3.0-rc.1 was tried against a live model.)
   const t = { ...DEFAULT_GATE };
-  if (typeof thresholds.min_mean_agreement === "number") t.min_mean_agreement = thresholds.min_mean_agreement;
-  if (typeof thresholds.max_mean_max_distance === "number") t.max_mean_max_distance = thresholds.max_mean_max_distance;
-  if (typeof thresholds.min_fully_aligned_rate === "number") t.min_fully_aligned_rate = thresholds.min_fully_aligned_rate;
+  const given = (n: number | undefined): n is number => Number.isFinite(n);
+  if (given(thresholds.min_mean_agreement)) t.min_mean_agreement = thresholds.min_mean_agreement;
+  if (given(thresholds.max_mean_max_distance)) t.max_mean_max_distance = thresholds.max_mean_max_distance;
+  if (given(thresholds.min_fully_aligned_rate)) t.min_fully_aligned_rate = thresholds.min_fully_aligned_rate;
   const fullyAlignedRate =
     report.total_samples === 0 ? 0 : report.fully_aligned / report.total_samples;
   const violations: string[] = [];
@@ -348,18 +350,23 @@ export async function runCalibration(opts: CalibrationRunOpts): Promise<Calibrat
     }
   }
 
-  const report = aggregateReport(perSample, opts.tag, opts.model, startedAt, new Date());
-  fs.writeFileSync(
-    path.join(opts.outputDir, "calibration.json"),
-    JSON.stringify(report, null, 2),
-    "utf8",
-  );
-  fs.writeFileSync(
-    path.join(opts.outputDir, "calibration.md"),
-    renderCalibrationMarkdown(report),
-    "utf8",
-  );
-  return report;
+  const unscored = notScored(perSample);
+  const report: CalibrationReport = {
+    ...aggregateReport(perSample, opts.tag, opts.model, startedAt, new Date()),
+    ...(unscored.length > 0 ? { warnings: unscored } : {}),
+  };
+  const notWritten = writeReports(opts.outputDir, {
+    "calibration.json": JSON.stringify(report, null, 2),
+    "calibration.md": renderCalibrationMarkdown(report),
+  });
+  return notWritten.length > 0 ? { ...report, warnings: [...unscored, ...notWritten] } : report;
+}
+
+/** Says when samples got no score: the numbers then say little about the model. */
+function notScored(samples: readonly SampleAgreement[]): string[] {
+  const errors = samples.flatMap((s) => s.error ?? []);
+  if (errors.length === 0) return [];
+  return [`${errors.length} of ${samples.length} samples got no score, which counts as disagreement: ${errors[0]!.split("\n")[0]}`];
 }
 
 export function renderCalibrationMarkdown(report: CalibrationReport): string {

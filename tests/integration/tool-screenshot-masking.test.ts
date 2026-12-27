@@ -22,7 +22,7 @@ import { chromium, type Browser } from "playwright";
 import { see } from "../../src/core/primitives/see.js";
 import { act } from "../../src/core/primitives/act.js";
 import { screenshotMasked } from "../../src/core/masked-screenshot.js";
-import { extractDomSummary } from "../../src/agent/dom-summary.js";
+import { extractDomSummary, SECRET_FIELD_MARKER } from "../../src/agent/dom-summary.js";
 
 const PAGE = `<!doctype html><title>Sign in</title>
 <form>
@@ -58,8 +58,27 @@ const NAMES_PAGE = `<!doctype html><title>Pay</title>
   <input name="shipping_city" id="city" value="Springfield">
 </form>`;
 
+// Fields in closed shadow roots, which the page's scripts cannot get into from outside: in a component, in one inside
+// another, in an open one inside a closed one, and in frames of the same and of another site. The page keeps the roots, to say what is in the fields.
+const CLOSED_PAGE = `<!doctype html><title>Components</title><input type="password" id="open" value="open-REAL"><a-host></a-host>
+<script>
+  window.roots = [];
+  const root = (host, mode, html) => {
+    const r = host.attachShadow({ mode });
+    r.innerHTML = html;
+    window.roots.push(r);
+    return r;
+  };
+  const outer = root(document.querySelector("a-host"), "closed", '<input type="password" value="hunter2-REAL"><input name="city" value="Springfield"><b-host></b-host><c-host></c-host>');
+  root(outer.querySelector("b-host"), "closed", '<textarea name="api-key">key-9f8e7d</textarea>');
+  root(outer.querySelector("c-host"), "open", '<input name="otp" value="code-55aa">');
+  if (window === top) for (const host of ["127.0.0.1", "localhost"]) document.body.append(Object.assign(document.createElement("iframe"), { src: "//" + host + ":" + location.port + "/closed" }));
+</script>`;
+
 const ORIGINAL = ["tok-abc123-SECRET", "hunter2-REAL", "key-9f8e7d", "code-55aa", "alice@example.test"];
 const MASKED = ["********", "********", "********", "********", "alice@example.test"];
+
+const PAGES: Record<string, string> = { "/names": NAMES_PAGE, "/closed": CLOSED_PAGE };
 
 let server: http.Server;
 let base: string;
@@ -75,7 +94,7 @@ beforeAll(async () => {
       res.writeHead(204).end();
       return;
     }
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(u.pathname === "/names" ? NAMES_PAGE : PAGE);
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(PAGES[u.pathname] ?? PAGE);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -123,7 +142,8 @@ describe("screenshotMasked", () => {
   let browser: Browser;
 
   beforeAll(async () => {
-    browser = await chromium.launch({ headless: true });
+    // A frame of another site then has a process of its own, as in a person's browser.
+    browser = await chromium.launch({ headless: true, args: ["--site-per-process"] });
   }, 60_000);
 
   afterAll(async () => {
@@ -144,6 +164,84 @@ describe("screenshotMasked", () => {
       expect(buf.length).toBeGreaterThan(0);
       expect(during).toEqual(MASKED);
       expect(await page.$$eval("input", (els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(ORIGINAL);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it("masks fields in closed shadow roots, and puts them back, also in a frame that has been to another site since", async () => {
+    const page = await browser.newPage();
+    const values = () =>
+      Promise.all(
+        page.frames().map((frame) =>
+          frame.evaluate(() => (window as unknown as { roots: ShadowRoot[] }).roots.flatMap((r) => Array.from(r.querySelectorAll("input, textarea"), (e) => (e as HTMLInputElement).value))),
+        ),
+      );
+    try {
+      await page.goto(`${base}/closed`);
+      const before = [["hunter2-REAL", "Springfield", "key-9f8e7d", "code-55aa"]];
+      const shot = page.screenshot.bind(page);
+      let during: string[][] = [];
+      page.screenshot = (async (o?: Parameters<typeof shot>[0]) => {
+        during = await values();
+        return shot(o);
+      }) as typeof page.screenshot;
+      const masked = [["********", "Springfield", "********", "********"]];
+      for (const again of [false, true]) {
+        if (again) {
+          // In the site of the page around it the frame has no process of its own, and the connection to it ends.
+          for (const host of ["127.0.0.1", "localhost"]) {
+            await page.evaluate(
+              (to) =>
+                new Promise((loaded) => {
+                  const frame = document.querySelectorAll("iframe")[1]!;
+                  frame.onload = loaded;
+                  frame.src = `//${to}:${location.port}/closed?again`;
+                }),
+              host,
+            );
+          }
+        }
+        expect(await values()).toEqual([...before, ...before, ...before]);
+        await screenshotMasked(page, { type: "png" });
+        expect(during).toEqual([...masked, ...masked, ...masked]);
+        expect(await values()).toEqual([...before, ...before, ...before]);
+      }
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
+  it("leaves a page that is offline offline", async () => {
+    const context = await browser.newContext();
+    try {
+      const page = await context.newPage();
+      await page.goto(`${base}/closed`);
+      await page.evaluate(() => addEventListener("online", () => (document.title = "Back online")));
+      await context.setOffline(true);
+      for (let i = 0; i < 2; i++) await screenshotMasked(page, { type: "png" });
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => [navigator.onLine, document.title])).toEqual([false, "Components"]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  it("masks a field that was filled from the password store, whatever it is called", async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(`${base}/form`);
+      await page.$eval("#user", (e, marker) => e.setAttribute(marker, ""), SECRET_FIELD_MARKER);
+      const shot = page.screenshot.bind(page);
+      let during = "";
+      page.screenshot = (async (o?: Parameters<typeof shot>[0]) => {
+        during = await page.inputValue("#user");
+        return shot(o);
+      }) as typeof page.screenshot;
+      await screenshotMasked(page, { type: "png" });
+      expect(during).toBe("********");
+      expect(await page.inputValue("#user")).toBe("alice@example.test");
+      expect((await extractDomSummary(page)).outline).not.toContain("alice@example.test");
     } finally {
       await page.close();
     }

@@ -9,7 +9,8 @@
  *     CircleCI legacy reporters. One <testcase> per (scenario × persona);
  *     status="fail" emits <failure>, "pass_with_issues" emits <error>.
  *   - SARIF 2.1.0 (audit.sarif) — GitHub Security tab + Code Scanning
- *     (Advanced Security) + GitLab SAST. One result per issue, with
+ *     (Advanced Security) + GitLab SAST. One result per issue and per
+ *     step that did not pass without one, with
  *     severity-mapped `level`, ruleId derived from dimension, and
  *     properties carrying score/cost so downstream tools can filter.
  *   - JSONL (audit.jsonl) — one record per line for streaming consumers
@@ -26,11 +27,14 @@
  * never leak through alternate serialisations.
  */
 
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import type { AuditRun, Issue, ScenarioRunResult } from "./types.js";
 import { redactDeep, buildRedactPatterns } from "./secrets.js";
 import { findWcagCriterion, wcagHelpUrl, wcagSarifRuleId } from "./wcag.js";
+import { stepProblems } from "./step-problems.js";
 import { getPackageVersion } from "./version.js";
 import { isUnitScored, NOT_SCORED_TEXT } from "./unit-score.js";
 
@@ -62,12 +66,17 @@ function applyRedaction(audit: AuditRun): AuditRun {
 // XML escaping helper (used by JUnit writer)
 // ─────────────────────────────────────────────────────────────
 
+// eslint-disable-next-line no-control-regex
+const NOT_ALLOWED_IN_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|\p{Cs}/gu;
+
 /**
  * Escape a string for safe inclusion in XML attribute or text content.
- * Covers the five XML special characters per the XML 1.0 spec section 2.4.
+ * Covers the five XML special characters per the XML 1.0 spec section 2.4,
+ * and leaves out terminal colours and the characters XML does not allow at
+ * all, escaped or not: with one of them in it, a CI server refuses the file.
  */
 export function escapeXml(s: string): string {
-  return String(s).replace(/[&<>"']/g, (c) => {
+  return stripVTControlCharacters(String(s)).replace(NOT_ALLOWED_IN_XML, "").replace(/[&<>"']/g, (c) => {
     switch (c) {
       case "&":
         return "&amp;";
@@ -97,7 +106,8 @@ export function escapeXml(s: string): string {
  * (scenario × persona) audit unit inside it. `pass_with_issues` is
  * surfaced as a `<failure>` with `type="warning"` so the pipeline can
  * choose to fail or warn based on its own policy. `fail` becomes
- * `<failure>` with `type="error"`.
+ * `<failure>` with `type="error"`. A planned unit that did not run is a
+ * `<skipped>` testcase with the reason.
  */
 export function writeJunitXmlReport(
   inputAudit: AuditRun,
@@ -118,8 +128,11 @@ export function renderJunitXml(audit: AuditRun): string {
     if (!bySc.has(r.scenario_id)) bySc.set(r.scenario_id, []);
     bySc.get(r.scenario_id)!.push(r);
   }
+  const notRun = audit.not_run ?? [];
+  for (const unit of notRun) if (!bySc.has(unit.scenario_id)) bySc.set(unit.scenario_id, []);
+  const skippedAttribute = (count: number): string => (count > 0 ? ` skipped="${count}"` : "");
 
-  const totalTests = audit.results.length;
+  const totalTests = audit.results.length + notRun.length;
   const totalFails = audit.summary.fail;
   const totalWarns = audit.summary.pass_with_issues;
   const totalTimeSec = (audit.duration_ms / 1000).toFixed(3);
@@ -127,11 +140,12 @@ export function renderJunitXml(audit: AuditRun): string {
   const lines: string[] = [];
   lines.push('<?xml version="1.0" encoding="UTF-8"?>');
   lines.push(
-    `<testsuites name="${escapeXml(audit.project_name)}" tests="${totalTests}" failures="${totalFails + totalWarns}" errors="0" time="${totalTimeSec}">`,
+    `<testsuites name="${escapeXml(audit.project_name)}" tests="${totalTests}" failures="${totalFails + totalWarns}"${skippedAttribute(notRun.length)} errors="0" time="${totalTimeSec}">`,
   );
 
   for (const [scId, results] of bySc) {
-    const scName = results[0]?.scenario_name ?? scId;
+    const skipped = notRun.filter((unit) => unit.scenario_id === scId);
+    const scName = (results[0] ?? skipped[0])?.scenario_name ?? scId;
     const suiteFails = results.filter((r) => r.status === "fail").length;
     const suiteWarns = results.filter(
       (r) => r.status === "pass_with_issues",
@@ -141,7 +155,7 @@ export function renderJunitXml(audit: AuditRun): string {
     ).toFixed(3);
 
     lines.push(
-      `  <testsuite name="${escapeXml(scName)}" tests="${results.length}" failures="${suiteFails + suiteWarns}" errors="0" time="${suiteTime}" timestamp="${escapeXml(audit.started_at)}">`,
+      `  <testsuite name="${escapeXml(scName)}" tests="${results.length + skipped.length}" failures="${suiteFails + suiteWarns}"${skippedAttribute(skipped.length)} errors="0" time="${suiteTime}" timestamp="${escapeXml(audit.started_at)}">`,
     );
 
     for (const r of results) {
@@ -170,6 +184,14 @@ export function renderJunitXml(audit: AuditRun): string {
       lines.push(`    </testcase>`);
     }
 
+    for (const unit of skipped) {
+      lines.push(
+        `    <testcase classname="${escapeXml(scName)}" name="${escapeXml(unit.persona_display_name)}" time="0.000">`,
+        `      <skipped message="${escapeXml(unit.reason)}"/>`,
+        `    </testcase>`,
+      );
+    }
+
     lines.push(`  </testsuite>`);
   }
 
@@ -186,21 +208,40 @@ function summarizeIssuesForFailure(r: ScenarioRunResult): {
   summary: string;
   detail: string;
 } {
-  if (r.issues.length === 0) {
+  const steps = stepProblems(r);
+  if (r.issues.length === 0 && steps.length === 0) {
     return {
       summary: r.status === "fail" ? "Audit failed" : "Audit warned",
       detail: `Score: ${unitScoreText(r)}`,
     };
   }
-  const top = r.issues[0]!;
-  const summary = `[${top.severity.toUpperCase()}] ${top.description}`;
-  const detail = r.issues
-    .map(
-      (i, idx) =>
-        `${idx + 1}. [${i.severity.toUpperCase()}] ${i.description}\n   → ${i.recommendation}`,
-    )
+  // What failed the unit: a critical issue, then a failed step.
+  const top = r.issues.find((i) => i.severity === "critical") ?? (steps.some((s) => s.status === "fail") ? undefined : r.issues[0]);
+  const step = steps.find((s) => s.status === "fail") ?? steps[0];
+  const summary = top ? `[${top.severity.toUpperCase()}] ${top.description}` : (step?.text ?? "");
+  const detail = [
+    ...r.issues.map((i) => `[${i.severity.toUpperCase()}] ${i.description}\n   → ${i.recommendation}`),
+    ...steps.map((s) => s.text),
+  ]
+    .map((text, idx) => `${idx + 1}. ${text}`)
     .join("\n");
   return { summary, detail };
+}
+
+const FAILED_STEP = "failed_step";
+
+/** A unit's issues, and its steps that did not pass without one as issues, for formats that list one finding at a time. */
+function findingsOf(r: ScenarioRunResult): Issue[] {
+  return [
+    ...r.issues,
+    ...stepProblems(r).map((s): Issue => ({
+      severity: s.status === "fail" ? "high" : "medium",
+      step_id: s.step_id,
+      dimension: FAILED_STEP,
+      description: s.text,
+      recommendation: "Open audit.html for the screenshot of this step.",
+    })),
+  ];
 }
 
 function renderSystemOut(r: ScenarioRunResult): string {
@@ -264,9 +305,10 @@ interface SarifResult {
   locations?: Array<{
     physicalLocation: {
       artifactLocation: { uri: string };
-      region?: { startLine: number };
+      region: { startLine: number };
     };
   }>;
+  partialFingerprints: { primaryLocationLineHash: string };
   properties: {
     severity: string;
     scenario_id: string;
@@ -317,13 +359,28 @@ interface SarifDocument {
   }>;
 }
 
+/**
+ * What GitHub knows a finding by from one upload to the next. Without it,
+ * each run's findings are new alerts next to the old ones. The upload action
+ * makes one from the source file, and a page has none.
+ *
+ * `seen` numbers findings that are the same in everything, as GitHub's own do.
+ */
+function fingerprint(ruleId: string, uri: string, description: string, seen: Map<string, number>): string {
+  const hash = createHash("sha256").update(JSON.stringify([ruleId, uri, description])).digest("hex").slice(0, 16);
+  const count = (seen.get(hash) ?? 0) + 1;
+  seen.set(hash, count);
+  return `${hash}:${count}`;
+}
+
 export function renderSarif(audit: AuditRun, tool: SarifToolDriver = defaultTool()): SarifDocument {
   const results: SarifResult[] = [];
   const ruleMap = new Map<string, SarifRule>();
+  const seen = new Map<string, number>();
 
   for (const r of audit.results) {
     const locUri = `audit/${r.scenario_id}/${r.persona_id}`;
-    for (const issue of r.issues) {
+    for (const issue of findingsOf(r)) {
       const ruleId = ruleIdForIssue(issue);
       if (!ruleMap.has(ruleId)) {
         ruleMap.set(ruleId, buildRule(ruleId, issue));
@@ -336,9 +393,14 @@ export function renderSarif(audit: AuditRun, tool: SarifToolDriver = defaultTool
           {
             physicalLocation: {
               artifactLocation: { uri: locUri },
+              // GitHub requires a line, and a page has none.
+              region: { startLine: 1 },
             },
           },
         ],
+        partialFingerprints: {
+          primaryLocationLineHash: fingerprint(ruleId, locUri, findingKey(issue), seen),
+        },
         properties: {
           severity: issue.severity,
           scenario_id: r.scenario_id,
@@ -379,6 +441,11 @@ export function renderSarif(audit: AuditRun, tool: SarifToolDriver = defaultTool
   };
 }
 
+/** What stays the same when the finding is found again: of a step not its reason, which can hold a count or a time. */
+function findingKey(issue: Issue): string {
+  return issue.dimension === FAILED_STEP ? `step ${issue.step_id}` : issue.description;
+}
+
 function ruleIdForIssue(issue: Issue): string {
   // WCAG-attributed accessibility issues route to a per-criterion
   // SARIF ruleId (`wcag/1-4-3`, `wcag/2-1-1`, etc) so GitHub Code
@@ -416,7 +483,7 @@ function buildRule(ruleId: string, issue: Issue): SarifRule {
         },
         // Top-level helpUri + help.markdown render in GitHub Code
         // Scanning's issue detail panel as a "View documentation" link +
-        // an inline expandable help section. Verified manually via
+        // an inline expandable help section. How to look at it there:
         // docs/integration/sarif-upload-verified.md.
         helpUri,
         help: {
@@ -508,7 +575,7 @@ export function renderJsonLines(audit: AuditRun): string[] {
 
 /**
  * Render GitHub Actions workflow-command lines for every issue in the
- * audit. Each line follows the `::level file=...,title=...::message`
+ * audit, and every step that did not pass without one. Each line follows the `::level file=...,title=...::message`
  * shape that GitHub Actions parses to attach inline annotations to PR
  * diffs and surface them in the workflow run summary.
  *
@@ -533,7 +600,7 @@ export function writeGithubAnnotationsReport(
 export function renderGithubAnnotations(audit: AuditRun): string[] {
   const lines: string[] = [];
   for (const r of audit.results) {
-    for (const issue of r.issues) {
+    for (const issue of findingsOf(r)) {
       const level = SEVERITY_LEVELS[issue.severity].gha;
       const file = `audit/${r.scenario_id}/${r.persona_id}`;
       const title = `[${issue.severity.toUpperCase()}] ${r.scenario_name} × ${r.persona_display_name}`;

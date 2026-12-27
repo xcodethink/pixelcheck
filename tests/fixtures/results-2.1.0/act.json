@@ -1,0 +1,100 @@
+{
+  "schema_version": "2.1.0",
+  "url_input": "http://127.0.0.1:3000/",
+  "url_final": "http://127.0.0.1:3000/x",
+  "title": "Archive sample",
+  "started_at": "2026-12-26T10:52:32.394Z",
+  "finished_at": "2026-12-26T10:52:34.815Z",
+  "status": "ok",
+  "engine": "playwright",
+  "steps": [
+    {
+      "index": 0,
+      "type": "click",
+      "status": "ok",
+      "duration_ms": 36,
+      "cost_usd": 0
+    }
+  ],
+  "dom": {
+    "interactive_count": 1,
+    "headings": [
+      "h1: Sample"
+    ],
+    "summary": "[Headings]\nh1: Sample\n\n[Interactive Elements] (1)\n<a href=\"http://127.0.0.1:3000/x\"> \"Next\""
+  },
+  "console": {
+    "errors_count": 0,
+    "errors": []
+  },
+  "screenshot": {
+    "path": "/home/user/.pixelcheck/acts/2026-12-26T10-52-32-395Z-8bee55/screenshot.png",
+    "sha256": "6e014c8d2e0ed3baec5928d53c16b84119f52bce1129d9afb0448d212d723680",
+    "bytes": 8274,
+    "width": 1280,
+    "height": 800
+  },
+  "layout": {
+    "viewport_width": 1280,
+    "scroll_width": 1280,
+    "horizontal_overflow": false
+  },
+  "persona_id": "act-default-desktop",
+  "artifacts_dir": "/home/user/.pixelcheck/acts/2026-12-26T10-52-32-395Z-8bee55",
+  "cost_usd": 0,
+  "duration_ms": 2421,
+  "diagnostics": {
+    "collected_at": "always",
+    "popups": [],
+    "network": {
+      "request_count": 2,
+      "failure_count": 0,
+      "requests": [
+        {
+          "url": "http://127.0.0.1:3000/",
+          "method": "GET",
+          "resource_type": "document",
+          "status": 200,
+          "duration_ms": 1,
+          "size_bytes": 94,
+          "from_cache": false
+        },
+        {
+          "url": "http://127.0.0.1:3000/x",
+          "method": "GET",
+          "resource_type": "document",
+          "status": 200,
+          "duration_ms": 0,
+          "size_bytes": 94,
+          "from_cache": false
+        }
+      ],
+      "failures": []
+    },
+    "cookies": [],
+    "storage": {
+      "local_storage": {},
+      "session_storage": {},
+      "local_storage_keys": 0,
+      "session_storage_keys": 0
+    },
+    "performance": {
+      "lcp_ms": 8,
+      "cls": 0,
+      "inp_ms": null,
+      "fcp_ms": 8,
+      "ttfb_ms": 0.5,
+      "dom_content_loaded_ms": 7.100000023841858,
+      "load_ms": 7.100000023841858,
+      "resources": {
+        "total": 0,
+        "script": 0,
+        "stylesheet": 0,
+        "image": 0,
+        "xhr_or_fetch": 0
+      },
+      "transfer_bytes": 0,
+      "window_ms": 1442.300000011921
+    }
+  }
+}

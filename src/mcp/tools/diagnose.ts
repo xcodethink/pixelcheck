@@ -1,5 +1,5 @@
 /**
- * `diagnose` — PR-E preset: holistic page-health diagnosis (ADR-034).
+ * `diagnose` preset: holistic page-health diagnosis (ADR-034).
  *
  * Single-call commercial-grade audit entry-point. The MCP wrapper:
  *   1. Translates incoming JSON args into DiagnoseOptions.
@@ -10,7 +10,11 @@
  *      output, and computes the overall health score).
  *   4. Stamps a JSON ToolResult (envelope) for the dispatcher.
  *
- * Cost band: ~$0.02-0.04 per call (1 visual-scoring vision call inside
+ * Who judges (`judge_by`): with an API key a vision model; without one the
+ * reply is a `JudgementRequest`, and the AI that called sends its answer in
+ * a second call (judgement-reply.ts).
+ *
+ * Cost band with a model: ~$0.02-0.04 per call (1 visual-scoring vision call inside
  * see + 1 diagnose vision call). Cacheable so repeated calls on the
  * same URL reuse the prior diagnosis until the cache TTL expires.
  *
@@ -19,9 +23,15 @@
  * tool call in `withCostRun`, so per-run counters stay correct.
  */
 
+import { whoJudges } from "../../core/judgement/request.js";
+import { openJudgement } from "../../core/judgement/store.js";
 import {
+  answerDiagnose,
   diagnose,
+  requestDiagnose,
+  type DiagnoseMaterial,
   type DiagnoseOptions,
+  type DiagnoseResult,
 } from "../../core/primitives/diagnose.js";
 import type { WaitFor } from "../../core/primitives/see.js";
 import {
@@ -29,89 +39,40 @@ import {
   type JudgeRubricKind,
   type JudgeCriterionSpec,
 } from "../../core/result-schema.js";
-import { stampedTextResult, type ToolResult } from "../result.js";
-import { pageStatusNotice } from "../page-status-notice.js";
+import {
+  followUpReply,
+  isFollowUp,
+  JUDGEMENT_ARGS,
+  refuseLoneAnswer,
+  requestReply,
+  savedAs,
+  withoutPage,
+} from "../judgement-reply.js";
+import { WAIT_ARG } from "../job-calls.js";
+import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
+import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { loadPersonaHints, withPersonaNotice } from "../helpers.js";
+import { DESCRIBED_IN, undescribedArgs, CACHE_ARGS, CRITERIA_ITEMS, CRITERIA_SHOWN, HEADLESS_ARG, LOADING_ARGS, MODEL_ARG, VIEWER_ARGS } from "../page-args.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
   type: "object",
   properties: {
-    url: {
-      type: "string",
-      description:
-        "The URL to diagnose. Required. The primitive captures the page (with eager visual scoring), reads every diagnostics dimension (performance / network / popups / cookies / storage / visual), and asks an LLM to produce a structured commercial-grade diagnosis.",
-    },
-    persona: {
-      type: "string",
-      description:
-        "Optional persona id (list_personas shows them). Drives viewport / locale / timezone for the upstream capture. If omitted, diagnose uses 1280x800 / en-US / UTC.",
-    },
-    viewport_width: { type: "number", description: "Viewport width in pixels. Used only together with viewport_height; overrides the persona's viewport." },
-    viewport_height: { type: "number", description: "Viewport height in pixels. Used only together with viewport_width; overrides the persona's viewport." },
-    timeout_ms: {
-      type: "number",
-      description: "Per-navigation timeout. Default 30000.",
-    },
-    wait_for: {
-      type: "string",
-      description:
-        "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
-    },
-    headless: {
-      type: "boolean",
-      description:
-        "Run headless. Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
-    },
-    model: {
-      type: "string",
-      description:
-        "LLM model id used for the diagnosis vision call. Default 'claude-sonnet-4-6'. Must be a key in the cost-guard PRICING table.",
-    },
+    url: { type: "string" },
+    ...undescribedArgs({ ...JUDGEMENT_ARGS, model: MODEL_ARG }),
+    ...undescribedArgs({ ...VIEWER_ARGS, ...LOADING_ARGS, ...CACHE_ARGS }),
+    headless: HEADLESS_ARG,
     visual_rubrics: {
       type: "array",
-      description:
-        "Built-in rubrics for the upstream visualScoring='eager' call. Default ['aesthetic']. Allowed values: 'aesthetic', 'dark_pattern', 'custom'.",
+      description: "For its looks: as `rubrics` in `judge`.",
       items: { type: "string", enum: ["aesthetic", "dark_pattern", "custom"] },
     },
-    visual_custom_criteria: {
-      type: "array",
-      description:
-        "Caller-supplied custom criteria forwarded to the upstream visual scoring call. Each must include id (snake_case), label, description.",
-      items: {
-        type: "object",
-        properties: {
-          id: { type: "string" },
-          label: { type: "string" },
-          description: { type: "string" },
-        },
-        required: ["id", "label", "description"],
-      },
-    },
-    visual_model: {
-      type: "string",
-      description:
-        "Vision model id used for the upstream visual scoring call. Default: same as `model`.",
-    },
-    cache: {
-      type: "boolean",
-      description:
-        "Result cache. Default true, except for localhost and private network addresses (a dev server changes between calls), which are cached only when this is true. A cached reply starts with `cache` (`hit: true`, `age_ms`): it describes the page as it was then. Set false to bypass for one call.",
-    },
-    cache_bust: {
-      type: "boolean",
-      description:
-        "Force a fresh compute, but still write the new result to the cache. Default false.",
-    },
-    cache_ttl_ms: {
-      type: "number",
-      description:
-        "Per-call cache TTL override (ms). Default: AUDIT_RESULT_CACHE_TTL_MS env or 24h.",
-    },
+    visual_custom_criteria: { type: "array", items: CRITERIA_ITEMS },
+    visual_model: { type: "string", description: "For its looks. Default: `model`." },
+    ...WAIT_ARG,
   },
-  required: ["url"],
 };
 
 const KNOWN_WAIT_LITERALS = new Set(["load", "domcontentloaded", "networkidle"]);
@@ -154,7 +115,16 @@ function asCustomCriteria(
   return out.length > 0 ? out : undefined;
 }
 
-async function handler(args: Record<string, unknown>): Promise<ToolResult> {
+/** The reply to an answer: the checked findings and scores, without what the caller already has. */
+function answeredReply(result: DiagnoseResult): ToolResult {
+  const { executive_summary, findings, dropped_findings, ...page } = withoutPage(result);
+  const reply = { ...markPageText(page), executive_summary, findings, dropped_findings };
+  return withNotice(stampedTextResult("DiagnoseResult", DiagnoseResultSchema, reply), savedAs(result, "diagnose.json"));
+}
+
+async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
+  if (isFollowUp("diagnose", args)) return followUpReply("diagnose", args, answerDiagnose, answeredReply);
+  refuseLoneAnswer("diagnose", args);
   const url = asString(args.url);
   if (!url) {
     throw new Error("diagnose: `url` is required");
@@ -163,7 +133,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   await assertSafeUrlResolved(url);
 
   const personaId = asString(args.persona);
-  const { hints: persona } = await loadPersonaHints(personaId);
+  const { hints: persona } = await loadPersonaHints(personaId, args.network_profile);
 
   const opts: DiagnoseOptions = {
     url,
@@ -185,27 +155,37 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const h = typeof args.viewport_height === "number" ? args.viewport_height : undefined;
   if (w && h) opts.viewport = { width: w, height: h };
 
+  if (whoJudges(args.judge_by) === "caller") {
+    const asked = await requestDiagnose(opts);
+    if ("judgement_id" in asked) {
+      const { subject } = openJudgement<DiagnoseMaterial>("diagnose", asked.judgement_id).material;
+      return withNotice(await requestReply(asked, args.image_part), pageNotice({ ...subject, status: "ok" }));
+    }
+    return stampedTextResult("DiagnoseResult", DiagnoseResultSchema, markPageText(asked));
+  }
   const result = await diagnose(opts);
-  return withNotice(stampedTextResult("DiagnoseResult", DiagnoseResultSchema, markPageText(result)), pageStatusNotice(result));
+  return withNotice(stampedTextResult("DiagnoseResult", DiagnoseResultSchema, markPageText(result)), pageNotice(result));
 }
 
-export const diagnoseTool: ToolDefinition = {
+export const diagnoseTool: ToolDefinition<ToolContent> = {
   name: "diagnose",
   description:
-    "Holistic page-health diagnosis (ADR-034 / Phase 0 entrypoint). Captures a URL with eager visual scoring, reads every diagnostics dimension (performance / network / popups / cookies / storage / visual), and produces a commercial-grade structured report: per-finding severity + dimension + confidence + evidence_refs (cited diagnostics paths) + standards_mapping (Core Web Vitals, WCAG, OWASP, GDPR), a 0-100 overall_health_score, per-dimension drill-down scores, and a CTO-readable executive_summary. 2 vision calls per invocation (visual scoring + diagnosis). Needs ANTHROPIC_API_KEY.",
+    "Find what is wrong with one page, why, and how to fix it: findings with severity, evidence and the standard they break (Core Web Vitals, WCAG, OWASP, GDPR), from its speed, network, cookies, storage and looks, and a health score from 0 to 100. Loads the page 3 times, to time it. No API key: you are the judge. The reply (status awaiting_judgement) has the images, the measurements and an answer_format; look, then tell your user, or call again with judgement_id and answer to have it checked, scored and saved. With ANTHROPIC_API_KEY a vision model judges." +
+    DESCRIBED_IN("see", "judge"),
+  shownArgs: { visual_custom_criteria: { ...CRITERIA_SHOWN, description: `For its looks. ${CRITERIA_SHOWN.description}` } },
   kind: "preset",
   resultSchema: "DiagnoseResult",
   cacheable: true,
   costEstimateUsd: {
     typical: 0.03,
-    min: 0.02,
+    min: 0,
     max: 0.08,
     unit: "per_call",
     notes:
-      "2 vision calls per invocation: 1 for upstream visualScoring='eager' (~$0.005-0.02), 1 for the diagnosis itself (~$0.01-0.06). result cache always engaged (key includes url + persona + visual rubrics + model).",
+      "Free when the caller judges. With a key, 2 vision calls per invocation: 1 for upstream visualScoring='eager' (~$0.005-0.02), 1 for the diagnosis itself (~$0.01-0.06). result cache always engaged (key includes url + persona + visual rubrics + model).",
   },
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
-  requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
+  requires: { apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
   handler: withPersonaNotice(handler),
 };

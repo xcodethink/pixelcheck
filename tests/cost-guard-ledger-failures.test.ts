@@ -32,6 +32,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...actual,
     renameSync: vi.fn(actual.renameSync),
+    writeFileSync: vi.fn(actual.writeFileSync),
     openSync: vi.fn(actual.openSync),
     fsyncSync: vi.fn(actual.fsyncSync),
     readFileSync: vi.fn(actual.readFileSync),
@@ -44,6 +45,8 @@ const { CostGuard, BudgetExceededError, COST_LEDGER_SCHEMA_VERSION } = await imp
 // Loaded here, not inside a test: loading the MCP server takes seconds on a
 // slow machine, and inside a test that time counts toward its 5 s limit.
 const { thrownToolError } = await import("../src/mcp/server.js");
+const { chargedCall } = await import("../src/core/charged-call.js");
+const { _setCostGuardForTests, withCostRun } = await import("../src/core/cost-guard.js");
 const { describeError } = await import("../src/core/error-text.js");
 
 const SONNET = "claude-sonnet-4-6"; // $3 in / $15 out per 1M tokens
@@ -57,6 +60,7 @@ const NEXT_DAY = new Date("2026-04-29T10:00:00Z");
 
 const realRename = vi.mocked(fs.renameSync).getMockImplementation()!;
 const realRead = vi.mocked(fs.readFileSync).getMockImplementation()!;
+const realWrite = vi.mocked(fs.writeFileSync).getMockImplementation()!;
 
 let dir: string;
 
@@ -74,6 +78,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.mocked(fs.renameSync).mockImplementation(realRename);
   vi.mocked(fs.readFileSync).mockImplementation(realRead);
+  vi.mocked(fs.writeFileSync).mockImplementation(realWrite);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -191,6 +196,122 @@ describe("CostGuard — spend the ledger could not be written", () => {
 
     expect(() => guard.checkBudget()).not.toThrow();
     expect(guard.snapshot().today.usd).toBe(0);
+  });
+});
+
+describe("CostGuard — a ledger that can be written again", () => {
+  const daysIn = (ledgerPath: string): Record<string, { usd: number; input_tokens: number }> =>
+    (JSON.parse(fs.readFileSync(ledgerPath, "utf-8")) as { days: Record<string, { usd: number; input_tokens: number }> }).days;
+
+  /** The disk is full for whatever is written to an open file, as the ledger is. */
+  function fillDisk(): void {
+    vi.mocked(fs.writeFileSync).mockImplementation((file, ...rest) => {
+      if (typeof file === "number") {
+        throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+      }
+      return realWrite(file, ...rest);
+    });
+  }
+  const freeDisk = (): void => void vi.mocked(fs.writeFileSync).mockImplementation(realWrite);
+
+  it("gets the spend it missed with the next call, once", () => {
+    const ledgerPath = path.join(dir, "ledger.json");
+    const guard = guardAt(ledgerPath, 100);
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+
+    fillDisk();
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+    expect(daysIn(ledgerPath)["2026-04-28"]!.usd).toBeCloseTo(CALL_USD, 9);
+    expect(guard.snapshot().today.usd).toBeCloseTo(3 * CALL_USD, 9);
+
+    freeDisk();
+    expect(guard.recordUsage(SONNET, CALL_IN, CALL_OUT).dailyUsd).toBeCloseTo(4 * CALL_USD, 9);
+    expect(daysIn(ledgerPath)["2026-04-28"]).toMatchObject({ input_tokens: 4 * CALL_IN });
+    expect(daysIn(ledgerPath)["2026-04-28"]!.usd).toBeCloseTo(4 * CALL_USD, 9);
+
+    // Another process now sees all of it, and nothing is counted twice.
+    expect(guardAt(ledgerPath, 100).snapshot().today.usd).toBeCloseTo(4 * CALL_USD, 9);
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+    expect(daysIn(ledgerPath)["2026-04-28"]!.usd).toBeCloseTo(5 * CALL_USD, 9);
+  });
+
+  it("gets it under the day it was spent, also after midnight", () => {
+    const ledgerPath = path.join(dir, "ledger.json");
+    let now = FIXED_NOW;
+    const guard = guardAt(ledgerPath, 100, () => now);
+    fillDisk();
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+    now = NEXT_DAY;
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+    expect(guard.snapshot().today.usd).toBeCloseTo(CALL_USD, 9);
+
+    freeDisk();
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+
+    expect(daysIn(ledgerPath)["2026-04-28"]!.usd).toBeCloseTo(CALL_USD, 9);
+    expect(daysIn(ledgerPath)["2026-04-29"]!.usd).toBeCloseTo(2 * CALL_USD, 9);
+  });
+
+  it("is not left with a half-written file next to it, and a later failure is reported again", () => {
+    const ledgerPath = path.join(dir, "ledger.json");
+    const guard = guardAt(ledgerPath, 100);
+    fillDisk();
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+    expect(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect(ledgerWriteWarnings()).toHaveLength(1);
+
+    freeDisk();
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+    fillDisk();
+    guard.recordUsage(SONNET, CALL_IN, CALL_OUT);
+    expect(ledgerWriteWarnings()).toHaveLength(2);
+  });
+});
+
+describe("model calls when the folder of the ledger is read-only", () => {
+  // Windows ignores the permissions of a folder, and root may write anywhere.
+  const enforced = process.platform !== "win32" && process.getuid?.() !== 0;
+  let folder: string;
+
+  beforeEach(() => {
+    folder = path.join(dir, "home");
+    fs.mkdirSync(folder);
+  });
+  afterEach(() => {
+    _setCostGuardForTests(null);
+    fs.chmodSync(folder, 0o700);
+  });
+
+  it.runIf(enforced)("give their answer and their cost, count toward the limit, and stop at it", async () => {
+    const guard = guardAt(path.join(folder, "ledger.json"), 0.05);
+    _setCostGuardForTests(guard);
+    fs.chmodSync(folder, 0o500);
+    const send = vi.fn(async () => ({ text: "answer", usage: { input_tokens: CALL_IN, output_tokens: CALL_OUT } }));
+    const call = () => chargedCall({ model: SONNET, max_tokens: 10, messages: [{ role: "user", content: "hi" }] }, send);
+
+    const costs: number[] = [];
+    await withCostRun(async () => {
+      for (let i = 0; i < 3; i++) {
+        const { response, costUsd } = await call();
+        expect(response.text).toBe("answer");
+        costs.push(costUsd);
+      }
+      // $0.054 of $0.05: the third call crossed the limit, and the fourth is not sent.
+      await expect(call()).rejects.toMatchObject({ name: "BudgetExceededError", kind: "daily-usd" });
+    });
+
+    expect(costs.map((usd) => Number(usd.toFixed(6)))).toEqual([CALL_USD, CALL_USD, CALL_USD]);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(guard.snapshot().today.usd).toBeCloseTo(3 * CALL_USD, 9);
+    expect(fs.readdirSync(folder)).toEqual([]);
+    expect(ledgerWriteWarnings()).toHaveLength(1);
+
+    // Writable again: all of it is on file with the next call that is recorded.
+    fs.chmodSync(folder, 0o700);
+    expect(() => guard.recordUsage(SONNET, CALL_IN, CALL_OUT)).toThrow(BudgetExceededError);
+    const onFile = JSON.parse(fs.readFileSync(path.join(folder, "ledger.json"), "utf-8")) as { days: Record<string, { usd: number }> };
+    expect(onFile.days["2026-04-28"]!.usd).toBeCloseTo(4 * CALL_USD, 9);
   });
 });
 
