@@ -113,7 +113,7 @@ describe("judge without a key", () => {
     expect(second.isError).toBeUndefined();
     const result = json(second);
     expect(JudgeResultSchema.safeParse(result).error).toBeUndefined();
-    expect(result).toMatchObject({ status: "ok", model: "caller", cost_usd: 0, overall_score: 7, dom: null, console: null });
+    expect(result).toMatchObject({ status: "ok", model: "caller", cost_usd: 0, overall_score: 7, dom: null, console: null, criteria: [] });
     expect(result.diagnostics).toBeUndefined();
     const file = path.join(folderOf(asked), "judge.json");
     expect(second.content.map(textOf).slice(1)).toEqual([`Saved with the page's text and measurements: ${file}`]);
@@ -279,7 +279,7 @@ describe("compare, diagnose and extract without a key", () => {
     const result = json(second);
     expect(CompareResultSchema.safeParse(result).error).toBeUndefined();
     const winner = result.first_side as string;
-    expect(result).toMatchObject({ mode: "single_pass", overall_winner: winner, model: "caller", cost_usd: 0 });
+    expect(result).toMatchObject({ mode: "single_pass", overall_winner: winner, model: "caller", cost_usd: 0, criteria: [] });
     const other = winner === "a" ? "b" : "a";
     expect(textOf(second.content[1])).toBe(
       `The first page was side ${winner}, the second side ${other}. Saved with the page's text and measurements: ${path.join(folderOf(asked), "compare.json")}`,
