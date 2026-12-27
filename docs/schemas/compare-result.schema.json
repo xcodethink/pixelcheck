@@ -439,6 +439,9 @@
                       ],
                       "additionalProperties": false
                     },
+                    "may_still_be_loading": {
+                      "type": "boolean"
+                    },
                     "persona_id": {
                       "type": "string"
                     },
@@ -1246,6 +1249,9 @@
                 "evidence"
               ],
               "additionalProperties": false
+            },
+            "may_still_be_loading": {
+              "type": "boolean"
             },
             "artifacts_dir": {
               "type": "string"
@@ -1615,6 +1621,9 @@
                       ],
                       "additionalProperties": false
                     },
+                    "may_still_be_loading": {
+                      "type": "boolean"
+                    },
                     "persona_id": {
                       "type": "string"
                     },
@@ -2422,6 +2431,9 @@
                 "evidence"
               ],
               "additionalProperties": false
+            },
+            "may_still_be_loading": {
+              "type": "boolean"
             },
             "artifacts_dir": {
               "type": "string"

@@ -302,6 +302,7 @@ function compareSide(
     judge: judged,
     screenshot: judged?.screenshot ?? captureToScreenshot(capture),
     ...(problem ? { page_problem: problem } : {}),
+    ...((judged ?? capture)?.may_still_be_loading ? { may_still_be_loading: true } : {}),
     artifacts_dir: judged?.artifacts_dir ?? dir,
   };
 }

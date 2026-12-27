@@ -77,7 +77,7 @@ function withAddressMasked(result: Json): Json {
 const CALLERS_WORDS = ["schema_used", "instruction_used", "selector_used"];
 
 /** What the review of one side of a comparison can share with the side, or with the comparison. */
-const SHARED = ["url_input", "url_final", "title", "screenshot", "page_problem", "rubrics", "criteria", "model"];
+const SHARED = ["url_input", "url_final", "title", "screenshot", "page_problem", "may_still_be_loading", "rubrics", "criteria", "model"];
 
 function isObject(v: unknown): v is Json {
   return typeof v === "object" && v !== null && !Array.isArray(v);

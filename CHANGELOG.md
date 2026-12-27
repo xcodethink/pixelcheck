@@ -602,6 +602,8 @@ lists what changes, first of all that steps in words need
   launch download the browser. They said that there is no build for it.
 - An `act` step that finds no element because the page is busy with a script
   says so. It said that no element matches the selector.
+- `judge` and `compare` with a model say when a page was still loading as it
+  was captured (`may_still_be_loading`), as every other tool does.
 - `compare` fails when the model's reply cannot be read or compares nothing.
   It said "ok" and "tie".
 - `compare` with a model counts a criterion once when the reply lists it

@@ -385,6 +385,8 @@ export interface JudgeSubject {
   console: JudgeResult["console"];
   screenshot: JudgeResult["screenshot"];
   page_problem?: PageProblem;
+  /** Its page was still changing when it was captured. */
+  may_still_be_loading?: true;
   persona_id: string;
   artifacts_dir: string;
 }
@@ -432,7 +434,7 @@ export function judgeSubject(opts: JudgeOptions): JudgeSubject {
 export async function captureSubject(
   subject: JudgeSubject,
   opts: JudgeOptions,
-): Promise<{ screenshot: Buffer; costUsd: number; mayStillBeLoading: boolean }> {
+): Promise<{ screenshot: Buffer; costUsd: number }> {
   if (opts.capture) {
     // Re-read the existing screenshot. judge does not reproduce the
     // capture; it reads the file only when it is a PNG, JPEG or WebP
@@ -443,7 +445,7 @@ export async function captureSubject(
       sha256: crypto.createHash("sha256").update(screenshot).digest("hex"),
       bytes: screenshot.length,
     };
-    return { screenshot, costUsd: 0, mayStillBeLoading: false };
+    return { screenshot, costUsd: 0 };
   }
   const seeOpts: SeeOptions = {
     url: opts.url!,
@@ -468,11 +470,11 @@ export async function captureSubject(
   }
   subject.screenshot = captured.screenshot;
   subject.page_problem = captured.page_problem;
+  if (captured.may_still_be_loading) subject.may_still_be_loading = true;
   return {
     screenshot: fs.readFileSync(captured.screenshot.path),
     // see's own per-call cost (typically 0 here since no goal is set).
     costUsd: captured.cost_usd,
-    mayStillBeLoading: captured.may_still_be_loading === true,
   };
 }
 
@@ -546,6 +548,7 @@ export function judgeResult(subject: JudgeSubject, outcome: JudgeOutcome): Judge
     console: subject.console,
     screenshot: subject.screenshot,
     ...(subject.page_problem ? { page_problem: subject.page_problem } : {}),
+    ...(subject.may_still_be_loading ? { may_still_be_loading: true } : {}),
     persona_id: subject.persona_id,
     artifacts_dir: runDir,
     model,
@@ -636,7 +639,7 @@ export async function requestJudge(opts: JudgeOptions): Promise<JudgementRequest
   const subject = judgeSubject(opts);
   const { criteria } = subject;
   try {
-    const { screenshot, mayStillBeLoading } = await captureSubject(subject, opts);
+    const { screenshot } = await captureSubject(subject, opts);
     const images = await writeImageParts(screenshot, subject.artifacts_dir);
     const answerFormat = judgeAnswerFormat(criteria);
     const material: JudgeMaterial = { subject, images, answer_format: answerFormat, durationMs: Date.now() - t0 };
@@ -652,7 +655,7 @@ export async function requestJudge(opts: JudgeOptions): Promise<JudgementRequest
       answer_format: answerFormat,
       url_final: subject.url_final,
       title: subject.title,
-      ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
+      ...(subject.may_still_be_loading ? { may_still_be_loading: true } : {}),
       ...(subject.page_problem ? { page_problem: subject.page_problem } : {}),
       artifacts_dir: subject.artifacts_dir,
     });

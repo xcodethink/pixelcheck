@@ -61,6 +61,14 @@ describe("a quick comparison", () => {
     expect(result).toMatchObject({ status: "ok", overall_winner: "b", side_a: { page_problem }, cost_usd: 0.01 });
     expect(result.side_b).not.toHaveProperty("page_problem");
   });
+
+  it("says which of the two was still loading", async () => {
+    see.mockImplementation(async ({ url }: { url: string }) => page(url, url.includes("new") ? { may_still_be_loading: true } : {}));
+    const result = await run();
+    expect(CompareResultSchema.safeParse(result).error).toBeUndefined();
+    expect(result.side_b.may_still_be_loading).toBe(true);
+    expect(result.side_a).not.toHaveProperty("may_still_be_loading");
+  });
 });
 
 describe("a double-blind comparison", () => {
@@ -75,6 +83,13 @@ describe("a double-blind comparison", () => {
     expect(result).toMatchObject({ status: "error", error: "compare: side B judge failed: The model declined." });
     expect(result.cost_usd).toBeCloseTo(0.04, 10);
     expect(vision).not.toHaveBeenCalled();
+  });
+
+  it("says which of the two was still loading", async () => {
+    const _judge = vi.fn(async (opts: { url?: string }) => ({ ...judged(true, 0.02), ...(opts.url!.includes("new") ? { may_still_be_loading: true } : {}) }));
+    const result = await run({ mode: "double_blind", _judge: _judge as never });
+    expect(result.side_b.may_still_be_loading).toBe(true);
+    expect(result.side_a).not.toHaveProperty("may_still_be_loading");
   });
 
   it("does not compare a page of which there is no picture", async () => {

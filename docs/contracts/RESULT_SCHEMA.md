@@ -66,7 +66,7 @@ no use to that reader or is in the reply already:
 | `schema_used`, `instruction_used`, `selector_used` | `extract` | always: the call gave them |
 | `diagnostics.visual` | `judge`, and `judge` in each side of a comparison | always: it holds the scores and findings of the result in a second form. `diagnostics` goes too when nothing else is in it |
 | `findings_by_dimension` | `diagnose` | always: each finding names its `dimension` |
-| `url_input`, `url_final`, `title`, `screenshot`, `page_problem`, `rubrics`, `criteria`, `model` | `judge` in each side of a comparison | when the side, or the comparison, says the same |
+| `url_input`, `url_final`, `title`, `screenshot`, `page_problem`, `may_still_be_loading`, `rubrics`, `criteria`, `model` | `judge` in each side of a comparison | when the side, or the comparison, says the same |
 
 Those fields are optional in the published schemas. What went wrong, warnings,
 notices, the fences around page text and the paths of files are never left
@@ -172,8 +172,9 @@ a cluster of other placeholders that are empty or animate, a text such as
 XHR requests are waited for too, but a page that keeps polling is not
 flagged for it.
 
-`may_still_be_loading: true` on `SeeResult`, `ActResult`, `ExtractResult`
-and `DiagnoseResult` means the 3 seconds ran out first, so the capture may
+`may_still_be_loading: true` on `SeeResult`, `ActResult`, `ExtractResult`,
+`DiagnoseResult`, `JudgeResult` and each side of a `CompareResult` means the
+3 seconds ran out first, so the capture may
 be missing content that was still on its way. The call still succeeds. The
 field is absent when the page settled and whenever an explicit `wait_for`
 was given; an explicit value (`load`, `domcontentloaded`, `networkidle`, a

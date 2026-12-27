@@ -1499,6 +1499,7 @@ export const JudgeResultSchema = z.object({
   console: SeeConsoleSchema.nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
   page_problem: PageProblemField,
+  may_still_be_loading: MayStillBeLoadingField,
   persona_id: z.string().optional(),
   artifacts_dir: z.string().optional(),
   model: z.string(),
@@ -1621,6 +1622,7 @@ export const CompareSideSchema = z.object({
   judge: JudgeResultSchema.partial({ url_final: true, title: true, screenshot: true, rubrics: true, criteria: true, model: true }).nullable(),
   screenshot: SeeScreenshotSchema.nullable(),
   page_problem: PageProblemField,
+  may_still_be_loading: MayStillBeLoadingField,
   artifacts_dir: z.string().optional(),
 });
 

@@ -348,6 +348,9 @@
           ],
           "additionalProperties": false
         },
+        "may_still_be_loading": {
+          "type": "boolean"
+        },
         "persona_id": {
           "type": "string"
         },

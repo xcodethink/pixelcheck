@@ -388,6 +388,18 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
     expect(r.schema_version).toBe(RESULT_SCHEMA_VERSION);
   });
 
+  it.each([true, undefined])("says whether the page was still loading (%s)", async (may_still_be_loading) => {
+    const captured = fakeSee({ screenshot_path: path.join(workspace, "loading.png") });
+    const r = await judge({
+      url: "https://example.com",
+      artifactsRoot: workspace,
+      _see: (async (o: Parameters<typeof captured>[0]) => ({ ...(await captured(o)), may_still_be_loading })) as never,
+      _callVision: visionStub(JSON.stringify({ verdicts: [{ criterion_id: "visual_hierarchy", score: 7, rationale: "ok", evidence: [] }], findings: [], summary: null })),
+    });
+    expect(r.status).toBe("ok");
+    expect(r.may_still_be_loading).toBe(may_still_be_loading);
+  });
+
   it("uses pre-existing capture without calling _see", async () => {
     const screenshotPath = path.join(workspace, "preexisting.png");
     fs.writeFileSync(screenshotPath, tinyPng());
