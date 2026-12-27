@@ -45,7 +45,7 @@ const PAGES: Record<string, string> = {
     .cc{position:relative;padding-left:24px} .cc input{position:absolute;opacity:0;z-index:-1} .cc label::before{content:"";position:absolute;left:0;width:16px;height:16px;border:1px solid}</style>${LOG}
     <div style="position:relative"><label><input type=checkbox class=sr onchange="top.log('terms ' + this.checked)"><a href="/late">Our terms</a> are fine</label></div>
     <div class=cc><input type=checkbox id=news onchange="top.log('news ' + this.checked)"><label for=news>Send news</label></div>`,
-  "/form": `<title>Form</title>${LOG}<label>Password <input type=password></label><label>Card number <input name=card value="${SECRETS[1]}"></label>
+  "/form": `<title>Form</title>${LOG}<label>Password <input type=password></label><label>Card number <input value="${SECRETS[1]}"></label>
     <div role=button tabindex=0 draggable=true style="width:200px">Item one</div><div role=group aria-label=Done style="height:80px;border:1px solid" ondragover="event.preventDefault()" ondrop="top.log('dropped')">Done</div>
     <button onclick="document.querySelector('h1').textContent = 'Signed in'">Sign in</button><h1>Form</h1>`,
   "/remind": `<title>Remind</title>${LOG}<label><input type=checkbox onchange="top.log('on')"> Send the reminder to <input value="${PERSON}"></label>`,

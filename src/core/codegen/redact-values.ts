@@ -44,7 +44,7 @@ export class NotWritableError extends Error {
   }
 }
 
-const SECRET_NAME = new RegExp(`${SENSITIVE_FIELD_HINT}|one[-_]?time|verif[a-z]*[-_]?(?:code|number)|confirmation[-_]?code|digit[-_]?code|^cc-|iban`, "i");
+const SECRET_NAME = new RegExp(SENSITIVE_FIELD_HINT, "i");
 const SAFE_WORDS = new RegExp(SAFE_FIELD_WORDS, "gi");
 
 /** Whether what is typed into a field stays out of the code. A field nobody could look at counts as one. */
@@ -52,14 +52,10 @@ export function isSecretField(field: FieldFacts | undefined): boolean {
   return field === undefined || field.sensitive || field.names.some(isSecretName);
 }
 
-/** Whether a name, a label or a question asks for a secret. */
+/** Whether a name, a label or a question asks for a secret. Read as the name of a field is in the page: see {@link SAFE_FIELD_WORDS}. */
 export function isSecretName(name: string): boolean {
-  const words = name
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(SAFE_WORDS, "")
-    .trim()
-    .replace(/\s+/g, "_");
-  return SECRET_NAME.test(words) || SECRET_NAME.test(words.replace(/_/g, ""));
+  const split = name.replace(/\s+/g, "_").replace(/([a-z])([A-Z])/g, "$1\n$2").replace(SAFE_WORDS, "");
+  return SECRET_NAME.test(split.replace(/\n/g, "_")) || SECRET_NAME.test(split.replace(/\n/g, ""));
 }
 
 /** 13 to 19 digits with the check digit of a payment card. */
