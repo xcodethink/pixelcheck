@@ -739,6 +739,8 @@ async function ensureCapture(
 }
 
 interface CompareSynthesisRaw {
+  /** Set when the call gave no comparison; the rest then says nothing. */
+  error?: string;
   perCriterion: CompareCriterionVerdict[];
   overallWinner: CompareWinner;
   summary: string | null;
@@ -787,6 +789,9 @@ export async function runCompareSynthesis(args: {
     ],
     maxTokens: 4096,
   });
+
+  // Sides nobody compared are not a tie.
+  if (resp.noAnswer) return { error: `The vision model gave no comparison. ${resp.noAnswer}`, ...FAILED, perCriterion: [], costUsd: resp.costUsd };
 
   let parsed: unknown;
   try {

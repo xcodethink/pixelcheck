@@ -116,6 +116,10 @@ import { getLogger } from "./logger.js";
  *           or would read twice, among them `schema_version`, `artifacts_dir`
  *           and `url_input` when it is `url_final`; those fields are optional
  *           in the schemas now, and `PIXELCHECK_REPLY=v4` brings them back.
+ *           `report_json` and `report_html` of AuditUrlResult are optional:
+ *           a report that could not be written is named in `warnings`,
+ *           which CalibrationReport, BenchmarkReport and
+ *           CalibrateCriticResult gained for the same reason.
  */
 export const RESULT_SCHEMA_VERSION = "3.0.0";
 
@@ -742,6 +746,9 @@ export const CalibrationReportSchema = z.object({
   ),
   samples: z.array(SampleAgreementSchema),
   total_cost_usd: z.number().nonnegative(),
+  /** Added in 3.0.0. Samples that got no score, and report files that could
+   *  not be written, with the reason. */
+  warnings: z.array(z.string()).optional(),
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -813,6 +820,8 @@ export const BenchmarkReportSchema = z.object({
     navigator_economy: z.string(),
   }),
   network_guard: NetworkGuardSummarySchema.optional(),
+  /** Added in 3.0.0. Report files that could not be written, and why. */
+  warnings: z.array(z.string()).optional(),
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -844,8 +853,10 @@ export const AuditUrlResultSchema = z.object({
   cost_usd: z.number().nonnegative(),
   issues: z.number().int().nonnegative(),
   critical_issues: z.number().int().nonnegative(),
-  report_json: z.string(),
-  report_html: z.string(),
+  /** Optional since 3.0.0, with the one after it: left out, with a warning,
+   *  when the file could not be written. */
+  report_json: z.string().optional(),
+  report_html: z.string().optional(),
   /** True when the run did not complete (crash, timeout, missing key). */
   execution_failed: z.boolean().optional(),
   /** Why the run did not complete, first line first. */
@@ -939,6 +950,9 @@ export const CalibrateCriticResultSchema = z.object({
   fully_aligned_rate: z.number(),
   total_cost_usd: z.number().nonnegative(),
   report_dir: z.string(),
+  /** Added in 3.0.0. Samples that got no score, and report files that could
+   *  not be written, with the reason. */
+  warnings: z.array(z.string()).optional(),
 });
 
 // ─────────────────────────────────────────────────────────────

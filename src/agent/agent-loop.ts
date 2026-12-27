@@ -623,6 +623,7 @@ export async function runAutonomousLoop(
       // Non-fatal — critic failure doesn't invalidate the run. An
       // unreadable reply was still paid for.
       if (err instanceof CriticReplyError) cost.value += err.costUsd;
+      log.warn({ err: err instanceof Error ? err.message : String(err) }, "the final state was not scored");
     }
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);

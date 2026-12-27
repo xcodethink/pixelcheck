@@ -240,6 +240,11 @@ function summarize(message: string, log: string, ctx: ErrorContext, sent: boolea
       : "The visible browser (full Chromium) is not installed. Ask the user to run `pixelcheck install --headed` in a terminal, or retry with headless: true.";
   }
 
+  // Only as Node says it, at the start: a page can show the same words.
+  if (/^(ENOSPC|EDQUOT): /.test(message)) {
+    return "The disk is full, so PixelCheck could not save its files. Free some space, then retry; retrying without that fails the same way.";
+  }
+
   if (/Host system is missing dependencies to run browsers/.test(message)) {
     return "The browser cannot start: this system lacks libraries it needs. Ask the user to run `npx playwright install-deps` in a terminal, then retry.";
   }

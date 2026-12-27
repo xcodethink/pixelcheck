@@ -6,12 +6,17 @@
  * run `npm run schemas`.
  */
 
-const OPUS = "claude-opus-4-6";
-const SONNET = "claude-sonnet-4-6";
-const HAIKU = "claude-haiku-4-5-20251001";
+const OPUS = "claude-opus-5-6";
+const SONNET = "claude-sonnet-5-6";
+const HAIKU = "claude-haiku-5-5";
 
-/** The model Stagehand uses (natural-language steps and `extract`) when the caller names none. */
-export const DEFAULT_STAGEHAND_MODEL = SONNET;
+/**
+ * The model Stagehand uses (natural-language steps and `extract`) when the
+ * caller names none. It is older than the others because the installed
+ * Stagehand (3.7) does not list the current Sonnet: change it together with
+ * Stagehand's version.
+ */
+export const DEFAULT_STAGEHAND_MODEL = "claude-sonnet-4-6";
 
 /** The default model of each role, under the names the project configuration uses in `models:`. */
 export const DEFAULT_MODELS = {
@@ -76,10 +81,44 @@ export const MODEL_PRICES: Readonly<Record<string, ModelRate>> = {
   "claude-haiku-4-5-20251001": { in: 1, out: 5 },
 };
 
+/** The parts of a model id, dated or not; undefined for an id of another form. */
+function parseModelId(id: string): { family: string; major: number; minor: number | undefined } | undefined {
+  const parts = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  if (!parts?.[1]) return undefined;
+  return { family: parts[1], major: Number(parts[2]), minor: parts[3] === undefined ? undefined : Number(parts[3]) };
+}
+
 /** How to name a model to a person: "Sonnet 4.6". An id of another form is returned as it is. */
 export function modelLabel(id: string): string {
-  const parts = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
-  if (!parts?.[1]) return id;
-  const family = parts[1][0]!.toUpperCase() + parts[1].slice(1);
-  return `${family} ${parts[2]}${parts[3] ? `.${parts[3]}` : ""}`;
+  const model = parseModelId(id);
+  if (!model) return id;
+  const family = model.family[0]!.toUpperCase() + model.family.slice(1);
+  return `${family} ${model.major}${model.minor === undefined ? "" : `.${model.minor}`}`;
+}
+
+/** Whether `id` thinks before it answers when a request says nothing about thinking (checked 2026-12-27). */
+export function thinksUnasked(id: string): boolean {
+  return (parseModelId(id)?.major ?? 0) >= 5;
+}
+
+/**
+ * Whether `id` can use a computer only through the toolset of 2026-08-01
+ * (checked 2026-12-27). The API refuses it the tool of 2025-11-24, which
+ * every model before these takes.
+ */
+export function needsComputerToolset(id: string): boolean {
+  const model = parseModelId(id);
+  if (!model) return false;
+  const from = model.family === "fable" || model.family === "mythos" ? 2 : 5;
+  return model.major > 5 || (model.major === 5 && (model.minor ?? 0) >= from);
+}
+
+/**
+ * The effort to ask of `id`. A default of PixelCheck that thinks unasked
+ * runs at "low", where Anthropic says to start for requests written to run
+ * without thinking, as all of these were. Undefined for any other model: one
+ * that someone chose runs at its own default.
+ */
+export function effortFor(id: string): "low" | undefined {
+  return thinksUnasked(id) && Object.values<string>(DEFAULT_MODELS).includes(id) ? "low" : undefined;
 }

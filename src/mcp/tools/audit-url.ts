@@ -26,7 +26,7 @@ import { withNotice } from "../startup.js";
 import type { ToolDefinition } from "../registry.js";
 import { throwIfCallCancelled } from "../../core/call-scope.js";
 import { isUnitScored } from "../../core/unit-score.js";
-import { saveMcpAuditToHistory } from "../history-save.js";
+import { saveModelReport } from "../model-report.js";
 
 const inputSchema = {
   type: "object",
@@ -98,8 +98,6 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   // out of the MCP server cold-start path. list_personas / list_scenarios never
   // pay this cost.
   const { runAudit } = await import("../../core/runner.js");
-  const { writeSpaReport } = await import("../../core/reporter-spa.js");
-  const { writeJsonReport } = await import("../../core/reporter.js");
 
   // Build an ad-hoc autonomous scenario (schema fills defaults)
   const scenario = ScenarioSchema.parse({
@@ -144,11 +142,8 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   // finished one that found little. Write none; the reply is not sent
   // either.
   throwIfCallCancelled();
-  const runDir = path.join(outRoot, audit.run_id);
-  const jsonPath = writeJsonReport(audit, runDir);
-  const spaPath = writeSpaReport(audit, runDir, { warnings });
-  const historyWarning = await saveMcpAuditToHistory(audit);
-  if (historyWarning) warnings.push(historyWarning);
+  const { reports, notSaved } = await saveModelReport(audit, path.join(outRoot, audit.run_id), warnings);
+  warnings.push(...notSaved);
   const r = audit.results[0];
   // A unit with no score has `overall_score: 0`, which reads as a page that
   // scored 0. Leave the field out and say why instead.
@@ -164,8 +159,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
       cost_usd: audit.summary.total_cost_usd,
       issues: r?.issues.length ?? 0,
       critical_issues: audit.summary.critical_issues,
-      report_json: jsonPath,
-      report_html: spaPath,
+      ...reports,
       ...presetFailureFields({ label: "audit", url, audit, executionFailures }),
       ...(replyWarnings.length > 0 ? { warnings: replyWarnings } : {}),
     }),

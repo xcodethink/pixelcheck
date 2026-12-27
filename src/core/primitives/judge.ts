@@ -733,6 +733,8 @@ export async function runJudgeVision(args: {
     maxTokens: 4096,
   });
 
+  if (resp.noAnswer) throw new JudgeReplyError(`The vision model gave no judgment. ${resp.noAnswer}`, resp.costUsd);
+
   // A reply that cannot be read says nothing about the page: the judgment
   // failed. It is not reported as a finding, which a caller reads as a
   // problem on the page.

@@ -83,7 +83,7 @@ Key fields in `benchmark.json`:
   "avg_cost_usd": 0.103,
   "p50_duration_ms": 8400,
   "p95_duration_ms": 22100,
-  "config_summary": { "cost_mode": "balanced", "planner": "claude-opus-4-6", ... },
+  "config_summary": { "cost_mode": "balanced", "planner": "claude-opus-5-6", ... },
   "tasks": [...]
 }
 ```

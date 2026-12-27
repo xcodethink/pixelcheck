@@ -449,7 +449,6 @@ async function runOne(
     opts.runDir,
     `${opts.persona.id}__${opts.scenario.id}`,
   );
-  fs.mkdirSync(unitDir, { recursive: true, mode: 0o700 });
 
   const startedAt = new Date().toISOString();
   const startMs = Date.now();
@@ -532,6 +531,10 @@ async function runOne(
 
   const work = runInCallScope(unitSignal, async (): Promise<void> => {
   try {
+    // In here, so that a full disk fails this unit and not the whole run
+    // with what its other units have found and cost.
+    fs.mkdirSync(unitDir, { recursive: true, mode: 0o700 });
+
     // Build admin/session cookies only when the scenario targets admin AND an
     // explicit admin_url is configured whose host matches the audit target.
     // Never inject a (possibly global, ADMIN_COOKIE) session cookie

@@ -21,8 +21,8 @@ const inputSchema = {
     fixtures_dir: {
       type: "string",
       description:
-        "Folder with a PNG and a JSON label file per sample. " +
-        `Default: ${DEFAULT_FIXTURES_DIR}, which only a clone of the PixelCheck repository has.`,
+        "Folder: a PNG and a JSON label file per sample. " +
+        `Default: ${DEFAULT_FIXTURES_DIR}, which only a clone of the repository has.`,
     },
     model: { type: "string" },
   },
@@ -83,6 +83,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     fully_aligned_rate: gate.computed.fully_aligned_rate,
     total_cost_usd: report.total_cost_usd,
     report_dir: outDir,
+    ...(report.warnings ? { warnings: report.warnings } : {}),
   });
 }
 

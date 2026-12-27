@@ -14,6 +14,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { getAnthropicClient, extractJson } from "../core/llm.js";
 import { chargedCall } from "../core/charged-call.js";
+import { answerText, whyNoAnswer } from "../core/model-request.js";
 import { textForModel, urlForModel } from "../core/model-text.js";
 import type { Persona, SuccessCriterion, Hint } from "../core/types.js";
 import { fenceUntrusted, UNTRUSTED_CONTENT_RULES } from "./untrusted-content.js";
@@ -177,10 +178,7 @@ export async function createPlan(
   );
   cost.value += costUsd;
 
-  const text = response.content
-    .filter((b) => b.type === "text")
-    .map((b) => (b as { type: "text"; text: string }).text)
-    .join("\n");
+  const text = answerText(response);
 
   const parsed = extractJson<{
     reasoning: string;
@@ -313,10 +311,9 @@ export async function microReplan(
   );
   cost.value += costUsd;
 
-  const text = response.content
-    .filter((b) => b.type === "text")
-    .map((b) => (b as { type: "text"; text: string }).text)
-    .join("\n");
+  const noAnswer = whyNoAnswer(response);
+  if (noAnswer) return { kind: "escalate", reason: noAnswer, costUsd };
+  const text = answerText(response);
 
   let parsed: {
     kind?: string;

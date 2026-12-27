@@ -11,6 +11,7 @@ import * as crypto from "node:crypto";
 import type { Page } from "playwright";
 import type { SuccessCriterion } from "../core/types.js";
 import { callVision } from "../core/llm.js";
+import { getLogger } from "../core/logger.js";
 import { textForModel } from "../core/model-text.js";
 import { NetworkSignalCollector, type NetworkMatcher } from "./signals/network.js";
 import {
@@ -269,6 +270,7 @@ export async function checkVisualCriterion(
     });
 
     cost.value += response.costUsd;
+    if (response.noAnswer) getLogger("convergence").warn({ criterion: criterion.id, reason: response.noAnswer }, "criterion counted as not met: the model gave no answer");
 
     const parsed = JSON.parse(
       response.text.match(/\{[\s\S]*\}/)?.[0] ?? '{"met": false}',

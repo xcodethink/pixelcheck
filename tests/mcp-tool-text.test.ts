@@ -51,7 +51,7 @@ const RULES: Array<[rule: string, place: string, words: RegExp[]]> = [
   ["steps in words need the optional component", "act", [/`act`, an instruction in words, which also needs `pixelcheck install agent`/]],
   ["what a note costs", "act.steps.[].goal", [/About \$0\.005/]],
   ["who judges, and what each needs", "judge.judge_by", [/caller: you, even with a key/, /model: needs the key/]],
-  ["which models can judge", "judge.model", [/price PixelCheck knows/, /claude-sonnet-4-6/]],
+  ["which models can judge", "judge.model", [/price PixelCheck knows/, /Default claude-sonnet-5-6; `extract`: claude-sonnet-4-6/]],
   ["extract with a model needs the optional component", "extract", [/With ANTHROPIC_API_KEY, and `pixelcheck install agent`, a model does it/]],
   ["audit_url with a model needs the optional component", "audit_url", [/With ANTHROPIC_API_KEY, and `pixelcheck install agent`, a model does it in one call/]],
   ["explore_url with a model needs the optional component", "explore_url", [/With ANTHROPIC_API_KEY, and `pixelcheck install agent`, a model does it in one call/]],

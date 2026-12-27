@@ -272,14 +272,14 @@ Your API key is set but rejected. Causes:
 | Key is for a different Anthropic account / org | Verify at [console.anthropic.com → API Keys](https://console.anthropic.com/settings/keys) |
 | Key was revoked | Generate a new key |
 | Key is correct but billing issue | Check console for "payment failed" banner |
-| Key is correct but a default model is not enabled on your tier | Try `--model claude-haiku-4-5-20251001` (cheaper, more accessible) |
+| Key is correct but a default model is not enabled on your tier | Name a model your key can use under `models:` in `config.yaml`, for example `critic: claude-haiku-5-5` |
 
 ### `429 Rate limit exceeded`
 
 Hit your tier's RPM / TPM cap. Two paths:
 
 1. **Reduce concurrency**: `pixelcheck run --concurrency 1`
-2. **Use a slower model**: `--model claude-haiku-4-5-20251001` has higher rate limits
+2. **Use a model with a higher limit**: under `models:` in `config.yaml`, for example `critic: claude-haiku-5-5`
 
 The auditor doesn't auto-retry on 429 (avoids billing surprises). Re-run after a few minutes.
 

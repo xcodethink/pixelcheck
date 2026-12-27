@@ -245,7 +245,7 @@ describe("generateMutations — with cost (LLM rewrite)", () => {
     expect(cost.value).toBeGreaterThan(0);
     expect(costGuardMock.checkBudget).toHaveBeenCalledTimes(1);
     expect(costGuardMock.recordUsage).toHaveBeenCalledWith(
-      "claude-haiku-4-5-20251001",
+      "claude-haiku-5-5",
       200,
       30,
     );
@@ -359,8 +359,9 @@ describe("generateMutations — with cost (LLM rewrite)", () => {
       max_tokens: number;
       system: string;
     };
-    expect(req.model).toBe("claude-haiku-4-5-20251001");
-    expect(req.max_tokens).toBe(256);
+    expect(req.model).toBe("claude-haiku-5-5");
+    // 256 for the rewrite, and room for the thinking before it.
+    expect(req.max_tokens).toBe(1_370);
     expect(req.system).toMatch(/browser automation expert/);
     const userContent = req.messages[0].content;
     expect(userContent).toMatch(/Click the elusive widget/);

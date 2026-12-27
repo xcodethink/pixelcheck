@@ -253,6 +253,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The default models are of the current generation.** With an API key, and
+  no model named by you, `claude-sonnet-5-6` now judges, scores, compares,
+  diagnoses and chooses the next action, `claude-opus-5-6` plans and does
+  computer use on critical steps, and `claude-haiku-5-5` does the economy
+  tier. They think before they answer, so a request gives them room for it,
+  and PixelCheck asks them for low effort. Natural-language steps and
+  `extract` stay on `claude-sonnet-4-6`, because the installed Stagehand does
+  not list `claude-sonnet-5-6`. A model you name in `config.yaml`, on the
+  command line or in a call is used as before. See
+  [MIGRATION.md](MIGRATION.md) for how to keep the old ones.
 - **`audit_url`, `explore_url` and `diagnose` with an API key can reply before
   they are done**, after 45 seconds, with `status: "running"` and a `job_id`.
   A script that calls them must ask `job_status` for the result, or pass
@@ -409,6 +419,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A full disk no longer loses a result that was paid for.** `audit_url` and
+  `explore_url` with a model, `calibrate_critic`, `pixelcheck calibrate` and
+  `pixelcheck benchmark` failed when their report could not be written, and
+  what they had found and cost was gone. They now give both, and a warning
+  names each missing file. In `pixelcheck run`, a unit whose folder cannot be
+  made ends as failed, and the other units keep their results; the whole run
+  used to end. Other calls say that the disk is full and what to do.
+- **A model call without a network says what is wrong.** The error was only
+  `Connection error.` or `Request timed out.` It now names the network, the
+  proxy and `ANTHROPIC_BASE_URL`, or the time limit and its setting, and says
+  when the service may have charged for a request that got no answer.
+  `calibrate_critic` says when samples got no score, instead of reporting
+  that the model disagrees.
+- **Spend that could not be written to the cost ledger is added later.** It
+  counted toward the daily limit of the same process only and never reached
+  the file. The next write that works now adds it, to the day it was spent
+  on, so other processes and later runs count it too.
+- A benchmark task that ran, but whose page could not be evaluated, keeps its
+  cost. It was reported as $0.
+- **A model that declines a request is reported as that.** The reason and its
+  category are now in the error. Before, a computer-use step passed without
+  having done its task, `compare` called the two pages a tie, and other
+  tools said that the reply broke the format. The same goes for a reply cut
+  off before its first word. The cost of the call is counted as before.
+- **Computer use works with the models that need the computer toolset** (Opus,
+  Sonnet and Haiku 5.5 and later, Fable and Mythos 5.2). They refused the
+  tool PixelCheck sent. With every model, a drag now ends where the model
+  says, a click with two modifier keys holds both, and keys such as `alt+Tab`
+  and `BackSpace` are known.
 - A key that closes the tab it was sent to counts as done, as a click did.
   The step failed with "The browser closed during the call".
 - **PDF reports no longer claim an accuracy that was not measured.** The
