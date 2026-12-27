@@ -336,7 +336,7 @@ async function runAuditInner(
         {
           scenarioId: r.scenario_id,
           personaId: r.persona_id,
-          reproCmd: `npm run audit -- --scenario ${r.scenario_id} --persona ${r.persona_id} --headed`,
+          reproCmd: `pixelcheck run --scenario ${r.scenario_id} --persona ${r.persona_id} --headed`,
         },
         `repro hint for failed unit`,
       );

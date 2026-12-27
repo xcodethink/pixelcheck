@@ -77,19 +77,15 @@ jobs:
           SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          # As variables, so that what somebody types is never run as a command.
+          SCENARIOS: ${{ inputs.scenarios }}
+          PERSONAS: ${{ inputs.personas }}
+          BUDGET: ${{ inputs.budget || '3.0' }}
         run: |
-          ARGS="--project ./pixelcheck-config --tag ci-${{ github.run_id }} --budget ${{ inputs.budget || '3.0' }}"
-          if [ -n "${{ inputs.scenarios }}" ]; then
-            for s in $(echo "${{ inputs.scenarios }}" | tr ',' ' '); do
-              ARGS="$ARGS --scenario $s"
-            done
-          fi
-          if [ -n "${{ inputs.personas }}" ]; then
-            for p in $(echo "${{ inputs.personas }}" | tr ',' ' '); do
-              ARGS="$ARGS --persona $p"
-            done
-          fi
-          pixelcheck run $ARGS
+          ARGS=(--project ./pixelcheck-config --tag "ci-$GITHUB_RUN_ID" --budget "$BUDGET")
+          for s in ${SCENARIOS//,/ }; do ARGS+=(--scenario "$s"); done
+          for p in ${PERSONAS//,/ }; do ARGS+=(--persona "$p"); done
+          pixelcheck run "${ARGS[@]}"
 
       - name: Upload audit report
         if: always()

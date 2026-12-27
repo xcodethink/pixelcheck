@@ -507,7 +507,7 @@ Common SARIF upload errors:
 | `category` mismatch with prior upload | The upload action's `category` must match across runs; pin it explicitly |
 | File too large | SARIF can grow with 1000+ issues; split via `assert_a11y` exclusions |
 
-See [docs/integration/sarif-upload-verified.md](integration/sarif-upload-verified.md) for the full SOP.
+See [How GitHub shows the SARIF file](integration/sarif-upload-verified.md) for what to expect there.
 
 ### `junit.xml` rejected by Jenkins / GitLab
 
@@ -523,7 +523,7 @@ field across runs. If you change the header, it posts a new comment.
 Pin it:
 
 ```yaml
-- uses: marocchino/sticky-pull-request-comment@v2
+- uses: marocchino/sticky-pull-request-comment@v4
   with:
     header: pixelcheck-diff   # exact same string every run
     path: diff.md

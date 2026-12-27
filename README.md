@@ -655,32 +655,36 @@ Severity mapping: `critical`/`high` → SARIF `error` / GHA `error`; `medium` �
 Example — upload SARIF to GitHub Code Scanning:
 
 ```yaml
-- run: npx pixelcheck run --project .audit
+- run: npx pixelcheck run --project .audit --tag ci
   env:
     ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-- uses: github/codeql-action/upload-sarif@v3
+- run: cp reports/*_ci/audit.sarif audit.sarif
+  if: always()
+- uses: github/codeql-action/upload-sarif@v4
   if: always()
   with:
-    sarif_file: reports/<run-id>/audit.sarif
+    sarif_file: audit.sarif
+    category: pixelcheck
 ```
 
 ### PR diff report
 
-Posting a "did this PR make UX better or worse?" summary as a PR comment is two commands:
+A "did this PR make UX better or worse?" summary, as a PR comment:
 
 ```yaml
-# Audit main → audit PR → diff → post
-- run: pixelcheck run --tag main && pixelcheck run --tag pr
-- run: pixelcheck diff <MAIN_RUN_ID> <PR_RUN_ID> --format markdown --output diff.md
-- uses: marocchino/sticky-pull-request-comment@v2
-  with: { path: diff.md }
+# After an audit of each: pixelcheck run --tag live, and pixelcheck run --tag pr
+- run: pixelcheck diff reports/*_live reports/*_pr --format markdown --output diff.md
+- uses: marocchino/sticky-pull-request-comment@v4
+  with: { header: pixelcheck-diff, path: diff.md }
 ```
+
+[The whole workflow](docs/integration/diff-pr-comment-verified.md#in-a-workflow) shows how the two audits open different addresses.
 
 The Markdown contains:
 - A headline metrics table (overall score / issues / critical issues / cost / duration) with ▲ / ▼ polarity arrows
 - Per-dimension changes (sorted by absolute delta magnitude)
-- 🆕 New issues raised by this PR (with severity tags + recommendations)
-- ✅ Resolved issues fixed by this PR
+- New issues raised by this PR, with their severity
+- Issues this PR resolved
 - A "no meaningful UX changes" message when both lists are empty
 
 Other output formats: `--format html` for email / Slack, `--format json` for downstream charting, `--format text` (default) for terminal. Use `--output <path>` to write directly to a file (extension auto-detects format) or omit to print to stdout. See [ADR-022](docs/decisions/ADR-022-pr-diff-report.md) for the full design.

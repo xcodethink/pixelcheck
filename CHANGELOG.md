@@ -470,6 +470,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **When the browser cannot start, the error quotes what it wrote**, such as
   the name of a library the system lacks. Only "Target page, context or
   browser has been closed" was passed on.
+- **GitHub knows a finding again in the next upload of `audit.sarif`.** The
+  file had neither the fingerprint nor the line that GitHub requires, so every
+  run could list the same findings as new alerts. Findings of earlier uploads
+  are closed once and come back under their new fingerprint.
+- The hint after a failed audit unit names a command that works:
+  `pixelcheck run --scenario … --persona … --headed`.
 - **SECURITY.md is about the versions in use.** It still named 1.x as the
   supported version. It now says which versions get fixes and until when, and
   what saved sign-ins, `fill_secret` and the background program protect against

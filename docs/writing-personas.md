@@ -100,7 +100,7 @@ $EDITOR personas/in-hindi-free-mobile.yaml
 # Update id, display_name, locale, timezone, mental_model, critical_concerns
 
 # Verify it loads
-npm run audit -- --dry-run --persona in-hindi-free-mobile
+pixelcheck run --dry-run --persona in-hindi-free-mobile
 ```
 
 If you want it to run any scenario, add its id to that scenario's `applies_to.personas` list.

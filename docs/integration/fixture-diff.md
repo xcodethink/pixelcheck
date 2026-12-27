@@ -4,28 +4,28 @@
 
 | Metric | Before | After | Delta |
 |---|---:|---:|---:|
-| Overall score | 7.2 | 8.4 | ▲ +1.2 ✅ |
-| Issues | 4 | 2 | ▼ -2 ✅ |
+| Overall score | 7.2 | 8.4 | ▲ +1.2 [OK] |
+| Issues | 4 | 2 | ▼ -2 [OK] |
 | Critical issues | 0 | 0 | — |
-| Cost | $0.250 | $0.310 | ▲ +$0.060 ⚠️ |
-| Duration | 180s | 195s | ▲ +15.0s ⚠️ |
+| Cost | $0.250 | $0.310 | ▲ +$0.060 [WARN] |
+| Duration | 180s | 195s | ▲ +15.0s [WARN] |
 
 ### Per-dimension changes
 
 | Dimension | Before | After | Delta |
 |---|---:|---:|---:|
-| accessibility | 6.9 | 8.2 | ▲ +1.3 ✅ |
-| ux_friction | 6.8 | 7.9 | ▲ +1.1 ✅ |
-| task_completion | 7.5 | 8.6 | ▲ +1.1 ✅ |
-| visual_polish | 7.4 | 8.5 | ▲ +1.1 ✅ |
-| data_integrity | 7.6 | 8.7 | ▲ +1.1 ✅ |
-| performance | 7.0 | 7.8 | ▲ +0.8 ✅ |
+| accessibility | 6.9 | 8.2 | ▲ +1.3 [OK] |
+| ux_friction | 6.8 | 7.9 | ▲ +1.1 [OK] |
+| task_completion | 7.5 | 8.6 | ▲ +1.1 [OK] |
+| visual_polish | 7.4 | 8.5 | ▲ +1.1 [OK] |
+| data_integrity | 7.6 | 8.7 | ▲ +1.1 [OK] |
+| performance | 7.0 | 7.8 | ▲ +0.8 [OK] |
 
-### 🆕 New issues (1)
+### [NEW] New issues (1)
 
 - **[low]** Footer copyright year drifted 2025 → 2026
 
-### ✅ Resolved issues (3)
+### [RESOLVED] Resolved issues (3)
 
 - **[high]** Login CTA hidden below the fold on mobile
 - **[medium]** Cart 'apply coupon' label fails contrast (1.4.3 AA)
