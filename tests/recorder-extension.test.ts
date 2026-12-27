@@ -17,6 +17,9 @@ const DIR = new URL("../extensions/scenario-recorder/", import.meta.url);
 const source = (file: string): string => fs.readFileSync(new URL(file, DIR), "utf-8");
 const manifest = JSON.parse(source("manifest.json")) as { background: { service_worker: string }; content_scripts: Array<{ js: string[] }> };
 
+/** The time of every action. It holds digits that a test types, as any time can. */
+const NOW = 1_798_342_426_261;
+
 const LONG = "A very long text about somebody's account, ".repeat(5);
 
 type Listener = (event: object) => void;
@@ -69,7 +72,7 @@ const element = (el: FakeElement): object => ({ id: "", ...el, getAttribute: (na
 
 /** Run scripts one after another in one page. A module's `import` of a file of the extension runs that file. */
 function load(files: readonly string[], globals: object): vm.Context {
-  const context = vm.createContext({ URL, console, setTimeout, Blob, ...globals });
+  const context = vm.createContext({ URL, console, setTimeout, Blob, Date: { now: () => NOW }, ...globals });
   for (const file of files) {
     const code = source(file).replace(/^import "\.\/([\w.-]+)";$/gm, (_all, name: string) => {
       vm.runInContext(source(name), context, { filename: name });
@@ -118,6 +121,10 @@ async function exported(): Promise<string> {
   return elements.preview!.textContent;
 }
 
+/** All that is stored, but for the time of each action. */
+const storedText = (): string =>
+  JSON.stringify(extension.stored, (key, value: unknown) => (key === "timestamp" && value === NOW ? undefined : value));
+
 const actions = (): RecordedAction[] => extension.stored.__AV_ACTIONS__ as RecordedAction[];
 
 describe("the scenario recorder extension", () => {
@@ -131,7 +138,7 @@ describe("the scenario recorder extension", () => {
     await act("click", { tagName: "DIV", isContentEditable: true, textContent: "Dear diary, Alice here" });
 
     const yaml = await exported();
-    for (const text of [JSON.stringify(extension.stored), yaml]) expect(text).not.toMatch(/alice|4242|diary|fakepath|correct-horse|"fr"/i);
+    for (const text of [storedText(), yaml]) expect(text).not.toMatch(/alice|4242|diary|fakepath|correct-horse|"fr"/i);
     const steps = (parseYaml(yaml) as { steps: Array<{ instruction?: string }> }).steps.map((s) => s.instruction).filter((i) => i?.startsWith("Type"));
     expect(steps).toEqual([
       'Type "${env.TEST_EMAIL}" into the Email field',
