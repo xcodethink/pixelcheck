@@ -453,15 +453,6 @@ describe("a shortened reply hides no failure", () => {
     expect(reply.steps.length).toBeGreaterThan(5);
     for (const s of reply.steps) expect(s.error).toMatch(/<<<UNTRUSTED:ab12cd34 [^>]+>>>[^<]*<<<END:ab12cd34>>>/);
   });
-
-  it("a side of a comparison that was reviewed is said to be left out", () => {
-    const value = compareFailure();
-    value.side_a.judge = judgeResult("ok", "https://variant.example.com/a");
-    value.artifacts_dir = dir;
-    const reply = JSON.parse(text(stampedTextResult("CompareResult", CompareResultSchema, value)));
-    expect(reply.error).toMatch(/side_a\.judge omitted/);
-    expect(JSON.parse(fs.readFileSync(path.join(dir, "reply.json"), "utf8")).side_a.judge.status).toBe("ok");
-  });
 });
 
 describe("failure replies when the result does not fit the usual shape", () => {

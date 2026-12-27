@@ -323,9 +323,6 @@ function* failureCandidates(base: Json): Generator<{ value: Json; cut: string[] 
  */
 export function formatFailureReply<T>(schema: z.ZodType<T>, stamped: Json, save: () => string | null = () => null): string {
   const base = failureBase(stamped);
-  // The review of the side that worked says nothing of why the other failed, but the caller may have paid for it.
-  const reviewed = (side: unknown): boolean => isPlainObject(side) && isPlainObject(side.judge) && side.judge.status === "ok";
-  const reviews = ["side_a", "side_b"].filter((side) => reviewed(stamped[side])).map((side) => `${side}.judge omitted`);
   const fits = (value: Json): string | null => {
     const text = JSON.stringify(value);
     return text.length <= FAILURE_REPLY_MAX_CHARS ? text : null;
@@ -333,23 +330,15 @@ export function formatFailureReply<T>(schema: z.ZodType<T>, stamped: Json, save:
   // A candidate that fits but does not validate is kept as a fallback: the
   // producer's payload may already have drifted from its schema, and the
   // shortening steps cannot repair that.
-  let fitsButInvalid: string | undefined;
-  if (reviews.length === 0) {
-    const text = fits(base);
-    if (text !== null && schema.safeParse(base).success) return text;
-    fitsButInvalid = text ?? undefined;
-  }
+  let fitsButInvalid = fits(base) ?? undefined;
+  if (fitsButInvalid !== undefined && schema.safeParse(base).success) return fitsButInvalid;
   const file = save();
   const where = file === null ? "" : ` Whole reply: ${file}`;
   const noted = (value: Json, cut: string[]): Json => ({
     ...value,
-    error: `${String(value.error)}\n(Reply shortened to stay under ${FAILURE_REPLY_MAX_CHARS} characters: ${[...reviews, ...cut].join("; ")}.${where})`,
+    error: `${String(value.error)}\n(Reply shortened to stay under ${FAILURE_REPLY_MAX_CHARS} characters: ${cut.join("; ")}.${where})`,
   });
-  const candidates = function* (): Generator<{ value: Json; cut: string[] }> {
-    if (reviews.length > 0) yield { value: base, cut: [] };
-    yield* failureCandidates(base);
-  };
-  for (const candidate of candidates()) {
+  for (const candidate of failureCandidates(base)) {
     const value = noted(candidate.value, candidate.cut);
     const text = fits(value);
     if (text === null) continue;
