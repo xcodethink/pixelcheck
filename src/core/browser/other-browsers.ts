@@ -160,10 +160,9 @@ export async function launchOther<T extends playwright.Browser | playwright.Brow
   const home = newHome();
   const mark = `--pixelcheck-home=${path.basename(home)}`;
   const settings = settingsOf(name);
-  // On Linux WebKit does not start with a switch it does not know.
-  const marksInEnvironment = name === "webkit" && process.platform === "linux";
-  // On Windows it takes the first one it does not know for the page to open.
-  const firstPage = name === "webkit" && process.platform === "win32" ? ["about:blank"] : [];
+  // On Linux WebKit does not start with a switch it does not know, and on
+  // Windows it takes the first one for the page to open.
+  const marksInEnvironment = name === "webkit" && process.platform !== "darwin";
   let launched: T;
   try {
     launched = await launchWithBrowserAutoInstall(
@@ -171,7 +170,7 @@ export async function launchOther<T extends playwright.Browser | playwright.Brow
         launch(type, {
           ...options,
           ...settings,
-          args: [...settings.args, ...firstPage, ...(marksInEnvironment ? [] : [...marks, mark])],
+          args: [...settings.args, ...(marksInEnvironment ? [] : [...marks, mark])],
           env: { ...environmentIn(home), ...(marksInEnvironment ? { [PROCESS_MARKS]: [...marks, mark].join(" ") } : {}) },
           // Playwright's own look for it also checks that the system has the
           // libraries it needs, and says which are missing.

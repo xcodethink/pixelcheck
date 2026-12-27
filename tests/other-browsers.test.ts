@@ -220,28 +220,17 @@ describe("launchOther", () => {
     await browser.close();
   });
 
-  it("carries its marks in the environment where WebKit does not start with a switch it does not know", async () => {
+  // Linux: it does not start. Windows: it opens the switch as a page, and
+  // Playwright refuses a launch that names another page before it.
+  it.each(["linux", "win32"] as const)("carries its marks in the environment where WebKit cannot take a switch it does not know: %s", async (platform) => {
     plant("webkit");
-    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    vi.spyOn(process, "platform", "get").mockReturnValue(platform);
     try {
       const { given, browser } = await runInCallScope(new AbortController().signal, () => start({}, undefined, "webkit"));
       expect(given.args).toEqual([]);
       const marks = given.env!.PIXELCHECK_PROCESS_MARKS!;
       expect(marks).toMatch(/^--pixelcheck-launch-id=[0-9a-f]{16} --pixelcheck-home=\S+$/);
       expect(marks).toContain(path.basename(given.env!.HOME!));
-      await browser.close();
-      await homeCleared(browser);
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
-  it("names WebKit's first page before its marks on Windows, where the first switch it does not know is taken for one", async () => {
-    plant("webkit");
-    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
-    try {
-      const { given, browser } = await start({}, undefined, "webkit");
-      expect(given.args).toEqual(["about:blank", expect.stringMatching(/^--pixelcheck-home=/)]);
       await browser.close();
       await homeCleared(browser);
     } finally {
