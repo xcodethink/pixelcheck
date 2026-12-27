@@ -1,10 +1,5 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
-import { BANNED, EXEMPT_SELF_TEST, LEFT_FOR_NOW } from "../scripts/check-no-internal-refs.js";
-
-const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+import { BANNED, EXEMPT_SELF_TEST } from "../scripts/check-no-internal-refs.js";
 
 /**
  * The gate that keeps internal identifiers out of a public repository, tested
@@ -187,13 +182,6 @@ describe("the repository itself", () => {
     // hence an exact path rather than a prefix, and this assertion on the
     // length. A second entry here needs its own reason.
     expect(EXEMPT_SELF_TEST).toEqual(["tests/internal-refs-gate.test.ts"]);
-    // Entries that were left because another change is working in the file go
-    // as soon as the file is clean.
-    for (const [file, labels] of Object.entries(LEFT_FOR_NOW)) {
-      const text = fs.readFileSync(path.join(REPO, file), "utf8").split("\n");
-      const found = new Set(text.flatMap((line) => offenders(line)));
-      expect([...found].sort(), file).toEqual([...labels].sort());
-    }
   });
 
   it("gives every rule a replacement to use instead", () => {

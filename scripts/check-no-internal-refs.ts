@@ -204,15 +204,6 @@ export const BANNED: Array<{ label: string; pattern: RegExp; instead: string }> 
 const EXEMPT_PREFIXES = ["docs/releases/", "docs/decisions/", "docs/schemas/archive/"];
 
 /**
- * Labels that are still in a file because another change is being made in it.
- * The gate's test fails once the file no longer has them, so that an entry
- * does not outlive its reason.
- */
-export const LEFT_FOR_NOW: Readonly<Record<string, readonly string[]>> = {
-  "src/core/primitives/act.ts": ["planned pull request", "planning phase", "tool number"],
-};
-
-/**
  * This gate's own test, which has to contain the identifiers it detects — a
  * gate with no test is how the G and B shapes went unnoticed through two
  * rounds of fixing this file.
@@ -271,7 +262,7 @@ export function findInternalRefs(): string[] {
     const lines = buf.toString("utf8").split(/\r?\n/);
     lines.forEach((line, i) => {
       for (const { label, pattern } of BANNED) {
-        if (pattern.test(line) && !LEFT_FOR_NOW[rel]?.includes(label)) {
+        if (pattern.test(line)) {
           offenders.push(`${rel}:${i + 1}: [${label}] ${line.trim().slice(0, 110)}`);
           break;
         }

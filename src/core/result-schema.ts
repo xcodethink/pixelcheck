@@ -1206,6 +1206,13 @@ export const ActStepSchema = z.discriminatedUnion("type", [
     timeout_ms: z.number().int().positive().optional(),
   }),
   actStep({
+    type: z.literal("fill_secret"),
+    selector: z.string(),
+    secret: z.string(),
+    field: z.enum(["password", "username"]),
+    timeout_ms: z.number().int().positive().optional(),
+  }),
+  actStep({
     type: z.literal("press"),
     key: z.string(),
     selector: z.string().optional(),
@@ -1287,6 +1294,7 @@ export const ActStepResultSchema = z.object({
     "goto",
     "click",
     "fill",
+    "fill_secret",
     "press",
     "hover",
     "select",

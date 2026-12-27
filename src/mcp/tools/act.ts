@@ -25,7 +25,6 @@ import { checkTargets, type DragEnd, type ElementTarget, type FindBy, type Possi
 import type { OptionChoice } from "../../core/page-operations.js";
 import type { WaitFor } from "../../core/primitives/see.js";
 import { checkSaveTest, savedTestText, type SaveTest } from "../../core/codegen/save-test.js";
-import { DEFAULT_MODELS } from "../../core/models.js";
 import { checkUploads, MAX_UPLOAD_FILES } from "../../core/upload-guard.js";
 import { ActResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
@@ -61,6 +60,7 @@ export const stepShape = {
         "goto",
         "click",
         "fill",
+        "fill_secret",
         "press",
         "hover",
         "select",
@@ -81,23 +81,29 @@ export const stepShape = {
     selector: {
       type: "string",
       description:
-        "[click/fill/press/hover/select/upload/wait_for/scroll] CSS selector. A press without one goes to the page.",
+        "[click/fill/fill_secret/press/hover/select/upload/wait_for/scroll] CSS selector. A press without one goes to the page.",
     },
     find: {
       type: "object",
       properties: { role: { type: "string" }, name: { type: "string" } },
       required: ["role"],
       description:
-        "[click/fill/press/hover/select/upload/scroll] Instead of selector: {role: 'button', name: 'Save'}. Fails with a list when several fit.",
+        "[click/fill/fill_secret/press/hover/select/upload/scroll] Instead of selector: {role: 'button', name: 'Save'}. Fails with a list when several fit.",
     },
     ref: {
       type: "string",
-      description: "[click/fill/press/hover/select/upload/scroll] In a `session`, instead of selector: 'e8', from see's last refs.list.",
+      description: "[click/fill/fill_secret/press/hover/select/upload/scroll] In a `session`, instead of selector: 'e8', from see's last refs.list.",
     },
     value: {
       ...ONE_OR_SEVERAL("string"),
       description: "[fill] The text. [select] The option's value attribute.",
     },
+    secret: {
+      type: "string",
+      description:
+        "[fill_secret] The name of a password the user added with `pixelcheck secret add`. PixelCheck types it, only on its own site, and does not show it to you. Needs a `session` with a `profile`.",
+    },
+    field: { type: "string", enum: ["password", "username"], description: "[fill_secret] Default password." },
     key: { type: "string", description: "[press] E.g. 'Enter', 'Tab'." },
     ms: {
       type: "number",
@@ -156,7 +162,7 @@ export const stepShape = {
     timeout_ms: {
       type: "number",
       description:
-        "[goto/click/fill/press/hover/select/upload/drag/tab/back/wait_for/scroll] Default 30000.",
+        "[goto/click/fill/fill_secret/press/hover/select/upload/drag/tab/back/wait_for/scroll] Default 30000.",
     },
     wait_for: {
       type: "string",
@@ -329,6 +335,15 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
         value: requireString(s.value, `steps[${i}].value`),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
+    case "fill_secret":
+      if (s.field !== undefined && s.field !== "password" && s.field !== "username") throw new Error(`steps[${i}].field must be "password" or "username"`);
+      return {
+        type: "fill_secret",
+        ...on(),
+        secret: requireString(s.secret, `steps[${i}].secret`),
+        field: s.field ?? "password",
+        timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
+      };
     case "press":
       return {
         type: "press",
@@ -463,7 +478,6 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
       args.engine === "playwright" || args.engine === "stagehand"
         ? args.engine
         : undefined,
-    criticModel: DEFAULT_MODELS.critic,
   };
 
   const { result, notices } = await runInPlace("act", args, url, (place) => act({ ...opts, ...simulated, ...place }));

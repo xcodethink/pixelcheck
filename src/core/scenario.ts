@@ -1,9 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
+import { isSecretCredential } from "./persona.js";
 import { refusePrivateEnv } from "./private-env.js";
 import { ScenarioSchema, type Scenario } from "./types.js";
-import { isSecretCredentialName } from "./url-redaction.js";
 
 export function loadScenarios(dir: string): Map<string, Scenario> {
   if (!fs.existsSync(dir)) {
@@ -153,7 +153,7 @@ export function substituteTemplate(
  * A step's text for a model, filled as `substituteTemplate` fills it except
  * that no secret is written into it. Each `${env.X}` that is set becomes the
  * placeholder `%X%`, and each `${persona.test_credentials.name}` that is
- * secret (every one but an account name; see `isSecretCredentialName`) becomes
+ * secret (as its file says, else every one but an account name) becomes
  * `%persona.test_credentials.name%`; the values go in `variables` under those
  * names. The browser agent puts a placeholder's value into what it types
  * without the model seeing it; a model that only reads the text gets the
@@ -189,7 +189,7 @@ export function substituteTemplateForModel(
         credentials &&
         typeof credentials === "object" &&
         Object.prototype.hasOwnProperty.call(credentials, name) &&
-        isSecretCredentialName(name)
+        isSecretCredential(context.persona, name)
       ) {
         return placeholder(expr, String((credentials as Record<string, unknown>)[name]));
       }

@@ -180,7 +180,7 @@ was given; an explicit value (`load`, `domcontentloaded`, `networkidle`, a
 selector) is used exactly as before, with no settle step. To wait for a
 specific element, pass it as `wait_for`.
 
-In `act`, a step that acts on the page (`click`, `fill`, `press`, `select`,
+In `act`, a step that acts on the page (`click`, `fill`, `fill_secret`, `press`, `select`,
 `upload`, `drag`, `back`, `offline`, a natural-language step, a `tab` step
 that switches or closes) is waited for in the same way, up to 3 seconds, when the page is captured next: before a
 `screenshot` or `note` step, and before the final capture. A click that
@@ -632,8 +632,10 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   `diagnostics.performance`, whose times are then those of the middle one of
   several loads, the engine `caller` on
   `ExtractResult`, `mocks`, `offline` and `mocked` (see "Simulated answers"
-  above), `saved_test` on `ActResult` (see "Saved tests" above), and `optional_api_keys` in a tool's requirements. `EnvVarDoc.required` is
-  optional: a row without it is an optional variable, and one without `default` has none.
+  above), `saved_test` on `ActResult` (see "Saved tests" above), the step type
+  `fill_secret`, and `optional_api_keys` in a tool's requirements.
+  `EnvVarDoc.required` is optional: a row without it is an optional variable,
+  and one without `default` has none.
   `AuditUrlResult.report_json` and `report_html` are optional: a file that
   could not be written, for example on a full disk, is left out and named in
   `warnings`. `CalibrationReport`, `BenchmarkReport` and

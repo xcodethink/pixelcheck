@@ -1886,4 +1886,23 @@ describe("runAudit — every persona credential but an account name is a secret 
     expect(secrets).toEqual(expect.arrayContaining(["pin-value-5d1e", "otp-value-5d1e", "phrase-value-5d1e"]));
     expect(secrets).not.toContain("someone-account-name");
   });
+
+  it("goes by what the persona says of a credential before its name", async () => {
+    vi.mocked(createStagehandWrapper).mockClear();
+    const persona = mkPersona({
+      test_credentials: { username: "someone-account-name", company: "company-value-5d1e", pin: "pin-value-5d1e" },
+      secret_credentials: { username: true, company: false },
+    });
+    const scenario = mkScenario();
+    await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [scenario],
+      matrix: [{ scenario, personaId: persona.id }],
+      outputRoot: tmp,
+    });
+    const secrets = vi.mocked(createStagehandWrapper).mock.calls[0]?.[0]?.harSecrets?.() ?? [];
+    expect(secrets).toEqual(expect.arrayContaining(["pin-value-5d1e", "someone-account-name"]));
+    expect(secrets).not.toContain("company-value-5d1e");
+  });
 });

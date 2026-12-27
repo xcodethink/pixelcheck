@@ -17,7 +17,7 @@ type Line = [group: ToolGroup, text: string];
 
 const TOOLS: Line[] = [
   ["core", "see: open a URL; returns a screenshot path, the page summary (dom.summary, dom.text_excerpt), console errors and layout."],
-  ["core", 'act: open a URL and run steps on the page. Deterministic steps need no API key; "act" (natural-language) and "note" steps need ANTHROPIC_API_KEY.'],
+  ["core", 'act: open a URL and run steps on the page. Deterministic steps need no API key; "act" (natural-language) and "note" need ANTHROPIC_API_KEY. fill_secret types a saved password unseen.'],
   ["core", "session: list, close or export the browsers see and act keep open; delete saved sign-ins."],
   ["core", "handoff, wait_for_human: have your user pass a CAPTCHA or sign in, in a session's window."],
   [
@@ -30,8 +30,8 @@ const TOOLS: Line[] = [
     "audit_url, explore_url: audit a whole site, with a report. No API key: you walk it, as the reply (status awaiting_walkthrough) says. get_last_report reads the last summary.",
   ],
   ["audit", "list_personas, list_scenarios, calibrate_critic: audit configuration."],
-  ["core", "job_status, job_cancel: for a call that replied with a job_id, because it was not done after 45 s."],
-  ["core", "doctor: for when no browser starts; fix: true downloads a missing one."],
+  ["core", "job_status, job_cancel: for a call that replied with a job_id after 45 s."],
+  ["core", "doctor: when no browser starts; fix: true downloads a missing one."],
 ];
 
 /** The tools whose replies fence page text. */
@@ -49,7 +49,7 @@ export function serverInstructions(): string {
   const off = groupsOff().length > 0;
   const tools = TOOLS.filter(([group]) => on.has(group)).map(([, text]) => `- ${text}`);
   const fencing = listed(FENCING.filter(([group]) => on.has(group)).flatMap(([, names]) => names));
-  return `PixelCheck: a real browser for looking at and using web pages. Screenshots, headings, controls, visible text, console errors, layout width; clicking, typing and form filling; visual review of a page. Works on live sites, deployed previews, local dev servers (localhost), multilingual pages, and pages behind a login.
+  return `PixelCheck: a real browser for looking at and using web pages. Screenshots, headings, controls, visible text, console errors, layout width; clicking, typing and form filling; visual review of a page. Works on live sites, deployed previews, local dev servers (localhost), multilingual pages, pages behind a login.
 
 Use it instead of writing a Playwright script to get a screenshot and a text summary of a page in one call${on.has("review") ? ", to run a short fixed sequence of steps (goto, click, fill), or to review a page by rubric" : ", or to run a short fixed sequence of steps (goto, click, fill)"}. For long flows with branching, write a Playwright test${on.has("test") ? " and run it with run_tests" : ""}.
 

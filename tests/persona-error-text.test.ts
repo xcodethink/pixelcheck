@@ -69,6 +69,16 @@ describe("persona errors do not repeat the file's text", () => {
     expect(msg).not.toContain(SECRET);
   });
 
+  it.each([
+    ["a misspelt field", `    value: x\n    ${SECRET}: true\n`],
+    ["no value", "    secret: true\n"],
+    ["a secret that is not true or false", `    value: x\n    secret: ${SECRET}\n`],
+    ["a value that is a number", "    value: 12345\n"],
+  ])("a credential with %s: how one is written, and nothing of the file", (_what, fields) => {
+    const msg = messageOf(() => loadPersonaFile(write("creds.yaml", `${VALID}test_credentials:\n  my_${SECRET}:\n${fields}`)));
+    expect(msg).toBe("Invalid persona creds.yaml:\n  - test_credentials: a credential is text (a number in quotes), or `value` with `secret: true` or `secret: false`");
+  });
+
   it("schema errors still name the persona's own fields", () => {
     const p = write("bad.yaml", VALID.replace("country: JP", "country: JPN") + "viewport:\n  width: wide\n  height: 800\n");
     const msg = messageOf(() => loadPersonaFile(p));

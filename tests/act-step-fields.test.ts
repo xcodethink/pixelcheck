@@ -38,6 +38,7 @@ const REQUIRED: Record<string, Record<string, unknown>> = {
   goto: { url: "http://8.8.8.8/" },
   click: { selector: "#a" },
   fill: { selector: "#a", value: "v" },
+  fill_secret: { selector: "#a", secret: "shop" },
   press: { key: "Enter" },
   hover: { selector: "#a" },
   select: { selector: "#a" },
@@ -63,6 +64,7 @@ function sample(field: string): unknown {
   if (field === "wait_for") return "load";
   if (field === "state") return "visible";
   if (field === "on_dialog") return "accept";
+  if (field === "field") return "username";
   const t = [props[field]!.type].flat()[0];
   return t === "number" ? 5 : t === "boolean" ? true : "x";
 }

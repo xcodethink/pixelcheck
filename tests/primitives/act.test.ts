@@ -36,6 +36,7 @@ import type { ConsoleError } from "../../src/core/types.js";
 import { RESULT_SCHEMA_VERSION } from "../../src/core/result-schema.js";
 import { CostGuard, _setCostGuardForTests } from "../../src/core/cost-guard.js";
 import { estimateCost } from "../../src/core/llm.js";
+import { DEFAULT_MODELS } from "../../src/core/models.js";
 import { meterStagehandCall } from "../../src/core/stagehand-spend.js";
 
 // ─────────────────────────────────────────────────────────────
@@ -470,6 +471,7 @@ describe("act — note step", () => {
   it("calls _callVision seam, returns the note text, and accumulates cost_usd", async () => {
     const { open } = fakeOpen({});
     const visionCalls: string[] = [];
+    const models: string[] = [];
     const r = await act({
       url: "https://x/",
       steps: [{ type: "note", goal: "Is the sign-up button visible?" }],
@@ -477,6 +479,7 @@ describe("act — note step", () => {
       _open: open,
       _callVision: async (req) => {
         visionCalls.push(req.userPrompt);
+        models.push(req.model);
         return {
           text: "Yes, a centred 'Sign up' button under the email input.",
           inputTokens: 200,
@@ -486,10 +489,30 @@ describe("act — note step", () => {
       },
     });
     expect(visionCalls).toEqual(["Is the sign-up button visible?"]);
+    // The default of the library too, not only of the MCP tool.
+    expect(models).toEqual([DEFAULT_MODELS.critic]);
     expect(r.steps[0]!.status).toBe("ok");
     expect(r.steps[0]!.note).toBe("Yes, a centred 'Sign up' button under the email input.");
     expect(r.steps[0]!.cost_usd).toBeCloseTo(0.0042, 6);
     expect(r.cost_usd).toBeCloseTo(0.0042, 6);
+  });
+
+  it.each([
+    ["declines", "The model declined this request.", /The model declined this request\./],
+    ["answers nothing", undefined, /empty answer/],
+  ])("fails, and counts the cost, when the model %s", async (_, noAnswer, error) => {
+    const { open } = fakeOpen({});
+    const r = await act({
+      url: "https://x/",
+      steps: [{ type: "note", goal: "anything?" }],
+      artifactsRoot: workspace,
+      _open: open,
+      _callVision: async () => ({ text: "", ...(noAnswer ? { noAnswer } : {}), inputTokens: 200, outputTokens: 0, costUsd: 0.002 }),
+    });
+    expect(r.steps[0]!.status).toBe("error");
+    expect(r.steps[0]!.error).toMatch(error);
+    expect(r.steps[0]!.note).toBeUndefined();
+    expect(r.cost_usd).toBeCloseTo(0.002, 6);
   });
 
   it("captures vision failure into status='error' on the note step", async () => {

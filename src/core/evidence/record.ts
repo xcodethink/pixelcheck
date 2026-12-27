@@ -273,7 +273,8 @@ export class SessionEvidence {
     }
     const id = `s${this.steps.length + 1}`;
     this.watchFor([result.url_final, ...[...seen.documents, ...seen.requests].map((s) => s.url)]);
-    const { url: _url, ...step } = stepOf(call, result, now);
+    const step: Omit<ReturnType<typeof stepOf>, "url"> & { url?: string } = stepOf(call, result, now);
+    delete step.url;
     const opened = seen.documents.flatMap(({ url, status, to, sent }) => {
       const page = pageAddress(url);
       const next = to === undefined ? undefined : pageAddress(to);

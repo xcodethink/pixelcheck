@@ -41,6 +41,7 @@ describe("the steps a call may give", () => {
     expect(refused({ type: "drag", from: "#a", to: { find: SAVE } })).toBe("");
     expect(refused({})).toBe("steps[0] (click) does not say which element: give one of selector, ref and find.");
     expect(refused({ selector: "#a", find: SAVE })).toBe("steps[0] (click) names its element in two ways. Give one of selector, ref and find.");
+    expect(refused({ type: "fill_secret", secret: "shop" })).toContain("(fill_secret) does not say which element");
     expect(refused({ type: "press", key: "x", ref: "e8", find: SAVE })).toContain("(press) names its element in two ways");
     expect(refused({ type: "drag", from: "#a" })).toContain("steps[0].to does not say which element");
     expect(refused({ type: "drag", from: { ref: "e1", find: SAVE }, to: "#a" })).toContain("steps[0].from names its element in two ways");

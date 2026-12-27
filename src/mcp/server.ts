@@ -75,6 +75,7 @@ import { simulationRefusal } from "./simulation.js";
 import { boundArgs, boundsNotice } from "./bounded-args.js";
 import { errorResult, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { clipFirstLine, describeError } from "../core/error-text.js";
+import { replyWithoutKnownSecrets } from "../core/known-secrets.js";
 import { markQuotes, newPageTextMarker } from "./page-text.js";
 
 /**
@@ -248,7 +249,7 @@ export function finishReply<C extends ToolContent>(
   installedVersionNotice: () => string | null,
 ): ToolResult<C | TextContent> {
   const withData = withNotice(result, dataNotice(name, result));
-  return withNotice(withData, installedVersionNotice());
+  return withoutSecrets(withNotice(withData, installedVersionNotice()));
 }
 
 type CallExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
@@ -292,6 +293,15 @@ export function toolCallContext(
     requestId: extra.requestId,
     deadline: Number.POSITIVE_INFINITY,
   };
+}
+
+/** Last of all, whatever tool made it and whatever page it is about: no value of the user's password store is in a reply. */
+function withoutSecrets<C extends ToolContent>(result: ToolResult<C>): ToolResult<C> {
+  const content = result.content.map((block) => {
+    const text = block.type === "text" ? replyWithoutKnownSecrets(block.text) : undefined;
+    return text === undefined || (block as TextContent).text === text ? block : { ...block, text };
+  });
+  return content.every((block, i) => block === result.content[i]) ? result : { ...result, content };
 }
 
 /**

@@ -993,6 +993,7 @@ Each step kind:
 |---|---|---|
 | `goto` | 0 | Re-navigate. Supports `wait_for` (load / domcontentloaded / networkidle / CSS selector). |
 | `click` / `fill` / `press` / `wait` / `wait_for` / `scroll` | 0 | Direct Playwright. No LLM. [Which element](#act-elements): below. |
+| `fill_secret` | 0 | Fills in the password (`field: "username"`: the user name) that your user keeps under the name `secret`, only on the site it is for. PixelCheck does not show it to the agent. See [below](#fill-secret). |
 | `hover` | 0 | Puts the pointer over the element and gives a menu 0.3 s to open. |
 | `select` | 0 | Chooses in a `<select>` by one of `label`, `value` and `index` (from 0); an array chooses several. `output.selected` says what is chosen then, `output.options` which options there are when the asked one is not. |
 | `upload` | 0 | Gives a file field, or the button that opens one, up to 10 `files`. See [which files](#uploads) below. |
@@ -1031,7 +1032,7 @@ Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas
 
 A step that ran out of time after it was sent to the page (a `click`, `fill`, `press`, `select`, `upload` or `drag`) has `error_code: "timeout_maybe_applied"`, on the step and on the result: the page was too busy to confirm it, and it may have taken effect. Look at the page before you repeat it, or an order can be placed twice.
 
-After a step that acts on the page (`click`, `fill`, `press`, `select`, `upload`, `drag`, `back`, `offline`, `act`, or a `tab` step that switches or closes), the page gets up to 3 seconds to settle before it is captured (the final capture, or a `screenshot` or `note` step that comes next), so the reply shows what the step led to and not a "Processing…" on the way. A page still busy then is captured as it is, with `may_still_be_loading: true`. Pass `wait_for` to turn these waits off.
+After a step that acts on the page (`click`, `fill`, `fill_secret`, `press`, `select`, `upload`, `drag`, `back`, `offline`, `act`, or a `tab` step that switches or closes), the page gets up to 3 seconds to settle before it is captured (the final capture, or a `screenshot` or `note` step that comes next), so the reply shows what the step led to and not a "Processing…" on the way. A page still busy then is captured as it is, with `may_still_be_loading: true`. Pass `wait_for` to turn these waits off.
 
 <a id="save-test"></a>**Save the steps as a test.** With `save_test`, a call in which every step worked also writes them to your project as a Playwright test, to be run with [`pixelcheck test`](#running-tests), `run_tests` or your own Playwright:
 
@@ -1113,7 +1114,7 @@ The tool `session` lists the open ones, closes them, deletes a saved profile, an
 - `see` and `act` record no video and no copy of the network traffic, in any session.
 - On Windows it has not been tried with a real browser yet.
 
-**Passwords your agent does not see.** You add a password once, in a terminal of your own. It goes into the password store of your system, and PixelCheck keeps only its name and the site it is for:
+<a id="fill-secret"></a>**Passwords PixelCheck types without showing them to your agent.** You add a password once, in a terminal of your own. It goes into the password store of your system, and PixelCheck keeps only its name and the site it is for:
 
 ```bash
 pixelcheck secret add shop-test --site https://test.example.com
@@ -1121,9 +1122,31 @@ pixelcheck secret add shop-test --site https://test.example.com
 
 - **It asks for the user name and the password**, and shows nothing of the password while you type. It takes none as an option or from a pipe, since your agent, your shell's history and other programs could read it there.
 - **Where it is kept**: in the macOS keychain, in the Windows Credential Manager, or on a Linux desktop in the Secret Service (GNOME Keyring, KWallet), which needs `secret-tool` (package `libsecret-tools`). When that store cannot be used, the command fails; the password is not kept anywhere else instead. On macOS, `--keychain <file>` keeps it in a keychain file other than your own.
+- **Or leave it in 1Password**: `--op op://<vault>/<item>` uses the fields `username` and `password` of that item. You confirm the site in the terminal. PixelCheck copies nothing: it keeps the reference, and asks 1Password's program `op`, which has to be installed and signed in, each time. How often you have to approve that is a setting of 1Password. Tested with a stand-in for `op` so far, not with a real account.
 - **`--site`** is one address: protocol, name and port. `http://` works only for this machine.
-- `pixelcheck secret list` shows names and sites. `pixelcheck secret remove <name>` deletes the password from the store too. `--replace` puts a new one in the place of the old.
-- **What it does not protect from**: a program that runs as you can ask the store for the password, as PixelCheck does. That includes an agent with a shell. Use test accounts.
+- `pixelcheck secret list` shows names and sites. `pixelcheck secret remove <name>` deletes the password from the store too; an item in 1Password stays there. `--replace` puts a new one in the place of the old.
+
+Your agent then fills it in by its name, with the step `fill_secret`, and is not shown the password:
+
+```jsonc
+// tool: act
+{
+  "session": "shop", "profile": "shop-test", "sites": ["test.example.com"], "url": "https://test.example.com/login",
+  "steps": [
+    { "type": "fill_secret", "selector": "#email", "secret": "shop-test", "field": "username" },
+    { "type": "fill_secret", "selector": "#password", "secret": "shop-test" },
+    { "type": "click", "selector": "button[type=submit]" }
+  ]
+}
+```
+
+- **Only on its site.** Right before it types, PixelCheck checks the address of the page or frame the field is in: protocol, name and port have to be those of `--site`. On any other page, or when the page goes on to another one meanwhile, nothing is typed. No option changes that.
+- **Only into a field for it**: a password into a password field or a field for a code, a user name into a field for a user name, an email address or a phone number.
+- **Only in a `session` with a `profile`** and its `sites`, so that the sign-in is saved and the password is seldom needed.
+- **It is hidden from then on**: taken out of every reply, log and file PixelCheck writes, encoded forms included, and the field is masked in screenshots, even after a click on a button that shows what was typed. A user name of fewer than 8 characters, such as `admin`, is masked in the field only.
+- **Not together with** `mocks` in the same session, before or after, or while `AUDIT_REDACT_INPUTS=0` or Playwright's `DEBUG=pw:*` is set. After a password was filled in, no step finds an element on that page by the `value` of a field, or by a name that has the password in it.
+- A field in a closed part of a component, which no selector reaches, is one for [your user](#handoff-and-wait_for_human--give-the-window-to-a-person).
+- **What it does not protect from**: a program that runs as you can ask the store for the password, as PixelCheck does. That includes an agent with a shell. The site gets the password, so an agent that writes the code of the site, on this machine for example, can read it there. And a page that prints the password as text shows it in a screenshot. Use test accounts.
 
 **Export what was seen, to write a document from.** After your agent has walked through a site in a session, the action `export` writes the evidence to a folder. PixelCheck gives the evidence only; your agent writes the document.
 
@@ -1163,7 +1186,7 @@ Pages that are `tried` or `found` are listed as not covered, with the reason: no
 
 #### `handoff` and `wait_for_human` — give the window to a person
 
-PixelCheck does not solve CAPTCHAs, and an AI should not be given a password. Your user can do that part, in the browser the AI is using:
+PixelCheck does not solve CAPTCHAs, and an AI should not be given a password (it can [fill in one it is not shown](#fill-secret)). Your user can do that part, in the browser the AI is using:
 
 1. `see` or `act` opens the page with a `session` and `headless: false`.
 2. `handoff` gives the window to your user, and says what to tell them.
@@ -1254,7 +1277,7 @@ Install each once, in a terminal: `npx pixelcheck install firefox`, `npx pixelch
 
 The result has the same fields as in Chromium, with `browser` added, and names the page's problems in the same words. In Firefox the network guard works as in Chromium. `mocks`, `offline`, `zoom` and `session` work too. What is different:
 
-- **Refused, with the reason**: natural-language `act` steps, a persona's network speed (pass `network_profile: "none"`), and `profile` and `sites` of a session. Leaving one of them out silently would make the result about something else than you asked for.
+- **Refused, with the reason**: natural-language `act` steps, a persona's network speed (pass `network_profile: "none"`), and `profile` and `sites` of a session, so `fill_secret` as well. Leaving one of them out silently would make the result about something else than you asked for.
 - **`diagnostics` has no layout shift** (`cls` is `null`), which only Chromium measures.
 - **A `zoom` is drawn at the page's own size**, and `zoom.note` says so.
 - **In a session**, the browser is chosen when the session opens. A service worker that a page started before can still answer in place of a rule of `mocks`.

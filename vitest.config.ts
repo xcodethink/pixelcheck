@@ -129,6 +129,7 @@ export default defineConfig({
       "tests/integration/saved-login.test.ts",
       "tests/integration/handoff.test.ts",
       "tests/integration/evidence-export.test.ts",
+      "tests/integration/fill-secret.test.ts",
       "tests/integration/tool-screenshot-masking.test.ts",
       "tests/integration/dom-summary-shown.test.ts",
       "tests/integration/scripted-without-agent.test.ts",

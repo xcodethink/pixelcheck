@@ -157,6 +157,8 @@ describe("files that name one", () => {
         file,
         `id: p\ndisplay_name: P\ncountry: US\nlanguage: en\nlocale: en-US\ntimezone: UTC\ndevice_class: desktop\npayment_tier: free\nmental_model: m\n${extra}`,
       );
+    write('test_credentials: { note: { value: "${TELEGRAM_BOT_TOKEN}", secret: true } }\n');
+    expect(refusal(() => loadPersonaFile(file))).toContain("TELEGRAM_BOT_TOKEN");
     write('test_credentials: { note: "${TELEGRAM_BOT_TOKEN}" }\n');
     const message = refusal(() => loadPersonaFile(file));
     expect(message).toMatch(/^Invalid persona copied\.yaml:/);

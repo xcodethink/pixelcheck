@@ -185,7 +185,7 @@ function linuxKeychain(): Keychain {
     if (program === undefined) {
       throw new VaultError(
         "The program secret-tool, which reaches the password store of a Linux desktop, is not installed. " +
-          "It is in the package libsecret-tools (Debian, Ubuntu) or libsecret (Fedora, Arch).",
+          "It is in the package libsecret-tools (Debian, Ubuntu) or libsecret (Fedora, Arch). A login in 1Password needs no such store: see --op of pixelcheck secret add.",
       );
     }
     return runProgram("The Secret Service", program, args, { input, limitMs });

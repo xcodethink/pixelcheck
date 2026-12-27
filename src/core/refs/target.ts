@@ -13,6 +13,7 @@ import type { ElementHandle, Frame, Page } from "playwright";
 import { orCancelled, throwIfCallCancelled } from "../call-scope.js";
 import { objectCode, stringCode } from "../codegen/source-text.js";
 import { clipText } from "../error-text.js";
+import { withoutKnownSecrets } from "../known-secrets.js";
 import { OperationError } from "../page-operations.js";
 import { withinReadLimit } from "../page-read-limit.js";
 import { redactText } from "../url-redaction.js";
@@ -81,7 +82,7 @@ export function checkTargets(steps: ReadonlyArray<{ type: string }>, { inSession
 }
 
 /** The step types that work on an element, and those of them that can do without one. */
-const ON_ELEMENT: ReadonlySet<string> = new Set(["click", "fill", "press", "hover", "select", "upload", "scroll"]);
+const ON_ELEMENT: ReadonlySet<string> = new Set(["click", "fill", "fill_secret", "press", "hover", "select", "upload", "scroll"]);
 const NEEDS_NONE: ReadonlySet<string> = new Set(["press", "scroll"]);
 
 function checkTarget(given: unknown, what: string, needed: boolean, inSession: boolean): void {
@@ -223,7 +224,8 @@ const LISTED_ROLES: ReadonlySet<string> = new Set(["clickable", "textbox"]);
 async function fitting(page: Page, by: FindBy): Promise<{ usable: Named[]; hidden: boolean }> {
   const role = by.role.trim().toLowerCase();
   const wanted = by.name ?? "";
-  const nodes = (await readNodes(page)).filter((n) => n.role === role && holds(n.name, wanted)).slice(0, FITTING_MAX);
+  // The name of a table row can hold a password typed into it: whether a guess fits must not tell.
+  const nodes = (await readNodes(page)).filter((n) => n.role === role && holds(withoutKnownSecrets(n.name), wanted)).slice(0, FITTING_MAX);
   const usable: Named[] = (await usableOf(page, nodes)).map((element) => ({ ref: element.node.ref, role, name: nameOf(element) }));
   if (LISTED_ROLES.has(role)) {
     const { refs } = await takeRefs(page, { remember: false });

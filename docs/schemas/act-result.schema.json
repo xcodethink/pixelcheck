@@ -71,6 +71,7 @@
                   "goto",
                   "click",
                   "fill",
+                  "fill_secret",
                   "press",
                   "hover",
                   "select",

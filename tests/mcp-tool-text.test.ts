@@ -111,6 +111,8 @@ const RULES: Array<[rule: string, place: string, words: RegExp[]]> = [
   ["a key without a selector", "act.steps.[].selector", [/A press without one goes to the page/]],
   ["an element by role and name", "act.steps.[].find", [/Instead of selector/, /role: 'button', name: 'Save'/, /Fails with a list when several fit/]],
   ["an element by its number", "act.steps.[].ref", [/In a `session`, instead of selector/, /see's last refs\.list/]],
+  ["a password the caller does not see", "act.steps.[].secret", [/pixelcheck secret add/, /only on its own site/, /does not show it to you/, /Needs a `session` with a `profile`/]],
+  ["the user name that goes with it", "act.steps.[].field", [/Default password/]],
   ["what can be dragged", "act.steps.[].from", [/a selector, \{ref\} or \{find\}/]],
   ["what a goto waits for", "act.steps.[].wait_for", [/as in `see`/, /Default load/]],
   ["what is chosen in a list", "act.steps.[].label", [/one of label, value and index; an array for several/, /without \.png/]],

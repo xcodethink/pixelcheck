@@ -70,7 +70,7 @@ All on your local filesystem:
 | `~/.pixelcheck/plan-cache.db` | Cached autonomous plans by site host + DOM hash | `0600` | TTL 7d, auto-pruned |
 | `~/.pixelcheck/memory.db` | Per-site facts learned across runs | `0600` | TTL 30d, auto-pruned |
 | `~/.pixelcheck/profiles/<name>/` | Only when a call passes `profile`: the cookies and page storage of that browser session, so its sign-ins. Not encrypted; use test accounts | `0700` | Until you delete it with the action `forget` of the MCP tool `session` |
-| `~/.pixelcheck/secrets.json` | Only after `pixelcheck secret add`: the names you gave your passwords, the site of each, and which password store it is in. The user names and passwords are not in it: they are in the password store of your system | `0600` | Until `pixelcheck secret remove` |
+| `~/.pixelcheck/secrets.json` | Only after `pixelcheck secret add`: the names you gave your passwords, the site of each, and which password store it is in, or the reference to its item in 1Password. The user names and passwords are not in it: they are in the password store of your system or in 1Password | `0600` | Until `pixelcheck secret remove` |
 | `~/.pixelcheck/exports/` | Only when the MCP tool `session` was called with `export` and no `folder`: screenshots, page addresses, headings, links, what was done, and network calls without their values. Until an export, this record is only in the server's memory | `0700` | Forever (manual delete) |
 | `~/.pixelcheck/run/` | Which browser sessions are open: their names, process ids and profile names | `0700` | Until the session closes |
 | `~/.pixelcheck/jobs/<id>/` | Only when an MCP call takes longer than 45 seconds: how far it was and its reply, which can hold text of the page | `0700` | 30d, auto-pruned |
@@ -175,10 +175,9 @@ Not masked: the screenshots the model works from while it operates the
 page itself, in a `computer_use` step, the computer-use fallback of an
 `act` step and an autonomous scenario. There a password field shows dots,
 as the browser draws it, and other fields show what they hold. Text on
-the page outside form fields is not masked anywhere. Nor is a field inside
-a closed shadow root: the masking works through the page's DOM, which a
-closed shadow root keeps out of reach, so masking those fields would need
-a different mechanism.
+the page outside form fields is not masked anywhere. A field inside a
+closed shadow root is masked in Chromium only, where the browser's
+developer protocol reaches it.
 
 To disable (e.g., a test fixture page where redaction would interfere
 with the audit), set `AUDIT_REDACT_INPUTS=0`, or for an audit run:
@@ -186,6 +185,19 @@ with the audit), set `AUDIT_REDACT_INPUTS=0`, or for an audit run:
 ```bash
 ai-audit run --no-redact-inputs
 ```
+
+### Passwords filled in for the calling AI (`fill_secret`)
+
+The step `fill_secret` of `act` fills in a password you added with
+`pixelcheck secret add`. PixelCheck fetches it from the password store of
+your system, or from 1Password, each time, types it into the page and keeps
+it in memory until
+the server stops, to take it out of everything it says and writes: replies,
+logs, reports, saved tests and exports, as it is and encoded for an address,
+in Base64, in JSON and in HTML. The calling AI gets neither the password nor
+its length. The field is masked in screenshots whatever its type and name,
+and PixelCheck does not type at all while `AUDIT_REDACT_INPUTS=0` is set.
+The site itself gets the password, as when you type it.
 
 ### While a person has the browser (`handoff`)
 

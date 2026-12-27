@@ -141,6 +141,7 @@ describe("loadGlobalEnvFile", () => {
     DISPLAY: "the system's (Linux): whether there is a screen",
     WAYLAND_DISPLAY: "the system's (Linux): whether there is a screen",
     CI: "set by CI services",
+    DEBUG: "the debug package's: Playwright writes down what it does with it",
     NODE_ENV: "Node's convention",
     NODE_EXTRA_CA_CERTS: "Node's own, read as Node starts",
     PLAYWRIGHT_BROWSERS_PATH: "Playwright's own",

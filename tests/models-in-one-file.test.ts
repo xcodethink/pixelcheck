@@ -5,30 +5,18 @@
  * help texts included, so moving to a newer model meant finding all of them,
  * and a missed one kept calling, or naming, the old model.
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { DEFAULT_MODELS, DEFAULT_STAGEHAND_MODEL, MODEL_PRICES, modelLabel } from "../src/core/models.js";
 import { ProjectConfigSchema } from "../src/core/types.js";
 
-vi.mock("../src/core/primitives/act.js", () => ({ act: vi.fn(async () => ({ ok: true })) }));
-import { act } from "../src/core/primitives/act.js";
-import { actTool } from "../src/mcp/tools/act.js";
-
 const REPO = path.resolve(__dirname, "..");
 const HOME = "src/core/models.ts";
 
 /** A model id (`claude-sonnet-4-6`) or a model named with its version ("Sonnet 4.6"). */
 const MODEL_NAME = /claude-(?:[a-z]+-)?\d[\w.-]*|\b(?:Opus|Sonnet|Haiku|Fable|Mythos) \d+(?:\.\d+)?/g;
-
-/**
- * A file that others are changing at the moment. The entry has to go once the
- * file is clean: the test fails while it lists a name that is no longer there.
- */
-const LEFT_FOR_NOW: Record<string, string[]> = {
-  "src/core/primitives/act.ts": ["claude-sonnet-4-6", "claude-sonnet-4-6"],
-};
 
 /** The model names in `text`. */
 function namesIn(text: string): string[] {
@@ -51,7 +39,7 @@ describe("model names", () => {
       const names = namesIn(fs.readFileSync(path.join(REPO, file), "utf8"));
       if (file !== HOME && names.length > 0) found[file] = names;
     }
-    expect(found).toEqual(LEFT_FOR_NOW);
+    expect(found).toEqual({});
   });
 
   it("in the docs, the scripts and the workflows are ids with a price", () => {
@@ -84,11 +72,6 @@ describe("model names", () => {
     // The same when the section is there and names only one of them.
     const partly = ProjectConfigSchema.parse({ project_name: "p", base_url: "https://example.com", models: { critic: "mine" } }).models;
     expect(partly).toEqual({ ...DEFAULT_MODELS, critic: "mine" });
-  });
-
-  it("reach a question in an act call, whatever the primitive's own default is", async () => {
-    await actTool.handler({ url: "https://example.com/", steps: [{ type: "note", goal: "Is it open?" }] });
-    expect(vi.mocked(act).mock.lastCall![0].criticModel).toBe(DEFAULT_MODELS.critic);
   });
 
   it("read as a name with a version", () => {

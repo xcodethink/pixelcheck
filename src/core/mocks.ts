@@ -247,6 +247,10 @@ interface Simulation {
   remove?: () => Promise<void>;
   /** The connections that hold a page at a persona's speed. */
   speeds: Map<CDPSession, NetworkProfile>;
+  /** There are or were rules. */
+  hadRules?: true;
+  /** There can be none from now on. */
+  refused?: true;
 }
 
 const simulations = new WeakMap<BrowserContext, Simulation>();
@@ -268,6 +272,19 @@ export function rulesOf(context: BrowserContext): MockRule[] {
   return simulations.get(context)?.rules.map((rule) => rule.given) ?? [];
 }
 
+/** Whether rules answer requests in `context`, or did before. */
+export function hadMocks(context: BrowserContext): boolean {
+  return simulations.get(context)?.hadRules === true;
+}
+
+/**
+ * From now on `context` takes no rules. A password was typed in it: a rule
+ * could answer with a script that reads the field and shows it.
+ */
+export function refuseMocks(context: BrowserContext): void {
+  simulationOf(context).refused = true;
+}
+
 /** Use these rules in `context`, in every tab, in place of those it had. */
 export async function setMocks(context: BrowserContext, { rules }: CheckedMocks): Promise<void> {
   const moved = browserNameOf({ context: () => context }) === "webkit" ? rules.findIndex((r) => Math.floor((r.response?.status ?? 0) / 100) === 3) : -1;
@@ -278,6 +295,15 @@ export async function setMocks(context: BrowserContext, { rules }: CheckedMocks)
     );
   }
   const sim = simulationOf(context);
+  if (rules.length > 0) {
+    if (sim.refused) {
+      throw new MockRuleError(
+        "This session takes no `mocks` any more: a password was filled in from your user's password store.\n" +
+          "Close it, and open another one with the same `profile`, which is still signed in, and with `mocks`.",
+      );
+    }
+    sim.hadRules = true;
+  }
   sim.rules = rules;
   sim.given = [];
   if (rules.length === 0) {
