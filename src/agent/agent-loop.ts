@@ -360,7 +360,7 @@ export async function runAutonomousLoop(
         });
 
         if (signal.type === "no_progress") {
-          // Terminal: page never advanced — replanning won't help, stop. (D2-C1)
+          // Terminal: page never advanced — replanning won't help, stop.
           convergenceReason = "no_progress";
           break;
         }
@@ -466,7 +466,7 @@ export async function runAutonomousLoop(
       if (signal.type === "no_progress") {
         // Terminal: the page has not advanced for N consecutive actions — the
         // agent is stuck (e.g. a login wall that never navigates). Stop rather
-        // than burn the full action/budget cap making no progress. (D2-C1)
+        // than burn the full action/budget cap making no progress.
         eventBus.emitEvent("convergence:no_progress", {
           actions: (signal as { actions: number }).actions,
         });

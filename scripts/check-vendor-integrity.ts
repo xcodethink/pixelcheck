@@ -3,7 +3,7 @@
  * Verify the integrity of the vendored stealth-core copy against a
  * committed SHA-256 manifest (src/vendor/stealth-core/integrity.json).
  *
- * Why this exists (F4 follow-up to ADR-032):
+ * Why this exists (a follow-up to ADR-032):
  *   `scripts/check-vendor-drift.ts` diffs the vendor copy against the
  *   canonical upstream tree — but that tree is NOT present on
  *   GitHub-hosted runners, so the CI drift step is a no-op there
@@ -22,7 +22,7 @@
  *   When a vendor refresh is intentional (after `scripts/sync-vendor.sh`),
  *   regenerate the manifest with `--write` and commit it alongside the
  *   vendor change. The manifest diff then documents exactly what bytes
- *   changed, which is the provenance record F4 asked for.
+ *   changed, which is the provenance record.
  *
  * Exits:
  *   0 — every vendored file matches the manifest (or --write succeeded)
@@ -38,7 +38,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isEntryPoint } from "./lib/is-entry-point.js";
+import { isEntryPoint } from "../src/core/entry-point.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

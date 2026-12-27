@@ -555,6 +555,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   addresses in a page's text took time that grew with the square of its
   length: 300,000 letters without a space, in a console message for
   instance, kept a call busy for minutes. It now takes milliseconds.
+- The package's files no longer end with a comment that names a source map.
+  The maps were never in the package, so debuggers and error trackers looked
+  for 298 files that do not exist.
 
 ### Security
 

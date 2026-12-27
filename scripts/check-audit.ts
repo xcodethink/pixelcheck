@@ -41,9 +41,10 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+
+import { isEntryPoint } from "../src/core/entry-point.js";
 
 export interface AuditException {
   /** GitHub advisory id, e.g. GHSA-xxxx-xxxx-xxxx. */
@@ -310,23 +311,6 @@ function main(): void {
     );
   }
   if (failed) process.exit(1);
-}
-
-/**
- * Whether the module at `moduleUrl` is the script Node was asked to run.
- * Comparing against `file://${argv[1]}` by hand fails on Windows
- * (`C:\...` against `file:///C:/...`), for any path that needs
- * percent-encoding, and under a symlink (Node names the main module by its
- * real path), and the gate then exited 0 without auditing.
- */
-export function isEntryPoint(moduleUrl: string, argv1: string | undefined): boolean {
-  if (argv1 === undefined) return false;
-  if (moduleUrl === pathToFileURL(argv1).href) return true;
-  try {
-    return moduleUrl === pathToFileURL(realpathSync(argv1)).href;
-  } catch {
-    return false;
-  }
 }
 
 if (isEntryPoint(import.meta.url, process.argv[1])) {

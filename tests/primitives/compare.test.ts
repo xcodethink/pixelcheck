@@ -1,5 +1,5 @@
 /**
- * Tests for the `compare` primitive (N-3).
+ * Tests for the `compare` primitive.
  *
  * Layers:
  *   1. Prompt construction — system + user prompts embed every criterion id
@@ -213,7 +213,7 @@ describe("compare — parseCompareRawJson", () => {
     expect(out.perCriterion[1]!.score_b).toBeNull();
   });
 
-  it("reconciles a winner that contradicts its numeric scores (E6)", () => {
+  it("reconciles a winner that contradicts its numeric scores", () => {
     const raw = {
       per_criterion: [
         // Stated winner "a" but b scored higher — derive from scores → "b".

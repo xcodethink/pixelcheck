@@ -1,5 +1,5 @@
 /**
- * `see` primitive (N-1) — one-shot navigation snapshot for AI clients.
+ * `see` primitive — one-shot navigation snapshot for AI clients.
  *
  * Intent: an AI agent (Claude Code etc.) wants to "look at" a URL and get
  * back a structured observation — DOM summary, console errors, a saved
@@ -137,7 +137,7 @@ export interface SeeOptions {
   criticModel?: string;
 
   /**
-   * Rubric-based visual scoring (PR-D / ADR-034). Controls whether the
+   * Rubric-based visual scoring (ADR-034). Controls whether the
    * VisualCollector runs after the page is captured, populating
    * `result.diagnostics.visual`.
    *
@@ -278,7 +278,7 @@ export interface SeeResult extends SimulationReport {
   duration_ms: number;
   /** Result-cache annotation. Absent when caching not applicable. */
   cache?: ResultCacheMeta;
-  /** Multi-dimensional audit diagnostics (ADR-034 / Phase 0). Populated
+  /** Multi-dimensional audit diagnostics (ADR-034). Populated
    *  by the WhiteboxCollector when one is attached via defaultOpen.
    *  Test seams that supply a custom `_open` without a collector get
    *  no diagnostics field. */
@@ -288,11 +288,11 @@ export interface SeeResult extends SimulationReport {
     network?: import("../whitebox-collector.js").NetworkLog;
     cookies?: import("../whitebox-collector.js").CookieData[];
     storage?: import("../whitebox-collector.js").StorageSnapshot;
-    /** Core Web Vitals + page-load + resource metrics (PR-C / ADR-034).
+    /** Core Web Vitals + page-load + resource metrics (ADR-034).
      *  Mirrors the PerformanceSignal shape from the existing
      *  PerformanceSignalCollector in src/agent/signals/performance.ts. */
     performance?: import("../../agent/signals/performance.js").PerformanceSignal;
-    /** Rubric-based vision scoring (PR-D / ADR-034). Only populated
+    /** Rubric-based vision scoring (ADR-034). Only populated
      *  when `cfg.visualScoring` opts in (default `'off'`) — this is
      *  the only diagnostics dimension that costs LLM money. */
     visual?: import("../result-schema.js").VisualScoring;
@@ -322,10 +322,10 @@ export type OpenFn = (cfg: {
   settled?: boolean;
   consoleErrors: ConsoleError[];
   /** Optional WhiteboxCollector attached on `defaultOpen`. Test seams
-   *  may omit it; the see primitive then skips diagnostics. (PR-B / ADR-034) */
+   *  may omit it; the see primitive then skips diagnostics. (ADR-034) */
   whitebox?: import("../whitebox-collector.js").WhiteboxCollector;
   /** Optional PerformanceSignalCollector attached on `defaultOpen`.
-   *  Test seams may omit it. (PR-C / ADR-034) */
+   *  Test seams may omit it. (ADR-034) */
   performance?: import("../../agent/signals/performance.js").PerformanceSignalCollector;
   close: () => Promise<void>;
 }>;
@@ -388,7 +388,7 @@ function seeCacheKeyInputs(opts: CheckedSeeOptions): unknown {
     persona_id: persona.id,
     ...browserField(opts.browser),
     critic_model: opts.criticModel ?? DEFAULT_CRITIC_MODEL,
-    // PR-D / ADR-034: visual scoring inputs alter the result envelope
+    // ADR-034: visual scoring inputs alter the result envelope
     // (diagnostics.visual changes verdicts/findings) so they must be
     // part of the cache key.
     visual_scoring: opts.visualScoring ?? "off",
@@ -461,7 +461,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
   let costUsd = 0;
   let status: SeeResult["status"] = "ok";
   let errorMsg: string | undefined;
-  /** ADR-034 Phase 0 — populated from WhiteboxCollector inside the
+  /** ADR-034 — populated from WhiteboxCollector inside the
    *  inner try, surfaced on the result if collection succeeded. */
   let diagnostics: SeeResult["diagnostics"] = undefined;
   let context: BrowserContext | undefined;
@@ -606,7 +606,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
         }
       }
 
-      // ADR-034 Phase 0: collect diagnostics before context.close().
+      // ADR-034: collect diagnostics before context.close().
       // Always-collect, never-skip (see ADR rationale). Test seams that omit
       // a collector simply leave the corresponding sub-field absent.
       const visualMode = opts.visualScoring ?? "off";
@@ -641,7 +641,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
             );
           }
         }
-        // PR-D / ADR-034: rubric-based visual scoring. Only invoked when
+        // ADR-034: rubric-based visual scoring. Only invoked when
         // the caller opts in (`'auto'` with goal, or `'eager'`). On skip
         // we still emit a shaped envelope explaining why no scoring ran.
         if (visualEnabled) {

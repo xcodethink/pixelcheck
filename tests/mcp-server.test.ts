@@ -107,7 +107,7 @@ describe("resolvePersona", () => {
   });
 });
 
-describe("installProcessGuards (D2-L2)", () => {
+describe("installProcessGuards", () => {
   it("installs unhandledRejection + uncaughtException guards", () => {
     // Before the fix the long-lived MCP server had no process-level guards,
     // so a stray async rejection (e.g. a screencast frame callback firing

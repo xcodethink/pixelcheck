@@ -1,5 +1,5 @@
 /**
- * `judge` — N-8 primitive: rubric-driven page critic.
+ * `judge` primitive: rubric-driven page critic.
  *
  * MCP-side wrapper for `src/core/primitives/judge.ts`. Translates the
  * incoming JSON arguments into JudgeOptions, runs the primitive, and

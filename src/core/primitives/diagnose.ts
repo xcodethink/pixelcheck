@@ -1,5 +1,5 @@
 /**
- * `diagnose` primitive (PR-E / ADR-034) — holistic page-health diagnosis.
+ * `diagnose` primitive (ADR-034) — holistic page-health diagnosis.
  *
  * Where `judge` answers "score this page against a rubric" and `compare`
  * answers "which of A vs B is better", `diagnose` answers
@@ -275,7 +275,7 @@ export function serializeDiagnosticsForPrompt(
     lines.push("");
   }
 
-  // Visual (PR-D)
+  // Visual
   const visual = diagnostics.visual;
   if (visual) {
     lines.push("# visual (rubric-based scoring)");

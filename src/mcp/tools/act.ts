@@ -1,5 +1,5 @@
 /**
- * `act` — N-2 primitive: execute a sequence of actions on a URL.
+ * `act` primitive: execute a sequence of actions on a URL.
  *
  * MCP-side wrapper for `src/core/primitives/act.ts`. Translates the
  * incoming JSON arguments into ActOptions, runs the primitive, and

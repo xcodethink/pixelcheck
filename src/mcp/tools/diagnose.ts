@@ -1,5 +1,5 @@
 /**
- * `diagnose` — PR-E preset: holistic page-health diagnosis (ADR-034).
+ * `diagnose` preset: holistic page-health diagnosis (ADR-034).
  *
  * Single-call commercial-grade audit entry-point. The MCP wrapper:
  *   1. Translates incoming JSON args into DiagnoseOptions.

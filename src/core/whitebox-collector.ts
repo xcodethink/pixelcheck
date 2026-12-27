@@ -3,7 +3,7 @@
  * from a single Playwright BrowserContext + main Page over the lifetime
  * of one primitive call (see / act / extract / compare).
  *
- * Per ADR-034 (Phase 0), the collector runs ALWAYS — no short-circuit
+ * Per ADR-034, the collector runs ALWAYS — no short-circuit
  * on success path. Listeners are zero-cost (just register on browser
  * events); the actual serialization happens in `collect()` at the end
  * of the primitive's run, by which time all events are accumulated.

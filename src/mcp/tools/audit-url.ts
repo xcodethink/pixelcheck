@@ -3,8 +3,8 @@
  *
  * Composed `preset` tool: under the hood it builds an ad-hoc autonomous
  * scenario, runs the agent loop, scores it, and writes both JSON and
- * SPA reports. When the N-1~N-4 primitives land, this stays as the
- * curated end-to-end path; primitive callers can choose to skip it.
+ * SPA reports. This is the curated end-to-end path;
+ * callers of the primitives (`see`, `act`, ...) can do without it.
  *
  * That needs an API key. Without one (`judge_by`) the reply is an
  * `AuditBrief`, and the AI that called walks the site and sends its verdict

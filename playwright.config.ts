@@ -17,9 +17,9 @@
  *   - Stagehand init() + act() / extract() against real DOM
  *   - real axe-core scanning a real a11y-broken page
  *   - reporter-pdf.ts real chromium PDF export
- *   - audit_url full pipeline against fixture URL (T7b MCP stdio e2e)
+ *   - audit_url full pipeline against fixture URL (over MCP stdio)
  *   - reporter-trends.ts SVG render of 100-row history loaded in real
- *     browser (T7d 100-run perf)
+ *     browser
  *
  * To run:
  *   npm run test:integration:playwright

@@ -3,9 +3,8 @@
  *
  * Composed `preset` tool. Lighter than `audit_url`: no scenario YAML,
  * just goal + URL → agent loop → convergence summary, plus the same JSON
- * and HTML reports `audit_url` writes. Once N-1 (`see`) and N-2 (`act`)
- * primitives ship, AI clients can either keep using this preset or wire
- * their own loop.
+ * and HTML reports `audit_url` writes. AI clients can use
+ * this preset or build their own loop from `see` and `act`.
  *
  * Without an API key (`judge_by`) the calling AI explores itself, as with
  * `audit_url` (caller-audit.ts).

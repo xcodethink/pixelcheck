@@ -1,5 +1,5 @@
 /**
- * `extract` — N-4 primitive: schema-bound structured extraction.
+ * `extract` primitive: schema-bound structured extraction.
  *
  * MCP-side wrapper for `src/core/primitives/extract.ts`. Translates the
  * incoming JSON arguments into ExtractOptions, runs the primitive, and

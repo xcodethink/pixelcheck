@@ -341,9 +341,7 @@ function repairTruncatedJson(input: string): string | null {
   // null). We do NOT advance lastSafeEnd over its characters: a bare value
   // is only trustworthy once a delimiter proves it's complete. A number cut
   // mid-digit (e.g. `123` of `12345`) would otherwise close into
-  // structurally-valid-but-WRONG JSON that silently "passes". (Audit
-  // 2026-06-02 D2-M5/D3-M1 — implements the walk-back this function's own
-  // comment always promised but never did.)
+  // structurally-valid-but-WRONG JSON that silently "passes".
   let inBareValue = false;
   // lastSafeEnd as it stood just before the most recently-closed string. A
   // closing quote optimistically marks a safe end (good for a string VALUE),

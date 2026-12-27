@@ -1,6 +1,6 @@
 /**
- * Generate tests/fixtures/history-100-runs.json — fixture for T7d trends
- * dashboard performance test.
+ * Generate tests/fixtures/history-100-runs.json — fixture for the
+ * performance test of the trends dashboard.
  *
  * 100 deterministic AuditRun history rows over ~3 months. Deterministic
  * because we seed the PRNG with a fixed value; running this script

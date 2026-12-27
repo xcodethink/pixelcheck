@@ -168,7 +168,7 @@ describe("normaliseLocale", () => {
     expect(normaliseLocale("zh-SG")).toBe("zh-CN");
   });
 
-  it("falls back Traditional zh variants to en, not Simplified (E8)", () => {
+  it("falls back Traditional zh variants to en, not Simplified", () => {
     // We have no Traditional dictionary; serving Simplified would be a silent
     // mistranslation, so Traditional falls back to the default locale.
     expect(normaliseLocale("zh-Hant")).toBe("en");

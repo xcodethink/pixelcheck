@@ -1,5 +1,5 @@
 /**
- * `compare` primitive (N-3) — A/B page comparison primitive.
+ * `compare` primitive — A/B page comparison primitive.
  *
  * With a vision model, two modes:
  *   - `double_blind` (default): judges each side independently with the

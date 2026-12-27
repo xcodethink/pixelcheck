@@ -18,15 +18,15 @@
  * Tools registered (kind in parens):
  *   - audit_url         (preset)    — full audit pipeline against a URL
  *   - explore_url       (preset)    — autonomous agent run with a goal
- *   - see               (primitive) — one-shot navigation snapshot (N-1)
- *   - act               (primitive) — execute a sequence of actions (N-2)
+ *   - see               (primitive) — one-shot navigation snapshot
+ *   - act               (primitive) — execute a sequence of actions
  *   - session           (meta)      — the browsers see and act keep open, and their saved sign-ins
  *   - handoff           (meta)      — give a session's browser window to a person
  *   - wait_for_human    (meta)      — wait until that person is done
- *   - extract           (primitive) — schema-bound structured extraction (N-4)
- *   - judge             (primitive) — rubric-driven page critic (N-8)
- *   - compare           (primitive) — A/B page comparison (N-3)
- *   - diagnose          (preset)    — holistic page-health diagnosis (PR-E / ADR-034)
+ *   - extract           (primitive) — schema-bound structured extraction
+ *   - judge             (primitive) — rubric-driven page critic
+ *   - compare           (primitive) — A/B page comparison
+ *   - diagnose          (preset)    — holistic page-health diagnosis (ADR-034)
  *   - list_personas     (meta)      — enumerate installed personas
  *   - list_scenarios    (meta)      — enumerate installed scenarios
  *   - list_capabilities (meta)      — self-describe the MCP server
@@ -50,9 +50,6 @@
  *     }
  *   }
  */
-
-import { realpathSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -103,6 +100,7 @@ import { CallerAuditError } from "../core/caller-audit/store.js";
 import { reportStarted } from "../core/jobs/progress.js";
 import { processJobs } from "../core/jobs/runner.js";
 import { JobError } from "../core/jobs/store.js";
+import { isEntryPoint } from "../core/entry-point.js";
 import { getPackageVersion, PACKAGE_JSON_PATH } from "../core/version.js";
 import { securePixelcheckHome } from "../core/home-dir.js";
 import { SessionArgumentError, SessionError, stopBrowserSessions, sweepAbandonedSessions } from "../core/session/index.js";
@@ -199,7 +197,7 @@ export function buildDefaultRegistry(): ToolRegistry<ToolContent> {
 let processGuardsInstalled = false;
 
 /**
- * Last-resort process-level guards for the long-lived MCP server (D2-L2).
+ * Last-resort process-level guards for the long-lived MCP server.
  *
  * - `unhandledRejection`: under Node's default policy an unhandled
  *   promise rejection terminates the process. For a stdio MCP server the
@@ -475,40 +473,7 @@ export async function runMcpServer(jobOptions: JobOptions = {}): Promise<void> {
 // Entry point (when invoked as a binary)
 // ─────────────────────────────────────────────────────────────
 
-// ESM "is this the main module" check.
-//
-// `import.meta.url` is always a percent-encoded forward-slash URL
-// (`file:///D:/a/.../server.js` on Windows). `process.argv[1]` is
-// the platform-native path (`D:\a\...\server.js` on Windows). The
-// naive `\`file://${process.argv[1]}\`` template only matches on
-// POSIX — on Windows it produces `file://D:\a\...` (backslashes,
-// only two slashes after `file:`) and the comparison ALWAYS fails.
-// Result: the MCP server's entry-point branch never runs on Windows,
-// every stdio MCP client sees the process exit immediately with
-// "MCP error -32000: Connection closed" or a request timeout.
-//
-// `pathToFileURL` is Node's canonical conversion that handles drive
-// letters, backslashes, and percent-encoding consistently across
-// platforms — the standard ESM entry-check pattern.
-//
-// It is not enough on its own. npm installs `pixelcheck-mcp` on macOS
-// and Linux as a symlink (`node_modules/.bin/pixelcheck-mcp` →
-// `../pixelcheck/dist/mcp/server.js`), and so do global installs and
-// `npx -p pixelcheck pixelcheck-mcp`. Node keeps the link path in
-// `process.argv[1]` but names the main module by its real path, so the
-// URLs differ and the process exited 0 without serving. Compare the
-// real path as well.
-export function isMainModule(moduleUrl: string, argv1: string | undefined): boolean {
-  if (argv1 === undefined || argv1 === "") return false;
-  if (moduleUrl === pathToFileURL(argv1).href) return true;
-  try {
-    return moduleUrl === pathToFileURL(realpathSync(argv1)).href;
-  } catch {
-    return false;
-  }
-}
-
-const mode = isMainModule(import.meta.url, process.argv[1])
+const mode = isEntryPoint(import.meta.url, process.argv[1])
   ? parseServerArgs(process.argv.slice(2))
   : null;
 if (mode === "version") {

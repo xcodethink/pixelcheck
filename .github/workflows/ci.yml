@@ -32,7 +32,7 @@ on:
     # No `branches:` filter — every PR (including stacked PRs whose base
     # is another feature branch) gets a CI matrix run. The earlier
     # `branches: [main]` filter caused stacked-PR chains (e.g. ADR-034's
-    # 5-PR Phase 0 sequence) to ship with only the dogfood smoke test
+    # sequence of five) to ship with only the dogfood smoke test
     # passing, masking platform-specific regressions until the chain
     # eventually rebased onto main.
 
@@ -208,7 +208,7 @@ jobs:
         # manifest (src/vendor/stealth-core/integrity.json). Needs no
         # upstream source, so unlike the drift check below it is never a
         # no-op — it catches in-place edits, corruption, or added/removed
-        # vendored files. See ADR-032 + src/vendor/stealth-core/PROVENANCE.md (F4).
+        # vendored files. See ADR-032 + src/vendor/stealth-core/PROVENANCE.md.
         if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: npm run check:vendor-integrity
 

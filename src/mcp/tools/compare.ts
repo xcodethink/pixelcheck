@@ -1,5 +1,5 @@
 /**
- * `compare` — N-3 primitive: A/B page comparison.
+ * `compare` primitive: A/B page comparison.
  *
  * MCP-side wrapper for `src/core/primitives/compare.ts`. Translates the
  * incoming JSON arguments into CompareOptions, runs the primitive, and

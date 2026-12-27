@@ -1,5 +1,5 @@
 /**
- * `see` — N-1 primitive: one-shot navigation snapshot.
+ * `see` primitive: one-shot navigation snapshot.
  *
  * MCP-side wrapper for `src/core/primitives/see.ts`. Translates the JSON
  * argument shape into `SeeOptions`, runs the primitive, and returns a

@@ -1,5 +1,5 @@
 /**
- * `judge` primitive (N-8) — single-page rubric-driven critic.
+ * `judge` primitive — single-page rubric-driven critic.
  *
  * Intent: an AI agent (or a human via MCP) hands us a URL and a set of
  * rubrics ("aesthetic", "dark_pattern", or a custom criteria list) and
@@ -499,7 +499,7 @@ export function judgeResult(subject: JudgeSubject, outcome: JudgeOutcome): Judge
     }
   }
 
-  // PR-D / ADR-034: judge IS visual scoring, so always emit a normalized
+  // ADR-034: judge IS visual scoring, so always emit a normalized
   // mirror under `diagnostics.visual` so consumers reading any primitive
   // get a uniform shape. On error (`status === "error"` and verdicts
   // empty) we emit a `scored: false / vision_error` envelope.

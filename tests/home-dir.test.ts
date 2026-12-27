@@ -1,5 +1,5 @@
 /**
- * Unit tests for src/core/home-dir.ts (E1 — deprecation cycle for AUDIT_HOME).
+ * Unit tests for src/core/home-dir.ts: the deprecation cycle for AUDIT_HOME.
  *
  * Covers:
  *   - PIXELCHECK_HOME takes precedence
