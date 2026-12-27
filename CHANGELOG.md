@@ -91,7 +91,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   password store of your system (macOS keychain, Windows Credential Manager,
   Secret Service on Linux) for PixelCheck to use on that one site. It asks
   for it at the terminal. PixelCheck itself keeps only the name and the site.
-  `secret list` and `secret remove` do the rest.
+  `secret list` and `secret remove` do the rest. With `--op op://<vault>/<item>`
+  the login stays in 1Password, and PixelCheck asks its program `op` each time.
+  Not tried with a real 1Password account yet.
+- **A credential of a persona can say whether it is secret.** In
+  `test_credentials`, write a `value` with `secret: true` or `secret: false` in
+  place of the text, when the name does not tell: a secret one is kept from
+  models and out of reports. Without it, the name decides, as before.
 - **`fill_secret`, a step of `act`, fills in such a password** without
   showing it to the AI. It works in a `session` with a `profile`, only on the site the
   password is for, down to protocol and port and also inside frames, and only

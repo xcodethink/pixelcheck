@@ -118,7 +118,9 @@ an account name. A credential whose name ends in a word for the account
 has no word such as `password`, `pw`, `pin`, `code`, `key` or `session` in
 it is filled in; every other one, such as `google_password`, `user_pw`,
 `otp_code`, `session_id` or a name PixelCheck does not know, is held back,
-and its value is also removed from the run's HAR.
+and its value is also removed from the run's HAR. A credential that says
+`secret: true` or `secret: false` in the [persona file](writing-personas.md)
+goes by that, whatever its name.
 The model sees the placeholder `%VAR_NAME%` (or
 `%persona.test_credentials.<name>%`); an `act` or `computer_use` step fills
 in the value on this machine as it types it into the page. A `visit` URL and

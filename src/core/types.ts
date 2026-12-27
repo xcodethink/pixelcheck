@@ -29,6 +29,11 @@ export const PersonaSchema = z.object({
   mental_model: z.string(),
   critical_concerns: z.array(z.string()).default([]),
   test_credentials: z.record(z.string(), z.string()).optional(),
+  /**
+   * For each credential whose persona file says so, whether it is secret; the
+   * others go by their name. A file has this at the credential (persona.ts).
+   */
+  secret_credentials: z.record(z.string(), z.boolean()).optional(),
 });
 
 export type Persona = z.infer<typeof PersonaSchema>;

@@ -5,6 +5,34 @@ import { parse as parseYaml, YAMLError } from "yaml";
 import { z } from "zod";
 import { readEnvForFile, refusePrivateEnv } from "./private-env.js";
 import { PersonaSchema, type Persona } from "./types.js";
+import { isSecretCredentialName } from "./url-redaction.js";
+
+/** Said in place of what the parser found, which can repeat the file's text. */
+const CREDENTIAL = { error: "a credential is text (a number in quotes), or `value` with `secret: true` or `secret: false`" };
+
+/** A persona as a file has it: a credential there can say itself whether it is secret. */
+const PersonaFileSchema = PersonaSchema.omit({ secret_credentials: true }).extend({
+  test_credentials: z
+    .record(z.string(), z.union([z.string(), z.strictObject({ value: z.string(CREDENTIAL), secret: z.boolean(CREDENTIAL).optional() }, CREDENTIAL)], CREDENTIAL))
+    .optional(),
+});
+
+function personaOf({ test_credentials, ...rest }: z.infer<typeof PersonaFileSchema>): Persona {
+  if (!test_credentials) return rest;
+  const all = Object.entries(test_credentials);
+  const said = all.flatMap(([name, c]) => (typeof c === "string" || c.secret === undefined ? [] : [[name, c.secret] as const]));
+  return {
+    ...rest,
+    test_credentials: Object.fromEntries(all.map(([name, c]) => [name, typeof c === "string" ? c : c.value])),
+    ...(said.length > 0 && { secret_credentials: Object.fromEntries(said) }),
+  };
+}
+
+/** Whether the credential `name` is kept from models and reports: as the persona's file says, else by the name. */
+export function isSecretCredential(persona: { secret_credentials?: unknown }, name: string): boolean {
+  const said = (persona.secret_credentials ?? {}) as Record<string, boolean>;
+  return Object.hasOwn(said, name) ? said[name]! : isSecretCredentialName(name);
+}
 
 /**
  * Locate the personas/ directory bundled with the npm package. Resolved
@@ -117,7 +145,7 @@ export function loadPersonaFile(filePath: string): Persona {
     // eslint-disable-next-line preserve-caught-error
     throw new Error(`Invalid persona ${name}: not valid YAML${where}${code}.`);
   }
-  const result = PersonaSchema.safeParse(parsed);
+  const result = PersonaFileSchema.safeParse(parsed);
   if (!result.success) {
     throw new Error(
       `Invalid persona ${name}:\n${result.error.issues
@@ -125,15 +153,16 @@ export function loadPersonaFile(filePath: string): Persona {
         .join("\n")}`,
     );
   }
+  const persona = personaOf(result.data);
   try {
-    if (result.data.proxy_env) refusePrivateEnv(result.data.proxy_env);
-    for (const value of Object.values(result.data.test_credentials ?? {})) {
+    if (persona.proxy_env) refusePrivateEnv(persona.proxy_env);
+    for (const value of Object.values(persona.test_credentials ?? {})) {
       for (const m of value.matchAll(ENV_PLACEHOLDER)) refusePrivateEnv(m[1]!);
     }
   } catch (err) {
     throw new Error(`Invalid persona ${name}: ${(err as Error).message}`, { cause: err });
   }
-  return result.data;
+  return persona;
 }
 
 /**
@@ -143,7 +172,7 @@ export function loadPersonaFile(filePath: string): Persona {
  */
 function schemaPath(issuePath: ReadonlyArray<PropertyKey>): string {
   const out: string[] = [];
-  let node: unknown = PersonaSchema;
+  let node: unknown = PersonaFileSchema;
   for (const seg of issuePath) {
     while (node instanceof z.ZodOptional || node instanceof z.ZodDefault) node = node.unwrap();
     if (node instanceof z.ZodObject && typeof seg === "string" && Object.hasOwn(node.shape, seg)) {

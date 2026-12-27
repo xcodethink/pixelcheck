@@ -17,6 +17,7 @@ import { VaultError } from "../../src/core/vault/errors.js";
 import { changeEntries, fetchValue, listFile, secretEntries, secretEntry, type SecretEntry } from "../../src/core/vault/store.js";
 import { findSecret, PASSWORD } from "../helpers/find-secret.js";
 import { kept, onUse } from "../helpers/memory-keychain.js";
+import { has1PasswordItems, standIn, type StandIn } from "../helpers/password-programs.js";
 
 vi.mock("../../src/core/vault/keychain.js", async (original) => ({
   ...(await original<typeof import("../../src/core/vault/keychain.js")>()),
@@ -220,6 +221,100 @@ describe("replacing a secret", () => {
   });
 });
 
+describe.skipIf(process.platform === "win32")("a login that stays in 1Password", () => {
+  const ITEM = "op://Private/My Shop";
+  let op: StandIn;
+  const useItem = (answer: string, over: Partial<Parameters<typeof secretAddCommand>[1]> = {}) => secretAddCommand("shop-test", { site: SITE, op: ITEM, ...over }, at(answer));
+
+  beforeEach(() => {
+    vi.stubEnv("PATH", home);
+    op = standIn(home, "op");
+    has1PasswordItems(home, { "Private/My Shop": { username: USER, password: PASSWORD } });
+  });
+
+  it("is used after the user said yes to the site, and nothing of it is copied", async () => {
+    expect(await useItem("yes")).toBe(0);
+
+    expect(questions).toEqual([expect.stringMatching(/op:\/\/Private\/My Shop .*only into pages of https:\/\/test\.example\.com\. .*\(yes\/no\)/)]);
+    expect(secretEntries()).toEqual([entry({ source: { kind: "1password", item: ITEM } })]);
+    expect(kept.size).toBe(0);
+    const written = { said: said.join("\n"), errors: errors.join("\n"), list: fs.readFileSync(listFile(), "utf8"), args: JSON.stringify(op.calls().map((c) => c.args)) };
+    // The stand-in keeps its items in the home folder, so another one is looked through.
+    fs.mkdirSync(path.join(home, "empty"));
+    for (const secret of [PASSWORD, USER]) expect(findSecret(secret, written, path.join(home, "empty"))).toEqual([]);
+    expect(await fetchValue(secretEntry("shop-test"), "password", 10_000)).toBe(PASSWORD);
+    expect(await fetchValue(secretEntry("shop-test"), "username", 10_000)).toBe(USER);
+  });
+
+  it.each(["", "no", "yess", "op"])("is not used after the answer %j", async (answer) => {
+    expect(await useItem(answer)).toBe(2);
+
+    expect(errors).toEqual(["Nothing was saved."]);
+    expect(op.calls()).toEqual([]);
+    expect(secretEntries()).toEqual([]);
+  });
+
+  it("is not used without a terminal, where nobody can say yes", async () => {
+    expect(await secretAddCommand("shop-test", { site: SITE, op: ITEM }, { ...at(), prompt: undefined })).toBe(2);
+
+    expect(errors[0]).toContain("needs a terminal");
+    expect(op.calls()).toEqual([]);
+  });
+
+  it("can have a password only", async () => {
+    has1PasswordItems(home, { "Private/My Shop": { password: PASSWORD } });
+    expect(await useItem("y")).toBe(0);
+
+    expect(errors).toEqual([expect.stringMatching(/^Only the password can be filled in\. 1Password did not give the username of op:\/\/Private\/My Shop: item .* does not have a field 'username'\.$/)]);
+    expect(secretEntry("shop-test").fields).toEqual(["password"]);
+  });
+
+  it("is not kept when its password cannot be read or used", async () => {
+    has1PasswordItems(home, {});
+    expect(await useItem("yes")).toBe(2);
+    expect(errors.at(-1)).toContain('isn\'t an item in the "Private" vault');
+
+    has1PasswordItems(home, { "Private/My Shop": { password: "abc" } });
+    expect(await useItem("yes")).toBe(2);
+    expect(errors.at(-1)).toContain("it is shorter than 4 characters");
+    expect(secretEntries()).toEqual([]);
+  });
+
+  it("takes a reference to an item, and no keychain as well", async () => {
+    for (const reference of ["Private/Shop", "--help", `${ITEM}/password`]) {
+      expect(await useItem("yes", { op: reference })).toBe(2);
+      expect(errors.at(-1)).toContain("is not a reference to a 1Password item");
+    }
+    expect(await useItem("yes", { keychain: home })).toBe(2);
+    expect(errors.at(-1)).toBe("Use --op or --keychain, not both.");
+    expect(questions).toEqual([]);
+  });
+
+  it("can take the place of a password in the system's store, and the other way round", async () => {
+    await secretAddCommand("shop-test", { site: SITE }, at(USER, PASSWORD, PASSWORD));
+    expect(kept.size).toBe(2);
+    expect(await useItem("yes", { replace: true })).toBe(0);
+    expect(kept.size).toBe(0);
+
+    expect(await secretAddCommand("shop-test", { site: SITE, replace: true }, at("", PASSWORD, PASSWORD))).toBe(0);
+    expect(secretEntries()).toEqual([entry({ fields: ["password"] })]);
+    expect([...kept.keys()]).toEqual([`|shop-test|${SITE}|password`]);
+  });
+
+  it("is listed by its reference, and removing it leaves the item where it is", async () => {
+    await useItem("yes");
+    said = [];
+
+    await secretListCommand(at());
+    expect(said).toEqual([`shop-test  ${SITE}  user name and password, in 1Password (${ITEM})`]);
+    const calls = op.calls().length;
+    expect(await secretRemoveCommand("shop-test", at())).toBe(0);
+    expect(said.at(-1)).toBe(`Removed shop-test. ${ITEM} is still in 1Password.`);
+    expect(op.calls()).toHaveLength(calls);
+    expect(secretEntries()).toEqual([]);
+  });
+});
+
 describe("listing and removing", () => {
   it("shows names, sites and where the values are", async () => {
     await secretAddCommand("shop-test", { site: SITE }, at(USER, PASSWORD, PASSWORD));
@@ -263,7 +358,7 @@ describe("the list", () => {
   });
 
   it("is an error when it is damaged, and not an empty list", () => {
-    for (const text of ["{", '{"version":2,"secrets":[]}', '{"version":1,"secrets":[{"name":"a"}]}', JSON.stringify({ version: 1, secrets: [entry({ source: { kind: "system", keychain: "-x" } })] })]) {
+    for (const text of ["{", '{"version":2,"secrets":[]}', '{"version":1,"secrets":[{"name":"a"}]}', ...[{ kind: "system" as const, keychain: "-x" }, { kind: "1password" as const, item: "--help" }].map((source) => JSON.stringify({ version: 1, secrets: [entry({ source })] }))]) {
       fs.writeFileSync(listFile(), text);
 
       expect(() => secretEntries()).toThrow(/is damaged/);

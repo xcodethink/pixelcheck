@@ -1091,8 +1091,9 @@ pixelcheck secret add shop-test --site https://test.example.com
 
 - **It asks for the user name and the password**, and shows nothing of the password while you type. It takes none as an option or from a pipe, since your agent, your shell's history and other programs could read it there.
 - **Where it is kept**: in the macOS keychain, in the Windows Credential Manager, or on a Linux desktop in the Secret Service (GNOME Keyring, KWallet), which needs `secret-tool` (package `libsecret-tools`). When that store cannot be used, the command fails; the password is not kept anywhere else instead. On macOS, `--keychain <file>` keeps it in a keychain file other than your own.
+- **Or leave it in 1Password**: `--op op://<vault>/<item>` uses the fields `username` and `password` of that item. You confirm the site in the terminal. PixelCheck copies nothing: it keeps the reference, and asks 1Password's program `op`, which has to be installed and signed in, each time. How often you have to approve that is a setting of 1Password. Tested with a stand-in for `op` so far, not with a real account.
 - **`--site`** is one address: protocol, name and port. `http://` works only for this machine.
-- `pixelcheck secret list` shows names and sites. `pixelcheck secret remove <name>` deletes the password from the store too. `--replace` puts a new one in the place of the old.
+- `pixelcheck secret list` shows names and sites. `pixelcheck secret remove <name>` deletes the password from the store too; an item in 1Password stays there. `--replace` puts a new one in the place of the old.
 
 Your agent then fills it in by its name, with the step `fill_secret`, and is not shown the password:
 

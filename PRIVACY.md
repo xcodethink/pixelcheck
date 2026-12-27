@@ -70,7 +70,7 @@ All on your local filesystem:
 | `~/.pixelcheck/plan-cache.db` | Cached autonomous plans by site host + DOM hash | `0600` | TTL 7d, auto-pruned |
 | `~/.pixelcheck/memory.db` | Per-site facts learned across runs | `0600` | TTL 30d, auto-pruned |
 | `~/.pixelcheck/profiles/<name>/` | Only when a call passes `profile`: the cookies and page storage of that browser session, so its sign-ins. Not encrypted; use test accounts | `0700` | Until you delete it with the action `forget` of the MCP tool `session` |
-| `~/.pixelcheck/secrets.json` | Only after `pixelcheck secret add`: the names you gave your passwords, the site of each, and which password store it is in. The user names and passwords are not in it: they are in the password store of your system | `0600` | Until `pixelcheck secret remove` |
+| `~/.pixelcheck/secrets.json` | Only after `pixelcheck secret add`: the names you gave your passwords, the site of each, and which password store it is in, or the reference to its item in 1Password. The user names and passwords are not in it: they are in the password store of your system or in 1Password | `0600` | Until `pixelcheck secret remove` |
 | `~/.pixelcheck/exports/` | Only when the MCP tool `session` was called with `export` and no `folder`: screenshots, page addresses, headings, links, what was done, and network calls without their values. Until an export, this record is only in the server's memory | `0700` | Forever (manual delete) |
 | `~/.pixelcheck/run/` | Which browser sessions are open: their names, process ids and profile names | `0700` | Until the session closes |
 | `~/.pixelcheck/jobs/<id>/` | Only when an MCP call takes longer than 45 seconds: how far it was and its reply, which can hold text of the page | `0700` | 30d, auto-pruned |
@@ -190,7 +190,8 @@ ai-audit run --no-redact-inputs
 
 The step `fill_secret` of `act` fills in a password you added with
 `pixelcheck secret add`. PixelCheck fetches it from the password store of
-your system each time, types it into the page and keeps it in memory until
+your system, or from 1Password, each time, types it into the page and keeps
+it in memory until
 the server stops, to take it out of everything it says and writes: replies,
 logs, reports, saved tests and exports, as it is and encoded for an address,
 in Base64, in JSON and in HTML. The calling AI gets neither the password nor

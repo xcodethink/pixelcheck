@@ -27,9 +27,8 @@ import { readInterpolatedEnvKeys } from "./scenario.js";
 import { RunGuard, type NetGuardMode } from "./net-guard/run-guard.js";
 import { writtenUrls } from "./written-urls.js";
 import { handlersNotLoaded } from "./custom-handlers.js";
-import { resolvePersonaSecrets } from "./persona.js";
+import { isSecretCredential, resolvePersonaSecrets } from "./persona.js";
 import { ensureReportsGitignore } from "./report-dir.js";
-import { isSecretCredentialName } from "./url-redaction.js";
 import { createTempInbox } from "./email.js";
 import { OriginThrottle, originOf } from "./throttle.js";
 import {
@@ -385,15 +384,15 @@ function withInterpolatedEnvValues(patterns: readonly string[]): string[] {
 }
 
 /**
- * The persona's resolved test credentials that are secret (every one but an
- * account name, such as `google_password` or `pin`; see
- * `isSecretCredentialName`). A value still holding its `${VAR}` placeholder
+ * The persona's resolved test credentials that are secret (as its file says,
+ * else every one but an account name, such as `google_password` or `pin`; see
+ * `isSecretCredential`). A value still holding its `${VAR}` placeholder
  * was never resolved and is skipped.
  */
 function personaSecretValues(persona: Persona): string[] {
   const out: string[] = [];
   for (const [key, value] of Object.entries(persona.test_credentials ?? {})) {
-    if (isSecretCredentialName(key) && value.length >= 4 && !/\$\{[A-Z0-9_]+\}/.test(value)) {
+    if (isSecretCredential(persona, key) && value.length >= 4 && !/\$\{[A-Z0-9_]+\}/.test(value)) {
       out.push(value);
     }
   }

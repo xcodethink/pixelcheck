@@ -965,7 +965,7 @@ const secret = program
   .command("secret")
   .description(
     "Passwords PixelCheck may type into the sign-in pages of one site each. They stay in the password store of this system " +
-      "(macOS keychain, Windows Credential Manager, Secret Service on Linux). PixelCheck shows them to no AI.",
+      "(macOS keychain, Windows Credential Manager, Secret Service on Linux) or in 1Password. PixelCheck shows them to no AI.",
   );
 
 secret
@@ -974,6 +974,7 @@ secret
   .argument("<name>", "What to call it, such as shop-test")
   .requiredOption("--site <address>", "The site it is for, such as https://test.example.com. It is typed nowhere else")
   .option("--keychain <file>", "macOS: keep it in this keychain file in place of your own keychain")
+  .option("--op <reference>", "Use a login that is in 1Password, such as op://Private/Shop, in place of asking for the password. Needs 1Password's program op")
   .option("--replace", "Put it in the place of the secret of this name")
   .action(async (name: string, addOpts: SecretAddOptions) => {
     process.exit(await secretAddCommand(name, addOpts, secretIo()));
@@ -988,7 +989,7 @@ secret
 
 secret
   .command("remove")
-  .description("Delete a password from the store, and its name here")
+  .description("Delete a password from the store, and its name here. An item in 1Password stays there")
   .argument("<name>", "Its name")
   .action(async (name: string) => {
     process.exit(await secretRemoveCommand(name, secretIo()));

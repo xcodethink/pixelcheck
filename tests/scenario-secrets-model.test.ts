@@ -337,6 +337,10 @@ describe("a persona credential that is not an account name", () => {
       { persona: { test_credentials: { email: "someone@example.test", pin: "4821", otp_code: "552910" } } },
     );
     expect(out.text).toBe("someone@example.test %persona.test_credentials.pin% %persona.test_credentials.otp_code%");
+    const said = substituteTemplateForModel("${persona.test_credentials.email} ${persona.test_credentials.pin}", {
+      persona: { test_credentials: { email: "someone@example.test", pin: "4821" }, secret_credentials: { email: true, pin: false } },
+    });
+    expect(said).toEqual({ text: "%persona.test_credentials.email% 4821", variables: { "persona.test_credentials.email": "someone@example.test" } });
     expect(out.variables).toEqual({
       "persona.test_credentials.pin": "4821",
       "persona.test_credentials.otp_code": "552910",

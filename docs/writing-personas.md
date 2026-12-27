@@ -37,6 +37,9 @@ critical_concerns:                           # required, list of language-/regio
 test_credentials:                            # optional, all values support ${ENV_VAR}
   google_account: ${TEST_GOOGLE_JP}
   google_password: ${TEST_GOOGLE_JP_PASSWORD}
+  member:                                    # say whether it is secret when the name does not tell
+    value: ${TEST_MEMBER_JP}
+    secret: true
 ```
 
 An `id` holds 1 to 80 letters, digits, `-`, `_` and `.`, and does not start
@@ -82,6 +85,12 @@ The persona then uses that proxy. The `--dry-run` will not validate the proxy re
 ### 5. test_credentials should reference env vars
 
 Never hardcode credentials in YAML. Use `${TEST_GOOGLE_JP}` style placeholders that resolve from `process.env` at runtime. The auditor's secrets layer auto-redacts these from reports.
+
+Which credentials are kept from the model and out of the run's HAR is told
+by their names ([which names](writing-scenarios.md#template-substitution)). A
+credential whose name does not tell can say it: write `value` and
+`secret: true` or `secret: false` in place of the text. In a scenario it is
+used by its name as any other, `${persona.test_credentials.member}`.
 
 ## Adding a new persona
 
