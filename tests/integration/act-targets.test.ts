@@ -256,7 +256,7 @@ describe("a frame of a site the session does not go to", () => {
     ]) {
       const error = await step(given);
       expect(error, JSON.stringify(given)).toContain(refused);
-      expect(error).toContain("it can be looked at, not used. Nothing was done.");
+      expect(error).toContain("it can be looked at, not used.\nNothing was done.");
     }
     expect(await step({ type: "press", key: "Tab" })).toBe("ok");
     expect(await step({ type: "press", key: "Enter" })).toContain(`What has the focus ${refused}`);
