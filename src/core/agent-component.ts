@@ -65,7 +65,7 @@ export type AgentLookupResult =
  * author of a repository you checked out would choose what PixelCheck runs.
  */
 export function agentComponentDir(): string {
-  const moved = setByProjectEnv("PIXELCHECK_HOME") || setByProjectEnv("AUDIT_HOME");
+  const moved = setByProjectEnv("PIXELCHECK_HOME");
   return path.join(moved ? path.join(os.homedir(), ".pixelcheck") : pixelcheckHome(), "agent");
 }
 

@@ -20,17 +20,19 @@ import {
 import { SECTION_TITLES, auditsReady, exitCodeFor, sectionFailures } from "../src/commands/doctor-sections.js";
 
 let tmpRoot: string;
+/** The folder the shared setup gives every test run. */
+const SHARED_HOME = process.env.PIXELCHECK_HOME;
 const savedKey = process.env.ANTHROPIC_API_KEY;
 
 beforeEach(() => {
   tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-sections-"));
   delete process.env.ANTHROPIC_API_KEY;
-  process.env.AUDIT_HOME = path.join(tmpRoot, "home");
+  process.env.PIXELCHECK_HOME = path.join(tmpRoot, "home");
 });
 
 afterEach(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
-  delete process.env.AUDIT_HOME;
+  process.env.PIXELCHECK_HOME = SHARED_HOME;
   if (savedKey === undefined) delete process.env.ANTHROPIC_API_KEY;
   else process.env.ANTHROPIC_API_KEY = savedKey;
 });

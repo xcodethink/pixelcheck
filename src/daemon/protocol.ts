@@ -68,7 +68,7 @@ export function sameToken(a: unknown, b: string): boolean {
 /** The settings PixelCheck and its browser read. */
 const SETTING = /^(?:PIXELCHECK_|AUDIT_|ANTHROPIC_|PLAYWRIGHT_|(?:HTTPS?|ALL|NO)_PROXY$|NODE_EXTRA_CA_CERTS$)/i;
 /** These say which session, and which program, a command means. */
-const OF_THE_COMMAND = new Set(["PIXELCHECK_SESSION", "PIXELCHECK_HOME", "AUDIT_HOME"]);
+const OF_THE_COMMAND = new Set(["PIXELCHECK_SESSION", "PIXELCHECK_HOME"]);
 
 /**
  * The settings in the environment, by name, each as a hash with `token` in

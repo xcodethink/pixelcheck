@@ -26,11 +26,11 @@
  */
 
 import * as path from "node:path";
-import * as os from "node:os";
 import * as crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import type { Migration } from "../core/db-migrate.js";
 import { OptionalDatabase } from "../core/db-fallback.js";
+import { pixelcheckHome } from "../core/home-dir.js";
 import { getLogger } from "../core/logger.js";
 import type { Plan } from "./planner.js";
 import type { Persona } from "../core/types.js";
@@ -97,12 +97,7 @@ export class PlanCache {
     this._dbPath =
       opts.dbPath ??
       process.env.AUDIT_PLAN_CACHE_PATH ??
-      path.join(
-        process.env.PIXELCHECK_HOME ??
-          process.env.AUDIT_HOME ??
-          path.join(os.homedir(), ".pixelcheck"),
-        "plan-cache.db",
-      );
+      path.join(pixelcheckHome(), "plan-cache.db");
     this._db = new OptionalDatabase({
       dbPath: this._dbPath,
       migrations: MIGRATIONS,

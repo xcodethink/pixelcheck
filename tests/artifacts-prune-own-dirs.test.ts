@@ -51,7 +51,7 @@ beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "prune-own-"));
   shared = path.join(home, "screenshots");
   fs.mkdirSync(shared);
-  process.env.AUDIT_HOME = home;
+  process.env.PIXELCHECK_HOME = home;
   for (const k of ARTIFACT_KINDS) {
     const stem = k === "diagnoses" ? "DIAGNOSE" : k.toUpperCase();
     delete process.env[`AUDIT_${stem}_DIR`];

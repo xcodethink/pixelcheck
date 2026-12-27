@@ -28,9 +28,9 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import * as os from "node:os";
 import type { BrowserContext, Page } from "playwright";
 
+import { pixelcheckHome } from "../home-dir.js";
 import { getLogger } from "../logger.js";
 import { DEFAULT_MODELS } from "../models.js";
 import { launchAndOpenPage } from "../browser/open-page.js";
@@ -336,11 +336,7 @@ export const DEFAULT_CRITIC_MODEL: string = DEFAULT_MODELS.critic;
 export function defaultArtifactsRoot(): string {
   const envDir = process.env.AUDIT_SEES_DIR;
   if (envDir && envDir.length > 0) return envDir;
-  const home =
-    process.env.PIXELCHECK_HOME ??
-    process.env.AUDIT_HOME ??
-    path.join(os.homedir(), ".pixelcheck");
-  return path.join(home, "sees");
+  return path.join(pixelcheckHome(), "sees");
 }
 
 function makeRunDir(root: string): string {

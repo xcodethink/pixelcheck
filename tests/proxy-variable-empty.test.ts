@@ -48,7 +48,7 @@ describe("proxy variables: an empty one does not hide the other case", () => {
 });
 
 describe("doctor reads proxy variables the way the guard does", () => {
-  const KEYS = ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "AUDIT_HOME"];
+  const KEYS = ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "PIXELCHECK_HOME"];
   const saved: Record<string, string | undefined> = {};
   let tmpRoot: string;
 
@@ -58,7 +58,7 @@ describe("doctor reads proxy variables the way the guard does", () => {
       delete process.env[k];
     }
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "proxy-variable-empty-"));
-    process.env.AUDIT_HOME = path.join(tmpRoot, "home");
+    process.env.PIXELCHECK_HOME = path.join(tmpRoot, "home");
   });
 
   afterEach(() => {

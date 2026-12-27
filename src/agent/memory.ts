@@ -21,11 +21,11 @@
  */
 
 import * as path from "node:path";
-import * as os from "node:os";
 import * as crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import type { Migration } from "../core/db-migrate.js";
 import { OptionalDatabase } from "../core/db-fallback.js";
+import { pixelcheckHome } from "../core/home-dir.js";
 import { getLogger } from "../core/logger.js";
 
 const MIGRATIONS: Migration[] = [
@@ -103,12 +103,7 @@ export class AgentMemory {
     this._dbPath =
       opts.dbPath ??
       process.env.AUDIT_MEMORY_PATH ??
-      path.join(
-        process.env.PIXELCHECK_HOME ??
-          process.env.AUDIT_HOME ??
-          path.join(os.homedir(), ".pixelcheck"),
-        "memory.db",
-      );
+      path.join(pixelcheckHome(), "memory.db");
     this._db = new OptionalDatabase({
       dbPath: this._dbPath,
       migrations: MIGRATIONS,
