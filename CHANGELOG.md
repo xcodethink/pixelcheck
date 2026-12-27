@@ -550,6 +550,8 @@ lists what changes, first of all that steps in words need
 - **`junit.xml` is always valid XML.** Terminal colours and control
   characters in an error message or a page's text got into it, and a CI
   server then refuses the whole report.
+- `compare` fails when the model's reply cannot be read or compares nothing.
+  It said "ok" and "tie".
 - `compare` with a model counts a criterion once when the reply lists it
   twice, and reads a score left blank as missing. It was read as 0, the worst
   score, and could decide the winner.

@@ -787,28 +787,31 @@ export async function runCompareSynthesis(args: {
   });
 
   // Sides nobody compared are not a tie.
-  if (resp.noAnswer) return { error: `The vision model gave no comparison. ${resp.noAnswer}`, ...FAILED, perCriterion: [], costUsd: resp.costUsd };
+  const failed = (error: string): CompareSynthesisRaw => ({ error, ...FAILED, perCriterion: [], costUsd: resp.costUsd });
+  if (resp.noAnswer) return failed(`The vision model gave no comparison. ${resp.noAnswer}`);
 
   let parsed: unknown;
   try {
     parsed = extractJson(resp.text);
   } catch (err) {
-    log.warn(
-      { err: err instanceof Error ? err.message : String(err) },
-      "compare: synthesis returned malformed JSON",
+    return failed(
+      `The vision model's reply could not be read as JSON (${err instanceof Error ? err.message : String(err)}). Call compare again; if it repeats, the model is not following the prompt.`,
     );
-    return {
-      perCriterion: [],
-      overallWinner: "tie",
-      summary: null,
-      costUsd: resp.costUsd,
-    };
   }
 
-  return {
-    ...parseCompareRawJson(parsed, args.criteria),
-    costUsd: resp.costUsd,
-  };
+  const read = parseCompareRawJson(parsed, args.criteria);
+  if (read.perCriterion.length === 0 && !statedWinner(parsed)) {
+    return failed("The vision model's reply has no usable comparison: no winner for a known criterion, and no overall winner. Call compare again.");
+  }
+  return { ...read, costUsd: resp.costUsd };
+}
+
+const WINNERS: ReadonlySet<unknown> = new Set<CompareWinner>(["a", "b", "tie"]);
+
+/** The overall winner a model reply names, or null. */
+function statedWinner(raw: unknown): CompareWinner | null {
+  const named = raw && typeof raw === "object" ? (raw as Record<string, unknown>).overall_winner : undefined;
+  return WINNERS.has(named) ? (named as CompareWinner) : null;
 }
 
 export function parseCompareRawJson(
@@ -824,7 +827,6 @@ export function parseCompareRawJson(
     : {}) as Record<string, unknown>;
 
   const allowedIds = new Set(criteria.map((c) => c.id));
-  const allowedWinners = new Set<CompareWinner>(["a", "b", "tie"]);
 
   const arr = Array.isArray(obj.per_criterion) ? (obj.per_criterion as unknown[]) : [];
   const perCriterion: CompareCriterionVerdict[] = [];
@@ -835,7 +837,7 @@ export function parseCompareRawJson(
     const id = typeof o.criterion_id === "string" ? o.criterion_id : "";
     if (!allowedIds.has(id)) continue;
     const w = typeof o.winner === "string" ? o.winner : "";
-    if (!allowedWinners.has(w as CompareWinner)) continue;
+    if (!WINNERS.has(w)) continue;
     // Given twice, a criterion would count twice towards the winner.
     if (seen.has(id)) continue;
     seen.add(id);
@@ -850,7 +852,7 @@ export function parseCompareRawJson(
     });
   }
 
-  const stated = allowedWinners.has(obj.overall_winner as CompareWinner) ? (obj.overall_winner as CompareWinner) : null;
+  const stated = statedWinner(raw);
   const summary = typeof obj.summary === "string" && obj.summary.length > 0 ? obj.summary : null;
 
   return { perCriterion, ...overallWinnerOf(perCriterion, stated, summary, "model") };

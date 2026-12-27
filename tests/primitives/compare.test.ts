@@ -379,6 +379,23 @@ describe("compare — double_blind mode (default)", () => {
     expect(r.cost_usd).toBeCloseTo(0.005 + 0.005 + 0.006, 5);
   });
 
+  it.each([
+    ["words instead of JSON", "Side A looks better to me.", /could not be read as JSON/],
+    ["JSON without a comparison", "{}", /no usable comparison/],
+    ["winners for criteria nobody asked about", '{"per_criterion":[{"criterion_id":"other","winner":"a"}]}', /no usable comparison/],
+  ])("does not call it a tie when the reply is %s", async (_name, text, reason) => {
+    const r = await compare({
+      a: { url: "https://a.example.com" },
+      b: { url: "https://b.example.com" },
+      artifactsRoot: workspace,
+      _judge: fakeJudge({ screenshotPath: path.join(workspace, "a.png") }),
+      _callVision: visionStub(text),
+    });
+    expect(r.status).toBe("error");
+    expect(r.error).toMatch(reason);
+    expect(r.cost_usd).toBeCloseTo(0.005 + 0.005 + 0.006, 5);
+  });
+
   it("side A judge failure surfaces as compare-level error with cost from both judges retained", async () => {
     const ssA = path.join(workspace, "a.png");
     const ssB = path.join(workspace, "b.png");
