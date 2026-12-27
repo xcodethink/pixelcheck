@@ -396,8 +396,8 @@ function renderUnit(r, globalMax) {
     const out = s.output && Array.isArray(s.output.did) ? s.output : { did: [] };
     const did = out.did.concat(out.url && !out.did.includes('open ' + out.url) ? out.url : []);
     return '<tr><td>' + (s.screenshot ? '<a href="' + esc(s.screenshot) + '" target="_blank" rel="noopener">' + esc(s.step_id) + '</a>' : esc(s.step_id)) + '</td>' +
-      '<td>' + esc(s.step_type) + did.map(d => '<div class="did">' + esc(d) + '</div>').join('') + '</td>' +
-      '<td class="status-' + esc(s.status) + '">' + esc(word(s.status)) + (s.why ? '<div class="did">' + esc(s.why) + '</div>' : '') + '</td>' +
+      '<td>' + esc(s.step_type) + did.concat(s.why || []).map(d => '<div class="did">' + esc(d) + '</div>').join('') + '</td>' +
+      '<td class="status-' + esc(s.status) + '">' + esc(word(s.status)) + '</td>' +
       '<td>' + (s.duration_ms || 0) + 'ms</td>' +
       '<td class="bar-cell"><div class="bar"><div class="bar-fill ' + esc(cls) + '" style="width:' + width + '%"></div></div></td>' +
       '<td>' + esc(s.execution_method || '') + '</td></tr>';
