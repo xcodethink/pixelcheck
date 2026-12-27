@@ -159,6 +159,7 @@ export class AnthropicProvider implements LLMProvider {
       maxTokens: opts?.maxTokens,
     };
     const resp: VisionResponse = await callVision(req);
+    if (resp.noAnswer) throw new Error(resp.noAnswer);
     return {
       ...resp,
       provider: "anthropic",

@@ -191,8 +191,9 @@ describe("a reply without an answer", () => {
     expect(out).toMatchObject({ kind: "escalate", reason: expect.stringMatching(/declined/) });
   });
 
-  it("fails a chat with the reason", async () => {
+  it("fails a chat, and a question about an image, with the reason", async () => {
     create.mockResolvedValue(declined);
     await expect(new AnthropicProvider().chat([{ role: "user", content: "hi" }])).rejects.toThrow(/declined/);
+    await expect(new AnthropicProvider().vision(PNG.toString("base64"), "what is it?")).rejects.toThrow(/declined/);
   });
 });
