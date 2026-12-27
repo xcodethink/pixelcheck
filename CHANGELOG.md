@@ -346,9 +346,10 @@ lists what changes, first of all that steps in words need
   the history file changed.
 - **A run cut short by its budget exits 1.** When the budget was spent, the
   units left over did not run, and the run still exited 0 if the others had
-  passed. The terminal, `summary.md`, both HTML reports and the Slack and
-  Telegram notices now say how many units did not run and why, `junit.xml`
-  lists them as skipped, and `audit.json` names them in `not_run`.
+  passed. The terminal, `summary.md`, both HTML reports, `pixelcheck explain`
+  and the Slack and Telegram notices now say how many units did not run and
+  why, the PDF report has their number, `junit.xml` lists them as skipped, and
+  `audit.json` names them in `not_run`.
 - **`pixelcheck run`, `explore` and `benchmark` have the network guard on.**
   A page cannot reach a private or local address that the config, the
   scenario or the command line does not name, by a redirect, a frame, an
@@ -425,8 +426,8 @@ lists what changes, first of all that steps in words need
   `PIXELCHECK_REPLY=v4` in the server's environment brings all of it back,
   with full page diagnostics; it goes away in 6.0. The library's results and
   report files are unchanged. [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md) names every field.
-- **The descriptions of the MCP tools are shorter**: 28,600 characters for the
-  20 tools, where the 14 tools of 4.0.1 took 30,500; `core` alone takes 14,200.
+- **The descriptions of the MCP tools are shorter**: 28,000 characters for the
+  20 tools, where the 14 tools of 4.0.1 took 30,500; `core` alone takes 14,500.
   Arguments that several tools take are described once, in `see`, `judge` or
   `audit_url`; the other tools say which. The descriptions also say now that
   steps in words, `audit_url` and `explore_url` with a model need
@@ -579,6 +580,10 @@ lists what changes, first of all that steps in words need
   probably meant, or the personas each scenario applies to, a command that
   works and the line to add. Such an id next to others that do exist is a
   warning. A run in which no unit ran no longer exits 0.
+- **`--config` and `--scenarios` work next to `--project`.** They were ignored
+  without a word. What they name is now used in place of the project's own.
+- `pixelcheck benchmark` names a task file that is not there or is not JSON,
+  instead of ending with a stack trace.
 - **A folder that `--personas` names has to be there.** `run` and `benchmark`
   went on with the built-in personas only and said nothing. They now name the
   folder and exit 1. Next to `--project` the option was ignored; it is now
@@ -615,7 +620,7 @@ lists what changes, first of all that steps in words need
   `assert_visual` is what the critic scores in that step, in place of the
   scenario's `scoring_dimensions`; how scores are worked out is as before.
   `timeout` on a step that does not read it is a warning. See
-  [MIGRATION.md](MIGRATION.md#scenarios-and-personas).
+  [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md#scenarios-and-personas).
 - **Templates such as `${persona.locale}` are filled in every step.** In
   `wait_for`, `assert_dom`, the `exclude` of `assert_a11y`, `selector_hint`,
   the `label` of a screenshot and the `inputs` of a `custom` step they were

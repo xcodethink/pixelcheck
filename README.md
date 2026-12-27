@@ -545,6 +545,8 @@ npx pixelcheck init
 # your environment at the end (without starting the browser).
 ```
 
+Answers can also be piped in, one line for each question. If the input ends early, nothing is written and the exit code is 1.
+
 **Non-interactive** (CI / scripted):
 
 ```bash
@@ -553,7 +555,7 @@ npx pixelcheck init projects/my-app --name "My App" --url https://myapp.com
 
 Either path scaffolds:
 - `config.yaml` (project name + base URL + model defaults + budget)
-- a starter scenario in `scenarios/` (`00-smoke.yaml`; the wizard can also write `homepage-smoke.yaml`, with an accessibility check)
+- a starter scenario in `scenarios/` (`00-smoke.yaml`; the wizard offers `homepage-smoke.yaml`, with an accessibility check, as a second one)
 
 ### 4. Set your API key, if you need one
 
@@ -627,7 +629,7 @@ Or dispatch to a central PixelCheck repo that audits all your projects:
         GH_TOKEN: ${{ secrets.GH_PAT }}
 ```
 
-Exit codes: `0` = pass, `1` = fail, `2` = warn, `3` = overall score below `--min-score`. A failure (1) takes precedence over a score below the minimum (3), which takes precedence over warnings (2). A step that fails is a warning (2) unless it has `critical: true` (1). A run with nothing to run exits 1 and says why. See [docs/ci-integration.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/ci-integration.md#exit-codes).
+Exit codes: `0` = pass, `1` = fail, `2` = warn, `3` = overall score below `--min-score`. A failure (1) takes precedence over a score below the minimum (3), which takes precedence over warnings (2). A step that fails is a warning (2) unless it has `critical: true` (1). A run in which planned units did not run, because the budget was spent or there was nothing to run, exits 1 and says why. See [docs/ci-integration.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/ci-integration.md#exit-codes).
 
 Gate on the exit code and `--min-score`, not on the number of issues. A model reviews the page, and the same unchanged page can report one or two issues more or fewer from one run to the next.
 
@@ -859,7 +861,7 @@ When it connects, the server sends the client a short set of instructions (what 
 
 #### Fewer tools
 
-`PIXELCHECK_TOOLS` in the server's environment names the groups of tools to offer. All are on by default. A client that shows its model every tool at the start of a conversation spends about 28,600 characters on them, and about 14,200 on `core` alone.
+`PIXELCHECK_TOOLS` in the server's environment names the groups of tools to offer. All are on by default. A client that shows its model every tool at the start of a conversation spends about 28,000 characters on them, and about 14,500 on `core` alone.
 
 | Group | Tools |
 |---|---|
@@ -996,8 +998,9 @@ In a `see` or `act` reply, `diagnostics` is short:
 | `blocked` | The site refused this browser or this address. Retrying can make that last longer. |
 | `captcha_in_form` | An ordinary page with a CAPTCHA next to its form. |
 | `blank` | Nothing to see on the page. |
+| `not_loaded` | The page a step went to did not load, and the browser shows its own. `url_final` is the address that did not load. |
 
-`page_problem.evidence` names what it was told by, or why the page is blank: no content was sent, a script did not load or ended with an error, or the page was still loading. It takes two signs, such as the HTTP status and the wording, so an article about CAPTCHAs is not taken for one; a block page that looks like nothing PixelCheck knows is not told either. PixelCheck does not solve CAPTCHAs or get around a block.
+`page_problem.evidence` names what it was told by, or why the page is blank or did not load: for a blank one, no content was sent, a script did not load or ended with an error, or the page was still loading. It takes two signs, such as the HTTP status and the wording, so an article about CAPTCHAs is not taken for one; a block page that looks like nothing PixelCheck knows is not told either. PixelCheck does not solve CAPTCHAs or get around a block.
 
 #### `act` — execute an action sequence
 
@@ -1395,7 +1398,7 @@ Built-in rubrics:
 
 Score direction is uniform: **higher = better**, regardless of kind. Aesthetic 10 = excellent; dark-pattern 10 = no dark pattern detected. So `overall_score` (mean of all verdict scores) is monotonic across mixed rubrics.
 
-Returns a `JudgeResult` (see [docs/schemas/judge-result.schema.json](./docs/schemas/judge-result.schema.json)) with `rubrics`, `criteria` (the full rubric list rendered into the prompt), `verdicts[]` (per-criterion `{ criterion_id, score, rationale, evidence }`), `findings[]` (severity-graded issues with `location`), `overall_score`, `summary`, plus the standard `dom` / `console` / `screenshot` / `cost_usd` envelope. Artefacts land under `$AUDIT_JUDGES_DIR` or `~/.pixelcheck/judges/<UTC-iso>-<rand6>/judge.json`. See [ADR-014](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-014-judge-and-compare-primitives.md) for design rationale.
+Returns a `JudgeResult` (see [docs/schemas/judge-result.schema.json](./docs/schemas/judge-result.schema.json)) with `rubrics`, `criteria` (every criterion a model scored; `[]` when your agent judged, since the first reply listed them, or when the call failed), `verdicts[]` (per-criterion `{ criterion_id, score, rationale, evidence }`), `findings[]` (severity-graded issues with `location`), `overall_score`, `summary`, plus the standard `dom` / `console` / `screenshot` / `cost_usd` envelope. Artefacts land under `$AUDIT_JUDGES_DIR` or `~/.pixelcheck/judges/<UTC-iso>-<rand6>/judge.json`. See [ADR-014](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-014-judge-and-compare-primitives.md) for design rationale.
 
 #### `compare` — A/B page comparison
 
@@ -1419,7 +1422,7 @@ In `fast` mode, and in the synthesis call of `double_blind`, each side is a sing
 
 Per-side `viewport` lets you compare e.g. desktop A vs mobile B. Either side may be a pre-captured snapshot from a prior `see` / `extract` / `judge` call (`{ "capture": { ... } }`); the tool will skip the browser for that side.
 
-Returns a `CompareResult` (see [docs/schemas/compare-result.schema.json](./docs/schemas/compare-result.schema.json)) with `mode`, `rubrics`, `criteria`, `side_a` / `side_b` (each carrying the embedded JudgeResult in double_blind mode + per-side screenshot + artefacts dir), `per_criterion[]` (`{ criterion_id, score_a, score_b, winner: "a"|"b"|"tie", rationale }`), `overall_winner` (the side that won more criteria; when the judge named the other one, `summary` says so), `summary`, and total `cost_usd`. Artefacts land under `$AUDIT_COMPARES_DIR` or `~/.pixelcheck/compares/<UTC-iso>-<rand6>/` with `a/` and `b/` subdirs and a `compare.json` sidecar.
+Returns a `CompareResult` (see [docs/schemas/compare-result.schema.json](./docs/schemas/compare-result.schema.json)) with `mode`, `rubrics`, `criteria` (as in `judge`), `side_a` / `side_b` (each carrying the embedded JudgeResult in double_blind mode + per-side screenshot + artefacts dir), `per_criterion[]` (`{ criterion_id, score_a, score_b, winner: "a"|"b"|"tie", rationale }`), `overall_winner` (the side that won more criteria; when the judge named the other one, `summary` says so), `summary`, and total `cost_usd`. Artefacts land under `$AUDIT_COMPARES_DIR` or `~/.pixelcheck/compares/<UTC-iso>-<rand6>/` with `a/` and `b/` subdirs and a `compare.json` sidecar.
 
 #### `run_tests` — the project's own tests
 
@@ -1530,7 +1533,7 @@ pixelcheck/
 - **Stripe live key protection** — refuses to start if `pk_live_` detected in environment
 - **Credential redaction** — OAuth tokens, passwords, API keys, and webhook URLs are never written to reports OR to logs (two layers: well-known field names like `apiKey` / `password` / `token` / `cookie` are always censored, and concrete env-derived secret values are substring-replaced anywhere they appear, including inside log messages)
 - **Computer Use guardrails** — Anthropic's prompt-injection classifier enabled by default
-- **Budget cap** — stops spawning new audit units when cumulative API cost exceeds your threshold
+- **Budget cap** — starts no new audit unit once the API cost reaches your threshold; the run then exits 1 and says how many units did not run
 - **Private addresses refused** — private networks and cloud metadata endpoints are blocked by default. A page on this machine opens at `localhost`, `127.0.0.1` or `[::1]`, or at a `*.localhost` name given with its port in `PIXELCHECK_ALLOW_HOSTS`; other spellings of this machine (`0.0.0.0`, `[::ffff:127.0.0.1]`, and the addresses of its own network interfaces, such as its LAN address or a global IPv6 address) are refused under every setting. Set `PIXELCHECK_ALLOW_PRIVATE=1` in the MCP server's environment and restart it to open private network pages (it does not open this machine), or `PIXELCHECK_ALLOW_HOSTS` to allow only named hosts; metadata endpoints stay blocked, and a link-local address (169.254.0.0/16), where clouds run internal services, opens only when `PIXELCHECK_ALLOW_HOSTS` names it. `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's addresses as well.
 - **Network guard** — the check covers what the page does, not only the URL the tool is given. A host name is judged by the addresses it resolves to, so a public-looking name that points at a private address is refused. Inside an MCP tool call, the browser sends every request through a proxy in the PixelCheck process (127.0.0.1 only, a random port and a password made up for that browser), which connects only to addresses that pass the same check: a redirect, iframe, image, `fetch`, WebSocket or Service Worker request to a private or metadata address is refused, and the reply lists what was refused. A page on this machine can reach the machine's local servers; a page from anywhere else cannot. A navigation that comes back to this machine from elsewhere, such as a sign-in callback, gets through only to the scheme and port of the local page the tool was asked to open. When the guard refuses the page itself (the URL redirects to a refused address), the call fails and names the refused origin. The proxy forwards through `HTTPS_PROXY` / `HTTP_PROXY` (honouring `NO_PROXY`) when set, asking it for a tunnel to the address it checked rather than the name, so that proxy cannot look the name up again and reach a private address (`PIXELCHECK_UPSTREAM_RESOLVES=1` hands it names instead). It can be an `http://` or a `socks5://` proxy, with a login in its address if it asks for one; with any other kind, and with a proxy that cannot be reached, pages elsewhere fail with an error that names it while pages on this machine still open. A proxy set only in the operating system's network settings is not used for tool calls, unless `PIXELCHECK_USE_SYSTEM_PROXY=1` says so on macOS or Windows; a proxy chosen by a PAC file cannot be used.
 - **Page text is fenced** — in the MCP replies of `see`, `act`, `extract`, `judge`, `compare`, `diagnose` and `run_tests`, each string the page wrote (title, headings, summary, text excerpt, console messages and their locations, popups, cookie names and storage keys, the page's words quoted in an error) and what a model wrote about the page (notes, verdicts, findings) is wrapped as `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>`, with a new random token per reply, so the model can tell what the page said from what PixelCheck says. A caller that compares such a string exactly must strip the fence first; see [the result contract](https://github.com/xcodethink/pixelcheck/blob/main/docs/contracts/RESULT_SCHEMA.md#page-text-in-mcp-replies-is-fenced). `url_final`, request URLs, popup addresses and `extract`'s `data` stay unfenced so they can be used as they are. It helps a model treat page text as data; it does not stop one that follows it anyway.
