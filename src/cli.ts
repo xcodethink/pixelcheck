@@ -933,6 +933,7 @@ program
   .argument("[files...]", "Test files or folders to run, such as tests/e2e/login.spec.ts, or tests/e2e/login.spec.ts:12 for one test (default: all)")
   .option("--init", "Write a configuration and an example test, then stop")
   .option("--grep <pattern>", "Run only tests whose title matches this regular expression")
+  .option("--browser <name>", "Run in chromium, firefox or webkit (default: chromium, or what the project's configuration says)")
   .option("--workers <n>", "How many tests run at once (default: the project's setting, or half the processor cores, at most 4)")
   .option("--retries <n>", "Run a failed test again up to this often")
   .option("--time-limit <minutes>", "Stop the whole run after this long: 10 by default, at most 30")

@@ -58,11 +58,14 @@ describe("isAborted", () => {
     "cancelled",
     "Load request cancelled",
     "Provisional navigation canceled.",
+    // WebKit, for a download and for an answer without a page.
+    "Frame load interrupted",
+    "Aborted: 204 No Content",
   ])("knows a request the page or the browser gave up: %s", (text) => {
     expect(isAborted(text)).toBe(true);
   });
 
-  it.each(["net::ERR_CONNECTION_REFUSED", "NS_ERROR_CONNECTION_REFUSED", "Could not connect to the server.", ""])("is false for %j", (text) => {
+  it.each(["net::ERR_CONNECTION_REFUSED", "NS_ERROR_CONNECTION_REFUSED", "Could not connect to the server.", "Connection terminated unexpectedly", ""])("is false for %j", (text) => {
     expect(isAborted(text)).toBe(false);
   });
 });

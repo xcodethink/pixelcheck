@@ -426,10 +426,13 @@ pixelcheck test --init                        # write a configuration and an exa
 pixelcheck test                               # run all tests
 pixelcheck test tests/e2e/login.spec.ts       # one file; add :12 for the test on line 12
 pixelcheck test --grep "checkout" --workers 4 --retries 1
+pixelcheck test --browser firefox             # or webkit; install it once with `pixelcheck install firefox`
 pixelcheck test --update-baselines            # accept the new look of the pages
 ```
 
 Tests are ordinary Playwright files that import from `@playwright/test`, so they run without PixelCheck too. A project that has its own `@playwright/test` is tested with that copy, any other with the one PixelCheck brings, and the last line of a run says which. The exit code is 0 when all pass, 1 when a test fails, 2 when no test could be run and 130 when the run was interrupted. The report, and the trace and screenshot of each failure, are in `reports/tests/`.
+
+Tests run in Chromium unless `--browser` names Firefox or WebKit, the engine of Safari. The settings in a project's own Playwright configuration come first: when it lists `projects`, `--browser firefox` runs those that use Firefox, as they are set up there, and says so when there are none.
 
 To write a test by using the site, record it. Your agent can do the same with [`save_test`](#save-test).
 
@@ -440,7 +443,7 @@ pixelcheck record http://localhost:3000/login --output tests/e2e/login.spec.ts
 
 This opens Playwright's own recorder, and saves the test when you close the browser window. Nothing you typed is in the file: the test reads it from environment variables, which the command lists. With `--keep-values`, what you typed into ordinary fields, such as an email address or a city, is kept; passwords, codes, card numbers and tokens never are. The recorder's window is an ordinary browser that the network guard does not check.
 
-Your tests are your own code: they run with your user's rights, and the network guard of the MCP tools does not apply to them. See [docs/running-tests.md](docs/running-tests.md) for how files are found, baseline images, time limits and what stays on disk.
+Your tests are your own code: they run with your user's rights, and the network guard of the MCP tools does not apply to them, in any browser. See [docs/running-tests.md](docs/running-tests.md) for how files are found, baseline images, time limits and what stays on disk.
 
 ## Quick Start
 
@@ -461,8 +464,8 @@ box, or `PIXELCHECK_SKIP_BROWSER_DOWNLOAD=1` — fetch them on demand with:
 npx pixelcheck install            # headless audits (default)
 npx pixelcheck install --headed   # also fetch full Chromium for --headed runs and `record`
 npx pixelcheck install ffmpeg     # only this one: headless-shell, ffmpeg or chromium
-npx pixelcheck install firefox    # for see and act with browser: "firefox"
-npx pixelcheck install webkit     # for see and act with browser: "webkit"
+npx pixelcheck install firefox    # for browser: "firefox" in see and act, and tests in Firefox
+npx pixelcheck install webkit     # for browser: "webkit" in see and act, and tests in WebKit
 npx pixelcheck install --all      # all of the above
 ```
 
@@ -1422,6 +1425,7 @@ Runs the Playwright tests of the folder the server was started in, as [`pixelche
 {
   "files": ["tests/e2e/login.spec.ts"],  // files or folders of this project; add :12 for the test on line 12
   "grep": "checkout",
+  "browser": "firefox",                  // or "webkit"; default: chromium, or what the project's configuration says
   "workers": 2,                          // default: the project's setting, or half the cores, at most 4
   "retries": 1,
   "timeout_ms": 600000                   // for the whole run: 10 minutes by default, 30 at most
@@ -1432,7 +1436,7 @@ A run that takes longer than 45 seconds [goes on as a job](#long-calls-job_statu
 
 The reply also has the number of assertions in the test files that ran, and a note when they have fewer, or more tests left out, than at the last run. The tool can change neither a test nor a baseline image. It cannot keep an agent from doing so with its own editor: read the diff of your tests as you would any other.
 
-Test files are your own code, and calling this tool runs them with your user's rights. The network guard of the other tools does not apply to them, so do not add `run_tests` to the tools an agent may call without asking in a project whose tests you have not read.
+Test files are your own code, and calling this tool runs them with your user's rights. The network guard of the other tools does not apply to them, in any browser, so do not add `run_tests` to the tools an agent may call without asking in a project whose tests you have not read.
 
 Passwords, tokens and card numbers from the environment and the project's `.env` files are taken out of the reply. The report and the traces on disk keep them.
 

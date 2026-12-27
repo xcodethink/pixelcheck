@@ -35,6 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the test files have fewer assertions than at the last run. It has no way to
   change a test or a baseline image. It runs the project's own code, to which
   the network guard does not apply.
+- **Tests can run in Firefox or WebKit**: `pixelcheck test --browser firefox`,
+  and `browser` in `run_tests`. A Playwright configuration that lists
+  `projects` keeps their settings, and the option runs those that use the
+  browser. A browser that is not installed is never downloaded: the run ends
+  at once and says which command installs it. Both browsers get a home folder
+  of their own, which is deleted with the run.
 - **`see` and `act` can open a page in Firefox or WebKit**, with
   `browser: "firefox"` or `browser: "webkit"`, to find what differs there. The
   result has the same fields, and names a page's problems in the same words,

@@ -25,7 +25,7 @@ import { commandLines, ownIdentity, stillRunning, type ProcessIdentity } from ".
 const log = getLogger("temp-dir");
 
 /** The record inside each folder. */
-const OWNER_FILE = ".pixelcheck-owner.json";
+export const OWNER_FILE = ".pixelcheck-owner.json";
 
 /** Folders a browser writes to for as long as it runs, and names on its command line. */
 const PROFILE_PREFIXES = [

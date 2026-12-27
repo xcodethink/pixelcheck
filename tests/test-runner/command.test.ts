@@ -39,6 +39,12 @@ describe("the exit code", () => {
     expect(out).toContain("0 passed, 0 failed, 1 flaky, 0 skipped (Playwright 9.9.9, the project's own)");
   });
 
+  it("comes with the browser the tests ran in when that is not Chromium", async () => {
+    project.plan({ results: results({ title: "a", outcome: "passed" }) });
+    expect(await command({ browser: "firefox" })).toBe(0);
+    expect(out).toContain("1 passed, 0 failed, 0 flaky, 0 skipped in Firefox (Playwright 9.9.9, the project's own)");
+  });
+
   it("is 1 when a test failed", async () => {
     project.plan({ results: results({ title: "a", outcome: "failed" }), exitCode: 1 });
     expect(await command()).toBe(1);
@@ -74,6 +80,7 @@ describe("option values", () => {
       [{ retries: "1.5" }, "--retries takes a whole number from 0 to 10"],
       [{ timeLimit: "31" }, "--time-limit takes a number from 0.1 to 30"],
       [{ timeLimit: "" }, "--time-limit takes"],
+      [{ browser: "safari" }, '--browser takes chromium, firefox or webkit, not "safari".'],
     ] as Array<[TestCommandOptions, string]>) {
       expect(await command(opts), JSON.stringify(opts)).toBe(2);
       expect(err.at(-1)).toContain(says);

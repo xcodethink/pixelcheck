@@ -174,34 +174,91 @@ describe("describeError: opening a page", () => {
     expect(first).toMatch(expected);
   });
 
-  // WebKit's words are those of the network library it has on macOS, Linux and Windows.
-  it.each([
-    ["A server with the specified hostname could not be found.", /does not resolve/],
-    ["Error resolving “shop.example”: Name or service not known", /does not resolve/],
-    ["Could not resolve hostname", /does not resolve/],
-    ["Could not connect to the server.", /nothing accepted the connection/],
-    ["Could not connect to shop.example: Connection refused", /nothing accepted the connection/],
-    ["Couldn't connect to server", /nothing accepted the connection/],
-    ["The certificate for this server is invalid. You might be connecting to a server that is pretending to be “shop.example”.", /certificate/],
-    ["A TLS error caused the secure connection to fail.", /certificate/],
-    ["Unacceptable TLS certificate", /certificate/],
-    ["SSL peer certificate or SSH remote key was not OK", /certificate/],
-    ["The request timed out.", /connection timed out/],
-    ["The network connection was lost.", /closed the connection without a page/],
-    ["Server returned nothing (no headers, no data)", /closed the connection without a page/],
-    ["The network connection was lost in the middle of the page at https://shop.example/", /closed the connection in the middle of the page/],
-    ["Not allowed to use restricted network port", /refuses to open that port/],
-    ["Not allowed to use restricted network port 1: https://shop.example/", /refuses to open that port/],
-    ["too many HTTP redirects", /redirects in a loop/],
-    ["The Internet connection appears to be offline.", /not reachable/],
-    ["Aborted: 204 No Content", /another navigation or a download/],
-    ["Load request cancelled", /another navigation or a download/],
-    ["Could not connect to the server. at https://shop.example/", /nothing accepted the connection/],
-  ])("says the same for WebKit's words: %s", (words, expected) => {
+  // WebKit's words are those of the network library it has on each system, and of the build itself.
+  describe.each([
+    {
+      system: "macOS",
+      unresolved: ["A server with the specified hostname could not be found."],
+      refused: ["Could not connect to the server.", "Could not connect to the server. at https://shop.example/"],
+      certificate: [
+        "The certificate for this server is invalid. You might be connecting to a server that is pretending to be “shop.example”.",
+        "A TLS error caused the secure connection to fail.",
+      ],
+      timedOut: ["The request timed out."],
+      unreachable: ["The Internet connection appears to be offline."],
+      closed: ["The network connection was lost."],
+      cut: ["The network connection was lost in the middle of the page at https://shop.example/"],
+      redirects: ["too many HTTP redirects"],
+      proxy: ["There was a problem communicating with the web proxy server (HTTP)."],
+    },
+    {
+      system: "Linux",
+      unresolved: [
+        "Error resolving “shop.example”: Name or service not known",
+        "Could not connect to shop.example: Error resolving “shop.example”: Temporary failure in name resolution",
+      ],
+      refused: ["Could not connect to shop.example: Connection refused"],
+      certificate: ["Unacceptable TLS certificate", "Error performing TLS handshake: The TLS connection was non-properly terminated."],
+      timedOut: ["Request timed out", "Socket I/O timed out", "Could not connect to shop.example: Connection timed out"],
+      unreachable: ["Could not connect to shop.example: Network is unreachable", "Could not connect to 10.0.0.9: No route to host"],
+      closed: ["Connection terminated unexpectedly", "Error receiving data: Connection reset by peer", "Error sending data: Broken pipe"],
+      cut: ["Connection terminated unexpectedly in the middle of the page at https://shop.example/"],
+      redirects: ["Too many redirects"],
+      proxy: ["Could not connect to proxy server 10.0.0.1: Connection refused"],
+    },
+    {
+      system: "Windows",
+      unresolved: ["Could not resolve hostname"],
+      refused: ["Could not connect to server", "Couldn't connect to server"],
+      certificate: ["SSL peer certificate or SSH remote key was not OK", "SSL connect error"],
+      timedOut: ["Timeout was reached"],
+      unreachable: [],
+      closed: [
+        "Server returned nothing (no headers, no data)",
+        "Failure when receiving data from the peer",
+        "Failed sending data to the peer",
+      ],
+      cut: ["Transferred a partial file", "Failure when receiving data from the peer in the middle of the page at https://shop.example/"],
+      redirects: ["Number of redirects hit maximum amount"],
+      proxy: ["Could not resolve proxy name"],
+    },
+  ])("says the same for WebKit's words on $system", ({ proxy, ...words }) => {
+    const MEANING: Record<Exclude<keyof typeof words, "system">, RegExp> = {
+      unresolved: /does not resolve/,
+      refused: /nothing accepted the connection/,
+      certificate: /certificate/,
+      timedOut: /connection timed out/,
+      unreachable: /not reachable/,
+      closed: /closed the connection without a page/,
+      cut: /closed the connection in the middle of the page/,
+      redirects: /redirects in a loop/,
+    };
     const url = "https://shop.example/";
-    const first = expectWellFormed(describeError(pw(`page.goto: ${words}`), { url }));
-    expect(first.startsWith(`Could not open ${url}: `)).toBe(true);
-    expect(first).toMatch(expected);
+    const cases = (Object.keys(MEANING) as Array<keyof typeof MEANING>).flatMap((what) => words[what].map((text) => [text, MEANING[what]] as const));
+
+    it.each([
+      ...cases,
+      ["Not allowed to use restricted network port", /refuses to open that port/],
+      ["Not allowed to use restricted network port 1: https://shop.example/", /refuses to open that port/],
+      ["Aborted: 204 No Content", /another navigation or a download/],
+      ["Load request cancelled", /another navigation or a download/],
+      ["Load request cancelled; maybe frame was detached?", /another navigation or a download/],
+      ["Frame load interrupted", /another navigation or a download/],
+    ] as const)("%s", (text, expected) => {
+      const first = expectWellFormed(describeError(pw(`page.goto: ${text}`), { url }));
+      expect(first.startsWith(`Could not open ${url}: `)).toBe(true);
+      expect(first).toMatch(expected);
+    });
+
+    // The advice for the site would be wrong.
+    it.each(proxy)("leaves what is wrong with a proxy in those words: %s", (text) => {
+      expect(describeError(pw(`page.goto: ${text}`), { url })).toBe(`page.goto: ${text}`);
+    });
+  });
+
+  it("takes a site for a site when its name has the word proxy in it", () => {
+    const text = "page.goto: Could not connect to proxy.example: Connection refused";
+    expect(describeError(pw(text), { url: "https://proxy.example/" })).toMatch(/^Could not open https:\/\/proxy\.example\/: nothing accepted the connection/);
   });
 
   it("does not take such words inside another message for a page that did not open", () => {

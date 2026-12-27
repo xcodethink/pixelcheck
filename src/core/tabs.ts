@@ -145,6 +145,11 @@ export class Tabs {
         if (this.downloads.length < DOWNLOADS_LISTED) this.downloads.push(clipText(download.suggestedFilename(), NAME_MAX_CHARS));
         void download.cancel().catch(() => undefined);
       });
+      // Closed while its page was still coming, its request is never said to
+      // have finished or failed.
+      listeners.on("close", () => {
+        for (const request of this.awaited) if (pageOf(request) === page) this.awaited.delete(request);
+      });
       this.stops.push(listeners.removeAll);
     }
     const watched = { consoleErrors: consoleErrors ?? [], requests };
@@ -289,6 +294,15 @@ export class Tabs {
   /** Take every listener off again. */
   stop(): void {
     for (const stop of this.stops.splice(0)) stop();
+  }
+}
+
+/** The page that asked; null while it is not there yet. */
+function pageOf(request: Request): Page | null {
+  try {
+    return request.frame().page();
+  } catch {
+    return null;
   }
 }
 
