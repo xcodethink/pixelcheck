@@ -79,6 +79,14 @@ describe("buildCapabilities — registry projection", () => {
     }
   });
 
+  it("only calibrate_critic does not work without an API key", () => {
+    const out = buildCapabilities(ALL_TOOLS) as { tools: Array<{ name: string; requires: { api_keys: string[]; optional_api_keys?: string[] } }> };
+    expect(out.tools.filter((t) => t.requires.api_keys.length > 0).map((t) => t.name)).toEqual(["calibrate_critic"]);
+    // Its act and note steps need one, which the environment table says.
+    const act = out.tools.find((t) => t.name === "act")!;
+    expect(act.requires).toMatchObject({ api_keys: [], optional_api_keys: ["ANTHROPIC_API_KEY"] });
+  });
+
   it("omits result_schema when the source resultSchema is unset", () => {
     // Synthesise a fake catalog with one tool missing resultSchema.
     const fake = [
@@ -112,8 +120,10 @@ describe("buildCapabilities — registry projection", () => {
     const out = buildCapabilities(ALL_TOOLS) as {
       tools: Array<{ name: string; requires: Record<string, unknown> }>;
     };
-    const personas = out.tools.find((t) => t.name === "list_personas")!;
-    expect(personas.requires.personas_dir).toBe(true);
+    // These three read the project's personas when there are any, and the bundled ones otherwise.
+    for (const name of ["list_personas", "audit_url", "explore_url"]) {
+      expect(out.tools.find((t) => t.name === name)!.requires, name).not.toHaveProperty("personas_dir");
+    }
 
     const scenarios = out.tools.find((t) => t.name === "list_scenarios")!;
     expect(scenarios.requires.scenarios_dir).toBe(true);

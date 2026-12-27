@@ -478,6 +478,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other that the project has no tests. Any line of a test now means that test,
   and a line in none is answered with the tests nearby. When a hook or a
   helper fails, the failure has the line of the test and says where it was.
+- `list_capabilities` no longer says that `act` needs an API key, which only
+  its `act` and `note` steps do, or that audits and `list_personas` need a
+  `personas` folder.
 - **A reply is about one page.** A sign-in form that goes on to the account a
   moment after the click was read while the page changed: the reply of `act`
   could have the address and title of the form and the text of the account.
