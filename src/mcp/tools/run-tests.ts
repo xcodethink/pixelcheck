@@ -156,7 +156,7 @@ const inputSchema = {
     files: {
       type: "array",
       items: { type: "string" },
-      description: "Files or folders; file:12 for the test on line 12.",
+      description: "Files or folders; file:12 for the test line 12 is in.",
     },
     grep: { type: "string", description: "Title regex." },
     browser: { type: "string", enum: BROWSER_NAMES, description: "Default: as configured." },

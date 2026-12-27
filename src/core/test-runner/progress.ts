@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { ProgressLine, ProjectBrowser } from "./progress-reporter.js";
+import type { ProgressLine, ProjectBrowser, TestPlace } from "./progress-reporter.js";
 import { plainError } from "./report-summary.js";
 
 /** How often the file is looked at. */
@@ -31,11 +31,18 @@ export function progressReporter(): string | null {
   return file.includes(",") || !fs.existsSync(file) ? null : file;
 }
 
-/** The projects the reporter wrote to `file` first, or null when it did not. */
-export function readProjects(file: string): ProjectBrowser[] | null {
+/** What Playwright found, without running a test. */
+export interface Listed {
+  projects: ProjectBrowser[];
+  /** Where the tests and their groups start, when that was asked for. */
+  places: TestPlace[];
+}
+
+/** What the reporter wrote to `file` first, or null when it did not. */
+export function readListed(file: string): Listed | null {
   try {
-    const first = JSON.parse(fs.readFileSync(file, "utf8").split("\n", 1)[0]!) as Partial<Extract<ProgressLine, { total: number }>>;
-    return Array.isArray(first.projects) ? first.projects : null;
+    const { projects, places = [] } = JSON.parse(fs.readFileSync(file, "utf8").split("\n", 1)[0]!) as Partial<Extract<ProgressLine, { total: number }>>;
+    return Array.isArray(projects) ? { projects, places } : null;
   } catch {
     return null;
   }

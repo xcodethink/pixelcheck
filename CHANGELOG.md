@@ -473,6 +473,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Every failed step is now in it, before the details of those that passed.
   The reply says how many steps are left out, which, and how they went, how
   much of each other list there is, and names a file with all of it.
+- **The `file:line` of a failed test runs that test again.** `run_tests` and
+  `pixelcheck test` took only the line its `test(` is on, and said for any
+  other that the project has no tests. Any line of a test now means that test,
+  and a line in none is answered with the tests nearby. When a hook or a
+  helper fails, the failure has the line of the test and says where it was.
 - **A reply is about one page.** A sign-in form that goes on to the account a
   moment after the click was read while the page changed: the reply of `act`
   could have the address and title of the form and the text of the account.
