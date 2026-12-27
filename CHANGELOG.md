@@ -45,8 +45,7 @@ lists what changes, first of all that steps in words need
   browser is left when it is killed, when the terminal is closed, or after 30
   minutes without a command; `pixelcheck close --all` closes all at once.
   `pixelcheck skills get` prints the guide of the installed version, and
-  `skills/pixelcheck` is a skill that tells an assistant to read it. Not tried
-  on Windows yet.
+  `skills/pixelcheck` is a skill that tells an assistant to read it.
 - **`run_tests`**, a tool for AI agents, does the same over MCP: counts, up to
   ten failures with file, line, message, trace and screenshot, and a note when
   the test files have fewer assertions than at the last run. It has no way to
@@ -69,8 +68,7 @@ lists what changes, first of all that steps in words need
   `localhost` and on hosts in `PIXELCHECK_ALLOW_HOSTS`. WebKit is the engine
   of Safari, but not the same as Safari on a real iPhone. Natural-language
   steps, a persona's network speed, and `profile` and `sites` of a session
-  work only in Chromium, and are refused with the reason. Not tried on
-  Windows yet.
+  work only in Chromium, and are refused with the reason.
 - **Long calls no longer get lost when the client stops waiting.** `run_tests`,
   and `audit_url`, `explore_url` and `diagnose` with a model, reply after 45
   seconds with a `job_id` if they are not done, and go on. The new tool
@@ -269,8 +267,7 @@ lists what changes, first of all that steps in words need
   without an expiry date cannot be kept, and the reply says so. Two browsers
   cannot use one profile at a time (`profile_busy`). The new action `forget`
   of the tool `session` deletes a profile. It is stored unencrypted in
-  `~/.pixelcheck/profiles/`: use test accounts. Not tried with a real browser
-  on Windows yet.
+  `~/.pixelcheck/profiles/`: use test accounts.
 - **A session can be kept to certain sites.** With `sites`, its tabs open no
   other site, whether a link, a script, a redirect or a new tab leads there;
   the step fails, or the reply says so (`site_refused`). `profile` needs it.

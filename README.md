@@ -1147,7 +1147,6 @@ The tool `session` lists the open ones, closes them, deletes a saved profile, an
 - **To delete it**: the action `forget` of the tool `session`, after closing the session that uses it.
 - It needs `sites`, so that a browser with your sign-ins does not end up somewhere else.
 - `see` and `act` record no video and no copy of the network traffic, in any session.
-- On Windows it has not been tried with a real browser yet.
 
 <a id="fill-secret"></a>**Passwords PixelCheck types without showing them to your agent.** You add a password once, in a terminal of your own. It goes into the password store of your system, and PixelCheck keeps only its name and the site it is for:
 

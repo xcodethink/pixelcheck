@@ -147,8 +147,6 @@ WebKit opens only pages on `localhost` and on hosts named in
 `PIXELCHECK_ALLOW_HOSTS`; [SECURITY.md](../SECURITY.md) says why. It is the
 engine of Safari, but not the same as Safari on a real iPhone.
 
-Neither has been tried on Windows yet.
-
 PixelCheck needs Playwright 1.66.1 or later in the 1.x line. If your project
 has an older one, npm installs a second copy for PixelCheck and leaves yours
 as it is. Each copy has browsers of its own.
