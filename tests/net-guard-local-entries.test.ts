@@ -27,7 +27,8 @@ import { _setResolverForTests, judgeHost } from "../src/core/net-guard/judge.js"
 import { ignoredHostsNote, parseAllowHosts, type NetGuardPolicy } from "../src/core/net-guard/policy.js";
 import { startGuardProxy, type GuardProxy } from "../src/core/net-guard/proxy.js";
 import { blockedNotice } from "../src/core/net-guard/scope.js";
-import { assertSafeUrl, assertSafeUrlResolved, classifyHost, UnsafeUrlError } from "../src/core/url-guard.js";
+import { classifyHost } from "../src/core/net-guard/host-class.js";
+import { assertSafeUrl, assertSafeUrlResolved, UnsafeUrlError } from "../src/core/url-guard.js";
 
 const policy = (over: Partial<NetGuardPolicy> = {}): NetGuardPolicy => ({
   allowPrivate: false,

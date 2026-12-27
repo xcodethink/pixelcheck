@@ -13,6 +13,7 @@
  */
 
 import type { ElementHandle, Frame, Page } from "playwright";
+import { ERROR_DOCUMENT } from "../core/browser/browser-name.js";
 import { withinReadLimit } from "../core/page-read-limit.js";
 import { redactUrl } from "../core/url-redaction.js";
 
@@ -228,6 +229,8 @@ interface RawSummary {
   brokenImages: number;
   /** Places whose content the summary does not read, counted when shown on the page. */
   unread: Unread;
+  /** This is the browser's own page for one that did not load. */
+  errorPage?: boolean;
   /** For each frame asked about, where among the page's elements it is; null when it is not shown. */
   framePlaces?: Array<number | null>;
 }
@@ -358,6 +361,7 @@ export async function readDomSummary(
         altMax,
         sensitiveHint,
         safeWords,
+        errorDocument,
         scope,
         frames,
       }) => {
@@ -907,9 +911,11 @@ export async function readDomSummary(
                     if (underlaid) break;
                     // The box and its ancestors are the layers already counted.
                     if (around.has(el)) continue;
+                    // By a pixel at least: neighbours can overlap by the
+                    // rounding of their boxes, as they do in WebKit.
                     let over = false;
                     for (const r of letters) {
-                      if (er.right > r.left && er.left < r.right && er.bottom > r.top && er.top < r.bottom) over = true;
+                      if (er.right > r.left + 1 && er.left < r.right - 1 && er.bottom > r.top + 1 && er.top < r.bottom - 1) over = true;
                     }
                     if (!over) continue;
                     // A picture, a background image or a pseudo-element
@@ -1485,6 +1491,7 @@ export async function readDomSummary(
           brokenImages,
           unread,
           framePlaces,
+          errorPage: new RegExp(errorDocument).test(document.documentURI),
         };
       },
       {
@@ -1501,6 +1508,7 @@ export async function readDomSummary(
         altMax: ALT_TEXT_MAX,
         sensitiveHint: SENSITIVE_FIELD_HINT,
         safeWords: SAFE_FIELD_WORDS,
+        errorDocument: ERROR_DOCUMENT.source,
         minFontPx: MIN_FONT_PX,
         minContrast: MIN_CONTRAST,
         minChromaGap: MIN_CHROMA_GAP,
@@ -1640,8 +1648,6 @@ async function framesIn(of: Page | Frame): Promise<Embedded[]> {
   const frame = "mainFrame" in of ? of.mainFrame?.() : (of as Partial<Frame>);
   const children = frame?.childFrames?.() ?? [];
   const found = children.slice(0, FRAMES_MAX).map(async (child): Promise<Embedded | null> => {
-    // What a frame shows that could not load its page is the browser's own words.
-    if (child.url().startsWith("chrome-error:")) return null;
     const element = await withinReadLimit(child.frameElement(), "looking at a frame", FRAME_LIMIT_MS).catch(() => null);
     return element && { frame: child, element: element as ElementHandle<Element> };
   });
@@ -1693,7 +1699,8 @@ async function readFrames(
     };
     const left = Math.min(FRAME_LIMIT_MS, end - Date.now());
     const got = left > 0 && parts.length < FRAMES_MAX ? await withinReadLimit(answer(), "reading a frame", left).catch(() => null) : null;
-    if (!got?.raw) {
+    // What a frame shows that could not load its page is the browser's own words.
+    if (!got?.raw || got.raw.errorPage) {
       unread++;
       continue;
     }

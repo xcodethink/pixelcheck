@@ -229,7 +229,9 @@ step can have:
 A `tab` step has `tabs`, every open tab, with `current: true` on the one in
 use. A `select` step has `selected`, the labels chosen after it, or
 `options`, at most 20 labels of the list, when it failed for want of one. An
-`upload` step has `uploaded`, `{ name, bytes }` for each file.
+`upload` step has `uploaded`, `{ name, bytes }` for each file. A step whose
+`find` fits several elements, or none, has `controls`: at most 10 lines of
+those it may have meant, each as in the list of `see` with `refs`.
 
 The address and title are read just before the screenshot (for `act`, the
 final one), and the text and layout just after it. With the default wait,
@@ -250,6 +252,11 @@ sentence in `error`:
 - `timeout_maybe_applied`, on an `act` step and on its result: the time ran
   out after the click, text or key was sent to the page, so it may have taken
   effect. Look at the page before repeating the step.
+- `covered`, on the same two: something else on the page lies over the
+  element, and `error` says what. Nothing was done.
+- `ref_stale`, on the same two: the number in `ref` stands for no element of
+  the page as it is now. Nothing was done. `see` with `refs: true` gives new
+  numbers.
 - `session_lost`, on the result: the browser of the session went away during
   the call.
 

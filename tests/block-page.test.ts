@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Page } from "playwright";
 
-import { blankPageOf, blockPageOf, findPageProblem, waitOutBotCheck, type PageSigns } from "../src/core/block-page.js";
+import { blankPageOf, blockPageOf, findPageProblem, readSigns, waitOutBotCheck, type PageSigns } from "../src/core/block-page.js";
 
 const page = (over: Partial<PageSigns>): PageSigns => ({
   status: 200,
@@ -49,6 +49,51 @@ describe("blockPageOf", () => {
     const signs = { captcha: true, form: true, text: "sign in" };
     expect(blockPageOf(page(signs))).toEqual({ kind: "captcha_in_form", evidence: ["a CAPTCHA on it", "a form to fill in"] });
     expect(blockPageOf(page({ ...signs, form: false }))?.kind).toBe("captcha");
+  });
+});
+
+describe("the status of a page in WebKit, which the page itself cannot read", () => {
+  const MAIN = {};
+  const request = (url: string, status: number | undefined, over: { nav?: boolean; frame?: unknown; failed?: boolean } = {}) => ({
+    url: () => url,
+    isNavigationRequest: () => over.nav ?? true,
+    frame: () => {
+      if (over.frame === null) throw new Error("Service Worker requests do not have an associated frame.");
+      return over.frame ?? MAIN;
+    },
+    failure: () => (over.failed ? { errorText: "cancelled" } : null),
+    existingResponse: () => (status === undefined ? null : { status: () => status }),
+  });
+  const statusOf = async (browser: string, url: string, requests: unknown[]): Promise<number | undefined> => {
+    const tab = {
+      context: () => ({ browser: () => ({ browserType: () => ({ name: () => browser }) }) }),
+      evaluate: async () => page({ status: 0 }),
+      frames: () => [],
+      mainFrame: () => MAIN,
+      url: () => url,
+      requests: async () => requests,
+    };
+    return (await readSigns(tab as unknown as Page))?.status;
+  };
+  const AT = "http://shop.example/a";
+
+  it("is that of the last request for the address the tab shows", async () => {
+    const asked = [
+      request(AT, 200),
+      request(AT, 403),
+      request(`${AT}/app.js`, 404, { nav: false }),
+      request(AT, 500, { frame: {} }),
+      request(AT, 501, { frame: null }),
+      request(`${AT}/file`, 204, { failed: true }),
+      request(`${AT}/next`, undefined),
+    ];
+    expect(await statusOf("webkit", `${AT}#part`, asked)).toBe(403);
+  });
+
+  it("is not known when the address is no longer that of a request, and elsewhere the page says it", async () => {
+    expect(await statusOf("webkit", `${AT}/pushed`, [request(AT, 403)])).toBe(0);
+    expect(await statusOf("webkit", AT, [])).toBe(0);
+    expect(await statusOf("chromium", AT, [request(AT, 403)])).toBe(0);
   });
 });
 

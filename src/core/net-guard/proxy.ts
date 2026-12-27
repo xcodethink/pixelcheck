@@ -36,7 +36,7 @@ import * as http from "node:http";
 import * as net from "node:net";
 import type { Duplex } from "node:stream";
 
-import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
+import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "./host-class.js";
 import { PROXY_CHALLENGE } from "./challenge.js";
 import { hostOf, judgeHost, type Verdict } from "./judge.js";
 import { HostLookups } from "./lookups.js";
@@ -100,6 +100,12 @@ export interface GuardProxy {
    * origin, and to no other.
    */
   beginChain(url: string): void;
+  /**
+   * From now on reset the connection to the browser, instead of closing it,
+   * when a site's answer stops before its end. WebKit takes a chunked answer
+   * from a proxy for whole when the connection is only closed.
+   */
+  resetWhenCut(): void;
   /** For a run: the browser's own account of its requests, which whoever opens the context has to feed (seen-requests.ts). */
   readonly seen?: SeenRequests;
   /** Requests refused so far, oldest first: the first 50, and the rest only counted (records.ts). */
@@ -215,6 +221,15 @@ function reachAny(to: Destination): net.TcpNetConnectOpts | { host: string; auto
 /** Where to connect for an explicit loopback host: Node picks IPv4 or IPv6 for `localhost`. */
 function loopbackAddress(host: string): string {
   return host.startsWith("[") ? host.slice(1, -1) : host;
+}
+
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    const { origin } = new URL(a);
+    return origin !== "null" && origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -575,6 +590,8 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   const blocked = newGuardRecords<BlockedRequest>();
   const failed = newGuardRecords<FailedRequest>();
 
+  let resets = false;
+
   // Loopback origins ("scheme:port") the caller gave in the current chain.
   // localhost, 127.0.0.0/8 and [::1] count as the same host.
   let chain = new Set<string>();
@@ -624,8 +641,13 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
    * another spelling (localhost calling 127.0.0.1), which a page elsewhere
    * cannot claim. A top-level navigation that is not the page's own (none or
    * cross-site) passes only back to a loopback origin the caller gave in
-   * this chain. Anything else, including a request without Fetch Metadata,
-   * is refused.
+   * this chain. Anything else is refused.
+   *
+   * Only what a page in WebKit waits for (a synchronous XMLHttpRequest)
+   * comes to these hosts without Fetch Metadata. A page of this machine asks
+   * when its Origin says so, or, where it has none, when its Referer is on
+   * the very site it asks. The browser writes both, and an Origin of "null"
+   * when another site sent the request on.
    *
    * A request of the same origin as an address that was refused is not the
    * page's own: Firefox shows the refusal at that address, and asks it for
@@ -634,9 +656,11 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   const loopbackRequestAllowed = (headers: Headers, scheme: "http" | "https", host: string, port: number): boolean => {
     const site = header(headers, "sec-fetch-site");
     const place = placeOf(scheme, host, port);
-    if (site === "same-origin" && notOpened.has(place)) return false;
-    if (site === "same-origin" || site === "same-site") return true;
-    if (site === "cross-site" && originIsLoopback(headers, localOrigin(host, port))) return true;
+    const waitedFor = site === "" && isExplicitLoopback(host);
+    const own = waitedFor && sameOrigin(header(headers, "origin") || header(headers, "referer"), `${scheme}://${host}:${port}`);
+    if (site === "same-origin" || own) return !notOpened.has(place);
+    if (site === "same-site") return true;
+    if ((site === "cross-site" || waitedFor) && originIsLoopback(headers, localOrigin(host, port))) return true;
     // Over plain http to a name, or to this machine's network address, the
     // browser sends no Fetch Metadata; the Origin alone says it for a run.
     if (site === "" && policy.run && originIsLoopback(headers, localOrigin(host, port))) return true;
@@ -887,6 +911,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         if (res.writableEnded || res.destroyed) return;
         answer?.unpipe(res);
         if (timedOut) res.end();
+        else if (resets) res.socket?.resetAndDestroy();
         else res.destroy();
       };
       // Whether the browser's request has no body, so it can be sent again.
@@ -1009,7 +1034,63 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     })();
   });
 
-  // Tunnels: https and wss, and ws, which Chromium also sends as CONNECT.
+  /**
+   * Connect to where `verdict` says that `url` leads, for a tunnel or a
+   * WebSocket. When that is refused or fails, the answer for the browser.
+   */
+  const reach = async (url: URL, port: number, verdict: Verdict): Promise<net.Socket | string> => {
+    const target = `${url.hostname}:${port}`;
+    if (!verdict.allow) {
+      block({
+        target,
+        cls: verdict.cls,
+        ...(verdict.address ? { address: verdict.address } : {}),
+        ...(verdict.rebound ? { rebound: true } : {}),
+      });
+      return `HTTP/1.1 403 Forbidden\r\nX-PixelCheck-Blocked: ${verdict.cls}\r\n\r\n`;
+    }
+    const upstreamFailed = "HTTP/1.1 502 Bad Gateway\r\nX-PixelCheck-Failed: upstream\r\n\r\n";
+    const up = upstreamFor(true, url.hostname, port, verdict.address);
+    if (up && !chainable(up)) {
+      fail(target, up, whyNotChained(up));
+      return upstreamFailed;
+    }
+    // As for plain requests: the upstream gets the judged address, not the
+    // name, unless PIXELCHECK_UPSTREAM_RESOLVES=1.
+    const byName = policy.upstreamResolves === true;
+    if (up && !byName && !verdict.address) {
+      fail(target, up, UNRESOLVED_HERE);
+      return upstreamFailed;
+    }
+    try {
+      if (up) return await tunnelVia(up, tunnelTarget(url.hostname, port, verdict));
+      if (verdict.address) return await connectDirect({ address: verdict.address, more: verdict.more }, port);
+    } catch (err) {
+      if (up) {
+        // Given the name, the proxy turned down the name: the hint to send
+        // it names would point at a setting that is already on.
+        const reason = upstreamReason(err);
+        fail(target, up, byName && refusedTunnel(reason) ? `${reason} to this name` : reason);
+        return upstreamFailed;
+      }
+    }
+    return "HTTP/1.1 502 Bad Gateway\r\n\r\n";
+  };
+
+  /** From now on each of the two ends with the other. False when the browser's has ended already. */
+  const endTogether = (socket: Duplex, remote: net.Socket): boolean => {
+    if (socket.destroyed) {
+      remote.destroy();
+      return false;
+    }
+    track(remote);
+    remote.on("error", () => socket.destroy());
+    socket.on("close", () => remote.destroy());
+    remote.on("close", () => socket.destroy());
+    return true;
+  };
+
+  // Tunnels: https and wss, and ws in most browsers.
   server.on("connect", (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     track(socket);
     socket.on("error", () => socket.destroy());
@@ -1044,66 +1125,18 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
           socket.destroy();
           return;
         }
-        if (socket.destroyed) {
-          remote.destroy();
-          return;
-        }
-        track(remote);
-        remote.on("error", () => socket.destroy());
-        socket.on("close", () => remote.destroy());
-        remote.on("close", () => socket.destroy());
+        if (!endTogether(socket, remote)) return;
         remote.write(first);
         remote.pipe(socket);
         socket.pipe(remote);
         return;
       }
-      if (!verdict.allow) {
-        block({
-          target,
-          cls: verdict.cls,
-          ...(verdict.address ? { address: verdict.address } : {}),
-          ...(verdict.rebound ? { rebound: true } : {}),
-        });
-        socket.end(`HTTP/1.1 403 Forbidden\r\nX-PixelCheck-Blocked: ${verdict.cls}\r\n\r\n`);
+      const remote = await reach(url, port, verdict);
+      if (typeof remote === "string") {
+        socket.end(remote);
         return;
       }
-      const up = upstreamFor(true, url.hostname, port, verdict.address);
-      if (up && !chainable(up)) {
-        fail(target, up, whyNotChained(up));
-        socket.end("HTTP/1.1 502 Bad Gateway\r\nX-PixelCheck-Failed: upstream\r\n\r\n");
-        return;
-      }
-      // As for plain requests: the upstream gets the judged address, not the
-      // name, unless PIXELCHECK_UPSTREAM_RESOLVES=1.
-      const byName = policy.upstreamResolves === true;
-      if (up && !byName && !verdict.address) {
-        fail(target, up, UNRESOLVED_HERE);
-        socket.end("HTTP/1.1 502 Bad Gateway\r\nX-PixelCheck-Failed: upstream\r\n\r\n");
-        return;
-      }
-      let remote: net.Socket;
-      try {
-        if (up) remote = await tunnelVia(up, tunnelTarget(url.hostname, port, verdict));
-        else if (verdict.address) remote = await connectDirect({ address: verdict.address, more: verdict.more }, port);
-        else throw new Error(`could not resolve ${url.hostname}`);
-      } catch (err) {
-        if (up) {
-          // Given the name, the proxy turned down the name: the hint to send
-          // it names would point at a setting that is already on.
-          const reason = upstreamReason(err);
-          fail(target, up, byName && refusedTunnel(reason) ? `${reason} to this name` : reason);
-        }
-        socket.end(`HTTP/1.1 502 Bad Gateway\r\n${up ? "X-PixelCheck-Failed: upstream\r\n" : ""}\r\n`);
-        return;
-      }
-      if (socket.destroyed) {
-        remote.destroy();
-        return;
-      }
-      track(remote);
-      remote.on("error", () => socket.destroy());
-      socket.on("close", () => remote.destroy());
-      remote.on("close", () => socket.destroy());
+      if (!endTogether(socket, remote)) return;
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       if (head.length > 0) remote.write(head);
       remote.pipe(socket);
@@ -1111,9 +1144,70 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     })();
   });
 
-  // An upgrade sent to the proxy in plain form; Chromium tunnels WebSockets instead.
-  server.on("upgrade", (_req, socket: Duplex) => {
-    socket.end("HTTP/1.1 501 Not Implemented\r\n\r\n");
+  // A WebSocket sent as a plain request, as WebKit does on macOS for ws://.
+  // The site is asked by the guard, so that nothing but a WebSocket it takes
+  // goes on over the browser's connection.
+  server.on("upgrade", (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on("error", () => socket.destroy());
+    const answer = (status: number, headers = ""): void => {
+      if (socket.writableEnded) return;
+      socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status] ?? ""}\r\n${headers}Content-Length: 0\r\nConnection: close\r\n\r\n`);
+    };
+    void (async () => {
+      if (!authorized(req)) return answer(407, `Proxy-Authenticate: ${PROXY_CHALLENGE}\r\n`);
+      let url: URL;
+      try {
+        url = new URL(req.url ?? "");
+      } catch {
+        return answer(400);
+      }
+      if (!/^(ws|http):$/.test(url.protocol) || !/^websocket$/i.test(header(req.headers, "upgrade"))) return answer(501);
+      const port = Number(url.port || 80);
+      let verdict = await judge(url.hostname, port);
+      if (chainRules(url.hostname, port, verdict, true) && originIsLoopback(req.headers, localOrigin(url.hostname, port))) {
+        verdict = { allow: true, address: chainAddress(url.hostname, verdict) };
+      }
+      const remote = await reach(url, port, verdict);
+      if (typeof remote === "string") {
+        socket.end(remote);
+        return;
+      }
+      if (socket.destroyed) {
+        remote.destroy();
+        return;
+      }
+      track(remote);
+      const headers: http.OutgoingHttpHeaders = { connection: "Upgrade", upgrade: "websocket" };
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (!REQUEST_HOP_HEADERS.has(k) && v !== undefined) headers[k] = v;
+      }
+      const out = http.request({ createConnection: () => remote, path: `${url.pathname}${url.search}`, headers, setHost: false });
+      const gone = (): void => void out.destroy();
+      socket.on("close", gone);
+      out.setTimeout(policy.idleLimitMs ?? requestTimeoutMs, () => out.destroy(new Error("timed out")));
+      out.on("error", () => answer(502));
+      out.on("response", (res) => {
+        // A 407 is about the site's own proxy, if it has one, not about this one.
+        const status = res.statusCode ?? 0;
+        answer(status >= 200 && status <= 599 && status !== 407 ? status : 502);
+        res.on("error", () => undefined);
+        res.destroy();
+      });
+      out.on("upgrade", (res, _socket, first) => {
+        remote.setTimeout(0);
+        socket.off("close", gone);
+        if (!endTogether(socket, remote)) return;
+        const lines = res.rawHeaders.flatMap((name, i, all) =>
+          i % 2 === 0 && !GUARD_HEADERS.has(name.toLowerCase()) ? [`${name}: ${all[i + 1]}\r\n`] : [],
+        );
+        socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines.join("")}\r\n`, "latin1");
+        if (first.length > 0) socket.write(first);
+        if (head.length > 0) remote.write(head);
+        remote.pipe(socket);
+        socket.pipe(remote);
+      });
+      out.end();
+    })();
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -1126,6 +1220,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   return {
     proxy: { server: `http://127.0.0.1:${port}`, username, password, bypass: "<-loopback>" },
     beginChain,
+    resetWhenCut: () => void (resets = true),
     ...(seen ? { seen } : {}),
     blocked,
     failed,

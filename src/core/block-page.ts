@@ -12,8 +12,9 @@
  *
  * The evidence names the signs in this module's words, never in the page's.
  */
-import type { Frame, Page } from "playwright";
+import type { Frame, Page, Request } from "playwright";
 
+import { browserNameOf } from "./browser/browser-name.js";
 import { getLogger } from "./logger.js";
 import { withinReadLimit } from "./page-read-limit.js";
 import type { ConsoleError } from "./types.js";
@@ -83,7 +84,11 @@ export async function readSigns(page: Page): Promise<PageSigns | undefined> {
     const inPage = await withinReadLimit(page.evaluate(probe, SHORT_PAGE_CHARS), "looking for a block page", PROBE_LIMIT_MS);
     // A stand-in for a page answers with something else.
     if (typeof inPage?.textLength !== "number") return undefined;
-    return { ...inPage, captcha: inPage.captcha || (await hasCaptchaFrame(page)) };
+    return {
+      ...inPage,
+      status: inPage.status || (await statusInWebKit(page)),
+      captcha: inPage.captcha || (await hasCaptchaFrame(page)),
+    };
   } catch (err) {
     log.debug({ err: err instanceof Error ? err.message : String(err) }, "could not look for a block page");
     return undefined;
@@ -136,6 +141,23 @@ function probe(textMax: number): PageSigns {
       [document.documentElement, ...(body ? [body, ...Array.from(body.children)] : [])].some((el) => getComputedStyle(el).backgroundImage !== "none"),
     scripts: document.scripts.length,
   };
+}
+
+/** The HTTP status of the page a tab of WebKit shows, which a page cannot read there. 0 when it is not known. */
+async function statusInWebKit(page: Page): Promise<number> {
+  if (browserNameOf(page) !== "webkit") return 0;
+  const requests = await withinReadLimit(page.requests(), "looking for a block page", PROBE_LIMIT_MS);
+  const shown = page.url().replace(/#.*$/, "");
+  const own = (request: Request): boolean => {
+    try {
+      return request.isNavigationRequest() && request.frame() === page.mainFrame() && request.url().replace(/#.*$/, "") === shown;
+    } catch {
+      return false; // A service worker's request has no frame.
+    }
+  };
+  // One that failed, such as a download, has left the page as it was.
+  const last = requests.filter((r) => own(r) && r.failure() === null && r.existingResponse() !== null).at(-1);
+  return last?.existingResponse()?.status() ?? 0;
 }
 
 /** The frames are asked for by the browser: a closed shadow root hides them from the page's own scripts. */

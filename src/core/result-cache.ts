@@ -68,7 +68,7 @@ import { getLogger } from "./logger.js";
 import { isCallCancelled } from "./call-scope.js";
 import { RESULT_SCHEMA_VERSION, type ResultCacheMeta } from "./result-schema.js";
 import { getPackageVersion } from "./version.js";
-import { classifyHost } from "./url-guard.js";
+import { classifyHost } from "./net-guard/host-class.js";
 
 const log = getLogger("result-cache");
 

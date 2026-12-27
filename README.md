@@ -459,6 +459,7 @@ npx pixelcheck install            # headless audits (default)
 npx pixelcheck install --headed   # also fetch full Chromium for --headed runs and `record`
 npx pixelcheck install ffmpeg     # only this one: headless-shell, ffmpeg or chromium
 npx pixelcheck install firefox    # for see and act with browser: "firefox"
+npx pixelcheck install webkit     # for see and act with browser: "webkit"
 npx pixelcheck install --all      # all of the above
 ```
 
@@ -926,7 +927,7 @@ The part is an element, of which the first visible match is taken, or an area in
 [f1e2] textbox "Card number" (empty) (in frame pay.example)
 ```
 
-What is in a field is never listed, only whether it is `empty` or `filled`. `*` marks a control that was not there when the page was last listed, such as the buttons of a dialog a click opened. Of more than 200 controls, the reply has the first 160 and the last 40, and `refs.file` has all of them. The numbers hold until the next list, or until the page is left.
+What is in a field is never listed, only whether it is `empty` or `filled`. `*` marks a control that was not there when the page was last listed, such as the buttons of a dialog a click opened. Of more than 200 controls, the reply has the first 160 and the last 40, and `refs.file` has all of them. The numbers hold until the next list, or until the page is left. `act` takes them as `ref`: see [which element](#act-elements).
 
 In a `see` or `act` reply, `diagnostics` is short:
 
@@ -978,11 +979,11 @@ Each step kind:
 | Kind | Cost | Notes |
 |---|---|---|
 | `goto` | 0 | Re-navigate. Supports `wait_for` (load / domcontentloaded / networkidle / CSS selector). |
-| `click` / `fill` / `press` / `wait` / `wait_for` / `scroll` | 0 | Direct Playwright. No LLM. |
-| `hover` | 0 | Puts the pointer over `selector` and gives a menu 0.3 s to open. |
+| `click` / `fill` / `press` / `wait` / `wait_for` / `scroll` | 0 | Direct Playwright. No LLM. [Which element](#act-elements): below. |
+| `hover` | 0 | Puts the pointer over the element and gives a menu 0.3 s to open. |
 | `select` | 0 | Chooses in a `<select>` by one of `label`, `value` and `index` (from 0); an array chooses several. `output.selected` says what is chosen then, `output.options` which options there are when the asked one is not. |
 | `upload` | 0 | Gives a file field, or the button that opens one, up to 10 `files`. See [which files](#uploads) below. |
-| `drag` | 0 | Drags what the selector `from` matches onto what `to` matches. |
+| `drag` | 0 | Drags the element `from` onto the element `to`: a selector, or an object with `find` or `ref`. |
 | `tab` | 0 | `do`: `list`, `switch` or `close`, with the tab's number in `index`. After a switch the steps, the final screenshot and the page fields are that tab's. |
 | `back` | 0 | Goes back one page. Fails when there is none. |
 | `offline` | 0 | Cut the network, or give it back with `offline: false`. See [below](#simulating-the-network-mocks-and-offline). |
@@ -991,6 +992,23 @@ Each step kind:
 | `note` | ~$0.005 | One vision call against the current page. Works on either engine. |
 
 Returns an `ActResult` (see [docs/schemas/act-result.schema.json](./docs/schemas/act-result.schema.json)) with `engine` (`"playwright"` | `"stagehand"`), `steps[]` (each with `status`, `duration_ms`, `cost_usd`, optional `screenshot` / `note` / `output` / `error`, and `navigated_to` when the page's address changed), final `dom` / `console` / `screenshot`, and total `cost_usd`. Failure semantics: `stop_on_error: true` (default) skips remaining steps after the first failure (recorded as `status: "skipped"`); `false` runs them all and the top-level `status` is `"error"` if any failed. Artefacts land under `$AUDIT_ACTS_DIR` or `~/.pixelcheck/acts/<UTC-iso>-<rand6>/`. See [ADR-012](./docs/decisions/ADR-012-act-primitive.md) for design rationale.
+
+<a id="act-elements"></a>**Which element.** A step names the element it works on in one of three ways:
+
+```jsonc
+{ "type": "click", "selector": "button[type=submit]" }                    // CSS, or any other Playwright selector
+{ "type": "click", "find": { "role": "button", "name": "Save" } }         // what it is, and what it is called
+{ "type": "click", "ref": "e8" }                                          // its number in the list of `see` with `refs: true`, in a session
+{ "type": "drag", "from": { "ref": "e12" }, "to": { "find": { "role": "region", "name": "Done" } } }
+```
+
+- `find` and `ref` also reach into frames and open shadow roots.
+- **`find` works on one element, or on none.** The `name` can be a part of the whole one, in upper or lower case; an element with exactly that name goes before those that only have it in theirs. When several fit, nothing is done, and `output.controls` lists them with their numbers. When none does, it waits up to 5 seconds (or `timeout_ms`), and then lists those closest to it.
+- **A number is good for the page it was given for.** When the element was removed or drawn again, or another page is open, the step fails within a second with `error_code: "ref_stale"`, and nothing is done. Ask `see` for new numbers.
+- A click that something else on the page lies over, such as a cookie banner, fails with `error_code: "covered"`, and the error says what it is.
+- A checkbox, radio button or switch that the page draws itself, over a hidden one, is clicked on its label with `find` and `ref`, as a person would.
+- In a session with `sites`, what is in a frame of another site can be seen, and not used.
+- A [saved test](#save-test) has neither numbers nor the way they were found: it finds each element by its role and name, or as Playwright's recorder would.
 
 **Dialogs.** An `alert`, `confirm` or `prompt` the page opens is dismissed, as if the visitor pressed Cancel, and the step says so. To press OK, put `"on_dialog": "accept"` on the step that opens it, with `"prompt_text"` for what to enter in a prompt. It holds for that step only. `output.dialogs` lists what each dialog said and how it was answered.
 
@@ -1211,22 +1229,26 @@ A call takes up to 20 rules, and the first one that matches a request answers it
 
 #### Other browsers: `browser`
 
-`see` and `act` open pages in Chromium. With `browser: "firefox"` they use Firefox, to find what looks or works differently there:
+`see` and `act` open pages in Chromium. With `browser: "firefox"` or `browser: "webkit"` they use Firefox, or WebKit, the engine of Safari, to find what looks or works differently there:
 
 ```jsonc
 { "url": "http://localhost:3000/checkout", "browser": "firefox" }
 ```
 
-Install it once, in a terminal: `npx pixelcheck install firefox`. A call never downloads it: while it is missing, the reply says so at once and names that command. `pixelcheck doctor` lists which browsers are installed.
+Install each once, in a terminal: `npx pixelcheck install firefox`, `npx pixelcheck install webkit`. A call never downloads one: while it is missing, the reply says so at once and names that command. `pixelcheck doctor` lists which browsers are installed.
 
-The result has the same fields as in Chromium, with `browser` added, and names the page's problems in the same words. The network guard works as in Chromium. `mocks`, `offline`, `zoom` and `session` work too. What is different:
+**WebKit opens only pages on `localhost` and on hosts you name in `PIXELCHECK_ALLOW_HOSTS`**, because the network guard cannot cover it fully ([SECURITY.md](SECURITY.md)). Any other address is refused before the browser starts. A page that leads elsewhere is stopped, and the reply says so. **WebKit is not Safari on a real iPhone**: it shows what the engine does with your page, and not the phone's own controls, fonts, keyboard or video formats.
+
+The result has the same fields as in Chromium, with `browser` added, and names the page's problems in the same words. In Firefox the network guard works as in Chromium. `mocks`, `offline`, `zoom` and `session` work too. What is different:
 
 - **Refused, with the reason**: natural-language `act` steps, a persona's network speed (pass `network_profile: "none"`), and `profile` and `sites` of a session. Leaving one of them out silently would make the result about something else than you asked for.
 - **`diagnostics` has no layout shift** (`cls` is `null`), which only Chromium measures.
 - **A `zoom` is drawn at the page's own size**, and `zoom.note` says so.
 - **In a session**, the browser is chosen when the session opens. A service worker that a page started before can still answer in place of a rule of `mocks`.
-- **A page has no WebRTC**, which would go around the network guard.
-- A call takes one to two seconds longer, and Firefox needs about 1 GB of memory while it is open, three times as much as Chromium.
+- **A rule of `mocks` cannot answer with a redirect in WebKit**, and a call with such a rule is refused.
+- **A `back` step on a tab's first page** fails as in Chromium, but WebKit loads that page again.
+- **A page has no WebRTC and no WebTransport**, which would go around the network guard.
+- A call can take one to two seconds longer. Firefox needs about 1 GB of memory while it is open, three times as much as Chromium.
 
 The other tools, audits and scenarios use Chromium only, and a call that asks them for another browser is refused.
 
@@ -1457,7 +1479,7 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 | `PIXELCHECK_SESSION_IDLE_MINUTES` | `30` | Minutes without a call after which a session is closed. |
 | `PIXELCHECK_UPLOAD_DIR` | the folder the server was started in | Folder whose files an `upload` step of `act` may give to a page, and a rule in `mocks` may answer with. A project's `.env` cannot set it. |
 | `PIXELCHECK_ALLOW_PRIVATE` | unset | `1` lets the tools open private network addresses, but not this machine or link-local addresses (169.254.0.0/16, fe80::/10). `localhost`, `127.0.0.1` and `[::1]` open without it; `0.0.0.0` and this machine's own network addresses stay refused, and a page from another site still cannot reach this machine's servers. Restart the MCP server after changing it. |
-| `PIXELCHECK_ALLOW_HOSTS` | unset | Hosts the tools may open, and pages may reach (in MCP tool calls and in `run`, `explore` and `benchmark`), even when they are private: a comma-separated list of `host` or `host:port`, such as `staging.internal, 10.0.0.5:8080`. A link-local address opens only when an entry names the address itself. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). Over plain http and `ws` it does not open that port to pages from elsewhere; an `https` or `wss` port it names takes a connection from any page, because the guard cannot read inside TLS. An entry that is none of these is ignored, and a refusal names it. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it. |
+| `PIXELCHECK_ALLOW_HOSTS` | unset | Hosts the tools may open, and pages may reach (in MCP tool calls and in `run`, `explore` and `benchmark`), even when they are private: a comma-separated list of `host` or `host:port`, such as `staging.internal, 10.0.0.5:8080`. A link-local address opens only when an entry names the address itself. An entry for this machine needs its port (`localhost:8080`, `app.localhost:3000`). Over plain http and `ws` it does not open that port to pages from elsewhere; an `https` or `wss` port it names takes a connection from any page, because the guard cannot read inside TLS. An entry that is none of these is ignored, and a refusal names it. An entry for a name allows it at any private address the name resolves to, now or later, so name only hosts you control. Cloud metadata endpoints stay blocked. Restart the MCP server after changing it. WebKit opens only pages of these hosts and of `localhost`. |
 | `PIXELCHECK_BLOCK_LOOPBACK` | unset | `1` refuses `localhost`, `127.0.0.1`, `[::1]` and every other address of this machine, whatever else is set. Restart the MCP server after changing it. |
 | `PIXELCHECK_UPSTREAM_RESOLVES` | unset | `1` hands the proxy in `HTTPS_PROXY` / `HTTP_PROXY` the host name, for a proxy that must look names up itself (internal names this machine cannot resolve, or a proxy that tunnels only to names). Without it, the network guard sends that proxy only the address it checked. With it, the proxy must refuse private and local addresses itself. Restart the MCP server after changing it. |
 | `PIXELCHECK_USE_SYSTEM_PROXY` | unset | `1` sends pages through the proxy of the macOS or Windows network settings when no proxy variable is set, in MCP tool calls and in guarded runs, and reaches directly the hosts those settings except. The settings are read when a browser starts. When they choose the proxy with a PAC file or automatic discovery, or name a kind of proxy the network guard cannot use, pages elsewhere fail with an error that says so. A login saved in the settings is not read. Restart the MCP server after changing it. |

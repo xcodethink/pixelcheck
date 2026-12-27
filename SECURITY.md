@@ -315,7 +315,7 @@ no longer reported.
   comes from `cdn.playwright.dev`, Google's Chrome for Testing bucket or
   Playwright's Microsoft mirror; a redirect to any other host is refused, and
   the archive's size is checked. The full Chromium for `--headed` runs, and
-  Firefox for `pixelcheck install firefox`, are
+  Firefox and WebKit for `pixelcheck install firefox` and `webkit`, are
   fetched by Playwright's own installer. Neither Playwright nor Chrome for Testing
   publishes a checksum per file, so the download is not checked against one:
   its integrity rests on HTTPS and these hosts, as Playwright's own installer
@@ -393,6 +393,27 @@ refused the page itself, every later request to that address is refused as
 well: Firefox asks a site it could not open for its icon, and says nothing
 about where that request came from. A session in Firefox takes neither
 `sites` nor `profile`.
+
+**WebKit** (`browser: "webkit"` in `see` and `act`). The guard's proxy does
+not see every request of WebKit: some that go to this machine are sent
+directly, and no setting changes that. So WebKit opens only pages that may
+use your local servers in any case, those on `localhost` (and `127.0.0.1`,
+`[::1]` and `*.localhost`), and those of hosts you name in
+`PIXELCHECK_ALLOW_HOSTS`. Name only sites you trust there: in WebKit, a page
+of such a site can send requests to servers on this machine.
+
+- An address elsewhere is refused before the browser starts, also when
+  `PIXELCHECK_ALLOW_PRIVATE=1` is set.
+- A link, a form or a script that takes a tab, or a new one, elsewhere is
+  stopped before a request is sent.
+- A redirect is only seen once the page it leads to is open. The tab then
+  leaves that page at once, and the reply holds nothing of it.
+- What an allowed page loads from other sites, such as fonts and scripts, is
+  not limited to that list. It goes through the guard as in Chromium, with
+  the exception above.
+
+WebRTC and WebTransport are switched off in WebKit as well, and a session
+takes neither `sites` nor `profile`.
 
 **The project's own tests.** `pixelcheck test` runs the project's own
 Playwright tests. So does the MCP tool `run_tests`, the one tool whose

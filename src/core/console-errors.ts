@@ -28,6 +28,7 @@ import { isProxyChallenge } from "./net-guard/challenge.js";
 import { isAboutIcon, ownMessage, readArguments, ReportedFailures, statusMessage, unreadArguments } from "./firefox-console.js";
 import { removableListeners } from "./removable-listeners.js";
 import type { ConsoleError } from "./types.js";
+import { StoppedRequests } from "./webkit-console.js";
 
 /** How many distinct errors are kept. */
 export const CONSOLE_ERRORS_KEPT = 50;
@@ -59,18 +60,29 @@ export class ConsoleErrorLog {
    * Add an error. When its text does not say yet what the error is, it is
    * kept even beside one that reads the same. Returns what puts the text that
    * does in its place, once that is known; an entry that then turns out to
-   * repeat another one is taken out again.
+   * repeat another one is taken out again. So is one that turns out to be no
+   * problem of the page, and is not counted either.
    */
   add(entry: ConsoleError, textIsFinal = true): CorrectText {
     this.total++;
-    if (this.entries.length >= CONSOLE_ERRORS_KEPT) return () => undefined;
-    if (textIsFinal && !this.isNew(entry)) return () => undefined;
+    const uncount: CorrectText = (text) => {
+      if (text === undefined) this.total--;
+    };
+    if (this.entries.length >= CONSOLE_ERRORS_KEPT) return uncount;
+    if (textIsFinal && !this.isNew(entry)) return uncount;
     const kept = shown(entry);
     this.entries.push(kept);
     return (text) => {
+      if (text === undefined) {
+        uncount(text);
+        this.seen.delete(keyOf(entry));
+        if (this.entries.includes(kept)) this.entries.splice(this.entries.indexOf(kept), 1);
+        return;
+      }
+      if (!this.entries.includes(kept)) return;
       const corrected = { ...entry, text };
       if (this.isNew(corrected)) Object.assign(kept, shown(corrected));
-      else if (this.entries.includes(kept)) this.entries.splice(this.entries.indexOf(kept), 1);
+      else this.entries.splice(this.entries.indexOf(kept), 1);
     };
   }
 
@@ -79,19 +91,23 @@ export class ConsoleErrorLog {
    * entry is redacted, so a flood costs one lookup per error.
    */
   private isNew(entry: ConsoleError): boolean {
-    const key = [
-      entry.type,
-      entry.text.slice(0, CONSOLE_ERROR_MAX_CHARS * 4),
-      (entry.location ?? "").slice(0, CONSOLE_ERROR_MAX_CHARS * 4),
-    ].join("\u0000");
+    const key = keyOf(entry);
     if (this.seen.has(key)) return false;
     this.seen.add(key);
     return true;
   }
 }
 
-/** Puts another text in place of the one an error was added with. */
-export type CorrectText = (text: string) => void;
+function keyOf(entry: ConsoleError): string {
+  return [
+    entry.type,
+    entry.text.slice(0, CONSOLE_ERROR_MAX_CHARS * 4),
+    (entry.location ?? "").slice(0, CONSOLE_ERROR_MAX_CHARS * 4),
+  ].join("\u0000");
+}
+
+/** Puts another text in place of the one an error was added with; undefined takes the error back. */
+export type CorrectText = (text: string | undefined) => void;
 
 /** What {@link listenForConsoleErrors} passes each error to: {@link ConsoleErrorLog.add}, or what does as much. */
 export type AddError = (entry: ConsoleError, textIsFinal?: boolean) => CorrectText | void;
@@ -164,7 +180,8 @@ export function consoleErrorCount(list: ConsoleError[]): number {
  * request cancelled while such a navigation still waits for its response is
  * dropped all the same: until then, it cannot be told from one that will.
  *
- * Firefox reports other things, in another way (firefox-console.ts).
+ * Firefox reports other things, in another way (firefox-console.ts), and
+ * WebKit more about a request that the CORS policy blocked (webkit-console.ts).
  *
  * Returns a function that stops listening.
  */
@@ -172,7 +189,10 @@ export function listenForConsoleErrors(target: Pick<Page, "on">, add: AddError):
   const page = removableListeners(target);
   const reports = new FailureReports();
   const navigations = new Navigations();
-  const firefox = browserNameOf(target as Partial<Page>) === "firefox" ? new ReportedFailures() : undefined;
+  const browser = browserNameOf(target as Partial<Page>);
+  const firefox = browser === "firefox" ? new ReportedFailures() : undefined;
+  const webkit = browser === "webkit" ? new StoppedRequests() : undefined;
+  const cancelled = firefox || webkit ? new CancelledRequests() : undefined;
   let reads = 0;
   page.on("console", (msg) => {
     const type = msg.type();
@@ -199,6 +219,13 @@ export function listenForConsoleErrors(target: Pick<Page, "on">, add: AddError):
         }
       }
     }
+    if (webkit && type === "error" && !location) {
+      if (webkit.covers(text)) return;
+      if (webkit.isReason(text)) {
+        webkit.add(text, add({ type: "console", text, location, timestamp: new Date().toISOString() }, false) ?? undefined);
+        return;
+      }
+    }
     const failed = type === "error" ? failedAddress(text, location) : undefined;
     if (failed && reports.further(failed.url, failed.kind, failed.error)) return;
     add({
@@ -220,6 +247,7 @@ export function listenForConsoleErrors(target: Pick<Page, "on">, add: AddError):
   page.on("request", (req) => {
     reports.sent(req);
     navigations.sent(req);
+    if (req.isNavigationRequest()) cancelled?.navigating((earlier) => navigations.left(earlier));
   });
   page.on("response", (res) => {
     if (res.status() < 400 || (firefox && isProxyChallenge(res))) return;
@@ -242,12 +270,14 @@ export function listenForConsoleErrors(target: Pick<Page, "on">, add: AddError):
     // message; aborted otherwise, it has no other report.
     if (reports.further(url, FAILED_REQUEST, aborted ? HTTP_STATUS : errorText, req)) return;
     if (aborted && navigations.left(req)) return;
+    if (webkit?.failed(url, errorText)) return;
     const correct = add({
       type: "requestfailed",
       text: `${errorText} ${url}`,
       timestamp: new Date().toISOString(),
     });
     firefox?.add(url, correct ?? undefined);
+    if (aborted) cancelled?.add(req, () => correct?.(undefined));
   });
   return page.removeAll;
 }
@@ -268,6 +298,8 @@ const HTTP_STATUS = "HTTP error status";
 const LOAD_FAILED = "Failed to load resource: ";
 const STATUS_FAILED = `${LOAD_FAILED}the server responded with a status of `;
 const CORS_BLOCKED = /^Access to .+? at '([^']+)'(?: \(redirected from '[^']*'\))? from origin '[^']*' has been blocked by CORS policy/;
+/** WebKit's message for a beacon that did not arrive, which comes before the failed request as well. */
+const BEACON_FAILED = /^Beacon API cannot load (\S+)\. (.+)$/;
 
 /** The address a console error reports as failed to load, how it says so, and how the load failed. */
 function failedAddress(
@@ -280,10 +312,12 @@ function failedAddress(
   }
   const cors = CORS_BLOCKED.exec(text);
   // A request the CORS policy blocked fails with net::ERR_FAILED.
-  return cors ? { url: cors[1]!, kind: CORS_MESSAGE, error: "net::ERR_FAILED" } : undefined;
+  if (cors) return { url: cors[1]!, kind: CORS_MESSAGE, error: "net::ERR_FAILED" };
+  const beacon = BEACON_FAILED.exec(text);
+  return beacon ? { url: beacon[1]!, kind: CORS_MESSAGE, error: beacon[2]! } : undefined;
 }
 
-/** Chromium's message for a WebSocket that did not open; its location is the script's, not the address's. */
+/** Chromium's and WebKit's message for a WebSocket that did not open; its location is the script's, not the address's. */
 const WEBSOCKET_FAILED = /^WebSocket connection to '([^']+)' failed/;
 
 /** The address a browser's own console message says failed to load, if it is such a message. */
@@ -293,7 +327,8 @@ export function addressOfFailure(text: string, location: string | undefined): st
 
 /** The address a kept entry says failed, whichever of the browser's reports it was made from. */
 export function failedAddressOf(entry: ConsoleError): string | undefined {
-  if (entry.type === "requestfailed") return /^\S+ (\S+)$/.exec(entry.text)?.[1];
+  // After the reason, which WebKit gives in words.
+  if (entry.type === "requestfailed") return /\s(\S+)$/.exec(entry.text)?.[1];
   return entry.type === "console" ? addressOfFailure(entry.text, entry.location) : undefined;
 }
 
@@ -469,5 +504,36 @@ class Navigations {
 
   private count(frame: Frame): number {
     return this.sentCount.get(frame) ?? 0;
+  }
+}
+
+/** How soon after them the navigation is reported: about 1 ms in WebKit, up to 50 ms in Firefox. */
+const NAVIGATION_FOLLOWS_MS = 250;
+const CANCELLED_KEPT = 1000;
+
+/**
+ * Firefox and WebKit cancel the requests of a page that is left before they
+ * report the navigation, where Chromium does it afterwards. So a cancelled
+ * request is reported, and taken back when the navigation follows.
+ */
+class CancelledRequests {
+  private recent: Array<{ request: Request; at: number; takeBack: () => void }> = [];
+
+  /** `request` was cancelled and reported; `takeBack` undoes the report. */
+  add(request: Request, takeBack: () => void): void {
+    const at = performance.now();
+    this.recent = this.recent.filter((r) => r.at >= at - NAVIGATION_FOLLOWS_MS).slice(1 - CANCELLED_KEPT);
+    this.recent.push({ request, at, takeBack });
+  }
+
+  /** A navigation was sent; `left` says whether it leaves a request's page. */
+  navigating(left: (request: Request) => boolean): void {
+    const since = performance.now() - NAVIGATION_FOLLOWS_MS;
+    this.recent = this.recent.filter(({ request, at, takeBack }) => {
+      if (at < since) return false;
+      if (!left(request)) return true;
+      takeBack();
+      return false;
+    });
   }
 }

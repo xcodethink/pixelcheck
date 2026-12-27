@@ -10,6 +10,7 @@ import { killProcessGroup, markerOf } from "../browser/close-on-cancel.js";
 import { browserProcess, homeCleared, launchOther } from "../browser/other-browsers.js";
 import { settlesWithin } from "../call-scope.js";
 import { getLogger } from "../logger.js";
+import { keepWebKitLocal } from "../net-guard/local-pages.js";
 import { identityOf, killTree, type ProcessIdentity } from "../process-identity.js";
 import type { SessionSettings } from "./options.js";
 import { watchStorage, type StorageChange } from "./saved-login.js";
@@ -103,6 +104,7 @@ export const launchSessionBrowser: SessionLauncher = async (opts) => {
   try {
     // Only Chromium can: the registry opens no other browser with a list of sites.
     if (opts.siteScope) await keepToSites(context, opts.siteScope);
+    await keepWebKitLocal(context);
   } catch (err) {
     await context.close().catch(() => undefined);
     throw new Error("The browser could not be told which sites it may open, so it was closed.", { cause: err });

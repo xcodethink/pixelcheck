@@ -75,6 +75,7 @@ export default defineConfig({
       "tests/integration/act-fill-readback.test.ts",
       "tests/integration/act-operations.test.ts",
       "tests/integration/see-zoom.test.ts",
+      "tests/integration/act-targets.test.ts",
       "tests/integration/see-refs.test.ts",
       "tests/integration/block-page.test.ts",
       "tests/integration/act-dialogs.test.ts",

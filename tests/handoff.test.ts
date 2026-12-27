@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PageSigns } from "../src/core/block-page.js";
 import { CallCancelledError } from "../src/core/call-scope.js";
+import { LocalPages } from "../src/core/net-guard/local-pages.js";
 import { policyFromEnv } from "../src/core/net-guard/policy.js";
 import { currentNetGuard } from "../src/core/net-guard/scope.js";
 import { DONE_TAB, Handoff, HANDOFF_TIMES } from "../src/core/session/handoff.js";
@@ -312,6 +313,29 @@ describe("a handoff ends", () => {
       expect(next.notices.map((n) => n.code)).toEqual(waits ? [] : ["handoff_over"]);
       expect((await r.run({ name: "shop", tool: "see" }, nothing)).notices).toEqual([]);
     }
+  });
+});
+
+describe("which sites open for the person", () => {
+  it.each([
+    ["the session's", { ...WINDOW, sites: ["shop.example"] }, ["shop.example"]],
+    ["WebKit's", { ...WINDOW, browser: "webkit" as const }, ["localhost", "shop.example"]],
+    ["any", WINDOW, undefined],
+  ])("is said to them and to the caller: %s", async (_whose, options, sites) => {
+    const r = registry({
+      policy: () => ({ ...policyFromEnv(), allowHosts: [{ host: "shop.example" }] }),
+      launch: async (opts) => {
+        const browser = new FakeBrowser(opts);
+        launched.push(browser);
+        // As the real launch does.
+        if (opts.browser === "webkit") currentNetGuard()!.sites = new LocalPages(currentNetGuard()!.policy);
+        return browser;
+      },
+    });
+    await r.run({ name: "shop", tool: "act", options }, visit);
+    expect((await r.handOver("shop")).sites).toEqual(sites);
+    if (sites) expect(tabs().done.html).toContain(`Only these sites open here: ${sites.join(", ")}.`);
+    else expect(tabs().done.html).not.toContain("Only these sites");
   });
 });
 

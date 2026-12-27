@@ -5,11 +5,12 @@
  * download it: `pixelcheck install <name>` does. One that is missing is said
  * at once, with that command.
  *
- * Firefox keeps settings for all its profiles in the user's own folders,
- * whatever profile it is started with, so it gets a home folder of its own
- * that is deleted when it has ended. A process that is killed leaves the
+ * They keep files for all their profiles in the user's own folders, whatever
+ * profile they are started with, so each gets a home folder of its own that
+ * is deleted when it has ended. A process that is killed leaves the
  * folder to the next one (temp-dir.ts).
  */
+import type { ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -17,6 +18,7 @@ import * as playwright from "playwright";
 import type { BrowserType, LaunchOptions } from "playwright";
 
 import { browsersRoot, launchWithBrowserAutoInstall, runPlaywrightInstall, type HealResult } from "../browser-install.js";
+import { settlesWithin } from "../call-scope.js";
 import { deleteAtExit, keepAtExit } from "../delete-at-exit.js";
 import { getLogger } from "../logger.js";
 import { currentNetGuard } from "../net-guard/scope.js";
@@ -124,15 +126,17 @@ async function deleteHome(dir: string): Promise<void> {
   }
 }
 
-/**
- * The browser's main process, as Playwright keeps it, or found by `marker`,
- * a part of its command line. Playwright has no public way to tell it.
- */
-export async function browserProcess(launched: object, marker: string | undefined): Promise<number | null> {
-  type Impl = { _browser?: Impl; options?: { browserProcess?: { process?: { pid?: unknown } } } };
+/** The browser's main process as Playwright keeps it, which has no public way to tell it. */
+function childOf(launched: object): Partial<ChildProcess> | undefined {
+  type Impl = { _browser?: Impl; options?: { browserProcess?: { process?: Partial<ChildProcess> } } };
   const impl = (launched as { _connection?: { toImpl?: (o: unknown) => Impl | undefined } })._connection?.toImpl?.(launched);
   // A launch with a profile folder returns the context.
-  const pid = (impl?._browser ?? impl)?.options?.browserProcess?.process?.pid;
+  return (impl?._browser ?? impl)?.options?.browserProcess?.process;
+}
+
+/** The pid of that process, from Playwright or found by `marker`, a part of its command line. */
+export async function browserProcess(launched: object, marker: string | undefined): Promise<number | null> {
+  const pid = childOf(launched)?.pid;
   if (typeof pid === "number") return pid;
   return marker === undefined ? null : launchedPid(marker);
 }
@@ -184,6 +188,14 @@ const ENDS_SOON = {
 
 /** WebRTC and WebTransport send UDP, which goes past the network guard's proxy. */
 const NO_UDP = { "media.peerconnection.enabled": false, "network.webtransport.enabled": false };
+const WEBKIT_NO_UDP = `--webkit-settings=${JSON.stringify({ PeerConnectionEnabled: false, WebTransportEnabled: false })}`;
+
+/** What `name` is told when it starts, in the way each browser takes it. */
+function settingsOf(name: OtherBrowser): { args: string[]; firefoxUserPrefs?: LaunchOptions["firefoxUserPrefs"] } {
+  const guarded = currentNetGuard() !== undefined;
+  if (name === "webkit") return { args: guarded ? [WEBKIT_NO_UDP] : [] };
+  return { args: [], firefoxUserPrefs: { ...ENDS_SOON, ...(guarded ? NO_UDP : {}) } };
+}
 
 /**
  * Start the browser `name`. `launch` is given Playwright's type for it and
@@ -200,15 +212,16 @@ export async function launchOther<T extends playwright.Browser | playwright.Brow
   const type = playwright[name];
   const home = newHome();
   const mark = `--pixelcheck-home=${path.basename(home)}`;
+  const settings = settingsOf(name);
   let launched: T;
   try {
     launched = await launchWithBrowserAutoInstall(
       (args) =>
         launch(type, {
           ...options,
-          args: [...args, mark],
+          ...settings,
+          args: [...args, ...settings.args, mark],
           env: environmentIn(home),
-          firefoxUserPrefs: { ...ENDS_SOON, ...(currentNetGuard() ? NO_UDP : {}) },
           // Playwright's own look for it also checks that the system has the
           // libraries it needs, and says which are missing.
           ...(found.executablePath === type.executablePath() ? {} : { executablePath: found.executablePath }),
@@ -222,12 +235,17 @@ export async function launchOther<T extends playwright.Browser | playwright.Brow
   let deleting: Promise<void> | undefined;
   let ended = false;
   const pid = browserProcess(launched, mark);
+  const child = childOf(launched);
+  const closed = new Promise<unknown>((resolve) => (child?.once ? child.once("close", resolve) : resolve(undefined)));
   // Firefox says that it is gone first and then writes its settings: deleted
-  // before it has ended, the folder would be made again.
+  // before the browser has ended, the folder would be made again. WebKit's
+  // network process is not in the browser's group. It ends a moment after it,
+  // but only 5 s later when its folder is gone, and holds up the close.
   const clear = async (): Promise<void> => {
     const known = await pid;
     if (known !== null && !(await hasEnded(known))) return;
     ended = true;
+    await settlesWithin(closed, ENDED_LIMIT_MS);
     await deleteHome(home);
   };
   homes.set(launched, () => (deleting ??= clear()));

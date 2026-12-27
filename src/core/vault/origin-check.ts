@@ -2,7 +2,7 @@
  * Which site a secret belongs to: one origin, that is protocol, host and
  * port.
  */
-import { isExplicitLoopback } from "../url-guard.js";
+import { isExplicitLoopback } from "../net-guard/host-class.js";
 import { VaultError } from "./errors.js";
 
 /** The origin of `site`, as a user writes it. Throws a {@link VaultError} when no secret can be bound to it. */

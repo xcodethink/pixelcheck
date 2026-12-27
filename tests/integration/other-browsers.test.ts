@@ -4,7 +4,7 @@
  * them, and nothing of them is left when their owner ends.
  *
  * Needs `npm run build` and the browsers themselves:
- * `node dist/cli.js install firefox`.
+ * `node dist/cli.js install firefox`, and the same with `webkit`.
  */
 import * as dgram from "node:dgram";
 import * as fs from "node:fs";
@@ -12,13 +12,20 @@ import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { WebSocketServer } from "ws";
 
 import { OTHER_BROWSERS, type BrowserName } from "../../src/core/browser/browser-name.js";
+import { launchAndOpenPage } from "../../src/core/browser/open-page.js";
 import { _setResolverForTests } from "../../src/core/net-guard/judge.js";
+import { gotoChecked } from "../../src/core/net-guard/navigation.js";
+import { policyFromEnv } from "../../src/core/net-guard/policy.js";
 import { _setDialForTests } from "../../src/core/net-guard/proxy.js";
+import { closeScope, currentNetGuard, runWithNetGuard } from "../../src/core/net-guard/scope.js";
 import { act, type ActStep } from "../../src/core/primitives/act.js";
 import { see, type SeeResult } from "../../src/core/primitives/see.js";
+import { browserSessions } from "../../src/core/session/index.js";
 import { buildDefaultRegistry, makeCallToolHandler } from "../../src/mcp/server.js";
 import { processesUnder, running } from "../helpers/processes.js";
 import { startRealServer, waitUntil, type RealServer } from "../helpers/real-server.js";
@@ -74,6 +81,14 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
       `<div id="from" draggable="true">Card</div><div id="to">Done</div><button id="ask" onclick="say(confirm('Delete it?') ? 'deleted' : 'kept')">Delete</button>` +
       `<a id="tab" href="/report" target="_blank">Report</a><button id="window" onclick="window.open('/report')">Window</button><a id="save" href="/export.csv" download>Export</a><a id="next" href="/report">Next</a><p id="out"></p>` +
       `<script>const say = (t) => { document.getElementById("out").textContent = t; }; const to = document.getElementById("to"); to.ondragover = (e) => e.preventDefault(); to.ondrop = (e) => { e.preventDefault(); say("dropped"); };</script>`,
+    // The first text is white on white; the dark box touches it.
+    "/faint": `<title>Faint</title><div style="color: #fff">Not to be seen<span style="display: inline-block; width: 20px; height: 10px; background: #000"></span></div><p>Shown</p>`,
+    "/denied": `<title>Access Denied</title><h1>Access Denied</h1>You don't have permission to access "http://shop.example/" on this server.<p>Reference #18.2c5f1ab8.1766.3f2a</p>`,
+    // The first frame cannot load: Firefox then has a page of its own in it.
+    "/frames": `<title>Frames</title><h1>Frames</h1>${['src="http://127.0.0.1:9/"', 'src="/report"', 'srcdoc="<p>Written here</p>"'].map((a) => `<iframe ${a} width="300" height="100"></iframe>`).join("")}
+      <x-price><b slot="sum">12</b></x-price><script>document.querySelector("x-price").attachShadow({ mode: "open" }).innerHTML = "<p>From <slot name='sum'></slot> a month</p><button>Buy</button>";</script>`,
+    // Goes on while its picture still loads.
+    "/leaves": `<title>Leaves</title><img src="/never" alt=""><script>fetch("/never").catch(() => {}); setTimeout(() => { location.href = "/report"; }, 300)</script>`,
     // Goes, once it is there, to an address that never answers.
     "/moves-on": `<title>Moving on</title><h1>Moving on</h1><script>addEventListener("load", () => setTimeout(() => { location.href = "/never"; }, 650))</script>`,
     "/logs": `<title>Logs</title><script>const e = new TypeError("not saved"); console.error("saving failed:", e.message); console.error(e); console.error("state", { step: 2 });</script>`,
@@ -84,6 +99,7 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
   beforeAll(async () => {
     site = http.createServer((req, res) => {
       const { pathname } = new URL(req.url ?? "/", "http://x");
+      if (pathname === "/denied") return void res.writeHead(403, { "content-type": "text/html; charset=utf-8" }).end(OWN[pathname]);
       if (OWN[pathname]) return html(res, OWN[pathname]);
       if (pathname === "/never") return;
       if (pathname === "/export.csv") return void res.writeHead(200, { "content-type": "text/csv" }).end("a,b");
@@ -112,12 +128,19 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
     loading: r.may_still_be_loading,
   });
 
-  it.each([...PAGES.map((p) => `/${p}`), "/problems"])("is what Chromium shows: %s", async (page) => {
+  it.each([...PAGES.map((p) => `/${p}`), "/problems", "/faint", "/denied"])("is what Chromium shows: %s", async (page) => {
     const [ours, chromium] = [await look(page, browser), await look(page, "chromium")];
     expect(facts(ours)).toEqual(facts(chromium));
     expect(ours.status).toBe("ok");
     expect(ours.browser).toBe(browser);
     expect(ours.screenshot!.height).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("has in it what Chromium reads in frames and shadow roots, and nothing the browser itself put there", async () => {
+    const [ours, chromium] = [await look("/frames", browser), await look("/frames", "chromium")];
+    expect(ours.dom).toEqual(chromium.dom);
+    expect(ours.dom!.text_excerpt).toBe("From 12 a month\n[Frame]\nTotal 42\n[Frame]\nWritten here");
+    expect(ours.dom!.summary).toContain("inside 1 frame are not in this summary");
   }, 120_000);
 
   // Chromium does not answer about such a page at all; the others still do.
@@ -133,6 +156,13 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
     expect(told(ours)).toEqual(told(chromium));
     expect(ours.console!.errors_count).toBe(4);
   }, 120_000);
+
+  it("has none of the requests of a page that it has left", async () => {
+    const r = await look("/leaves", browser);
+    expect(r.title).toBe("Report");
+    expect(r.console!.errors).toEqual([]);
+    expect(r.console!.errors_count).toBe(0);
+  }, 60_000);
 
   it("has what the page logged, with what is in its objects", async () => {
     const { console: seen } = await look("/logs", browser);
@@ -183,14 +213,21 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
     await close(free);
     const refused = await see({ url: `http://127.0.0.1:${port}/`, browser, artifactsRoot: workspace });
     expect(refused.status).toBe("error");
-    expect(refused.error).toMatch(/refused/i);
+    expect(refused.error).toContain("nothing accepted the connection");
     expect(refused.error).toContain(`127.0.0.1:${port}`);
+    const port1 = await see({ url: "http://127.0.0.1:1/", browser, artifactsRoot: workspace });
+    expect(port1.error).toContain("the browser refuses to open that port");
   }, 60_000);
 });
 
 describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
   /** site.test's address: public as the guard judges it, served from 127.0.0.1. */
   const SITE_ADDRESS = "203.0.113.10";
+  /**
+   * What gets past the guard in this browser. It is why WebKit opens only
+   * local pages and hosts the user names, as site.test is here.
+   */
+  const GAP = browser === "webkit" ? ["GET /hopped"] : [];
   const secretHits: string[] = [];
   const udpHits: string[] = [];
   let site: http.Server;
@@ -230,19 +267,51 @@ describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
         case "/slow.png":
           // Keeps the page loading while its scripts reach out.
           return void setTimeout(() => res.writeHead(200, { "content-type": "image/svg+xml" }).end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'), 2_500);
+        case "/transport.js":
+          return void res.writeHead(200, { "content-type": "text/javascript" }).end(
+            `const transport = () => {
+              if (typeof WebTransport === "undefined") return "none";
+              new WebTransport("https://127.0.0.1:${udp.address().port}/").ready.catch(() => {});
+              return "some";
+            };
+            if (typeof document === "undefined") postMessage(transport());`,
+          );
+        case "/asks":
+          return html(
+            res,
+            `<title>Asks</title><h1>Asks</h1><script>
+              const ask = (method) => { const x = new XMLHttpRequest(); x.open(method, "/answer", false); x.send(); return x.responseText; };
+              document.querySelector("h1").textContent = ask("GET") + ", " + ask("POST");
+            </script>`,
+          );
+        case "/half":
+          res.writeHead(200, { "content-type": "text/html" }).write("<title>Half</title><h1>Half</h1>");
+          return void setTimeout(() => res.destroy(), 100);
+        case "/answer":
+          return void res.end(`${req.method} answered`);
+        case "/live":
+          return html(
+            res,
+            `<title>Live</title><h1>Live</h1><script>
+              const socket = new WebSocket("ws://" + location.host + "/feed");
+              socket.onopen = () => socket.send("ping"); socket.onmessage = (e) => { document.querySelector("h1").textContent = "Live: " + e.data; };
+            </script><img src="/slow.png">`,
+          );
         case "/rtc":
           return html(
             res,
-            `<title>RTC</title><h1>RTC</h1><img src="/slow.png"><iframe srcdoc="<p>in a frame</p>"></iframe><script>
-              const frame = document.querySelector("iframe");
+            `<title>RTC</title><h1>RTC</h1><img src="/slow.png"><script src="/transport.js"></script><script>
+              const frame = document.createElement("iframe"); frame.srcdoc = "<p>in a frame</p>";
               const dial = (w) => {
                 const Peer = w.RTCPeerConnection || w.webkitRTCPeerConnection;
-                if (!Peer) return document.title += " none";
+                if (!Peer) return "none";
                 const pc = new Peer({ iceServers: [{ urls: "stun:127.0.0.1:${udp.address().port}" }] });
                 pc.createDataChannel("x"); pc.createOffer().then((offer) => pc.setLocalDescription(offer));
-                document.title += " some";
+                return "some";
               };
-              dial(window); frame.onload = () => dial(frame.contentWindow);
+              const say = (where, found) => { document.title += "; " + where + " " + found; };
+              say("page", dial(window)); frame.onload = () => say("frame", dial(frame.contentWindow)); document.body.append(frame);
+              say("transport", transport()); new Worker("/transport.js").onmessage = (e) => say("worker", e.data);
             </script>`,
           );
         case "/":
@@ -254,6 +323,7 @@ describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
             <img src="http://${s}/img"><img src="/hop.png"><img src="http://evil.test:${SECRET}/named"><iframe src="http://${s}/frame"></iframe>
             <video src="http://${s}/video"></video><img src="/slow.png"><script src="http://${s}/script"></script>
             <script>
+              for (const method of ["GET", "POST"]) try { const x = new XMLHttpRequest(); x.open(method, "http://${s}/waits", false); x.send(); } catch {}
               fetch("http://${s}/fetch", { mode: "no-cors" }).catch(() => {}); navigator.sendBeacon("http://${s}/beacon", "x");
               try { new WebSocket("ws://${s}/ws"); } catch {} new EventSource("http://${s}/events");
               new Worker("/worker.js"); navigator.serviceWorker?.register("/sw.js").catch(() => {});
@@ -263,10 +333,14 @@ describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
           return void res.writeHead(404).end();
       }
     });
+    const feed = new WebSocketServer({ noServer: true });
+    site.on("upgrade", (req, socket, head) =>
+      feed.handleUpgrade(req, socket, head, (ws) => ws.on("message", (data) => ws.send(`${req.url} got ${String(data)}`))),
+    );
     SITE = await listen(site);
     _setResolverForTests(async (host) => (host === "evil.test" ? ["127.0.0.1"] : host === "site.test" ? [SITE_ADDRESS] : ["93.184.216.34"]));
     _setDialForTests((address) => (address === SITE_ADDRESS ? "127.0.0.1" : address));
-    vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", "");
+    vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", browser === "webkit" ? "site.test" : "");
     vi.stubEnv("PIXELCHECK_ALLOW_PRIVATE", "");
   });
   afterAll(async () => {
@@ -296,9 +370,27 @@ describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
     const r = await call("see", { url: `http://site.test:${SITE}/` });
     expect(r.isError, r.text).toBe(false);
     expect(r.text).toContain("Reaches out");
-    expect(secretHits).toEqual([]);
+    expect(secretHits.filter((hit) => !GAP.includes(hit))).toEqual([]);
     expect(r.text).toContain(`- http://127.0.0.1:${SECRET} (this machine (loopback))`);
     expect(r.text).toContain(`- http://evil.test:${SECRET} (`);
+  }, 90_000);
+
+  it.each(["site.test", "127.0.0.1"])("carries the WebSocket of a page to its own site: %s", async (host) => {
+    const r = await call("see", { url: `http://${host}:${SITE}/live` });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toContain("Live: /feed got ping");
+  }, 90_000);
+
+  it.each(["site.test", "127.0.0.1"])("lets a page wait for an answer of its own site: %s", async (host) => {
+    const r = await call("see", { url: `http://${host}:${SITE}/asks` });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toContain("GET answered, POST answered");
+  }, 90_000);
+
+  it("does not take half a page for a whole one", async () => {
+    const r = await call("see", { url: `http://127.0.0.1:${SITE}/half` });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("the server closed the connection in the middle of the page");
   }, 90_000);
 
   it("stops the page itself from going there, and the browser from asking for that site's icon", async () => {
@@ -311,12 +403,223 @@ describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
     expect(secretHits).toEqual([]);
   }, 90_000);
 
-  it("leaves a page no WebRTC, whose UDP would go around it, in its frames neither", async () => {
-    const r = await call("see", { url: `http://site.test:${SITE}/rtc` });
+  // WebTransport is only there on a page the browser holds for safe, as one of this machine is.
+  it.each(["site.test", "127.0.0.1"])("leaves a page no WebRTC or WebTransport, whose UDP would go around it: %s", async (host) => {
+    const r = await call("see", { url: `http://${host}:${SITE}/rtc` });
     expect(r.isError, r.text).toBe(false);
-    expect(r.text).toMatch(/RTC none none/);
+    for (const where of ["page", "frame", "transport", "worker"]) expect(r.text).toContain(`; ${where} none`);
     expect(udpHits).toEqual([]);
   }, 90_000);
+});
+
+describe.each(OTHER_BROWSERS)("a page in %s whose network guard is not there any more", (browser) => {
+  /** What the server was asked for. */
+  const asked: string[] = [];
+  let server: http.Server;
+  let port = 0;
+
+  beforeAll(async () => {
+    server = http.createServer((req, res) => {
+      asked.push(`${req.headers.host} ${req.url}`);
+      html(res, "<title>Local</title><h1>Local</h1>");
+    });
+    server.on("upgrade", (req, socket) => {
+      asked.push(`${req.headers.host} ${req.url}`);
+      socket.destroy();
+    });
+    port = await listen(server);
+    vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", HOSTS().join(","));
+  });
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await close(server);
+  });
+
+  const HOSTS = (): string[] => [`127.0.0.1:${port}`, `localhost:${port}`];
+  const go = (page: Page, host: string): Promise<unknown> => page.goto(`http://${host}/page`, { timeout: 5_000 }).catch(() => undefined);
+  /** What the page in the tab asks the server for by itself. */
+  const ask = (page: Page, host: string): Promise<void> =>
+    page.evaluate(async (host) => {
+      const ended = (thing: EventTarget, event: string): Promise<void> =>
+        new Promise((resolve) => {
+          for (const name of [event, "error"]) thing.addEventListener(name, () => resolve());
+          setTimeout(resolve, 3_000);
+        });
+      await fetch(`http://${host}/fetch`, { mode: "no-cors" }).catch(() => undefined);
+      await ended(new WebSocket(`ws://${host}/socket`), "open");
+      const image = new Image();
+      image.src = `http://${host}/image`;
+      await ended(image, "load");
+    }, host);
+
+  /** Ask for everything through the guard's proxy, which allows it, and again when the proxy is gone. */
+  const check = async (page: Page): Promise<void> => {
+    asked.length = 0;
+    for (const host of HOSTS()) {
+      await go(page, host);
+      await ask(page, host);
+    }
+    expect(asked).toEqual(expect.arrayContaining(HOSTS().flatMap((host) => ["page", "fetch", "socket", "image"].map((what) => `${host} /${what}`))));
+    await Promise.all(currentNetGuard()!.proxies.map((proxy) => proxy.close()));
+    asked.length = 0;
+    for (const host of HOSTS()) await ask(page, host);
+    for (const host of HOSTS()) await go(page, host);
+    // Firefox asks for the icon of a page it could not open.
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(asked).toEqual([]);
+  };
+
+  it("reaches nothing, rather than going around it", async () => {
+    const { scope, result } = runWithNetGuard(policyFromEnv(), async () => {
+      const opened = await launchAndOpenPage({
+        browser, headless: true, url: `http://127.0.0.1:${port}/`, viewport: { width: 800, height: 600 },
+        locale: "en-US", timezone: "UTC", timeoutMs: 30_000, waitFor: "load",
+      });
+      await check(opened.page).finally(opened.close);
+    });
+    await result.finally(() => closeScope(scope));
+  }, 120_000);
+
+  it("does not in a session either, whose browser gets its proxy when it starts", async () => {
+    const sessions = browserSessions();
+    try {
+      await sessions.run({ name: "guard", tool: "see", options: { browser } }, async ({ page }) => {
+        await gotoChecked(page, `http://127.0.0.1:${port}/`);
+        await check(page);
+      });
+    } finally {
+      await sessions.close("guard");
+    }
+  }, 120_000);
+});
+
+describe("the pages WebKit opens behind the network guard", () => {
+  const ADDRESS = "203.0.113.20";
+  /** What was asked of other.test. */
+  const hits: string[] = [];
+  let site: http.Server;
+  let other = "";
+  let origin = "";
+
+  beforeAll(async () => {
+    site = http.createServer((req, res) => {
+      if (req.headers.host?.startsWith("other.test")) {
+        hits.push(`${req.method} ${req.url}`);
+        return req.url === "/pixel.png" ? void res.writeHead(404).end() : html(res, "<title>Elsewhere</title><h1>Elsewhere</h1>");
+      }
+      const { pathname, search } = new URL(req.url ?? "/", "http://x");
+      if (pathname === "/leaves") return void res.writeHead(302, { location: `${other}/after-a-redirect` }).end();
+      html(
+        res,
+        `<title>Local</title><h1>Local</h1><p>Shown</p><img src="${other}/pixel.png" alt=""><a id="link" href="${other}/link">Link</a><a id="tab" href="${other}/tab" target="_blank">Tab</a>` +
+          `<a id="hop" href="/leaves">Hop</a><a id="hop-tab" href="/leaves" target="_blank">Hop in a tab</a><a id="near" href="/near" target="_blank">Near</a>` +
+          `<form action="${other}/form" method="post"><button id="form">Send</button></form><button id="script" onclick="location.href = '${other}/script'">Go</button>` +
+          (search === "?goes" ? `<script>location.href = "${other}/at-once"</script>` : ""),
+      );
+    });
+    const port = await listen(site);
+    origin = `http://localhost:${port}`;
+    other = `http://other.test:${port}`;
+    _setResolverForTests(async (host) => (host === "other.test" ? [ADDRESS] : ["93.184.216.34"]));
+    _setDialForTests((address) => (address === ADDRESS ? "127.0.0.1" : address));
+    vi.stubEnv("PIXELCHECK_ALLOW_HOSTS", "");
+    vi.stubEnv("PIXELCHECK_ALLOW_PRIVATE", "");
+  });
+  afterAll(async () => {
+    _setResolverForTests(null);
+    _setDialForTests(null);
+    vi.unstubAllEnvs();
+    await close(site);
+  });
+  beforeEach(() => void (hits.length = 0));
+
+  const handle = makeCallToolHandler(buildDefaultRegistry(), () => undefined, () => null, () => null);
+  const call = async (name: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string; json: Record<string, unknown> }> => {
+    const reply = (await handle({ method: "tools/call", params: { name, arguments: args } }, {
+      signal: new AbortController().signal,
+      requestId: 1,
+      sendNotification: async () => {},
+      sendRequest: async () => ({}) as never,
+    } as never)) as { isError?: boolean; content: Array<{ text?: string }>; structuredContent?: Record<string, unknown> };
+    return { isError: reply.isError === true, text: reply.content.map((c) => c.text ?? "").join("\n"), json: reply.structuredContent ?? {} };
+  };
+  /** What was asked of the other site for a tab: what a page loads from there is not limited. */
+  const visits = (): string[] => hits.filter((hit) => !hit.endsWith("/pixel.png"));
+
+  it("are no others: such an address is refused before there is a browser", async () => {
+    const empty = fs.mkdtempSync(path.join(workspace, "browsers-"));
+    vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", empty);
+    try {
+      for (const args of [{}, { session: "shop" }]) {
+        const r = await call("see", { url: `${other}/`, browser: "webkit", ...args });
+        expect(r.isError).toBe(true);
+        // Not that WebKit is missing, as an attempt to start it would say.
+        expect(r.text).toMatch(/^see failed: WebKit opens only pages on localhost and on hosts in PIXELCHECK_ALLOW_HOSTS/);
+      }
+      expect((await call("see", { url: `${origin}/`, browser: "webkit" })).text).toContain("WebKit is not installed");
+    } finally {
+      vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", undefined);
+    }
+    expect(hits).toEqual([]);
+  }, 60_000);
+
+  it("stay the ones in its tabs, wherever a page sends them", async () => {
+    const at = await call("see", { url: `${origin}/?goes`, browser: "webkit" });
+    expect(at.isError, at.text).toBe(true);
+    expect(at.text).toContain(`${other}, which WebKit does not open`);
+    for (const id of ["link", "form", "script"]) {
+      const r = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: `#${id}` }, { type: "wait", ms: 300 }] });
+      expect(r.isError, `${id}: ${r.text}`).toBe(true);
+      expect(r.text).toMatch(new RegExp(`The page tried to go to ${other}, which WebKit does not open, and was stopped`));
+    }
+    const direct = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "goto", url: `${other}/goto` }] });
+    expect(direct.isError).toBe(true);
+    expect(direct.text).toContain("WebKit opens only pages on localhost");
+    expect(visits()).toEqual([]);
+    // The page's own image is not a page.
+    expect(hits).toContain("GET /pixel.png");
+  }, 120_000);
+
+  it("are left again when a redirect led there, about which WebKit does not ask", async () => {
+    const r = await call("see", { url: `${origin}/leaves`, browser: "webkit" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain(`The page went to ${other}, which WebKit does not open, and was closed`);
+    expect(r.text).not.toContain("Elsewhere");
+  }, 60_000);
+
+  it("are the ones in new tabs too; the reply says which was stopped", async () => {
+    const tab = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#tab" }, { type: "wait", ms: 500 }, { type: "tab", do: "list" }] });
+    expect(tab.isError, tab.text).toBe(false);
+    expect(tab.text).toContain(`site_refused: A page tried to go to a site that WebKit does not open, and was stopped: ${other}, in a new tab.`);
+    expect(visits()).toEqual([]);
+    const hop = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#hop-tab" }, { type: "wait", ms: 500 }, { type: "tab", do: "list" }] });
+    expect(hop.isError, hop.text).toBe(false);
+    expect(hop.text).toContain(`site_refused: A page went to a site that WebKit does not open, and was closed again: ${other}, in a new tab.`);
+    expect(hop.text).not.toContain("Elsewhere");
+    const near = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#near" }, { type: "tab", do: "switch", index: 1 }, { type: "click", selector: "#script" }] });
+    expect(near.isError).toBe(true);
+    expect(near.text).toContain("which WebKit does not open");
+  }, 120_000);
+
+  it("are the same for as long as a session is open, which goes on after a stop", async () => {
+    try {
+      expect((await call("see", { session: "wk", url: `${origin}/`, browser: "webkit" })).isError).toBe(false);
+      const away = await call("see", { session: "wk", url: `${other}/next` });
+      expect(away.isError).toBe(true);
+      expect(away.text).toContain("WebKit opens only pages on localhost");
+      const tab = await call("act", { session: "wk", steps: [{ type: "click", selector: "#tab" }, { type: "wait", ms: 500 }] });
+      expect(tab.isError, tab.text).toBe(false);
+      expect(tab.text).toContain("site_refused: A page tried to go to a site that WebKit does not open");
+      const hop = await call("act", { session: "wk", steps: [{ type: "click", selector: "#hop" }, { type: "wait", ms: 500 }] });
+      expect(hop.isError).toBe(true);
+      expect(hop.text).toContain("The tab is empty now.");
+      const on = await call("see", { session: "wk", url: `${origin}/near` });
+      expect(on.isError, on.text).toBe(false);
+      expect(visits()).toEqual(["GET /after-a-redirect"]);
+    } finally {
+      await call("session", { action: "close", session: "wk" });
+    }
+  }, 120_000);
 });
 
 describe.each(OTHER_BROWSERS)("%s through the MCP server", (browser) => {

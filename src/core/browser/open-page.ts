@@ -27,6 +27,7 @@ import { checkBrowser, errorPageOf, refuseUnsupported, type BrowserName } from "
 import { CLOSE_LIMIT_MS, closeNow, markerOf } from "./close-on-cancel.js";
 import { homeCleared, launchOther } from "./other-browsers.js";
 import type { GuardProxy } from "../net-guard/proxy.js";
+import { keepWebKitLocal } from "../net-guard/local-pages.js";
 import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor, registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
 import { withinReadLimit } from "../page-read-limit.js";
@@ -155,6 +156,7 @@ async function openGuardedPage(
     ...(guard ? { proxy: guard.proxy } : {}),
   });
   registerGuard(context, guard);
+  await keepWebKitLocal(context);
   if (cfg.mocks) await setMocks(context, cfg.mocks);
   guard?.beginChain(cfg.url);
   const page = await context.newPage();

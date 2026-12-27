@@ -53,7 +53,7 @@ runtime.
 
 ### Chromium (mixed BSD + LGPL components) — bundled by playwright
 
-`playwright@^1.49.0` is **Apache-2.0**, but it downloads **Chromium**
+`playwright@^1.66.1` is **Apache-2.0**, but it downloads **Chromium**
 binaries as part of its postinstall script. Chromium contains code under
 multiple licenses:
 
@@ -80,6 +80,17 @@ not redistribute it.
 **Firefox source + license**:
 - Upstream: https://github.com/mozilla-firefox/firefox
 - License: https://www.mozilla.org/en-US/MPL/2.0/
+
+### WebKit (LGPL-2.1 + BSD-2-Clause), downloaded on request
+
+`pixelcheck install webkit` has Playwright download its build of **WebKit**.
+Parts of it are under the GNU Lesser General Public License 2.1 and parts
+under the two-clause BSD license. Nothing downloads it without that command,
+and we do not redistribute it.
+
+**WebKit source + license**:
+- Upstream: https://github.com/WebKit/WebKit
+- License: https://webkit.org/licensing-webkit/
 
 ### axe-core (MPL-2.0)
 

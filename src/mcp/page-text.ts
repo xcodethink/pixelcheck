@@ -118,7 +118,7 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
  *     `dom.text_excerpt`, the list of `refs`, each console message's text and location, the
  *     value a `fill` step read back from its field, the address a step of
  *     `act` led to (`navigated_to`), what its steps tell of dialogs, tabs,
- *     options and downloads (a tab's with its own origin), the title and text of every popup, each cookie's name (and its path, unless that is short
+ *     options, controls and downloads (a tab's with its own origin), the title and text of every popup, each cookie's name (and its path, unless that is short
  *     and plain, see {@link PLAIN_PATH}), the addresses of the failed
  *     requests a short `diagnostics` names, and the keys of `local_storage`
  *     and `session_storage`;
@@ -352,8 +352,8 @@ function markStepOutput(output: Record<string, unknown>, wrap: Wrap): void {
       tab.url = wrap(tab.url, from);
     }
   }
-  // Labels of options, and the names a page gives its files.
-  for (const key of ["selected", "options", "downloads"]) {
+  // Labels of options, the names a page gives its files, and its controls.
+  for (const key of ["selected", "options", "downloads", "controls"]) {
     const texts = output[key];
     if (Array.isArray(texts)) output[key] = texts.map((text) => wrap(text));
   }
