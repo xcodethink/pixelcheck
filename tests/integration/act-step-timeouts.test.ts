@@ -78,6 +78,20 @@ describe("a step's time limit", () => {
     expect(steps[2]!.duration_ms).toBeLessThan(2000);
   }, 60_000);
 
+  it("says that the page does not answer, not that a field which is there is missing", async () => {
+    const steps = await run([
+      { type: "click", selector: "#freeze" },
+      { type: "wait", ms: 500 },
+      { type: "press", key: "Enter", selector: "#below", timeout_ms: 500 },
+    ]);
+    expect(steps[2]!.error).toMatch(/^The page did not answer within 1 s while looking for #below: it is busy running a script/);
+  }, 60_000);
+
+  it("still says so of one that is missing", async () => {
+    const [step] = await run([{ type: "press", key: "Enter", selector: "#missing", timeout_ms: 500 }]);
+    expect(step!.error).toMatch(/^No element matches #missing after 500 ms/);
+  }, 60_000);
+
   it("still scrolls to an element that is there", async () => {
     const [step] = await run([{ type: "scroll", selector: "#below", timeout_ms: 1000 }]);
     expect(step!.status).toBe("ok");

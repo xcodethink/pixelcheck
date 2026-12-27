@@ -90,6 +90,16 @@ export function coveredBy(err: unknown): string | undefined {
   return /^\w+\.\w+: Timeout \d+ms exceeded/.test(firstLine(cleanMessage(err.message))) ? blockerIn(callLog(err.message)) : undefined;
 }
 
+/** Whether time ran out before any element matched: the page has none, or it did not answer. */
+export function foundNothing(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return /^\w+\.\w+: Timeout \d+ms exceeded/.test(firstLine(cleanMessage(err.message))) && matchedNothing(callLog(err.message));
+}
+
+function matchedNothing(log: string): boolean {
+  return !/locator resolved to/.test(log) && /waiting for/.test(log);
+}
+
 function firstLine(text: string): string {
   return (
     text
@@ -341,7 +351,7 @@ function summarize(message: string, log: string, ctx: ErrorContext, sent: boolea
     if (/element is not editable/.test(log)) {
       return `${sel} is read-only, so it cannot be typed into. Do what makes it editable first, if the page has such a step; otherwise target another field.`;
     }
-    if (!/locator resolved to/.test(log) && /waiting for/.test(log)) {
+    if (matchedNothing(log)) {
       return `No element matches ${sel} after ${ms} ms. Check the selector against dom.summary; if the element appears later, add a wait_for step first.`;
     }
     return `${capitalized(action)} on ${sel} timed out after ${ms} ms. Retry once; if it fails again, check the selector against dom.summary.`;

@@ -550,6 +550,8 @@ lists what changes, first of all that steps in words need
 - **`junit.xml` is always valid XML.** Terminal colours and control
   characters in an error message or a page's text got into it, and a CI
   server then refuses the whole report.
+- An `act` step that finds no element because the page is busy with a script
+  says so. It said that no element matches the selector.
 - `compare` fails when the model's reply cannot be read or compares nothing.
   It said "ok" and "tie".
 - `compare` with a model counts a criterion once when the reply lists it

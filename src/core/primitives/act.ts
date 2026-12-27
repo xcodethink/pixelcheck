@@ -48,7 +48,7 @@ import { actOnFirstMatch, severalMatched } from "../first-match.js";
 import { gotoChecked, isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
 import { endsWithCall, isCallCancelled, orCancelled, throwIfCallCancelled } from "../call-scope.js";
-import { clipFirstLine, COVERED, coveredBy, describeError } from "../error-text.js";
+import { clipFirstLine, COVERED, coveredBy, describeError, foundNothing } from "../error-text.js";
 import { checkSaveTest, saveTest, type SavedTest, type SaveTest } from "../codegen/save-test.js";
 import type { FieldFacts } from "../codegen/redact-values.js";
 import { givenTexts, type RecordedRun, type StepFacts } from "../codegen/playwright-test.js";
@@ -965,6 +965,21 @@ function failedStep(
   };
 }
 
+/** How long a page has to answer when a step found no element on it. */
+const ANSWER_WAIT_MS = 1_000;
+
+/** Set when a step found nothing because the page does not answer: its selector may be right. */
+async function whyNotFound({ page, step }: Pick<RunStepCtx, "page" | "step">): Promise<PageNotAnsweringError | undefined> {
+  if (typeof page.evaluate !== "function") return undefined;
+  const { selector = "the element" } = step as { selector?: string };
+  try {
+    await withinReadLimit(page.evaluate(() => true), `looking for ${clipFirstLine(selector, 50)}`, ANSWER_WAIT_MS);
+  } catch (err) {
+    if (err instanceof PageNotAnsweringError) return err;
+  }
+  return undefined;
+}
+
 interface RunStepCtx {
   step: SelectorStep;
   /** The elements it works on, in the order it names them. */
@@ -1493,7 +1508,8 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
     if (isGuardStop(caught)) ctx.onGuardStop();
     // The action closed the tab it was in, which is then told with the tabs.
     if (sentBeforeClosing(caught) && isClosed(ctx.page) && ctx.page.context().pages().length > 0) return done();
-    return failedStep(caught, ctx.step, { index: ctx.index, began: t0, elements: ctx.elements, costUsd: spentUsd });
+    const reason = (foundNothing(caught) && (await whyNotFound(ctx))) || caught;
+    return failedStep(reason, ctx.step, { index: ctx.index, began: t0, elements: ctx.elements, costUsd: spentUsd });
   }
 }
 
