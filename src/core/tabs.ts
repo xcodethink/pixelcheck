@@ -19,7 +19,7 @@ import { listenForConsoleErrors, newConsoleErrorLog } from "./console-errors.js"
 import { clipText } from "./error-text.js";
 import { followPage } from "./net-guard/navigation.js";
 import { currentNetGuard, runInNetGuardScope } from "./net-guard/scope.js";
-import { withinReadLimit } from "./page-read-limit.js";
+import { ownTitle, withinReadLimit } from "./page-read-limit.js";
 import { trackRequests, type RequestTracker } from "./page-settle.js";
 import { removableListeners } from "./removable-listeners.js";
 import { openedByPerson } from "./session/handoff.js";
@@ -163,7 +163,7 @@ export class Tabs {
   }
 
   private async describe(page: Page): Promise<TabInfo> {
-    const title = await withinReadLimit(page.title(), "reading its title", TITLE_LIMIT_MS).catch(() => "");
+    const title = await withinReadLimit(ownTitle(page), "reading its title", TITLE_LIMIT_MS).catch(() => "");
     return {
       index: this.all().indexOf(page),
       title: clipText(title, NAME_MAX_CHARS),

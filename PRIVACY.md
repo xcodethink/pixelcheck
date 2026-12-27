@@ -179,7 +179,8 @@ keeps them in its transcript. By default:
   `HttpOnly` / `Secure` / `SameSite` flags are kept;
 - every `localStorage` / `sessionStorage` value is `[REDACTED:<length>]`
   and is not read out of the page;
-- network and popup addresses have token, signature, session and similar
+- the page's address (except for values the call itself gave), network and
+  popup addresses have token, signature, session and similar
   parameter values replaced by `[redacted]` and `user:pass@` removed, and
   popup text has credential-shaped values (JWTs, cloud and API keys)
   replaced. The same applies to every log line.

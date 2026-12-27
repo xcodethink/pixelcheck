@@ -550,7 +550,9 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare`,
   `explore_url`; ids, scores and other values PixelCheck checked; and, so
   they can be used as they are, `extract`'s `data` and page-chosen
   addresses: `url_final`, the request URLs under `diagnostics.network` and
-  popup addresses. The server's instructions name these as page data.
+  popup addresses. The server's instructions name these as page data. In
+  these addresses the values of tokens, signatures and one-time codes are
+  `[redacted]`; in `url_final`, not those the call gave in its own `url`.
 
 The fence helps a model keep what a page says as data. It does not stop a
 model that follows the text anyway (ADR-039).

@@ -41,15 +41,17 @@ import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { domResult, readDomSummary, type DomResult } from "../../agent/dom-summary.js";
 import {
   captureLayout,
-  changedSinceCaptureStart,
+  changeSinceCapture,
+  readWhole,
   saveCapture,
-  startCaptureWatch,
+  startCapture,
+  type CaptureChange,
   type PageLayout,
 } from "../page-capture.js";
 import type { InlineImageInfo } from "../image.js";
 import { scrollForLazyContent } from "../lazy-scroll.js";
-import { readTitle, withinReadLimit } from "../page-read-limit.js";
-import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
+import { withinReadLimit } from "../page-read-limit.js";
+import { DEFAULT_WAIT_CACHE_KEY, settleReplaced } from "../page-settle.js";
 import { callVision, isMissingApiKeyError, type VisionResponse } from "../llm.js";
 import { checkMocks, takeSimulation, type CheckedMocks, type MockRule, type SimulationReport } from "../mocks.js";
 import { KEY_ELEMENTS_MAX, KeyElementSchema, VisualStateSchema } from "../result-schema.js";
@@ -435,9 +437,9 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
 
   let urlFinal = opts.url;
   let title = "";
-  let dom: SeeResult["dom"] = null;
+  let dom = null as SeeResult["dom"];
   let consoleSection: SeeResult["console"] = null;
-  let screenshot: SeeResult["screenshot"] = null;
+  let screenshot = null as SeeResult["screenshot"];
   let zoom: ZoomInfo | undefined;
   let refs: SeeRefs | undefined;
   let note: string | null = null;
@@ -482,57 +484,66 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
       // since it settled.
       await throwIfGuardRefused(page);
 
-      // A full-page screenshot does not scroll, so content drawn only when
-      // it scrolls into view would be missing from it. An explicit wait_for
-      // is used as is: the page is captured as it stands then, without the
-      // seconds the scroll takes. A close-up of an element scrolls to it.
-      if (fullPage && settle && opts.zoom?.selector === undefined) await scrollForLazyContent(page, { returnTo: "start" });
-      // The address and title are read with the screenshot, after the
-      // scroll. With the default wait, the page is watched until the last
-      // read of it below; an explicit wait_for never sets
-      // may_still_be_loading.
-      urlFinal = safePageUrl(page, opts.url);
-      title = await readTitle(page);
-      const captureStart = settle ? await startCaptureWatch(page, { url: urlFinal, title }) : null;
-      let buf: Buffer;
-      if (opts.zoom) ({ png: buf, info: zoom } = await captureZoom(page, opts.zoom));
-      else buf = await screenshotMasked(page, { fullPage, type: "png" });
+      // Everything the result says of the page, its address included, is read
+      // here, in one go.
       const screenshotPath = path.join(runDir, "screenshot.png");
-      screenshot = saveCapture(buf, screenshotPath);
+      let buf: Buffer = Buffer.alloc(0);
+      const read = async (): Promise<CaptureChange> => {
+        // A full-page screenshot does not scroll, so content drawn only when
+        // it scrolls into view would be missing from it. An explicit wait_for
+        // is used as is: the page is captured as it stands then, without the
+        // seconds the scroll takes. A close-up of an element scrolls to it.
+        if (fullPage && settle && opts.zoom?.selector === undefined) await scrollForLazyContent(page, { returnTo: "start" });
+        const start = await startCapture(page, opts.url);
+        ({ url: urlFinal, title } = start);
+        if (opts.zoom) ({ png: buf, info: zoom } = await captureZoom(page, opts.zoom));
+        else buf = await screenshotMasked(page, { fullPage, type: "png" });
+        screenshot = saveCapture(buf, screenshotPath);
 
-      if (includeDom) {
-        try {
-          const summary = await withinReadLimit(
-            readDomSummary(page, undefined, undefined, { withoutControls: opts.refs === true }),
-            "summarizing its content",
-          );
-          dom = domResult(summary);
-        } catch (err) {
-          log.warn(
-            { err: err instanceof Error ? err.message : String(err) },
-            "see: DOM summary extraction failed",
-          );
+        dom = null;
+        if (includeDom) {
+          try {
+            const summary = await withinReadLimit(
+              readDomSummary(page, undefined, undefined, { withoutControls: opts.refs === true }),
+              "summarizing its content",
+            );
+            dom = domResult(summary);
+          } catch (err) {
+            log.warn(
+              { err: err instanceof Error ? err.message : String(err) },
+              "see: DOM summary extraction failed",
+            );
+          }
         }
-      }
 
-      if (opts.refs) {
-        try {
-          refs = saveRefs(await withinReadLimit(takeRefs(page), "listing its controls"), runDir);
-        } catch (err) {
+        if (opts.refs) {
+          try {
+            refs = saveRefs(await withinReadLimit(takeRefs(page), "listing its controls"), runDir);
+          } catch (err) {
+            throwIfCallCancelled();
+            refs = { total: 0, list: "", error: `The controls could not be listed: ${describeError(err)}` };
+            log.warn({ err: refs.error }, "see: listing the controls failed");
+          }
+        }
+
+        await opts._read?.(page);
+
+        // Measured after the DOM summary so the summary's page calls keep
+        // their order; a measuring failure leaves `layout` absent.
+        if (!opts.zoom) layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
+        return changeSinceCapture(page, start);
+      };
+      const reading = await readWhole(page, {
+        read,
+        settle: async (requests) => {
           throwIfCallCancelled();
-          refs = { total: 0, list: "", error: `The controls could not be listed: ${describeError(err)}` };
-          log.warn({ err: refs.error }, "see: listing the controls failed");
-        }
-      }
-
-      await opts._read?.(page);
-
-      // Measured after the DOM summary so the summary's page calls keep
-      // their order; a measuring failure leaves `layout` absent.
-      if (!opts.zoom) layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
-      // A page that changed between the screenshot and these reads gives
-      // a result whose parts disagree; say it may still be loading.
-      if (captureStart && (await changedSinceCaptureStart(page, captureStart))) mayStillBeLoading = true;
+          await throwIfGuardRefused(page);
+          return settleReplaced(page, requests, settle);
+        },
+      });
+      // A page still changing gives a result whose parts disagree; say it may
+      // still be loading. An explicit wait_for never sets the field.
+      if (settle) mayStillBeLoading = reading.again ? reading.changing : mayStillBeLoading || reading.changing;
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();
@@ -727,14 +738,6 @@ function saveRefs(found: PageRefs, runDir: string): SeeRefs {
     ...(cut ? { file } : {}),
     ...(found.origins.length > 0 ? { frames: found.origins } : {}),
   };
-}
-
-function safePageUrl(page: Page, fallback: string): string {
-  try {
-    return page.url();
-  } catch {
-    return fallback;
-  }
 }
 
 /** Throws when the vision call fails; the caller records the failure. */

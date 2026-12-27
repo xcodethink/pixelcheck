@@ -14,6 +14,11 @@
  * Errors, warnings, notices, the fences around page text and the paths of
  * files are never left out. docs/contracts/RESULT_SCHEMA.md lists every field.
  *
+ * The page chose the address it ended at. A token or a one-time code in it
+ * that the call did not give (a sign-in that goes on to
+ * `/callback?code=...`) is the user's, and is masked as it is in every other
+ * address of a reply.
+ *
  * `PIXELCHECK_REPLY=v4` in the server's environment turns this off: replies
  * then have every field they had in 4.0, with all page diagnostics
  * (diagnostics-brief.ts). It is there for scripts that read those fields.
@@ -55,6 +60,18 @@ const OF_NO_USE = ["artifacts_dir", "loaded_at", "started_at", "finished_at"];
 
 /** What a tool calls the persona of a call that named none. */
 const NO_PERSONA = /^(?:see|act|extract|judge|diagnose)-default-desktop$/;
+
+/** `result`, and in it the sides of a comparison and their reviews, without the credentials the page put in its address. */
+function withAddressMasked(result: Json): Json {
+  const out = { ...result };
+  if (typeof out.url_final === "string") {
+    out.url_final = redactUrl(out.url_final, typeof out.url_input === "string" ? out.url_input : undefined);
+  }
+  for (const part of ["side_a", "side_b", "judge"]) {
+    if (isObject(out[part])) out[part] = withAddressMasked(out[part]);
+  }
+  return out;
+}
 
 /** What an `extract` call gave, or was made from its schema. */
 const CALLERS_WORDS = ["schema_used", "instruction_used", "selector_used"];
@@ -157,7 +174,9 @@ function withEveryRowWhole(capabilities: Json): Json {
 /** `result`, whose schema is `resultName`, as an MCP reply gives it. `result` itself is not changed. */
 export function shapeReply<T>(resultName: string, result: T): T {
   if (!isObject(result)) return result;
-  if (repliesAsV4()) return (resultName === "ListCapabilitiesResult" ? withEveryRowWhole(result) : result) as T;
-  const rest = without(result, ["schema_version"]);
-  return (PAGE_RESULTS.has(resultName) ? (SHAPES[resultName] ?? page)(rest) : rest) as T;
+  const ofPage = PAGE_RESULTS.has(resultName);
+  const masked = ofPage ? withAddressMasked(result) : result;
+  if (repliesAsV4()) return (resultName === "ListCapabilitiesResult" ? withEveryRowWhole(masked) : masked) as T;
+  const rest = without(masked, ["schema_version"]);
+  return (ofPage ? (SHAPES[resultName] ?? page)(rest) : rest) as T;
 }

@@ -63,7 +63,7 @@ import {
   redactByKey,
 } from "./secrets.js";
 import { redactText, redactUrl } from "./url-redaction.js";
-import { PageNotAnsweringError, withinReadLimit } from "./page-read-limit.js";
+import { ownTitle, PageNotAnsweringError, withinReadLimit } from "./page-read-limit.js";
 import { removableListeners } from "./removable-listeners.js";
 
 // ─────────────────────────────────────────────────────────────
@@ -395,7 +395,7 @@ export class WhiteboxCollector {
     // A popup that does not answer has no title or text to give; its body
     // is not asked for once its title went unanswered.
     let answering = true;
-    const title = await withinReadLimit(p.title(), "reading a popup's title").catch((err: unknown) => {
+    const title = await withinReadLimit(ownTitle(p), "reading a popup's title").catch((err: unknown) => {
       if (err instanceof PageNotAnsweringError) answering = false;
       return "";
     });

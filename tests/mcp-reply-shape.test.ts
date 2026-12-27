@@ -161,6 +161,33 @@ describe("an ordinary reply", () => {
     expect(shaped("", "https://shop.example/")).not.toHaveProperty("url_input");
   });
 
+  it("does not hand on a token the page put in its address, in either form of the reply", () => {
+    const given = "https://shop.example/login?next=cart";
+    const landed = "https://shop.example/callback?access_token=hunter2&code=hunter3&next=cart";
+    const masked = "https://shop.example/callback?access_token=[redacted]&code=[redacted]&next=cart";
+    const compared = {
+      url_input: "",
+      side_a: { url_input: given, url_final: landed, judge: { url_input: given, url_final: landed, summary: "" } },
+      side_b: { url_input: landed, url_final: landed, judge: null },
+    };
+    for (const form of [undefined, "v4"]) {
+      if (form) process.env.PIXELCHECK_REPLY = form;
+      for (const name of ["SeeResult", "ActResult", "ExtractResult", "JudgeResult", "DiagnoseResult"]) {
+        expect(shapeReply(name, { url_input: given, url_final: landed })).toEqual({ url_input: given, url_final: masked });
+        // What the call gave itself stays, so the address still opens the page.
+        expect(shapeReply(name, { url_input: landed, url_final: landed })).toMatchObject({ url_final: landed });
+      }
+      const { side_a, side_b } = shapeReply("CompareResult", compared) as Json;
+      expect(side_a.url_final).toBe(masked);
+      expect(JSON.stringify(side_a)).not.toContain("hunter");
+      expect(side_b.url_final).toBe(landed);
+      // An address in the data an extraction found is what was asked for.
+      const found = { url_input: given, url_final: given, data: { url_final: landed } };
+      expect((shapeReply("ExtractResult", found) as Json).data).toEqual({ url_final: landed });
+    }
+    expect(compared.side_a.url_final).toBe(landed);
+  });
+
   it("names a persona only when one was used", async () => {
     expect((await replyOf("see_as_a_persona")).result.persona_id).toBe("jp-japanese-pro-desktop");
     for (const id of [SEE_PERSONA, ACT_PERSONA, EXTRACT_PERSONA, DEFAULT_JUDGE_PERSONA_ID, DEFAULT_DIAGNOSE_PERSONA_ID]) {

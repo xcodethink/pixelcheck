@@ -40,4 +40,13 @@ describe("readTitle", () => {
       readTitle({ title: async () => Promise.reject(new Error("Execution context was destroyed")) }),
     ).resolves.toBe("");
   });
+
+  it("does not take Playwright's word for a page on its way elsewhere for the page's title", async () => {
+    for (const loading of ["Loading https://shop.example/callback?token=abc", "Loading http://127.0.0.1:3000/", "Loading about:blank"]) {
+      await expect(readTitle({ title: async () => loading })).resolves.toBe("");
+    }
+    for (const own of ["Loading…", "Loading dock 4: open", "Loading", "Downloading https://shop.example/"]) {
+      await expect(readTitle({ title: async () => own })).resolves.toBe(own);
+    }
+  });
 });

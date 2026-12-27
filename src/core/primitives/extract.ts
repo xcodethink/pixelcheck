@@ -71,13 +71,13 @@ import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { domResult, readDomSummary, readPageText, type DomResult } from "../../agent/dom-summary.js";
 import {
   captureLayout,
-  changedSinceCaptureStart,
+  changeSinceCapture,
   saveCapture,
-  startCaptureWatch,
+  startCapture,
   type PageLayout,
 } from "../page-capture.js";
 import { scrollForLazyContent } from "../lazy-scroll.js";
-import { readTitle, withinReadLimit } from "../page-read-limit.js";
+import { withinReadLimit } from "../page-read-limit.js";
 import { DEFAULT_WAIT_CACHE_KEY } from "../page-settle.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { openPageOnBrowser, type OpenedPage } from "../browser/open-page.js";
@@ -681,10 +681,8 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       // default wait, the page is watched until the last read of it below;
       // an explicit wait_for never sets may_still_be_loading. `url_final`
       // stays the address the data was extracted from.
-      title = await readTitle(page);
-      const captureStart = settle
-        ? await startCaptureWatch(page, { url: safePageUrl(page, opts.url), title })
-        : null;
+      const captureStart = await startCapture(page, opts.url);
+      title = captureStart.title;
 
       try {
         const buf = await screenshotMasked(page, { fullPage, type: "png" });
@@ -713,7 +711,8 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       layout = await captureLayout({ page, runDir, fullPage, mainCapture: screenshot });
       // A page that changed between the screenshot and these reads gives
       // a result whose parts disagree; say it may still be loading.
-      if (captureStart && (await changedSinceCaptureStart(page, captureStart))) mayStillBeLoading = true;
+      const change = await changeSinceCapture(page, captureStart);
+      if (settle && change !== "none") mayStillBeLoading = true;
 
       if (includeConsole) {
         const errs = opened.consoleErrors.slice();

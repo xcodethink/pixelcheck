@@ -461,6 +461,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A reply is about one page.** A sign-in form that goes on to the account a
+  moment after the click was read while the page changed: the reply of `act`
+  could have the address and title of the form and the text of the account.
+  `see` and `act` now read the page once more, whole, when another one took
+  its place meanwhile. The title is always the page's own: for a page on its
+  way elsewhere it was `Loading` and an address.
+- `url_final` in a reply is masked like every other address: the values of
+  tokens, signatures and one-time codes that the page put there are
+  `[redacted]`. Those the call itself gave stay, so the address still opens
+  the page. Results of the library are as they were.
 - **`assert_a11y` works on sites with a strict content security policy.** The
   checker was added to the page as a script, which such a site refuses, so the
   step failed there.
