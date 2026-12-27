@@ -20,6 +20,9 @@ import {
 } from "../src/core/cost-guard.js";
 import { estimateCost } from "../src/core/llm.js";
 import { meterStagehandCall, pricedModelName } from "../src/core/stagehand-spend.js";
+// Loaded here and not in the tests: on a slow machine that takes longer than a test may.
+import { actTool, MAX_ACT_STEPS } from "../src/mcp/tools/act.js";
+import { exploreUrlTool, MAX_EXPLORE_ACTIONS } from "../src/mcp/tools/explore-url.js";
 
 const MODEL = "anthropic/claude-sonnet-4-6";
 
@@ -159,7 +162,6 @@ describe("pricedModelName", () => {
 
 describe("limits on one call", () => {
   it("act refuses more steps than it runs in one call", async () => {
-    const { actTool, MAX_ACT_STEPS } = await import("../src/mcp/tools/act.js");
     const steps = Array.from({ length: MAX_ACT_STEPS + 1 }, () => ({ type: "wait", ms: 1 }));
     await expect(actTool.handler({ url: "https://example.com/", steps })).rejects.toThrow(
       `one act call runs at most ${MAX_ACT_STEPS}`,
@@ -167,7 +169,6 @@ describe("limits on one call", () => {
   });
 
   it.each([0, -1, 1.5, 101, 10_000])("explore_url refuses max_actions %s", async (n) => {
-    const { exploreUrlTool, MAX_EXPLORE_ACTIONS } = await import("../src/mcp/tools/explore-url.js");
     expect(MAX_EXPLORE_ACTIONS).toBe(100);
     await expect(
       exploreUrlTool.handler({ url: "https://example.com/", goal: "find pricing", max_actions: n }),
