@@ -62,6 +62,7 @@ import {
   type DiffReportFormat,
 } from "./core/reporter-diff.js";
 import { normaliseLocale, type Locale } from "./core/i18n.js";
+import { closestName } from "./core/schema-problems.js";
 import { registerSecret } from "./core/logger.js";
 import { DEFAULT_MODELS } from "./core/models.js";
 import { runDoctor, renderDoctorReport } from "./commands/doctor.js";
@@ -1603,6 +1604,15 @@ try {
   securePixelcheckHome();
 } catch {
   // ignore
+}
+
+// `run` is what an unnamed command means, so without this a misspelled
+// command is reported as one word too many for `run`.
+const word = process.argv[2];
+const commandNames = [...program.commands.flatMap((c) => [c.name(), ...c.aliases()]), "help"];
+if (word && !word.startsWith("-") && !commandNames.includes(word)) {
+  const near = closestName(word, commandNames);
+  program.error(`error: unknown command '${word}'${near ? `. Did you mean '${near}'?` : ""}\nRun \`pixelcheck --help\` for the commands.`);
 }
 
 program.parse();

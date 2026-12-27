@@ -513,6 +513,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   probably meant, or the personas each scenario applies to, a command that
   works and the line to add. Such an id next to others that do exist is a
   warning. A run in which no unit ran no longer exits 0.
+- **An unknown command is called that.** `pixelcheck doktor` reported "too many
+  arguments for 'run'"; it now asks whether you meant `doctor`.
 - **More checks that could not check say so.** `assert_dom` with
   `visible: false` passed for a selector the browser cannot read,
   `assert_visual` for a reply without a score or an issue, and a `custom` step

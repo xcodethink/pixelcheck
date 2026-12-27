@@ -77,3 +77,22 @@ describe("which personas a project has", { timeout: SPAWN_TIMEOUT_MS }, () => {
     expect(status).toBe(1);
   });
 });
+
+describe("a command that does not exist", { timeout: SPAWN_TIMEOUT_MS }, () => {
+  it("is named, with the nearest one there is", () => {
+    const { status, stderr } = pixelcheck("doktor");
+    expect(stderr).toBe("error: unknown command 'doktor'. Did you mean 'doctor'?\nRun `pixelcheck --help` for the commands.\n");
+    expect(status).toBe(1);
+  });
+
+  it("gets no suggestion when nothing is near, and a step command counts as one", () => {
+    expect(pixelcheck("frobnicate", "--json").stderr).toBe("error: unknown command 'frobnicate'\nRun `pixelcheck --help` for the commands.\n");
+    expect(pixelcheck("clikc").stderr).toContain("Did you mean 'click'?");
+  });
+
+  it("is not what a real command, `help` or an option without a command is taken for", () => {
+    expect(pixelcheck("help").stdout).toContain("Usage: pixelcheck");
+    expect(pixelcheck("--nonsense").stderr).toContain("unknown option '--nonsense'");
+    expect(pixelcheck("run", "extra").stderr).toContain("too many arguments for 'run'");
+  });
+});
