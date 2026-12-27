@@ -23,6 +23,7 @@ import {
 } from "../../core/primitives/see.js";
 import { whoJudges } from "../../core/judgement/request.js";
 import { SeeResultSchema } from "../../core/result-schema.js";
+import { DEFAULT_MODELS, modelLabel } from "../../core/models.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
@@ -167,7 +168,7 @@ export const seeTool: ToolDefinition<ToolContent> = {
     max: 0.06,
     unit: "per_call",
     notes:
-      "Free without `goal`, and without an API key. With both: 2 vision calls with Sonnet 4.6, one answering the goal and one reading the page state, about $0.015 for a page that fits one screenshot. A long page is sent to the goal call as up to 9 images, about $0.06 at most. `visual_scoring` adds its own calls. The result cache is engaged only when `goal` is set.",
+      `Free without \`goal\`, and without an API key. With both: 2 vision calls with ${modelLabel(DEFAULT_MODELS.critic)}, one answering the goal and one reading the page state, about $0.015 for a page that fits one screenshot. A long page is sent to the goal call as up to 9 images, about $0.06 at most. \`visual_scoring\` adds its own calls. The result cache is engaged only when \`goal\` is set.`,
   },
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
   requires: { apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"], browser: true },

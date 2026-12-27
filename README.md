@@ -1730,7 +1730,7 @@ expected to land in:
 | Metric | v1.0 target | Notes |
 |---|---|---|
 | Wall-clock time | ~2–5 minutes | Varies by site complexity, persona count, model. v1.0-rc1 calibration will set a hard SLA. |
-| API cost | ~$0.10–$0.30 | Claude Sonnet 4.6 vision; Computer Use spikes can push to $0.50+ |
+| API cost | ~$0.10–$0.30 | Claude Sonnet vision; Computer Use spikes can push to $0.50+ |
 | Memory peak | < 1 GB RSS | Chromium ~500 MB + Node heap ~300 MB |
 
 **Render hot-paths** (already tracked via `npm run bench:check` regression gate):

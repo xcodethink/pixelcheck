@@ -59,6 +59,7 @@ import { PerformanceSignalCollector } from "./signals/performance.js";
 import { ErrorSignalCollector } from "./signals/errors.js";
 import { takeSnapshot, type PageSnapshot } from "./signals/interaction.js";
 import { getLogger } from "../core/logger.js";
+import { DEFAULT_MODELS } from "../core/models.js";
 import { describeError } from "../core/error-text.js";
 import { visitFromModel } from "../core/model-text.js";
 import { reportProgress } from "../core/jobs/progress.js";
@@ -106,9 +107,9 @@ export async function runAutonomousLoop(
   // Resolve agent config (scenario overrides > project defaults > hardcoded defaults)
   const agentConfig = resolveAgentConfig(scenario.agent_config, opts.config.agent);
   const models = {
-    planner: opts.config.models.planner ?? "claude-opus-4-6",
-    navigator: opts.config.models.navigator ?? "claude-sonnet-4-6",
-    replan: opts.config.models.replan ?? "claude-sonnet-4-6",
+    planner: opts.config.models.planner ?? DEFAULT_MODELS.planner,
+    navigator: opts.config.models.navigator ?? DEFAULT_MODELS.navigator,
+    replan: opts.config.models.replan ?? DEFAULT_MODELS.replan,
     critic: opts.config.models.critic,
   };
   const budgetCap = opts.config.budget_usd;
@@ -501,7 +502,7 @@ export async function runAutonomousLoop(
         if (microReplanAttempts < MAX_MICRO_REPLAN_ATTEMPTS) {
           const economyNav = (opts.config.cost_mode ?? "balanced") !== "max";
           const microModel = economyNav
-            ? (opts.config.models.navigator_economy ?? "claude-haiku-4-5-20251001")
+            ? (opts.config.models.navigator_economy ?? DEFAULT_MODELS.navigator_economy)
             : models.replan;
           const microResult = await microReplan(
             {
@@ -816,7 +817,7 @@ async function runNavigator(
   const envMode = process.env.AUDIT_COST_MODE as "max" | "balanced" | "economy" | undefined;
   const mode = envMode ?? config.cost_mode ?? "balanced";
   const strong = config.models.navigator;
-  const cheap = config.models.navigator_economy ?? "claude-haiku-4-5-20251001";
+  const cheap = config.models.navigator_economy ?? DEFAULT_MODELS.navigator_economy;
 
   if (mode === "max") {
     return navigatorDecide(input, strong, cost);

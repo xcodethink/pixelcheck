@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { callScopedFetch } from "./call-scope.js";
 import { chargedCall } from "./charged-call.js";
 import { getLogger } from "./logger.js";
+import { MODEL_PRICES } from "./models.js";
 import { asTokenCount } from "./token-count.js";
 
 let client: Anthropic | null = null;
@@ -81,7 +82,7 @@ export interface VisionResponse {
 /**
  * Send one or more images + prompt to Claude vision.
  *
- * Pricing: see PRICING below (USD per million tokens).
+ * Pricing: see MODEL_PRICES in ./models.ts (USD per million tokens).
  */
 export async function callVision(req: VisionRequest): Promise<VisionResponse> {
   const c = getAnthropicClient();
@@ -141,53 +142,9 @@ export async function callVision(req: VisionRequest): Promise<VisionResponse> {
   };
 }
 
-interface ModelRate {
-  in: number;
-  out: number;
-  /**
-   * Rate for a request whose prompt is over 100,000 tokens, for models
-   * priced by prompt length. Tokens summed over several requests can only
-   * be larger than any one of them, so a summed count may be billed at
-   * this rate when no single request was: an over-count, never an
-   * under-count.
-   */
-  longPrompt?: { in: number; out: number };
-}
-
 const LONG_PROMPT_TOKENS = 100_000;
 
-// USD per million tokens, as Anthropic publishes them (checked 2026-12-24):
-// every model on the price list that is not retired. A dated id and its
-// alias are separate keys because the API accepts both.
-const PRICING: Record<string, ModelRate> = {
-  "claude-fable-5-2": { in: 8, out: 40 },
-  "claude-mythos-5-2": { in: 8, out: 40 },
-  "claude-fable-5-1": { in: 10, out: 50 },
-  "claude-mythos-5-1": { in: 10, out: 50 },
-  "claude-fable-5": { in: 10, out: 50 },
-  "claude-mythos-5": { in: 10, out: 50 },
-  "claude-opus-5-6": { in: 4, out: 20 },
-  "claude-opus-5-5": { in: 4, out: 20 },
-  "claude-opus-5": { in: 5, out: 25 },
-  "claude-opus-4-8": { in: 5, out: 25 },
-  "claude-opus-4-7": { in: 5, out: 25 },
-  "claude-opus-4-6": { in: 5, out: 25 },
-  "claude-opus-4-5": { in: 5, out: 25 },
-  "claude-opus-4-5-20251101": { in: 5, out: 25 },
-  "claude-sonnet-5-6": { in: 2, out: 10 },
-  "claude-sonnet-5-5": { in: 2, out: 10 },
-  "claude-sonnet-5": { in: 2, out: 10 },
-  "claude-sonnet-4-6": { in: 3, out: 15 },
-  "claude-haiku-5-5": {
-    in: 0.1,
-    out: 0.5,
-    longPrompt: { in: 0.5, out: 2.5 },
-  },
-  "claude-haiku-4-5": { in: 1, out: 5 },
-  "claude-haiku-4-5-20251001": { in: 1, out: 5 },
-};
-
-// The rate charged for a model id that is not in PRICING. Under-counting an
+// The rate charged for a model id that is not in MODEL_PRICES. Under-counting an
 // unknown or mistyped model would quietly weaken every budget cap, so the
 // fallback errs high. It is a fixed figure, not the dearest entry in the
 // table, so that a price cut in the table never lowers it. $15 / $75 is at
@@ -208,7 +165,7 @@ export function _resetUnpricedWarningsForTests(): void {
 
 /** Test seam: the model ids the price table covers. */
 export function _pricedModelIdsForTests(): string[] {
-  return Object.keys(PRICING);
+  return Object.keys(MODEL_PRICES);
 }
 
 /** What a call costs in USD: always a number. A token count that is not one counts as 0. */
@@ -218,7 +175,7 @@ export function estimateCost(
   outputTokens: number,
 ): number {
   // Not a plain look-up: `constructor` and `__proto__` are found in every object.
-  const known = Object.hasOwn(PRICING, model) ? PRICING[model] : undefined;
+  const known = Object.hasOwn(MODEL_PRICES, model) ? MODEL_PRICES[model] : undefined;
   const input = asTokenCount(inputTokens) ?? 0;
   const output = asTokenCount(outputTokens) ?? 0;
   if (!known && !warnedUnpricedModels.has(model)) {
@@ -236,7 +193,7 @@ export function estimateCost(
       { model, fallbackRateUsdPerMTokIn: UNPRICED_MODEL_RATE.in },
       "no price for this model in PixelCheck's table; estimating at $15 input / $75 output " +
         "per million tokens, at or above every published rate. " +
-        "Spend figures and budget limits will over-count until it is added to PRICING.",
+        "Spend figures and budget limits will over-count until its price is added.",
     );
   }
   const p =

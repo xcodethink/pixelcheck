@@ -28,6 +28,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 
 import { getLogger } from "../logger.js";
+import { DEFAULT_MODELS } from "../models.js";
 import type { PageProblem } from "../block-page.js";
 import { callVision, extractJson, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti } from "../image.js";
@@ -121,7 +122,7 @@ export interface JudgeOptions {
   /** Where to write per-call artifacts. Default: `$AUDIT_JUDGES_DIR` or `~/.pixelcheck/judges/`. */
   artifactsRoot?: string;
 
-  /** Vision critic model id. Default `"claude-sonnet-4-6"`. */
+  /** Vision critic model id. Default `DEFAULT_JUDGE_MODEL`. */
   model?: string;
 
   /**
@@ -164,7 +165,7 @@ export type JudgeResult = JudgeResultShape;
 // ─────────────────────────────────────────────────────────────
 
 export const DEFAULT_JUDGE_PERSONA_ID = "judge-default-desktop";
-export const DEFAULT_JUDGE_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_JUDGE_MODEL: string = DEFAULT_MODELS.critic;
 export const DEFAULT_RUBRICS: JudgeRubricKind[] = ["aesthetic"];
 
 export function defaultJudgeArtifactsRoot(): string {

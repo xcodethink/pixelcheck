@@ -98,8 +98,7 @@ pixelcheck benchmark --tasks benchmarks/local-mini \
 ## Critic calibration smoke (~$0.20)
 
 ```bash
-pixelcheck calibrate --fixtures tests/fixtures/critic-calibration \
-  --model claude-sonnet-4-6
+pixelcheck calibrate --fixtures tests/fixtures/critic-calibration
 ```
 
 - [ ] Exits 0 (gate passes) OR exits 1 with specific violation list

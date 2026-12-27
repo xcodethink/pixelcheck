@@ -8,6 +8,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { CalibrateCriticResultSchema } from "../../core/result-schema.js";
+import { DEFAULT_MODELS } from "../../core/models.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
 import type { ToolDefinition } from "../registry.js";
 
@@ -62,7 +63,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const isDefault = typeof args.fixtures_dir !== "string";
   const fixturesDir = isDefault ? DEFAULT_FIXTURES_DIR : (args.fixtures_dir as string);
   assertSamplesFolder(path.resolve(fixturesDir), isDefault);
-  const model = typeof args.model === "string" ? args.model : "claude-sonnet-4-6";
+  const model = typeof args.model === "string" ? args.model : DEFAULT_MODELS.critic;
   const { runCalibration, scoreReport } = await import(
     "../../calibration/runner.js"
   );

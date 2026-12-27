@@ -64,6 +64,7 @@ import { z } from "zod";
 
 import { requireAgentComponent } from "../agent-component.js";
 import { getLogger } from "../logger.js";
+import { DEFAULT_STAGEHAND_MODEL } from "../models.js";
 import { findPageProblem, type PageProblem } from "../block-page.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
@@ -161,7 +162,7 @@ export interface ExtractOptions {
   headless?: boolean;
   /** Where to write per-call artifacts. Default `$AUDIT_EXTRACTS_DIR` or `~/.pixelcheck/extracts/`. */
   artifactsRoot?: string;
-  /** LLM model id (must be a key in PRICING). Default `"claude-sonnet-4-6"`. */
+  /** LLM model id (must be a key in MODEL_PRICES). Default `DEFAULT_MODEL`. */
   model?: string;
 
   /**
@@ -330,7 +331,7 @@ export interface OpenConfig {
 // ─────────────────────────────────────────────────────────────
 
 export const DEFAULT_PERSONA_ID = "extract-default-desktop";
-export const DEFAULT_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_MODEL: string = DEFAULT_STAGEHAND_MODEL;
 
 /** Resolve the artifacts root with env override. */
 export function defaultArtifactsRoot(): string {

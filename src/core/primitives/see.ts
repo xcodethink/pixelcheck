@@ -32,6 +32,7 @@ import * as os from "node:os";
 import type { BrowserContext, Page } from "playwright";
 
 import { getLogger } from "../logger.js";
+import { DEFAULT_MODELS } from "../models.js";
 import { launchAndOpenPage } from "../browser/open-page.js";
 import { findPageProblem, type PageProblem } from "../block-page.js";
 import { throwIfCallCancelled } from "../call-scope.js";
@@ -133,7 +134,7 @@ export interface SeeOptions {
   browser?: BrowserName;
   /** Where to write per-call artifacts (one subdir per `see`). Default: `$AUDIT_SEES_DIR` or `~/.pixelcheck/sees/`. */
   artifactsRoot?: string;
-  /** Critic model id. Default `"claude-sonnet-4-6"`. */
+  /** Critic model id. Default `DEFAULT_CRITIC_MODEL`. */
   criticModel?: string;
 
   /**
@@ -338,7 +339,7 @@ export const DEFAULT_VIEWPORT = { width: 1280, height: 800 } as const;
 export const DEFAULT_LOCALE = "en-US";
 export const DEFAULT_TIMEZONE = "UTC";
 export const DEFAULT_PERSONA_ID = "see-default-desktop";
-export const DEFAULT_CRITIC_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_CRITIC_MODEL: string = DEFAULT_MODELS.critic;
 
 /** Resolve the artifacts root with env override. */
 export function defaultArtifactsRoot(): string {

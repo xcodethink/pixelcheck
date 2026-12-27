@@ -262,7 +262,7 @@ Your API key is set but rejected. Causes:
 | Key is for a different Anthropic account / org | Verify at [console.anthropic.com → API Keys](https://console.anthropic.com/settings/keys) |
 | Key was revoked | Generate a new key |
 | Key is correct but billing issue | Check console for "payment failed" banner |
-| Key is correct but the `claude-sonnet-4-6` / `claude-opus-4-6` model not enabled on your tier | Try `--model claude-haiku-4-5-20251001` (cheaper, more accessible) |
+| Key is correct but a default model is not enabled on your tier | Try `--model claude-haiku-4-5-20251001` (cheaper, more accessible) |
 
 ### `429 Rate limit exceeded`
 

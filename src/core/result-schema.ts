@@ -415,7 +415,7 @@ export const VisualScoringSchema = z.object({
   overall_score: z.number().min(0).max(10).nullable(),
   /** Free-form summary (≤ 2 sentences) of the dominant issue. Null on skip. */
   summary: z.string().nullable(),
-  /** Vision model identifier used for the scoring call (e.g. "claude-sonnet-4-5"). */
+  /** Vision model identifier used for the scoring call. */
   model: z.string().optional(),
   /** Cost of the vision call in USD. 0 when skipped. */
   cost_usd: z.number().nonnegative().default(0),
