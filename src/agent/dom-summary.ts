@@ -194,7 +194,7 @@ export const SECRET_FIELD_MARKER = "data-pixelcheck-secret";
  * `userPin`, which readers split at each lowercase-to-uppercase step.
  */
 export const SENSITIVE_FIELD_HINT =
-  "pass|pwd|otp|2fa|mfa|cvc|cvv|card|cc[-_]?num|ssn|secret|token|auth|session|(?:^|[^a-z])pin(?:[^a-z]|$)|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number|api[-_]?key|access[-_]?key|aws[-_]?(?:access|secret)|private[-_]?key|recovery[-_]?code|backup[-_]?code|social[-_]?security|one[-_]?time[-_]?(?:code|pass|pin)|verif[a-z]*[-_]?(?:code|number)|confirmation[-_]?code|digit[-_]?code|(?:^|_)cc-|(?:^|[^a-z])iban";
+  "pass|pwd|otp|2fa|mfa|cvc|cvv|card|cc[-_]?num|ssn|secret|token|auth|session|(?:^|[^a-z])pin(?:[^a-z]|$)|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number|api[-_]?key|access[-_]?key|aws[-_]?(?:access|secret)|private[-_]?key|recovery[-_]?code|backup[-_]?code|social[-_]?security|one[-_]?time[-_]?(?:code|pass|pin)|verif[a-z]*[-_]?(?:code|number)|confirmation[-_]?code|digit[-_]?code|(?:^|_)cc-(?:exp|csc)|(?:^|[^a-z])iban";
 
 /**
  * Words that contain one of the terms above and name nothing secret:

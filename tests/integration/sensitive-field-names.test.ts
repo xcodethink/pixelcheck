@@ -78,10 +78,12 @@ const SECRET_LABELS: Record<string, string> = {
   "a code to confirm with": `<label>Confirmation code <input id="ID" value="VALUE"></label>`,
   "a code by its length": `<label>6-digit code <input id="ID" value="VALUE"></label>`,
   "autocomplete with a section": `<input id="ID" autocomplete="billing cc-exp" value="VALUE">`,
+  "autocomplete with the month a card ends": `<input id="ID" autocomplete="cc-exp-month" value="VALUE">`,
   "a label of a text area": `<label>Private key <textarea id="ID">VALUE</textarea></label>`,
 };
 const ORDINARY_LABELS: Record<string, string> = {
   "One-time donation": `<label>One-time donation <input id="ID" value="VALUE"></label>`,
+  "the name of who holds a card": `<input id="ID" name="ccname" autocomplete="cc-name" value="VALUE">`,
   "Passenger name": `<label>Passenger name <input id="ID" value="VALUE"></label>`,
   "Discard after (days)": `<label for="ID">Discard after (days)</label><input id="ID" value="VALUE">`,
   "Author": `<b id="ID-b">Author</b><input id="ID" aria-labelledby="ID-b" value="VALUE">`,
