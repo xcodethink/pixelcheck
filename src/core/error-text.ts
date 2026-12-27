@@ -121,6 +121,29 @@ const FIREFOX_CODES: Array<[RegExp, string]> = [
   [/^NS_ERROR_NET_(RESET|INTERRUPT|EMPTY_RESPONSE)$/, "EMPTY_RESPONSE"],
 ];
 
+/** WebKit's words for the same: those of the network library it has on macOS, Linux and Windows. */
+const WEBKIT_REASONS: Array<[RegExp, string]> = [
+  [/hostname could not be found|^Error resolving |could(n't| not) resolve/i, "NAME_NOT_RESOLVED"],
+  [/^Could(n't| not) connect/i, "CONNECTION_REFUSED"],
+  [/\b(certificate|TLS|SSL)\b/, "CERT_INVALID"],
+  [/^The request timed out|^Connection timed out|I\/O timed out|^Timeout was reached/i, "TIMED_OUT"],
+  [/ in the middle of the page$/, "INCOMPLETE_CHUNKED_ENCODING"],
+  [/^Not allowed to use restricted network port\b/, "UNSAFE_PORT"],
+  [/connection was lost|terminated unexpectedly|returned nothing/i, "EMPTY_RESPONSE"],
+  [/\bredirects\b/i, "TOO_MANY_REDIRECTS"],
+  [/appears to be offline/i, "INTERNET_DISCONNECTED"],
+  [/^Aborted: |cancelled$/i, "ABORTED"],
+];
+/** Where they stand when a page did not open. */
+const WEBKIT_LOAD_ERROR = /^page\.(?:goto|reload|goBack|goForward): (.+?)(?: at \S+)?$/;
+
+/** Why a page did not open in WebKit; undefined for a message that is not its own. */
+function webkitReason(line: string): string | undefined {
+  const words = WEBKIT_LOAD_ERROR.exec(line)?.[1];
+  const code = words && WEBKIT_REASONS.find(([pattern]) => pattern.test(words))?.[1];
+  return code && NET_REASONS.find(([pattern]) => pattern.test(code))?.[1];
+}
+
 /** How a page that did not open is named: by Chromium anywhere in the message, by Firefox right after the action. */
 const LOAD_ERROR = /(net::ERR_[A-Z0-9_]+)(?: at (\S+))?|^\S+: ((?:NS|SSL|SEC|MOZILLA_PKIX)_[A-Z0-9_]+)(?: at (\S+))?/;
 
@@ -240,6 +263,9 @@ function summarize(message: string, log: string, ctx: ErrorContext, sent: boolea
     const where = url ?? (at ? clipText(at, 80) : "the page");
     return `Could not open ${where}: ${netReason((net[1] ?? net[3])!)}`;
   }
+
+  const inWebKit = webkitReason(firstLine(message));
+  if (inWebKit) return `Could not open ${url ?? "the page"}: ${inWebKit}`;
 
   if (/Cannot take screenshot larger than/.test(firstLine(message))) {
     return "The page is too long for one screenshot in Firefox (over 32767 px). Pass full_page: false, or zoom on a part of it, or leave out `browser`.";

@@ -52,7 +52,7 @@ interface Moves {
  * `hops` as page events, then answers or throws. `settle()` does the same
  * for what the page does after it loaded.
  */
-function fakePage(outcome: Moves & { answer?: FakeResponse | null; error?: Error; afterLoad?: Moves }) {
+function fakePage(outcome: Moves & { answer?: FakeResponse | null; error?: Error; afterLoad?: Moves }, browser = "chromium") {
   const visited: string[] = [];
   const listeners: Record<string, Array<(x: unknown) => void>> = {};
   const emit = (event: string, x: unknown): void => {
@@ -84,7 +84,8 @@ function fakePage(outcome: Moves & { answer?: FakeResponse | null; error?: Error
   const on = (event: string, fn: (x: unknown) => void): void => {
     (listeners[event] ??= []).push(fn);
   };
-  const page = { goto, on, mainFrame: () => TOP };
+  const context = () => ({ browser: () => ({ browserType: () => ({ name: () => browser }) }) });
+  const page = { goto, on, mainFrame: () => TOP, context };
   return { page: page as never, visited, settle: () => play(outcome.afterLoad ?? {}) };
 }
 
@@ -137,6 +138,34 @@ describe("gotoChecked", () => {
       `Detail: page.goto: ${failure} at https://127.0.0.1:3000/go`,
     ]);
     expect(visited.at(-1)).toBe("about:blank");
+  });
+
+  describe("in WebKit, which has other words for it on each system", () => {
+    const refused = "The operation couldn’t be completed. (kCFErrorDomainCFNetwork error 310.)";
+    const visit = async (moves: Parameters<typeof fakePage>[0]) => {
+      const { page } = fakePage(moves, "webkit");
+      return (await inScope(() => gotoChecked(page, "https://localhost:3000/go")).catch((e: unknown) => e)) as Error;
+    };
+
+    it("explains a refused https document from the guard's record alone", async () => {
+      const err = await visit({
+        blocks: [{ target: "10.0.0.1:443", cls: "private" }],
+        hops: [{ url: "https://localhost:3000/go" }, { url: "https://10.0.0.1/", redirected: true, failure: refused }],
+        error: new Error(`page.goto: ${refused}`),
+      });
+      expect(err).toBeInstanceOf(GuardRefusedPageError);
+      expect(err.message).toContain("refused 10.0.0.1:443 (a private network address)");
+    });
+
+    it("does not blame the guard for a failure it has no record of", async () => {
+      const failure = "A TLS error caused the secure connection to fail.";
+      const err = await visit({
+        blocks: [{ target: "10.0.0.1:443", cls: "private" }],
+        hops: [{ url: "https://localhost:3000/go", failure }],
+        error: new Error(`page.goto: ${failure}`),
+      });
+      expect(err.message).toBe(`page.goto: ${failure}`);
+    });
   });
 
   it("keeps the port of a refused place whose host is long, cutting only the host", async () => {

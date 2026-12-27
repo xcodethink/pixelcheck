@@ -155,7 +155,7 @@ describe("assertSafeUrlResolved and loopback", () => {
 
 // ── the proxy's chain rules ────────────────────────────────────────────
 
-type FetchMeta = { site?: string; mode?: string; dest?: string; origin?: string };
+type FetchMeta = { site?: string; mode?: string; dest?: string; origin?: string; referer?: string };
 
 /** An HTTP server on 127.0.0.1 that records each request's path. */
 async function httpTarget(): Promise<{ port: number; paths: string[]; close: () => Promise<void> }> {
@@ -200,6 +200,7 @@ function request(g: GuardProxy, url: string, meta: FetchMeta): Promise<{ status:
   if (meta.mode) headers["sec-fetch-mode"] = meta.mode;
   if (meta.dest) headers["sec-fetch-dest"] = meta.dest;
   if (meta.origin) headers.origin = meta.origin;
+  if (meta.referer) headers.referer = meta.referer;
   return new Promise((resolve, reject) => {
     const req = http.request({ host: proxy.hostname, port: Number(proxy.port), path: url, headers, agent: false }, (res) => {
       res.resume();
@@ -295,6 +296,35 @@ describe("chain rules: plain requests to this machine", () => {
     g = await startGuardProxy({ policy: policy() });
     g.beginChain(`http://localhost:${t.port}/`);
     expect((await request(g, `http://127.0.0.1:${t.port}/bare`, {})).status).toBe(403);
+    expect(t.paths).toEqual([]);
+  });
+
+  it("lets a page here wait for an answer, for which WebKit sends no Fetch Metadata: by its Origin, or its Referer to its own site", async () => {
+    g = await startGuardProxy({ policy: policy() });
+    const here = `http://127.0.0.1:${t.port}`;
+    const ask = async (path: string, from: { origin?: string; referer?: string }, base = here): Promise<number> =>
+      (await request(g!, `${base}${path}`, from)).status;
+    expect(await ask("/get", { referer: `${here}/page?a=b` })).toBe(200);
+    expect(await ask("/post", { origin: here, referer: `${here}/` })).toBe(200);
+    expect(await ask("/api", { origin: "http://localhost:3000", referer: "http://localhost:3000/" })).toBe(200);
+    // Not from a page elsewhere, nor where one sent the request on.
+    expect(await ask("/no", { referer: "https://public.test/" })).toBe(403);
+    expect(await ask("/no", { origin: "https://public.test", referer: `${here}/` })).toBe(403);
+    expect(await ask("/no", { origin: "null", referer: `${here}/` })).toBe(403);
+    // Without an Origin it can only be meant for the page's own site.
+    expect(await ask("/no", { referer: "http://127.0.0.1:3000/" })).toBe(403);
+    expect(await ask("/no", { referer: `${here}/` }, `http://localhost:${t.port}`)).toBe(403);
+    expect(await ask("/no", { referer: "about:blank" })).toBe(403);
+    expect(t.paths).toEqual(["/get", "/post", "/api"]);
+  });
+
+  it("does not take the page the browser shows for a refused address for a page here", async () => {
+    g = await startGuardProxy({ policy: policy() });
+    g.beginChain("https://public.test/");
+    const here = `http://127.0.0.1:${t.port}`;
+    expect((await request(g, `${here}/admin`, { site: "cross-site", ...NAVIGATE })).status).toBe(403);
+    expect((await request(g, `${here}/more`, { origin: here, referer: `${here}/admin` })).status).toBe(403);
+    expect((await request(g, `${here}/more`, { referer: `${here}/admin` })).status).toBe(403);
     expect(t.paths).toEqual([]);
   });
 

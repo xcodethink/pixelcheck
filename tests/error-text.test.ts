@@ -1,6 +1,6 @@
 /**
  * describeError on the messages Playwright really produces (captured from
- * Chromium and Firefox, colour codes included): the first line says what happened,
+ * Chromium, Firefox and WebKit, colour codes included): the first line says what happened,
  * whether retrying can help and what to do next, in at most 200
  * characters, and the call log and install banner are gone.
  */
@@ -174,8 +174,40 @@ describe("describeError: opening a page", () => {
     expect(first).toMatch(expected);
   });
 
-  it("does not take such a name inside another message for a page that did not open", () => {
-    expect(describeError(new Error("page.evaluate: TypeError: got NS_ERROR_FAILURE"))).toBe("page.evaluate: TypeError: got NS_ERROR_FAILURE");
+  // WebKit's words are those of the network library it has on macOS, Linux and Windows.
+  it.each([
+    ["A server with the specified hostname could not be found.", /does not resolve/],
+    ["Error resolving “shop.example”: Name or service not known", /does not resolve/],
+    ["Could not resolve hostname", /does not resolve/],
+    ["Could not connect to the server.", /nothing accepted the connection/],
+    ["Could not connect to shop.example: Connection refused", /nothing accepted the connection/],
+    ["Couldn't connect to server", /nothing accepted the connection/],
+    ["The certificate for this server is invalid. You might be connecting to a server that is pretending to be “shop.example”.", /certificate/],
+    ["A TLS error caused the secure connection to fail.", /certificate/],
+    ["Unacceptable TLS certificate", /certificate/],
+    ["SSL peer certificate or SSH remote key was not OK", /certificate/],
+    ["The request timed out.", /connection timed out/],
+    ["The network connection was lost.", /closed the connection without a page/],
+    ["Server returned nothing (no headers, no data)", /closed the connection without a page/],
+    ["The network connection was lost in the middle of the page at https://shop.example/", /closed the connection in the middle of the page/],
+    ["Not allowed to use restricted network port", /refuses to open that port/],
+    ["Not allowed to use restricted network port 1: https://shop.example/", /refuses to open that port/],
+    ["too many HTTP redirects", /redirects in a loop/],
+    ["The Internet connection appears to be offline.", /not reachable/],
+    ["Aborted: 204 No Content", /another navigation or a download/],
+    ["Load request cancelled", /another navigation or a download/],
+    ["Could not connect to the server. at https://shop.example/", /nothing accepted the connection/],
+  ])("says the same for WebKit's words: %s", (words, expected) => {
+    const url = "https://shop.example/";
+    const first = expectWellFormed(describeError(pw(`page.goto: ${words}`), { url }));
+    expect(first.startsWith(`Could not open ${url}: `)).toBe(true);
+    expect(first).toMatch(expected);
+  });
+
+  it("does not take such words inside another message for a page that did not open", () => {
+    for (const text of ["page.evaluate: TypeError: got NS_ERROR_FAILURE", "page.evaluate: Error: Could not connect to the server."]) {
+      expect(describeError(new Error(text))).toBe(text);
+    }
   });
 
   it("says a navigation timeout can be retried with more time", () => {

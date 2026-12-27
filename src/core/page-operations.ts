@@ -346,7 +346,12 @@ export async function goBack(page: Page, limitMs: number, before: (url: string) 
   if (address === null) throw new OperationError(NO_EARLIER_PAGE);
   if (address !== undefined) before(address);
   const was = page.url();
-  const answer = await page.goBack({ waitUntil: "load", timeout: limitMs, ...endsWithCall() });
+  const left = timer(limitMs);
+  const answer = await page.goBack({ waitUntil: "load", timeout: left(), ...endsWithCall() });
+  if (address !== undefined || answer !== null) return;
+  // WebKit goes back to the empty page the tab began with.
+  const passedTheFirst = page.url() === "about:blank" && was !== "about:blank";
+  if (passedTheFirst) await page.goForward({ waitUntil: "load", timeout: left(), ...endsWithCall() });
   // Playwright gives no response either way for a page that did not load again.
-  if (address === undefined && answer === null && page.url() === was) throw new OperationError(NO_EARLIER_PAGE);
+  if (passedTheFirst || page.url() === was) throw new OperationError(NO_EARLIER_PAGE);
 }

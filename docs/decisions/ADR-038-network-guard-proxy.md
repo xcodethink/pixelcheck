@@ -132,6 +132,10 @@ Facts measured before choosing (Playwright 1.65.2, Chromium 159, macOS):
      Anything else, including
      a request without Fetch Metadata, is refused. Chromium sends Fetch
      Metadata to loopback, which it treats as potentially trustworthy.
+     Amended 2026-12-27: WebKit sends none with a synchronous
+     `XMLHttpRequest`. To an explicit loopback host such a request passes by
+     its loopback `Origin`, or, when it has no `Origin`, by a `Referer` on
+     the very site it asks.
    - A `CONNECT` tunnel is answered first and decided on its first bytes,
      read for at most 10 seconds or 16 KB: TLS passes only to a remembered
      `https` origin or a local port an allow entry names (the request inside

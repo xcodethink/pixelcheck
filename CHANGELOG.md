@@ -21,15 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the test files have fewer assertions than at the last run. It has no way to
   change a test or a baseline image. It runs the project's own code, to which
   the network guard does not apply.
-- **`see` and `act` can open a page in Firefox**, with `browser: "firefox"`,
-  to find what differs there. The result has the same fields, and names a
-  page's problems in the same words, as in Chromium, which stays the default.
-  `pixelcheck install firefox` installs it once, `pixelcheck install --all`
+- **`see` and `act` can open a page in Firefox or WebKit**, with
+  `browser: "firefox"` or `browser: "webkit"`, to find what differs there. The
+  result has the same fields, and names a page's problems in the same words,
+  as in Chromium, which stays the default. `pixelcheck install firefox` and
+  `pixelcheck install webkit` install them once, `pixelcheck install --all`
   every browser; a call never downloads one, and the reply says at once what
   to run. `pixelcheck doctor` lists the browsers. The network guard covers
-  Firefox too. Natural-language steps, a persona's network speed, and
-  `profile` and `sites` of a session work only in Chromium, and are refused
-  with the reason. Not tried on Windows yet.
+  Firefox too. It cannot cover WebKit fully, so WebKit opens only pages on
+  `localhost` and on hosts in `PIXELCHECK_ALLOW_HOSTS`. WebKit is the engine
+  of Safari, but not the same as Safari on a real iPhone. Natural-language
+  steps, a persona's network speed, and `profile` and `sites` of a session
+  work only in Chromium, and are refused with the reason. Not tried on
+  Windows yet.
 - **Long calls no longer get lost when the client stops waiting.** `run_tests`,
   and `audit_url`, `explore_url` and `diagnose` with a model, reply after 45
   seconds with a `job_id` if they are not done, and go on. The new tool
@@ -246,6 +250,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they are done**, after 45 seconds, with `status: "running"` and a `job_id`.
   A script that calls them must ask `job_status` for the result, or pass
   `wait: true`.
+- **PixelCheck needs Playwright 1.66.1 or later** in the 1.x line, instead of
+  1.49. In a project with an older one npm installs a second copy for
+  PixelCheck and leaves the project's own as it is.
 - **`list_capabilities` no longer says `required: false`.** A variable without
   `required` is optional. All of them are.
 - **The trends page draws runs judged by the calling AI apart from runs judged

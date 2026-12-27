@@ -10,7 +10,7 @@ import type { Page } from "playwright";
 import { settlesWithin } from "../call-scope.js";
 import { resolveNetworkProfile } from "../network-profiles.js";
 
-export const BROWSER_NAMES = ["chromium", "firefox"] as const;
+export const BROWSER_NAMES = ["chromium", "firefox", "webkit"] as const;
 export type BrowserName = (typeof BROWSER_NAMES)[number];
 /** The browsers that are not Chromium. */
 export type OtherBrowser = Exclude<BrowserName, "chromium">;
@@ -18,7 +18,7 @@ export type OtherBrowser = Exclude<BrowserName, "chromium">;
 export const OTHER_BROWSERS: readonly OtherBrowser[] = BROWSER_NAMES.filter((name) => name !== "chromium");
 
 /** The names as they are written in a sentence. */
-export const BROWSER_TITLE: Readonly<Record<BrowserName, string>> = { chromium: "Chromium", firefox: "Firefox" };
+export const BROWSER_TITLE: Readonly<Record<BrowserName, string>> = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
 
 /** A call names a browser that is not one, or asks it for what it cannot do. */
 export class BrowserArgumentError extends Error {
@@ -54,12 +54,12 @@ export function browserNameOf(page: Partial<Pick<Page, "context">>): BrowserName
   }
 }
 
-/** What each browser calls a request that it, or the page, gave up. */
-const ABORTED: ReadonlySet<string> = new Set(["net::ERR_ABORTED", "NS_BINDING_ABORTED"]);
+/** What each browser calls a request that it, or the page, gave up. WebKit's name for it differs between systems. */
+const ABORTED = /^(net::ERR_ABORTED|NS_BINDING_ABORTED|(Load request )?cancelled|Provisional navigation canceled\.)$/i;
 
 /** Whether a request with this error text was given up, by the page or the browser, rather than having failed. */
 export function isAborted(errorText: string): boolean {
-  return ABORTED.has(errorText);
+  return ABORTED.test(errorText);
 }
 
 /** How long a page gets to say which document it shows. */
@@ -72,7 +72,7 @@ type ShownPage = Partial<Pick<Page, "url" | "evaluate" | "context">>;
  * The address of the browser's own page for one that did not load, when the
  * tab shows that. In Chromium it is the tab's address. In Firefox the tab
  * has the address that failed, and only the document says what it is and,
- * in `e`, why.
+ * in `e`, why. WebKit shows none: the tab keeps the page it had.
  */
 export async function errorPageOf(page: ShownPage): Promise<string | undefined> {
   const url = page.url?.() ?? "";
@@ -122,7 +122,7 @@ export function refuseUnsupported(browser: BrowserName | undefined, uses: Browse
   const setting = uses.profile ? "profile" : uses.sites ? "sites" : undefined;
   if (setting) {
     throw new BrowserArgumentError(
-      `\`${setting}\` works only in Chromium: ${title} does not ask before a tab goes to another site. ` +
+      `\`${setting}\` works only in Chromium: in ${title} not every page a tab goes to can be checked first. ` +
         `Leave out \`browser\`, or ${uses.profile ? "`profile` and `sites`" : "`sites`"}.`,
     );
   }

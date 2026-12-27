@@ -4,7 +4,7 @@
  * would use where Firefox has none, and without Firefox's own wrapping.
  *
  * The events below are what a real Firefox gives, in its order;
- * tests/integration/firefox.test.ts drives a real one.
+ * tests/integration/other-browsers.test.ts drives a real one.
  */
 import type { Page } from "playwright";
 import { describe, expect, it, vi } from "vitest";
@@ -154,11 +154,13 @@ describe("a request that fails", () => {
     expect(consoleErrorCount(list)).toBe(3);
   });
 
-  it("is not reported when it belonged to a page the tab has left", () => {
+  it("is not reported when it belonged to a page the tab has left", async () => {
     const { send, texts } = firefoxPage();
     const slow = send(`${PAGE}/slow`);
     const stopped = send(`${PAGE}/stopped`);
     stopped.fails("NS_BINDING_ABORTED");
+    // Right after it, the navigation would be why.
+    await new Promise((r) => setTimeout(r, 300));
     send(`${PAGE}/next`, { navigation: true });
     slow.fails("NS_BINDING_ABORTED");
     expect(texts()).toEqual([`NS_BINDING_ABORTED ${PAGE}/stopped`]);
@@ -226,5 +228,17 @@ describe("an object the page logs", () => {
     expect(consoleErrorCount(list)).toBe(2_000);
     expect(reads).toBeLessThanOrEqual(200);
     expect(list.length).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("a request that is cancelled", () => {
+  it("is none of the page's problems when the page is left, which Firefox reports after it", () => {
+    const { send, list, texts } = firefoxPage();
+    send(`${PAGE}/slow.json`).fails("NS_BINDING_ABORTED");
+    send(`${PAGE}/next`, { navigation: true });
+    expect(texts()).toEqual([]);
+    expect(consoleErrorCount(list)).toBe(0);
+    send(`${PAGE}/slow.json`).fails("NS_BINDING_ABORTED");
+    expect(texts()).toEqual([`NS_BINDING_ABORTED ${PAGE}/slow.json`]);
   });
 });

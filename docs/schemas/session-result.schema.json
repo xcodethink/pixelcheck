@@ -136,7 +136,8 @@
               "browser": {
                 "type": "string",
                 "enum": [
-                  "firefox"
+                  "firefox",
+                  "webkit"
                 ]
               },
               "profile": {

@@ -68,7 +68,7 @@ const ENDED: Record<Exclude<HandoffEnd, "browser_gone">, (limitMs: number) => st
 /** What there is to know after a handoff, and what to do first. */
 export function afterHandoff(
   how: Exclude<HandoffEnd, "browser_gone">,
-  { limitMs, newTabs, sites }: { limitMs: number; newTabs: number; /** Given when a page was kept from another one. */ sites?: readonly string[] },
+  { limitMs, newTabs, missed }: { limitMs: number; newTabs: number; /** Said when a page was kept from another site. */ missed?: string },
 ): string {
   const tabs = newTabs === 1 ? "1 tab was opened meanwhile. It counts" : `${newTabs} tabs were opened meanwhile. They count`;
   return [
@@ -79,12 +79,7 @@ export function afterHandoff(
           `${tabs} as the person's: a tab step with do: "list" says opened_by: "person", and you have to switch to such a tab before you can use or close it.`,
         ]
       : []),
-    ...(sites
-      ? [
-          `Meanwhile the window was kept from a site that is not one of this session's (${sites.join(", ")}). ` +
-            "If the person needed it, such as for a sign-in, close the session and open it again with that site in `sites`; ask them which one.",
-        ]
-      : []),
+    ...(missed ? [missed] : []),
   ].join(" ");
 }
 

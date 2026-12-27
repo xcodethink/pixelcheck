@@ -191,11 +191,21 @@ Ask the agent to call the `doctor` tool with `fix: true`, or run
 faster than a tool call. `headless: false` needs the full Chromium as well:
 `npx pixelcheck install --headed`.
 
-### `Firefox is not installed`
+### `Firefox is not installed`, `WebKit is not installed`
 
-A call asked for `browser: "firefox"`. Run `npx pixelcheck install firefox` in
-a terminal and call again; the server need not be restarted. PixelCheck never
-downloads it by itself. Without `browser` the page opens in Chromium.
+A call asked for `browser: "firefox"` or `browser: "webkit"`. Run
+`npx pixelcheck install firefox` (or `webkit`) in a terminal and call again;
+the server need not be restarted. PixelCheck never downloads them by itself.
+Without `browser` the page opens in Chromium.
+
+### `WebKit opens only pages on localhost and on hosts in PIXELCHECK_ALLOW_HOSTS`
+
+The network guard cannot cover WebKit fully, so WebKit opens only pages of
+this machine and of hosts you name ([SECURITY.md](../SECURITY.md)). For a
+site you trust, such as your staging server, add its host in the MCP server's
+environment and restart it: `PIXELCHECK_ALLOW_HOSTS=staging.example.com`.
+`PIXELCHECK_ALLOW_PRIVATE=1` does not change this. Leave out `browser` to
+open the page in Chromium.
 
 ### `The browser could not start` or `The browser did not start within …`
 
@@ -203,7 +213,7 @@ The browser is installed but crashed, hung or could not be run, so no page
 was opened. Ask the agent to call the `doctor` tool, or run
 `npx pixelcheck doctor`: its `Browser launch` line shows Playwright's own
 error. On Linux the usual cause is a missing system library;
-`npx playwright install-deps chromium` (or `firefox`) adds them. An error such as
+`npx playwright install-deps chromium` (or `firefox`, `webkit`) adds them. An error such as
 `spawn ENOEXEC` or `spawn Unknown system error -88` means the browser's
 file is damaged, often by an install that stopped part-way:
 `npx pixelcheck install`, or `doctor` with `fix: true`, installs it again.

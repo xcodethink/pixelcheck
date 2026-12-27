@@ -16,7 +16,7 @@ const COMPONENTS: ReadonlyMap<string, Installer> = new Map<string, Installer>([
   ["ffmpeg", (opts) => ensureFfmpeg(opts)],
   // The browser with a window, for `--headed` runs.
   ["chromium", (opts) => installFullChromium(opts)],
-  // For `browser: "firefox"` in see and act.
+  // For `browser` in see and act.
   ...OTHER_BROWSERS.map((name): [string, Installer] => [name, (opts) => installOtherBrowser(name, opts)]),
   // Stagehand, for natural-language steps, into PixelCheck's own folder.
   ["agent", (opts) => installAgentComponent(opts)],

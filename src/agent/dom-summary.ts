@@ -774,9 +774,11 @@ export async function readDomSummary(
                     if (underlaid) break;
                     // The box and its ancestors are the layers already counted.
                     if (el === box || el.contains(box)) continue;
+                    // By a pixel at least: neighbours can overlap by the
+                    // rounding of their boxes, as they do in WebKit.
                     let over = false;
                     for (const r of letters) {
-                      if (er.right > r.left && er.left < r.right && er.bottom > r.top && er.top < r.bottom) over = true;
+                      if (er.right > r.left + 1 && er.left < r.right - 1 && er.bottom > r.top + 1 && er.top < r.bottom - 1) over = true;
                     }
                     if (!over) continue;
                     // A picture, a background image or a pseudo-element

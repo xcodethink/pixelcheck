@@ -21,6 +21,9 @@ import { BROWSER_NAMES, checkBrowser, type BrowserName } from "../core/browser/b
 import { recordStep, type RecordedCall, type RecordedResult } from "../core/caller-audit/recorder.js";
 import { auditForStep, auditIdOf, CallerAuditError, type CallerAudit } from "../core/caller-audit/store.js";
 import { isCallCancelled } from "../core/call-scope.js";
+import { refuseNotLocal } from "../core/net-guard/local-pages.js";
+import { untoldRefusals } from "../core/net-guard/navigation.js";
+import { currentNetGuard } from "../core/net-guard/scope.js";
 import { openPageInSession, type OpenedPage, type OpenPageConfig } from "../core/browser/open-page.js";
 import type { ActOptions } from "../core/primitives/act.js";
 import type { SeePersonaHints } from "../core/primitives/see.js";
@@ -127,7 +130,7 @@ interface CallResult extends EvidenceResult {
 
 export interface PlacedCall<R> {
   result: R;
-  /** What the reply has to say about the session. */
+  /** What the reply has to say about the browser it worked in. */
   notices: string[];
 }
 
@@ -199,6 +202,7 @@ export async function runInPlace<R extends CallResult>(
 ): Promise<PlacedCall<R>> {
   const session = sessionArg(args);
   const browser = checkBrowser(args.browser);
+  if (browser === "webkit" && url !== undefined) refuseNotLocal(url);
   const headless = typeof args.headless === "boolean" ? args.headless : undefined;
   const viewport = viewportArg(args);
   const locale = stringArg(args.locale);
@@ -220,7 +224,7 @@ export async function runInPlace<R extends CallResult>(
   if (session === undefined) {
     const persona = hints || Object.keys(own).length > 0 ? { ...hints, ...own } : undefined;
     const result = await run({ url: requireString(url, "url"), persona, headless, browser, ...(viewport ? { viewport } : {}) });
-    return { result, notices: [] };
+    return { result, notices: untoldRefusals(currentNetGuard()?.sites).map((text) => noticeText({ code: "site_refused", text })) };
   }
 
   // The persona is fixed for as long as the session is open, so a session
