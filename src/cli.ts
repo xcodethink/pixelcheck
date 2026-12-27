@@ -1585,7 +1585,7 @@ personaCmd
 program
   .command("prune")
   .description(
-    "Delete the call directories of see / act / extract / judge / compare / diagnose that are older than each kind's retention window (default 30 days, configurable via AUDIT_<KIND>_RETENTION_DAYS env vars; set to 0 to disable). Only directories PixelCheck made are deleted; anything else in the folder is left alone.",
+    "Delete what see / act / extract / judge / compare / diagnose kept, requests to judge, audits by the calling AI and long calls (jobs), once older than each kind's retention window (default 30 days, configurable via AUDIT_<KIND>_RETENTION_DAYS env vars; set to 0 to disable). Only directories PixelCheck made are deleted; anything else in the folder is left alone.",
   )
   .action(async () => {
     const { pruneAllArtifacts, renderPruneReport } = await import(

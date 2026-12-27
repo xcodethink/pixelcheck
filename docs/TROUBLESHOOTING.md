@@ -231,29 +231,24 @@ Dock or the Start menu does not see it.
 
 ## API + auth errors
 
-### `Missing required environment variables: ANTHROPIC_API_KEY`
+### `ANTHROPIC_API_KEY is not set, and this run needs a model for …`
 
-Audits need an Anthropic API key for every step that calls Claude. v1.0 friendly catch
-already prints the remedy:
+`pixelcheck run` needs a key for the steps `act`, `extract`, `observe`,
+`assert_visual` and `computer_use`, and for autonomous scenarios. The message
+names the scenarios and steps, and no browser was opened. Either:
 
-```
-[pixelcheck] ANTHROPIC_API_KEY not set.
-  Get a key at https://console.anthropic.com → set ANTHROPIC_API_KEY=sk-ant-...
-  Run `pixelcheck doctor` to verify your environment.
-```
-
-Set the key in your shell:
+- run the scenarios that need none: `pixelcheck run --scenario <id>`;
+- let your AI assistant do the audit, with the MCP tool `audit_url`, which
+  needs no key;
+- or set a key:
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-api03-...
+export ANTHROPIC_API_KEY=sk-ant-...
 pixelcheck run
 ```
 
-For a project-local override, create `.env` (gitignored — see [.gitignore](../.gitignore)):
-
-```
-ANTHROPIC_API_KEY=sk-ant-api03-...
-```
+To set it for one project, write the same line without `export` into a `.env`
+file there, and keep that file out of git.
 
 The command line loads it automatically; a variable already set in the
 shell wins over the file. Two kinds of variable are not taken from a
@@ -281,7 +276,8 @@ Hit your tier's RPM / TPM cap. Two paths:
 1. **Reduce concurrency**: `pixelcheck run --concurrency 1`
 2. **Use a model with a higher limit**: under `models:` in `config.yaml`, for example `critic: claude-haiku-5-5`
 
-The auditor doesn't auto-retry on 429 (avoids billing surprises). Re-run after a few minutes.
+PixelCheck has already tried three times, waiting in between, when you see
+this. Run again after a few minutes.
 
 ### `request to api.anthropic.com failed, reason: self-signed certificate in certificate chain`
 
@@ -304,17 +300,18 @@ You answered "n" / "no" / empty at the first-run consent prompt. Either:
 
 - Re-run and answer "y" if you accept that data goes to Anthropic
   Claude API (read [PRIVACY.md](../PRIVACY.md) first if unsure)
-- Or use `AUDIT_AUTO_CONSENT=1` in non-interactive contexts (CI / MCP)
-- Or stop using vision-based steps — pure deterministic audits (`assert_a11y` /
-  `assert_visual_diff`) don't trigger the prompt
+- Or set `AUDIT_AUTO_CONSENT=1` where nobody can answer, such as in CI
+- Or run only scenarios whose steps need no model, such as `visit`,
+  `wait_for`, `assert_dom`, `assert_a11y` and `screenshot`: nothing is sent,
+  and nothing is asked
 
 ### `Project directory not found: <path>`
 
 `--project <dir>` resolves config / scenarios / personas from a project
 directory. The path must exist + contain `config.yaml` + `scenarios/`.
-Run `pixelcheck doctor --projectDir <path>` to diagnose.
+Run `pixelcheck doctor` in that folder to see what is missing.
 
-### `Scenario file failed validation: ...`
+### `Invalid scenario <file>: …`
 
 Your scenario YAML has a schema error. The error message points to the
 specific field. Common ones:
@@ -329,30 +326,29 @@ specific field. Common ones:
 `pixelcheck run --dry-run` validates without executing — useful for
 iterating scenario YAML quickly.
 
-### `BudgetExceededError: run-usd $X.XX exceeds limit $Y.YY`
+### `Cost guard tripped: … exceeds limit …`
 
-Cost guard ([ADR-008](decisions/ADR-008-cost-guard.md)) intentionally stopped further LLM calls. Already-completed
-units are saved. To continue:
+A run or a day reached its limit, and no further model call is made
+([ADR-008](decisions/ADR-008-cost-guard.md)). The units that were done are in
+the report. The message names the variable that raises the limit, for example:
 
 ```bash
-pixelcheck run --budget 10.0      # bump per-run budget cap
+AUDIT_COST_MAX_RUN_USD=10 pixelcheck run --budget 10
 ```
 
-Or set env caps (`AUDIT_COST_MAX_RUN_USD` / `AUDIT_COST_MAX_DAILY_USD`).
+`--budget` alone does not raise it: that option only keeps new units from
+starting.
 
 The daily ledger is at `~/.pixelcheck/cost-ledger.json` — see
 your spending: `cat ~/.pixelcheck/cost-ledger.json`.
 
-### `axe-core not available after injection`
+### `axe-core failed: …`
 
-Playwright failed to inject axe-core into the page (CSP issue, page
-already navigated away, etc). The `assert_a11y` step gracefully returns
-with status `warn` instead of crashing the audit. To diagnose:
-
-1. Check the per-step `output` field in `audit.json` for the underlying error
-2. If site has strict CSP, see if `addScriptTag` is permitted; some sites need a
-   different injection path (open an issue if you hit this)
-3. Try `--headed` to watch what the browser does
+The accessibility check could not run in the page, most often because the page
+went elsewhere while it ran. The `assert_a11y` step ends with a warning, or
+fails when it is `critical`, and has no findings: this is not a pass. The
+step's `output` in `audit.json` has the reason. A `wait_for` step before it
+helps when the page is still loading or redirecting.
 
 ---
 
@@ -381,9 +377,10 @@ Page is slower than the step's timeout, or the selector is wrong:
 
 ```yaml
 # Increase per-step timeout
-- type: click
-  selector: "[data-testid=submit]"
-  timeout_ms: 60000
+- id: results
+  type: wait_for
+  selector: "[data-testid=results]"
+  timeout: 60000
 ```
 
 For semantic / NL steps that resolve to a selector at runtime (`act`),
@@ -408,17 +405,18 @@ does not respond.
 Page took a screenshot before render finished. Two fixes:
 
 ```yaml
-- type: visit
+- id: open
+  type: visit
   url: https://example.com
-  wait_until: networkidle    # default is 'load'; networkidle waits longer
+  wait_until: networkidle    # the default, domcontentloaded, is earlier
 
-- type: wait
-  ms: 2000                   # explicit wait
+- id: drawn
+  type: wait_for
+  selector: main             # or `ms: 2000` for a fixed time
 
-- type: screenshot
+- id: picture
+  type: screenshot
 ```
-
-Or use `assert_a11y` / `see` which include built-in stability gates ([ADR-009](decisions/ADR-009-concurrency-safety.md)).
 
 ### `Video was not recorded: ffmpeg is missing`
 
@@ -442,12 +440,6 @@ failed the audit instead, with `Executable doesn't exist at
 (for example Windows on Arm). Audits there run without video;
 `pixelcheck install` cannot change that.
 
-### `file-lock cross-process race` flake
-
-A known flake in early versions. **Fixed in v1.0** via `vitest.integration.config.ts`
-(forks pool). If you see this in v1.0 output, file an issue with the
-full `--trace` output.
-
 ---
 
 ## Reports + output errors
@@ -465,14 +457,8 @@ restart the server.
 
 ### `audit.pdf` is missing
 
-PDF generation needs Chromium spawn — slower than HTML / JSON. Default
-is ON; if you skipped it via `--no-pdf` and want it back:
-
-```bash
-pixelcheck run --pdf
-```
-
-If `--pdf` is set but PDF still missing, check:
+Every run writes one unless you pass `--no-pdf`. If it is missing all the
+same, check:
 
 1. Run logs for `[reporter-pdf] failed: ...`
 2. Available disk space (PDFs are ~500KB each)
@@ -518,19 +504,17 @@ Common SARIF upload errors:
 
 | Error | Fix |
 |---|---|
-| `Schema validation: 'helpUri' must be valid URL` | Already fixed in v1.0 — pin to v1.0.0+ |
 | `category` mismatch with prior upload | The upload action's `category` must match across runs; pin it explicitly |
 | File too large | SARIF can grow with 1000+ issues; split via `assert_a11y` exclusions |
 
 See [docs/integration/sarif-upload-verified.md](integration/sarif-upload-verified.md) for the full SOP.
 
-### `audit.junit.xml` rejected by Jenkins / GitLab
+### `junit.xml` rejected by Jenkins / GitLab
 
 JUnit format is permissive across consumers, but some require:
 
 - A `<testsuite>` wrapper element (we emit one)
-- Exit code 1 if any `<failure>` (we honor `--min-score`)
-- Filename `*.junit.xml` (we use this; rename if your CI expects `TEST-*.xml`)
+- A certain file name: ours is `junit.xml`; rename it if your CI expects `TEST-*.xml`
 
 ### Sticky PR comment gets duplicated on each run
 
@@ -564,8 +548,8 @@ Possible causes:
 
 | Cause | Fix |
 |---|---|
-| Many vision calls (every step has `screenshot` + `see`) | Reduce screenshot frequency; use `see` only on key pages |
-| Computer Use loops without escape | Set `--budget 2.0` to force termination |
+| Many steps with a model | Use `assert_visual` only on the pages that matter, and `assert_dom` where a fixed check is enough |
+| Computer Use steps that go round in circles | Lower `max_iterations` on the step (default 15) |
 | Slow target site (3-5s per page load) | Pre-warm via `wait_until: load` instead of `networkidle` |
 | Stagehand cold-start (~5s) | One per audit run; multi-step audits amortize this |
 
@@ -615,4 +599,4 @@ Chromium + Stagehand + multiple parallel units can spike. Mitigations:
 
 ---
 
-**Last updated**: 2026-05-02
+**Last updated**: 2026-12-27

@@ -152,19 +152,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
       - run: npm ci
       - run: npm run build
       - name: Run audit on baseline (main)
-        run: npx ai-audit run --tag baseline-${{ github.sha }}
+        run: npx pixelcheck run --tag baseline-${{ github.sha }}
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       - name: Run audit on PR
-        run: npx ai-audit run --tag pr-${{ github.event.pull_request.number }}
+        run: npx pixelcheck run --tag pr-${{ github.event.pull_request.number }}
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       - name: Generate diff
-        run: npx ai-audit diff baseline-${{ github.sha }} pr-${{ github.event.pull_request.number }} --format markdown --output diff.md
+        run: npx pixelcheck diff baseline-${{ github.sha }} pr-${{ github.event.pull_request.number }} --format markdown --output diff.md
       - uses: marocchino/sticky-pull-request-comment@v2
         with:
           header: pixelcheck-diff

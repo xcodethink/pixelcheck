@@ -209,7 +209,10 @@ No code required. Describe what a user does, not how to click:
 ```yaml
 id: signup-flow
 name: New User Signup
+goal: A first-time visitor creates an account and understands what to do next
 priority: P0
+applies_to:
+  personas: [jp-japanese-pro-desktop, sa-arabic-pro-mobile]
 steps:
   - id: open-home
     type: visit
@@ -231,8 +234,8 @@ steps:
 
   - id: verify-email
     type: check_email
-    subject_contains: "welcome"
-    timeout: 60000
+    expected_subject_contains: "welcome"
+    wait_seconds: 60
 
   - id: a11y-check
     type: assert_a11y
@@ -496,8 +499,9 @@ server goes on answering calls that need no browser. On a new machine, run
 the automatic install fails, the tool's reply says so on its first line and
 names the next step.
 
-> For corporate proxy / Alpine Linux / Docker / air-gapped environments,
-> see [docs/INSTALLATION.md](docs/INSTALLATION.md).
+> For a corporate proxy, Docker, or a machine without internet access,
+> see [docs/INSTALLATION.md](docs/INSTALLATION.md). Alpine Linux is not
+> supported.
 
 ### 2. Verify your environment
 
@@ -548,10 +552,12 @@ Either path scaffolds:
 - `config.yaml` (project name + base URL + model defaults + budget)
 - a starter scenario in `scenarios/` (`00-smoke.yaml`; the wizard writes `homepage-smoke.yaml`)
 
-### 4. Set your API key
+### 4. Set your API key, if you need one
 
-Audits on the command line are judged by a model, so they need a key. The MCP
-page tools and reviews do not.
+An AI assistant that uses PixelCheck needs none. On the command line,
+`pixelcheck run` needs one for the steps a model does (`act`, `extract`,
+`observe`, `assert_visual`, `computer_use`) and for autonomous scenarios.
+Scenarios made of the other steps run without a key and cost nothing.
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
@@ -597,8 +603,9 @@ audit-after-deploy:
     # Only if your scenarios use natural-language steps (act, extract, observe).
     - run: npx pixelcheck install agent
     - run: npx pixelcheck run --project .audit --min-score 7.0
-      env:
+      env: # both only if a step needs a model
         ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        AUDIT_AUTO_CONSENT: "1" # after reading PRIVACY.md
     - uses: actions/upload-artifact@v4
       if: always()
       with:
@@ -1516,7 +1523,7 @@ pixelcheck/
 - **Computer Use guardrails** — Anthropic's prompt-injection classifier enabled by default
 - **Budget cap** — stops spawning new audit units when cumulative API cost exceeds your threshold
 - **Private addresses refused** — private networks and cloud metadata endpoints are blocked by default. A page on this machine opens at `localhost`, `127.0.0.1` or `[::1]`, or at a `*.localhost` name given with its port in `PIXELCHECK_ALLOW_HOSTS`; other spellings of this machine (`0.0.0.0`, `[::ffff:127.0.0.1]`, and the addresses of its own network interfaces, such as its LAN address or a global IPv6 address) are refused under every setting. Set `PIXELCHECK_ALLOW_PRIVATE=1` in the MCP server's environment and restart it to open private network pages (it does not open this machine), or `PIXELCHECK_ALLOW_HOSTS` to allow only named hosts; metadata endpoints stay blocked, and a link-local address (169.254.0.0/16), where clouds run internal services, opens only when `PIXELCHECK_ALLOW_HOSTS` names it. `PIXELCHECK_BLOCK_LOOPBACK=1` refuses this machine's addresses as well.
-- **Network guard** — the check covers what the page does, not only the URL the tool is given. A host name is judged by the addresses it resolves to, so a public-looking name that points at a private address is refused. Inside an MCP tool call, the browser sends every request through a proxy in the PixelCheck process (127.0.0.1 only, a random port and a password made up for that browser), which connects only to addresses that pass the same check: a redirect, iframe, image, `fetch`, WebSocket or Service Worker request to a private or metadata address is refused, and the reply lists what was refused. A page on this machine can reach the machine's local servers; a page from anywhere else cannot. A navigation that comes back to this machine from elsewhere, such as a sign-in callback, gets through only to the scheme and port of the local page the tool was asked to open. When the guard refuses the page itself (the URL redirects to a refused address), the call fails and names the refused origin. The proxy forwards through `HTTPS_PROXY` / `HTTP_PROXY` (honouring `NO_PROXY`) when set, asking it for a tunnel to the address it checked rather than the name, so that proxy cannot look the name up again and reach a private address (`PIXELCHECK_UPSTREAM_RESOLVES=1` hands it names instead). It can be an `http://` or a `socks5://` proxy, with a login in its address if it asks for one; with any other kind, and with a proxy that cannot be reached, pages elsewhere fail with an error that names it while pages on this machine still open. A proxy set only in the operating system's network settings is not used for tool calls, unless `PIXELCHECK_USE_SYSTEM_PROXY=1` says so on macOS or Windows; a proxy chosen by a PAC file cannot be used. The command line and the library run without the guard.
+- **Network guard** — the check covers what the page does, not only the URL the tool is given. A host name is judged by the addresses it resolves to, so a public-looking name that points at a private address is refused. Inside an MCP tool call, the browser sends every request through a proxy in the PixelCheck process (127.0.0.1 only, a random port and a password made up for that browser), which connects only to addresses that pass the same check: a redirect, iframe, image, `fetch`, WebSocket or Service Worker request to a private or metadata address is refused, and the reply lists what was refused. A page on this machine can reach the machine's local servers; a page from anywhere else cannot. A navigation that comes back to this machine from elsewhere, such as a sign-in callback, gets through only to the scheme and port of the local page the tool was asked to open. When the guard refuses the page itself (the URL redirects to a refused address), the call fails and names the refused origin. The proxy forwards through `HTTPS_PROXY` / `HTTP_PROXY` (honouring `NO_PROXY`) when set, asking it for a tunnel to the address it checked rather than the name, so that proxy cannot look the name up again and reach a private address (`PIXELCHECK_UPSTREAM_RESOLVES=1` hands it names instead). It can be an `http://` or a `socks5://` proxy, with a login in its address if it asks for one; with any other kind, and with a proxy that cannot be reached, pages elsewhere fail with an error that names it while pages on this machine still open. A proxy set only in the operating system's network settings is not used for tool calls, unless `PIXELCHECK_USE_SYSTEM_PROXY=1` says so on macOS or Windows; a proxy chosen by a PAC file cannot be used.
 - **Page text is fenced** — in the MCP replies of `see`, `act`, `extract`, `judge`, `compare`, `diagnose` and `run_tests`, each string the page wrote (title, headings, summary, text excerpt, console messages and their locations, popups, cookie names and storage keys, the page's words quoted in an error) and what a model wrote about the page (notes, verdicts, findings) is wrapped as `<<<UNTRUSTED:token from origin>>>…<<<END:token>>>`, with a new random token per reply, so the model can tell what the page said from what PixelCheck says. A caller that compares such a string exactly must strip the fence first; see [the result contract](docs/contracts/RESULT_SCHEMA.md#page-text-in-mcp-replies-is-fenced). `url_final`, request URLs, popup addresses and `extract`'s `data` stay unfenced so they can be used as they are. It helps a model treat page text as data; it does not stop one that follows it anyway.
 
 ## Environment variables
@@ -1758,41 +1765,15 @@ Starting **v1.0.0**, the following surfaces are stable per
 
 - **CLI** — flags, subcommands, exit codes, env var names
 - **Config schema** — `config.yaml` / `personas/*.yaml` / `scenarios/*.yaml`
-- **Result Schema** — the contract version in `RESULT_SCHEMA_VERSION` (3.0.0 as of 5.0.0) and the 34 published JSON Schemas in `docs/schemas/`
-- **MCP tool surface** — 14 tool names + input/output schemas (as of 4.0.0)
-- **Library exports** — 89 named exports from `src/index.ts` (as of 4.0.0)
+- **Result Schema** — the contract version in `RESULT_SCHEMA_VERSION` and the published JSON Schemas in `docs/schemas/`
+- **MCP tools** — their names, arguments and replies
+- **Library** — everything the package exports by name
 
 Breaking changes only land in **major version bumps** (v2.0, v3.0, ...). Minor
 and patch releases are guaranteed backward-compatible. Deprecation cycle is
-documented in [docs/DEPRECATION-POLICY.md](docs/DEPRECATION-POLICY.md):
-features deprecated in v1.x continue to work for **at least two minor
-releases** before being removed in the next major.
+documented in [docs/DEPRECATION-POLICY.md](docs/DEPRECATION-POLICY.md).
 
-Upgrading from v0.3 to v1.0? See [MIGRATION.md](MIGRATION.md).
-
-### Performance baseline (provisional, v1.0-rc1 calibration pending)
-
-A typical 5-unit audit (1 scenario × 5 personas, full AI pipeline) is
-expected to land in:
-
-| Metric | v1.0 target | Notes |
-|---|---|---|
-| Wall-clock time | ~2–5 minutes | Varies by site complexity, persona count, model. v1.0-rc1 calibration will set a hard SLA. |
-| API cost | ~$0.10–$0.30 | Claude Sonnet vision; Computer Use spikes can push to $0.50+ |
-| Memory peak | < 1 GB RSS | Chromium ~500 MB + Node heap ~300 MB |
-
-**Render hot-paths** (already tracked via `npm run bench:check` regression gate):
-
-| Path | ops/sec on M-series | Notes |
-|---|---|---|
-| `renderPdfHtml` (20-unit audit) | ~12,000 | A4 portrait + WCAG section + 5 charts |
-| `renderTrendsHtml` (100-row history) | ~1,000 | 5 inline-SVG charts |
-| `renderDiffMarkdown` (typical PR) | ~90,000 | Sticky PR comment friendly |
-| `renderSarif` (20-unit, 12 issues) | ~190,000 | Per-WCAG-SC ruleIds |
-
-These are micro-benchmarks (single function call). Full audit pipeline
-(launch chromium → navigate → score) wall-clock baseline is being
-calibrated in v1.0-rc1.
+Upgrading from an earlier major version? See [MIGRATION.md](MIGRATION.md).
 
 ## Contributing
 
@@ -1809,40 +1790,29 @@ Areas where help is especially appreciated:
 - Report format improvements
 - Cost optimization strategies
 
-For installation troubleshooting (corporate proxy, Alpine, air-gapped, etc),
-see [docs/INSTALLATION.md](docs/INSTALLATION.md).
+For installation troubleshooting, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ## Privacy & Data Handling
 
-`pixelcheck` runs entirely on your machine. The only outbound
-network destination is `api.anthropic.com` for the audit calls you
-explicitly trigger. **Zero telemetry.**
+`pixelcheck` runs on your machine and sends no telemetry. What it passes on:
 
-What leaves your machine when you run an audit:
+- **To the AI that calls it**: what a tool replies, such as the summary of a
+  page and its screenshot. It goes where that AI's provider processes your
+  conversation.
+- **To the Anthropic API**, only when a model works with your
+  `ANTHROPIC_API_KEY`: pictures and text of the page, the text of the step and
+  the fields of the persona. `pixelcheck run` asks once before the first such
+  request (`AUDIT_AUTO_CONSENT=1` or `--auto-consent` where nobody can answer);
+  the MCP server says it once in a reply.
 
-- Page screenshots + DOM summaries → Anthropic Claude API
-- Your scenario step text + persona profile fields → Claude API
-- Nothing else (URLs / env vars / paths / past audits stay local)
+Fields for passwords, tokens, keys and cards are masked in screenshots and
+page summaries, except in the screenshots computer use works from
+(`--no-redact-inputs` or `AUDIT_REDACT_INPUTS=0` turns this off). Reports and
+PixelCheck's own folder are readable by you only.
 
-Privacy-first defaults:
-
-- **Password / secret / API-key inputs are redacted** to `********` before
-  screenshots, in every tool and audit step except the screenshots
-  computer use works from (`--redact-inputs`, on by default; opt out with
-  `--no-redact-inputs` or `AUDIT_REDACT_INPUTS=0` only for fixture audits)
-- **First-run consent prompt** explicitly informs you what data goes to
-  Anthropic. Persisted in `~/.pixelcheck/consent.json` so subsequent
-  runs don't re-prompt. Bypass for CI / non-TTY:
-  `AUDIT_AUTO_CONSENT=1` env or `--auto-consent` flag (read [PRIVACY.md](PRIVACY.md) first).
-- **MCP server: a one-time note instead of a prompt.** A model, not you,
-  reads the server's replies, so it cannot ask. The first reply from a
-  tool call that used the model ends with a note on where the page
-  content went, for the model to pass on; it is shown once.
-- **Per-run reports stored at mode 0700** (owner-only) under
-  `<projectDir>/reports/`
-
-For full data-flow disclosure, GDPR / CCPA position, retention controls,
-and how to delete data — see [PRIVACY.md](PRIVACY.md).
+[PRIVACY.md](PRIVACY.md) has the rest: every place where data is kept and for
+how long, the services that single features use, GDPR and CCPA, and how to
+delete data.
 
 ## Security
 
@@ -1859,11 +1829,11 @@ Third-party dependencies and their licenses are documented in
 
 ## Help & Reference
 
-- [FAQ.md](FAQ.md) — common questions on API key + cost, scenarios + personas, reports + output, privacy, native binaries
+- [FAQ.md](FAQ.md) — common questions on API key and cost, scenarios and personas, reports, privacy, platforms
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — runtime errors and fixes (API + auth, audit run, browser, reports, CI, performance)
-- [docs/INSTALLATION.md](docs/INSTALLATION.md) — install matrix + corporate proxy + Alpine / Docker / air-gapped recipes
+- [docs/INSTALLATION.md](docs/INSTALLATION.md) — platforms, proxies, Docker, machines without internet access
 - **API reference** — generate locally with `npm run docs:api` → `docs/api/index.html` (TypeDoc, not committed)
-- [docs/decisions/](docs/decisions/) — 28 Architecture Decision Records explaining design rationale
+- [docs/decisions/](docs/decisions/) — Architecture Decision Records explaining design rationale
 
 ---
 

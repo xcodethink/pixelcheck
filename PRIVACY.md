@@ -4,8 +4,8 @@
 operator. This document explains what data the tool processes, where it
 goes, and how to control it.
 
-This is the v1.0 commitment; v2.0+ will follow the same disclosure unless
-explicitly noted in [MIGRATION.md](MIGRATION.md).
+A change to what is said here is noted in [MIGRATION.md](MIGRATION.md) and
+the [CHANGELOG](CHANGELOG.md).
 
 ---
 
@@ -28,33 +28,35 @@ explicitly noted in [MIGRATION.md](MIGRATION.md).
 
 | Question | Answer |
 |---|---|
-| Does it call home / phone home? | **No.** Zero telemetry. |
-| Does it log user data without consent? | **No.** First-run prompt explicitly informs the user data leaves the machine via Anthropic API. |
-| Where is data stored? | **Locally**, in the project's `reports/` directory + `~/.pixelcheck/` cache (legacy `~/.ai-browser-auditor/` still resolved via `AUDIT_HOME` alias). |
-| What leaves your machine? | Page screenshots + DOM + LLM prompts → Claude API only. URLs / metadata never logged anywhere else. |
-| Default behaviour for sensitive inputs? | **Password, token, key and card fields are masked before screenshots** (on by default), except in the screenshots computer use works from; see below. |
-| GDPR / CCPA scope | You (the operator) are the **data controller**. We ship the tool; we never receive your audit data. |
+| Does it call home? | **No.** There is no telemetry, and the maintainers receive nothing. |
+| Who sees the pages it opens? | **The AI that calls it**, such as Claude Code or Cursor: what a tool replies goes where that AI's provider processes your conversation. When a call uses a model with your API key, also the Anthropic API. |
+| Does it need an API key? | No. Without one, PixelCheck itself sends page content to no model service. |
+| Where is data stored? | **Locally**: in the project's `reports/` folder and in `~/.pixelcheck/`. |
+| What about passwords on the page? | **Password, token, key and card fields are masked in screenshots and page summaries** by default, except in the screenshots computer use works from; see below. |
+| GDPR / CCPA | You, the operator, are the **data controller**. |
 
 ---
 
 ## What data the tool sees
 
-When you run `pixelcheck run` (legacy alias `ai-audit run`) against a target site, the tool:
+PixelCheck opens the pages you or your AI name in a browser on your machine.
+It reads what such a page shows and does: its text, headings, controls,
+console messages and network addresses, and pictures of it. It keeps these
+in files on your machine and gives a part of them to whoever asked:
 
-1. **Launches a headless Chromium** via Playwright on your machine.
-2. **Navigates to the target URL(s)** as defined in your scenarios.
-3. **Captures screenshots** (full page + 5 viewport segments per page) for vision-based analysis.
-4. **Extracts DOM summaries** (tag tree + interactive elements) for LLM context.
-5. **Sends screenshots + DOM + your prompts** to the Anthropic Claude API for evaluation.
-6. **Receives + stores the LLM's response** locally as part of `audit.json` / `audit.html` / per-step artifacts.
+- **An AI, through the MCP server or the shell commands** (`pixelcheck see`,
+  `act` and the others). The reply has the summary of the page, some of its
+  text, and the path of the screenshot, which the AI can open. With
+  `inline_image`, and in a review your AI does itself, the picture is in the
+  reply. All of it becomes part of your conversation with that AI, under the
+  terms of its provider.
+- **You**, in the reports of `pixelcheck run` and of the audit tools.
 
-The tool does **not**:
+A model of the Anthropic API sees the page only when a call uses one: see
+[What data leaves your machine](#what-data-leaves-your-machine).
 
-- Log URLs / DOM / screenshots to any third-party service other than Anthropic API
-- Persist your `ANTHROPIC_API_KEY` or similar secrets to disk (the auditor's
-  built-in [secrets redaction](docs/decisions/ADR-006-secrets-redaction.md)
-  scrubs them from log output)
-- Send anonymous telemetry pings on startup, error, or shutdown
+PixelCheck does not write your `ANTHROPIC_API_KEY` or the other secrets it
+knows of to disk or into its [log output](docs/decisions/ADR-006-secrets-redaction.md).
 
 ---
 
@@ -62,34 +64,44 @@ The tool does **not**:
 
 All on your local filesystem:
 
-| Path | What's there | Permissions | Retention default |
+| Path | What's there | Permissions | Kept for |
 |---|---|---|---|
-| `<projectDir>/reports/<runId>/` | Per-run artifacts: audit.json, audit.html, audit.pdf, audit.sarif, screenshots, console.log | `0700` (owner-only) | Forever (manual delete) |
-| `~/.pixelcheck/result-cache.db` | Memoised LLM results to avoid re-burning vision tokens | `0600` | TTL 24h, auto-pruned |
-| `~/.pixelcheck/cost-ledger.json` | Daily cost counter for budget enforcement | `0600` | TTL 30d, auto-pruned |
-| `~/.pixelcheck/plan-cache.db` | Cached autonomous plans by site host + DOM hash | `0600` | TTL 7d, auto-pruned |
-| `~/.pixelcheck/memory.db` | Per-site facts learned across runs | `0600` | TTL 30d, auto-pruned |
+| `<projectDir>/reports/<runId>/` | The report of one audit: `audit.json`, `audit.html`, `audit.pdf`, screenshots, console log, and what the [table below](#what-a-report-folder-holds-besides-the-report) lists. The MCP tools write theirs to `reports/mcp/` and `reports/mcp-explore/` | `0700` (only you) | Until you delete it |
+| `<projectDir>/reports/tests/<id>/` | The results of `pixelcheck test` and `run_tests`: the report, and the screenshots and traces of failed tests | `0700` | Until you delete it |
+| `<projectDir>/reports/history.db` | Scores and costs of past audits, for `history` and `trends` | as the folder | Until you delete it |
+| `~/.pixelcheck/sees/`, `acts/`, `extracts/`, `judges/`, `compares/`, `diagnoses/` | One folder for each call of these tools: screenshots, page diagnostics, and results with text of the page | `0700` | 30 days |
+| `~/.pixelcheck/judgements/` | Reviews your AI does itself: what was to be judged, and its answer | `0700` | 30 days |
+| `~/.pixelcheck/audits/` | Audits your AI does itself: every step with its address and screenshot | `0700` | 30 days |
+| `~/.pixelcheck/result-cache.db` | Results of model calls, so that the same call is not paid for twice | `0600` | 24 hours |
+| `~/.pixelcheck/cost-ledger.json` | What model calls cost on each day, for the limits. `cost-ledger.held.json` has what calls under way may still cost | `0600` | 30 days |
+| `~/.pixelcheck/plan-cache.db` | Plans of autonomous audits, by site and page structure | `0600` | 7 days |
+| `~/.pixelcheck/memory.db` | Facts about a site that autonomous audits learned | `0600` | 30 days |
 | `~/.pixelcheck/profiles/<name>/` | Only when a call passes `profile`: the cookies and page storage of that browser session, so its sign-ins. Not encrypted; use test accounts | `0700` | Until you delete it with the action `forget` of the MCP tool `session` |
 | `~/.pixelcheck/secrets.json` | Only after `pixelcheck secret add`: the names you gave your passwords, the site of each, and which password store it is in, or the reference to its item in 1Password. The user names and passwords are not in it: they are in the password store of your system or in 1Password | `0600` | Until `pixelcheck secret remove` |
-| `~/.pixelcheck/exports/` | Only when the MCP tool `session` was called with `export` and no `folder`: screenshots, page addresses, headings, links, what was done, and network calls without their values. Until an export, this record is only in the server's memory | `0700` | Forever (manual delete) |
+| `~/.pixelcheck/daemon/` | For the shell commands (`pixelcheck open`, `click`, ...): which background program serves which project, and its log | `0700` | Until the next one replaces it |
+| `~/.pixelcheck/exports/` | Only when the MCP tool `session` was called with `export` and no `folder`: screenshots, page addresses, headings, links, what was done, and network calls without their values. Until an export, this record is only in the server's memory | `0700` | Until you delete it |
 | `~/.pixelcheck/run/` | Which browser sessions are open: their names, process ids and profile names | `0700` | Until the session closes |
-| `~/.pixelcheck/jobs/<id>/` | Only when an MCP call takes longer than 45 seconds: how far it was and its reply, which can hold text of the page | `0700` | 30d, auto-pruned |
-| `~/.pixelcheck/consent.json` | Records that you acknowledged the first-run consent prompt | `0600` | Forever (delete to re-prompt) |
-| `~/.pixelcheck/notices/page-content-sent-to-model` | Records when the MCP server showed its one-time note on where page content goes; not a record of consent | `0600` | Forever (delete to see the note again) |
+| `~/.pixelcheck/jobs/<id>/` | Only when an MCP call takes longer than 45 seconds: how far it was and its reply, which can hold text of the page | `0700` | 30 days |
+| `~/.pixelcheck/consent.json` | That you agreed to the question `pixelcheck run` asks once | `0600` | Until you delete it; then it asks again |
+| `~/.pixelcheck/notices/page-content-sent-to-model` | When the MCP server showed its one-time note on where page content goes; not a record of consent | `0600` | Until you delete it; then the note comes again |
+| `~/.pixelcheck/.env` | Only if you made it: your own settings and keys | `0600` | Until you delete it |
 
-`~/.pixelcheck/` itself and its per-call folders (`sees/`, `acts/`,
-`extracts/`, `judges/`, `compares/`, `diagnoses/`) are `0700`. Versions
-before this change created the databases and ledger readable by other
-users; the MCP server and the CLI now remove that access when they start.
-On Windows these mode bits do not apply.
+The times in days are kept by deleting: the MCP server looks for old call
+folders once a day when it starts, `pixelcheck prune` does it at once, and
+the caches drop old entries when they write a new one. Set another time with
+the variables under [Artifact retention](README.md#artifact-retention).
 
-`<projectDir>` defaults to your shell `cwd` when you ran `pixelcheck run`
-(or the legacy alias `ai-audit run`). You can override the report
-destination with `--out <dir>`.
+`~/.pixelcheck/` is only yours (`0700`). Early versions created the
+databases and the ledger readable by other users of the machine; the MCP
+server and the command line remove that access when they start. On Windows
+these permission bits do not apply.
 
-The `~/.pixelcheck/` cache root is overridable via `PIXELCHECK_HOME=/some/path`
-(legacy alias `AUDIT_HOME` still honoured for users upgrading from v0.x;
-slated for removal in v2.0 per [DEPRECATION-POLICY.md](docs/DEPRECATION-POLICY.md)).
+A browser session without a `profile`, and every single call, uses a
+temporary browser profile that is deleted when the browser closes.
+
+`<projectDir>` is the folder you run `pixelcheck run` in, or the one the MCP
+server was started in; `--out <dir>` puts the reports of a run elsewhere.
+`PIXELCHECK_HOME=/some/path` moves all of `~/.pixelcheck/`.
 
 ### What a report folder holds besides the report
 
@@ -113,28 +125,45 @@ top of a git repository. Delete it if you do want reports committed.
 
 ## What data leaves your machine
 
-**Only one outbound network destination**: `api.anthropic.com`.
+**To the pages you open**: what a browser sends to a site, and what you or
+your AI type there.
 
-Data sent to Claude API per audit step:
+**To the AI that calls PixelCheck**: the replies of its tools, as described
+[above](#what-data-the-tool-sees). PixelCheck does not send them anywhere
+itself; your AI client does.
 
-- Page screenshots (full-page + viewport segments) — base64-encoded in the request body
-- DOM summary text (tag tree + visible text + interactive element hints)
-- Your scenario step text (prompts you wrote)
-- Persona profile fields you defined (locale, age band, etc — no PII unless you put it there)
-- Model name + max_tokens
+**To `api.anthropic.com`**, with your `ANTHROPIC_API_KEY`, only when a model
+does the work: `pixelcheck run` with steps that need one, `explore`,
+`benchmark` and `calibrate`, an `act` step in words, a `note` step, and, when
+the server has a key, `judge`, `compare`, `diagnose`, `extract`, `audit_url`,
+`explore_url` and `see` with a `goal`. Such requests hold:
 
-Data **NOT** sent to Anthropic:
+- pictures of the page;
+- a summary of the page: its visible text and controls;
+- the text of your scenario step or your question;
+- the fields of the persona, such as its language and country;
+- the address of the page, without the values of tokens and signatures in it.
 
-- Your `ANTHROPIC_API_KEY` (used to authenticate; not echoed in payloads)
-- Filesystem paths
-- Other env vars on your shell
-- History of past audits (each call is independent)
+They hold no file paths, no other environment variables and nothing of
+earlier audits, apart from facts about the same site in `memory.db` for
+autonomous audits.
 
-Anthropic's processing of this data is governed by their published policy:
+**Elsewhere, only for a feature you use:**
+
+| Where | When | What |
+|---|---|---|
+| `cdn.playwright.dev` and its mirrors | `npm install`, `pixelcheck install`, `pixelcheck doctor --fix` | Downloads of browsers |
+| Your npm registry | `pixelcheck install agent` | Downloads the component for steps in words |
+| `api.mail.tm` | A scenario with a `check_email` step | A temporary mailbox is made and read there. Mail sent to it is on that service |
+| Slack, Telegram | After `pixelcheck run`, when `SLACK_WEBHOOK`, or `TELEGRAM_BOT_TOKEN` with `TELEGRAM_CHAT_ID`, is set | The name of the project, the counts and the cost of the run |
+| 1Password | You added a password with `--op` | The `op` program on your machine fetches the item |
+
+Anthropic's processing of what it receives is governed by its published policy:
 
 - **Anthropic Privacy Policy**: https://www.anthropic.com/privacy
 - **Anthropic Usage Policies**: https://www.anthropic.com/legal/usage-policies
-- **API data usage**: Anthropic states API inputs are **not used for training** by default for customers on paid tiers. Confirm your specific tier's terms in the [Anthropic Trust Center](https://trust.anthropic.com/).
+- **Whether inputs are used for training**, and for how long they are kept:
+  see the terms of your plan in the [Anthropic Trust Center](https://trust.anthropic.com/).
 
 ---
 
@@ -183,7 +212,7 @@ To disable (e.g., a test fixture page where redaction would interfere
 with the audit), set `AUDIT_REDACT_INPUTS=0`, or for an audit run:
 
 ```bash
-ai-audit run --no-redact-inputs
+pixelcheck run --no-redact-inputs
 ```
 
 ### Passwords filled in for the calling AI (`fill_secret`)
@@ -211,46 +240,34 @@ have set, as always.
 
 ### Restricting which URLs to audit
 
-Don't run `ai-audit` against pages that contain user PII, financial
-records, medical data, or any data outside your audit scope. The tool
-will faithfully send what it sees to Claude API; it can't know which
-elements you consider sensitive.
+Don't open pages that hold personal data, financial records or medical data
+of other people unless your AI's provider may see them. PixelCheck passes on
+what the page shows; it cannot know which text you consider sensitive.
 
-For internal pages with sensitive content, consider:
+For internal pages with sensitive content:
 
-- Running against a **staging environment** stripped of real user data
-- Using **synthetic test accounts** (no real PII)
-- Adding `exclude:` selectors to your `assert_a11y` step to skip
-  sensitive components
-
-### Skipping screenshots entirely
-
-```bash
-ai-audit run --no-screenshots
-```
-
-Disables visual capture entirely. Vision-based primitives (`see` /
-`judge` / `compare`) will fail without screenshots, so this is suitable
-only for pure DOM / a11y audits.
+- use a **staging environment** without real user data;
+- use **test accounts**;
+- check with fixed steps only: `pixelcheck test`, and scenarios made of
+  `visit`, `wait_for`, `assert_dom`, `assert_a11y` and `screenshot`, send
+  nothing to a model and need no key.
 
 ### Scoping the artifact dir
 
 ```bash
-ai-audit run --out /tmp/short-lived-audit
+pixelcheck run --out /path/to/another/folder
 ```
 
-Stores all per-run artifacts under `--out`. Combined with `tmpfs` (Linux)
-or RAM-backed filesystems, you can ensure artifacts never touch persistent
-storage.
+`PIXELCHECK_HOME` does the same for everything in `~/.pixelcheck/`. With a
+folder in memory, such as `tmpfs` on Linux, nothing is written to a disk.
 
 ---
 
 ## Retention + deletion
 
-### Per-run artifact retention
+### Reports
 
-`<projectDir>/reports/<runId>/` is **never auto-deleted**. You decide.
-Manual cleanup:
+`<projectDir>/reports/<runId>/` is **never deleted for you**:
 
 ```bash
 # Delete a single run
@@ -260,37 +277,33 @@ rm -rf reports/<runId>
 find reports/ -maxdepth 1 -type d -mtime +30 -exec rm -rf {} \;
 ```
 
-### Cache retention (auto-pruned)
+### Everything in `~/.pixelcheck/`
 
-| Cache | TTL | Override |
-|---|---|---|
-| Result cache (LLM memoization) | 24 hours | `AUDIT_RESULT_CACHE_TTL_MS` |
-| Cost ledger | 30 days (rolling) | hard-coded; rolls over on read |
-| Plan cache | 7 days per entry | `AUDIT_PLAN_CACHE_TTL_DAYS` |
-| Memory (per-site facts) | 30 days | `AUDIT_MEMORY_TTL_DAYS` |
+[The table above](#where-data-is-stored) says how long each thing is kept.
+A password added with `pixelcheck secret add` stays in the password store of
+your system: run `pixelcheck secret remove <name>` before you delete the
+folder.
 
-To wipe ALL local cache state:
+To delete all of it, with the saved sign-ins, the spend history and your own `.env` there:
 
 ```bash
 rm -rf ~/.pixelcheck/
-# (also wipe the legacy backward-compat path if you upgraded from v0.x)
-rm -rf ~/.ai-browser-auditor/
 ```
-
-The next run will rebuild from scratch (slower for the first audit;
-subsequent runs catch up).
 
 ### Right to be forgotten (GDPR Article 17)
 
 If you audited a page that included data subject to a deletion request:
 
 1. Delete the per-run report directory: `rm -rf reports/<runId>`
-2. Wipe the result cache: `rm ~/.pixelcheck/result-cache.db`
-3. Wipe the memory db (if the page contributed facts): `rm ~/.pixelcheck/memory.db`
+2. Delete the call folders in `~/.pixelcheck/`: `sees`, `acts`, `extracts`,
+   `judges`, `compares`, `diagnoses`, `judgements`, `audits`, `jobs` and
+   `exports`
+3. Delete the caches there: `result-cache.db`, `plan-cache.db` and
+   `memory.db`, with the `-wal` and `-shm` files next to them
 4. Delete the saved profiles that were signed in there, with the action
    `forget` of the MCP tool `session`
-5. (Optional) Forward the deletion request to Anthropic per their published
-   process: https://www.anthropic.com/privacy#user-rights
+5. Forward the request to the provider of your AI, and to Anthropic if a
+   call used an API key: https://www.anthropic.com/privacy
 
 The tool itself never retains the data once deleted from these locations.
 
@@ -298,23 +311,16 @@ The tool itself never retains the data once deleted from these locations.
 
 ## Telemetry
 
-**Zero telemetry.** v1.0 sends NO anonymous usage / crash / performance
-pings to any server other than Anthropic API for the audit calls you
-explicitly trigger.
-
-If telemetry is added in v1.x or v2.0+ it will:
-
-- Be **opt-in by default** (off until user explicitly enables)
-- Document exactly what fields are sent (no URLs / no audit content)
-- Provide both env-var (`AI_BROWSER_AUDITOR_TELEMETRY=off`) and CLI flag opt-out
-- Be announced in [MIGRATION.md](MIGRATION.md) under the release that adds it
+**There is none.** PixelCheck sends no usage, crash or performance data to
+anyone. If that ever changes, it will be off until you turn it on, and
+[MIGRATION.md](MIGRATION.md) will say exactly what is sent.
 
 ---
 
 ## GDPR / CCPA position
 
-You (the operator running `ai-audit`) are the **data controller** under
-GDPR / CCPA / similar regimes. The auditor is a tool you run locally; we
+You (the operator running `pixelcheck`) are the **data controller** under
+GDPR / CCPA / similar regimes. PixelCheck is a tool you run locally; we
 (the project maintainers) are not in your data path.
 
 Specifically:
@@ -322,67 +328,53 @@ Specifically:
 - **We** (the maintainers, `xcodethink`) **never see your audit data**. The
   tool runs entirely on your infrastructure. We have no logging, telemetry,
   or remote-config mechanism.
-- **Anthropic** is your **subprocessor** when you call the Claude API.
-  Their published terms govern that processing; they document their
-  GDPR / CCPA stance at the links above.
-- **You** are the controller for any data sent to / received from Anthropic
-  on your behalf via this tool.
+- **The provider of the AI that calls PixelCheck** processes the replies of
+  its tools for you, under your terms with that provider.
+- **Anthropic** is your **processor** when a call uses your API key. Its
+  published terms govern that processing.
 
 If your jurisdiction or company policy requires:
 
-- A signed Data Processing Agreement (DPA) with the controller — that's
-  between you and Anthropic, not the tool maintainers.
-- Sub-processor disclosure — Anthropic, Inc. (model inference); cdn.playwright.dev
-  (Chromium binary download at install time, no per-run calls).
-- Records of processing activities — the audit's `audit.json` includes
-  timestamps + URLs + cost; you can use this as your processing log.
+- A signed Data Processing Agreement (DPA): that is between you and those
+  providers, not the tool's maintainers.
+- A list of who receives data: [What data leaves your
+  machine](#what-data-leaves-your-machine).
+- Records of processing activities: a report's `audit.json` has the times,
+  the addresses and the cost.
 
 ---
 
 ## User consent
 
-Per industry best practice for tools that send page content to third-party
-LLMs, the auditor prompts for explicit consent on first audit run:
+`pixelcheck run` asks once before it sends page content to the Anthropic
+API. It lists what is sent and what is not, and goes on only after `y`. A run
+without a step that needs a model does not ask. Your answer is kept in `~/.pixelcheck/consent.json` (version, time, how you
+agreed). It asks again only when what is sent changes.
 
-```
-This will send screenshots + DOM of <https://example.com> to Anthropic
-Claude API for evaluation. See PRIVACY.md for what data leaves your
-machine. Continue? [y/N]:
-```
-
-Acknowledging once writes a marker to `~/.pixelcheck/consent.json`
-(version + timestamp + agreed; legacy `~/.ai-browser-auditor/consent.json`
-also recognised for users upgrading from v0.x). Subsequent runs do not
-re-prompt unless the consent version changes (a major privacy policy
-update bumps it).
-
-For non-interactive contexts (CI / MCP server / scripted), bypass the
-prompt with:
+Where nobody can answer, such as in CI, it refuses to run until you say so:
 
 ```bash
-AUDIT_AUTO_CONSENT=1 ai-audit run        # env var
-ai-audit run --auto-consent              # CLI flag
+AUDIT_AUTO_CONSENT=1 pixelcheck run        # environment variable
+pixelcheck run --auto-consent              # option
 ```
 
-`AUDIT_AUTO_CONSENT=1` writes the same consent marker so subsequent
-interactive runs also don't re-prompt. **Do NOT use auto-consent in CI
-without first reading this document and ensuring your organization
-policy permits it.**
+Both write the same file. **Read this document first, and check that your
+organization permits it.**
 
 The MCP server cannot ask: a model reads its replies, not you. Instead,
-the first successful reply from a tool call that used the model ends with
-a one-time note, for the model to pass on, saying that page content
+the first successful reply from a tool call that used your API key ends with
+a one-time note, for the AI to pass on, saying that page content
 (screenshots, page text, or both) went to the Anthropic API with the
 server's `ANTHROPIC_API_KEY`.
 The server records that it showed the note in
 `~/.pixelcheck/notices/page-content-sent-to-model`, so it appears once.
-That file is not a record of consent. `see` without a vision step and
-`act` with fixed steps only send nothing and do not trigger the note.
+That file is not a record of consent. Without a key, no call sends anything
+to the Anthropic API, and the note does not appear.
 
-To revoke + re-consent:
+To take your agreement back:
 
 ```bash
-rm ~/.pixelcheck/consent.json ~/.ai-browser-auditor/consent.json 2>/dev/null
+rm ~/.pixelcheck/consent.json
 ```
 
 ---
@@ -398,4 +390,4 @@ For privacy-sensitive issues (e.g., found a leak, want to discuss DPA):
 
 ---
 
-**Last updated**: 2026-05-02
+**Last updated**: 2026-12-27

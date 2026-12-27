@@ -13,7 +13,7 @@
 #   TEST_GOOGLE_<LOCALE>             - per-locale OAuth test accounts
 #   TEST_GOOGLE_<LOCALE>_PASSWORD    - per-locale OAuth passwords
 # Optional:
-#   AUDIT_SLACK_WEBHOOK              - Slack notifications
+#   SLACK_WEBHOOK                    - Slack notifications
 #   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID - Telegram notifications
 
 name: Post-Deploy AI Audit
@@ -74,7 +74,7 @@ jobs:
           TEST_GOOGLE_US_PASSWORD: ${{ secrets.TEST_GOOGLE_US_PASSWORD }}
           TEST_GOOGLE_JP: ${{ secrets.TEST_GOOGLE_JP }}
           TEST_GOOGLE_JP_PASSWORD: ${{ secrets.TEST_GOOGLE_JP_PASSWORD }}
-          SLACK_WEBHOOK: ${{ secrets.AUDIT_SLACK_WEBHOOK }}
+          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
