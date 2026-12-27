@@ -12,7 +12,7 @@
  */
 import type { BrowserContext, Page, Request } from "playwright";
 
-import { browserNameOf } from "./browser/browser-name.js";
+import { browserNameOf, type BrowserName } from "./browser/browser-name.js";
 import { settlesWithin } from "./call-scope.js";
 import { listenForConsoleErrors, newConsoleErrorLog } from "./console-errors.js";
 import { Downloads } from "./downloads.js";
@@ -60,6 +60,10 @@ const NEW_TAB_LIMIT_MS = 3_000;
  * ends, the other browsers up to about 10 ms after it.
  */
 const OTHER_BROWSERS_ASK_WITHIN_MS = 100;
+/** On Linux WebKit starts a process for the tab first. */
+const WEBKIT_ON_LINUX_ASKS_WITHIN_MS = 500;
+const askWithin = (browser: BrowserName): number =>
+  browser === "chromium" ? 0 : browser === "webkit" && process.platform === "linux" ? WEBKIT_ON_LINUX_ASKS_WITHIN_MS : OTHER_BROWSERS_ASK_WITHIN_MS;
 const TITLE_LIMIT_MS = 1_000;
 const CLOSE_LIMIT_MS = 2_000;
 const NAME_MAX_CHARS = 200;
@@ -98,7 +102,7 @@ export class Tabs {
     this.context = typeof context?.pages === "function" ? context : null;
     this.downloads = opts.downloads ?? new Downloads();
     this.stops.push(() => this.downloads.stop());
-    this.askWithinMs = browserNameOf(current) === "chromium" ? 0 : OTHER_BROWSERS_ASK_WITHIN_MS;
+    this.askWithinMs = askWithin(browserNameOf(current));
     this.watch(current, opts.consoleErrors);
     if (!this.context || !context) return;
     for (const page of context.pages()) this.watch(page);
@@ -228,11 +232,11 @@ export class Tabs {
     return others.filter((p) => pages.indexOf(p) < at).at(-1) ?? others[0];
   }
 
-  /** Wait until no new tab is on its way, at most `limitMs`. */
-  private async arrival(limitMs: number): Promise<void> {
+  /** Wait until no new tab is on its way, at most `limitMs`. One can still be asked for in the first `askWithinMs`. */
+  private async arrival(limitMs: number, askWithinMs = this.askWithinMs): Promise<void> {
     const began = Date.now();
     const passed = (): number => Date.now() - began;
-    while ((this.awaited.size > 0 && passed() < limitMs) || (this.opened.length === 0 && passed() < Math.min(this.askWithinMs, limitMs))) {
+    while ((this.awaited.size > 0 && passed() < limitMs) || (this.opened.length === 0 && passed() < Math.min(askWithinMs, limitMs))) {
       await new Promise((resolve) => setTimeout(resolve, this.awaited.size > 0 ? 50 : 10));
     }
   }
@@ -240,11 +244,12 @@ export class Tabs {
   /**
    * What happened since the last call: tabs that opened, downloads that
    * started, and whether the tab in use closed itself. Waits for a tab that
-   * is on its way, so that it is told on the step that opened it.
+   * is on its way, so that it is told on the step that opened it, and after
+   * a step that `acted` on the page also for one that is still to be asked for.
    */
-  async news(): Promise<TabNews> {
+  async news(acted: boolean): Promise<TabNews> {
     const deadline = Date.now() + NEW_TAB_LIMIT_MS;
-    await this.arrival(NEW_TAB_LIMIT_MS);
+    await this.arrival(NEW_TAB_LIMIT_MS, acted ? undefined : 0);
     const news: TabNews = { warnings: [] };
 
     const started = this.downloads.taken();

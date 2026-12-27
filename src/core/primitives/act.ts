@@ -590,7 +590,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           // The dialog the step was told to answer may come a moment later.
           else if (step.on_dialog) await until(() => watch.any, DIALOG_WAIT_MS);
         }
-        const news = await tabs.news();
+        const news = await tabs.news(changesPage(step));
         // The page may have gone somewhere the guard refuses during the step
         // (a link it clicked, a redirect it waited through), whether or not
         // the step itself succeeded. The step then fails with what was
@@ -795,7 +795,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       const last = stepResults.filter((s) => s.status !== "skipped").length - 1;
       if (last >= 0) {
         stepResults[last] = withDialogs(stepResults[last]!, watch.taken());
-        if (!refused) stepResults[last] = withTabNews(stepResults[last]!, await tabs.news());
+        if (!refused) stepResults[last] = withTabNews(stepResults[last]!, await tabs.news(false));
       }
 
       // The last check comes after the last read of the page: diagnostics

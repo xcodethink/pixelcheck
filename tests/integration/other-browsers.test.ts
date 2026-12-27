@@ -305,7 +305,7 @@ describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
    * What gets past the guard in this browser. It is why WebKit opens only
    * local pages and hosts the user names, as site.test is here.
    */
-  const GAP = browser === "webkit" ? ["GET /hopped"] : [];
+  const GAP = browser === "webkit" ? ["GET /hopped", ...(process.platform === "win32" ? ["GET /video"] : [])] : []; // Windows itself loads WebKit's video.
   const secretHits: string[] = [];
   const udpHits: string[] = [];
   let site: http.Server;
@@ -613,15 +613,18 @@ describe.each(BROWSER_NAMES)("a page that goes elsewhere before it has loaded, a
         visit("/report", [{ type: "goto", url: `${pageOrigin}/blank-${page}` }]),
       ]),
     );
+    // The page with nothing on it can have loaded before it went. Then it is whole, and nothing is said of it.
+    const whole = told.warning === EMPTY && blank.warning === undefined;
+    const steppedWhole = told.warning === EMPTY && !JSON.stringify(stepped.steps).includes(EMPTY);
     for (const r of [shown, busy, blank]) {
-      expect(r).toMatchObject({ status: "ok", title: "Goes", screenshot: {}, ...told });
+      expect(r).toMatchObject({ status: "ok", title: "Goes", screenshot: {}, ...(r === blank && whole ? {} : told) });
       expect(r.may_still_be_loading).toBeUndefined();
       expect(r.downloads).toEqual("downloads" in told ? told.downloads : undefined);
     }
     for (const r of [shown, busy]) expect(r.dom!.text_excerpt).toContain("Shown");
     expect(blank.page_problem?.kind).toBe("blank");
     expect(opened).toEqual({ title: "Goes", status: "ok", steps: [told], shown: true });
-    expect(stepped).toEqual({ title: "Goes", status: "ok", steps: [{ url: `${pageOrigin}/blank-${page}`, ...told }], shown: true });
+    expect(stepped).toEqual({ title: "Goes", status: "ok", steps: [{ url: `${pageOrigin}/blank-${page}`, ...(steppedWhole ? {} : told) }], shown: true });
   }, 90_000);
 
   it.concurrent("is there for the next calls of a session, and so is a page before an address that has none", async () => {
@@ -720,7 +723,8 @@ describe("the pages WebKit opens behind the network guard", () => {
       const began = performance.now();
       const r = await callTool("see", { url: `${origin}/?goes`, browser: "webkit", timeout_ms: limit });
       expect(r.isError, r.text).toBe(true);
-      expect(r.text).toContain(`Could not open ${origin}/?goes: it led to ${other}, which WebKit does not open`);
+      // On Linux and Windows the page does load first, and is there when it is stopped.
+      expect([`Could not open ${origin}/?goes: it led to ${other}, which WebKit does not open`, `The page tried to go to ${other}, which WebKit does not open, and was stopped.`].filter((said) => r.text.includes(said))).toHaveLength(1);
       expect(performance.now() - began).toBeLessThan(limit);
     };
     const others = async (): Promise<void> => {
