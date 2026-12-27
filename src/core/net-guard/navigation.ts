@@ -583,7 +583,8 @@ async function errorPageShown(page: OpenablePage, ms: number): Promise<void> {
 
 /**
  * `page.goto` that is not disturbed by Chromium's error page, leaves none on
- * its way for the next one, and ends when the connection is lost mid-page.
+ * its way for the next one, and ends when the connection is lost mid-page
+ * or the page was kept from going elsewhere (`isStopped`).
  *
  * `goto` fails before the browser shows its error page, and a navigation
  * started in between is reported as interrupted by it. So a failure is
@@ -598,6 +599,7 @@ async function gotoPastErrorPage(
   url: string,
   options: Parameters<Page["goto"]>[1],
   mayRetry: () => boolean = () => true,
+  isStopped?: (url: string) => boolean,
 ): Promise<Response | null> {
   const started = Date.now();
   // A timeout of 0 means none.
@@ -605,7 +607,7 @@ async function gotoPastErrorPage(
   const left = (): number => (limited ? Math.max(1, options!.timeout! - (Date.now() - started)) : ERROR_PAGE_WAIT_MS);
   try {
     try {
-      return await gotoUnlessDropped(page, url, options);
+      return await gotoUnlessDropped(page, url, options, isStopped);
     } catch (err) {
       if (!ERROR_PAGE_IN_THE_WAY.test(messageOf(err)) || !mayRetry()) throw err;
       await page
@@ -614,7 +616,7 @@ async function gotoPastErrorPage(
           timeout: Math.min(left(), ERROR_PAGE_WAIT_MS),
         })
         .catch(() => undefined);
-      return await gotoUnlessDropped(page, url, limited ? { ...options, timeout: left() } : options);
+      return await gotoUnlessDropped(page, url, limited ? { ...options, timeout: left() } : options, isStopped);
     }
   } catch (err) {
     const message = messageOf(err);
@@ -644,7 +646,13 @@ export async function gotoChecked(
   landings.set(page, landing);
   let response: Response | null;
   try {
-    response = await gotoPastErrorPage(page, url, options, () => landing.stop === undefined);
+    response = await gotoPastErrorPage(
+      page,
+      url,
+      options,
+      () => landing.stop === undefined,
+      (to) => scope.sites?.allows(to) === false,
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const tunnel = mayBeTunnel(page, message);

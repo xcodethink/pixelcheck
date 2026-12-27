@@ -620,11 +620,14 @@ describe("the pages WebKit opens behind the network guard", () => {
   }, 60_000);
 
   it("stay the ones in its tabs, wherever a page sends them", async () => {
-    // This one goes before it has loaded, so the call ends when its time is up.
+    // This one goes before it has loaded, which it then never does: the call does not wait until its time is up.
     const goes = async (): Promise<void> => {
-      const r = await call("see", { url: `${origin}/?goes`, browser: "webkit", timeout_ms: 6_000 * SLOW });
+      const limit = 20_000 * SLOW;
+      const began = performance.now();
+      const r = await call("see", { url: `${origin}/?goes`, browser: "webkit", timeout_ms: limit });
       expect(r.isError, r.text).toBe(true);
-      expect(r.text).toContain(`${other}, which WebKit does not open`);
+      expect(r.text).toContain(`Could not open ${origin}/?goes: it led to ${other}, which WebKit does not open`);
+      expect(performance.now() - began).toBeLessThan(limit);
     };
     const others = async (): Promise<void> => {
       for (const id of ["link", "form", "script"]) {
