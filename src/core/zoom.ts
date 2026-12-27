@@ -13,6 +13,7 @@ import type { Locator, Page } from "playwright";
 import { orCancelled } from "./call-scope.js";
 import { clipText } from "./error-text.js";
 import { captureMasked } from "./masked-screenshot.js";
+import { connectionTo } from "./page-connection.js";
 import { withinReadLimit } from "./page-read-limit.js";
 
 /** The longest side of a close-up, in pixels: what a vision model takes without scaling it down. */
@@ -107,25 +108,21 @@ async function captureMaskedAt(page: Page, area: ZoomRegion, scale: number, inVi
   if (!chromium || scale === 1) {
     return { png: await captureMasked(page, () => page.screenshot({ clip: area, fullPage: true, type: "png", scale: "css" })), scale: 1 };
   }
-  const cdp = await page.context().newCDPSession(page);
-  try {
-    const png = await captureMasked(page, async () => {
-      const { visualViewport } = await withinReadLimit(cdp.send("Page.getLayoutMetrics"), "measuring it");
-      const pixelRatio = await withinReadLimit(
-        page.evaluate(() => window.devicePixelRatio),
-        "measuring it",
-      );
-      const shot = cdp.send("Page.captureScreenshot", {
-        format: "png",
-        clip: { ...area, scale: (scale * (visualViewport.scale ?? 1)) / pixelRatio },
-        captureBeyondViewport: !inView,
-      });
-      return Buffer.from((await withinReadLimit(shot, "taking the close-up")).data, "base64");
+  const cdp = await connectionTo(page);
+  const png = await captureMasked(page, async () => {
+    const { visualViewport } = await withinReadLimit(cdp.send("Page.getLayoutMetrics"), "measuring it");
+    const pixelRatio = await withinReadLimit(
+      page.evaluate(() => window.devicePixelRatio),
+      "measuring it",
+    );
+    const shot = cdp.send("Page.captureScreenshot", {
+      format: "png",
+      clip: { ...area, scale: (scale * (visualViewport.scale ?? 1)) / pixelRatio },
+      captureBeyondViewport: !inView,
     });
-    return { png, scale };
-  } finally {
-    void cdp.detach().catch(() => undefined);
-  }
+    return Buffer.from((await withinReadLimit(shot, "taking the close-up")).data, "base64");
+  });
+  return { png, scale };
 }
 
 interface Area {

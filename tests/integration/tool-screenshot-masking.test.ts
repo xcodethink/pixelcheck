@@ -169,7 +169,7 @@ describe("screenshotMasked", () => {
     }
   }, 30_000);
 
-  it("masks fields in closed shadow roots, and puts them back", async () => {
+  it("masks fields in closed shadow roots, and puts them back, also in a frame that has been to another site since", async () => {
     const page = await browser.newPage();
     const values = () =>
       Promise.all(
@@ -180,17 +180,33 @@ describe("screenshotMasked", () => {
     try {
       await page.goto(`${base}/closed`);
       const before = [["hunter2-REAL", "Springfield", "key-9f8e7d", "code-55aa"]];
-      expect(await values()).toEqual([...before, ...before, ...before]);
       const shot = page.screenshot.bind(page);
       let during: string[][] = [];
       page.screenshot = (async (o?: Parameters<typeof shot>[0]) => {
         during = await values();
         return shot(o);
       }) as typeof page.screenshot;
-      await screenshotMasked(page, { type: "png" });
       const masked = [["********", "Springfield", "********", "********"]];
-      expect(during).toEqual([...masked, ...masked, ...masked]);
-      expect(await values()).toEqual([...before, ...before, ...before]);
+      for (const again of [false, true]) {
+        if (again) {
+          // In the site of the page around it the frame has no process of its own, and the connection to it ends.
+          for (const host of ["127.0.0.1", "localhost"]) {
+            await page.evaluate(
+              (to) =>
+                new Promise((loaded) => {
+                  const frame = document.querySelectorAll("iframe")[1]!;
+                  frame.onload = loaded;
+                  frame.src = `//${to}:${location.port}/closed?again`;
+                }),
+              host,
+            );
+          }
+        }
+        expect(await values()).toEqual([...before, ...before, ...before]);
+        await screenshotMasked(page, { type: "png" });
+        expect(during).toEqual([...masked, ...masked, ...masked]);
+        expect(await values()).toEqual([...before, ...before, ...before]);
+      }
     } finally {
       await page.close();
     }

@@ -4,7 +4,7 @@
  */
 import type { BrowserContext, ElementHandle, Page } from "playwright";
 
-import { SAFE_FIELD_WORDS, SECRET_FIELD_MARKER, SENSITIVE_FIELD_HINT } from "../../agent/dom-summary.js";
+import { FIELD_TERMS } from "../../agent/dom-summary.js";
 import type { DialogReport } from "../dialogs.js";
 import { withinReadLimit } from "../page-read-limit.js";
 import type { SelectorStep } from "../primitives/act.js";
@@ -27,32 +27,37 @@ export interface ReadField {
   names: string[];
 }
 
-/** What {@link readFieldInPage} is given. */
-export const FIELD_TERMS = { hint: SENSITIVE_FIELD_HINT, safeWords: SAFE_FIELD_WORDS, secretMarker: SECRET_FIELD_MARKER };
-
 /**
  * Read a field, in the page. Null when it is not in the document `root`
  * belongs to: a field of another document says nothing about a step.
  */
-export function readFieldInPage(el: Element, arg: { hint: string; safeWords: string; secretMarker: string; root: unknown }): ReadField | null {
+export function readFieldInPage(el: Element, arg: typeof FIELD_TERMS & { root: unknown }): ReadField | null {
   if (arg.root !== null && el.ownerDocument.documentElement !== arg.root) return null;
   const field = el as HTMLInputElement;
   const hasValue = typeof field.value === "string";
   const editable = !hasValue && (el as HTMLElement).isContentEditable;
   const value = hasValue ? field.value : editable ? ((el as HTMLElement).innerText ?? "") : null;
-  // Names are read as in the page summary: see SAFE_FIELD_WORDS.
+  // Names are read as in the page summary: see SAFE_FIELD_WORDS and FIELD_TERMS.
   const terms = new RegExp(arg.hint, "i");
   const safe = new RegExp(arg.safeWords, "gi");
-  const attributes = ["name", "id", "autocomplete", "placeholder", "aria-label"].map((a) => el.getAttribute(a) ?? "");
+  let label = "";
+  for (const by of editable || el.matches(arg.labelled) ? [...Array.from(field.labels ?? []), ...(el.ariaLabelledByElements ?? [])] : []) {
+    const end = label.length + arg.labelMax;
+    const texts = document.createTreeWalker(by, NodeFilter.SHOW_TEXT);
+    while (label.length < end && texts.nextNode()) {
+      if (!texts.currentNode.parentElement?.closest(arg.notWords)) label += (texts.currentNode.nodeValue ?? "").replace(/\s+/g, " ");
+    }
+    label += " ";
+  }
+  const names = [...["name", "id", "autocomplete", "placeholder", "aria-label"].map((a) => el.getAttribute(a) ?? ""), label].filter((name) => name.trim() !== "");
   const sensitive =
     field.type === "password" ||
     el.hasAttribute(arg.secretMarker) ||
-    attributes.some((name) => {
-      const split = name.replace(/([a-z])([A-Z])/g, "$1\n$2").replace(safe, "");
+    names.some((name) => {
+      const split = name.replace(/\s+/g, "_").replace(/([a-z])([A-Z])/g, "$1\n$2").replace(safe, "");
       return terms.test(split.replace(/\n/g, "_")) || terms.test(split.replace(/\n/g, ""));
     });
-  const labels = Array.from(field.labels ?? []).map((label) => (label.textContent ?? "").slice(0, 200));
-  return { value, sensitive, editable, names: [...attributes, ...labels].filter((name) => name.trim() !== "") };
+  return { value, sensitive, editable, names };
 }
 
 /** Notes what each step of a call did, one entry for each. */

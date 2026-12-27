@@ -131,12 +131,16 @@ function fakeContext() {
   /** Runs while the browser is being told. */
   const whileSwitching: { run?: () => Promise<void> } = {};
   const context = {
-    pages: () => [{} as Page],
+    pages: () => [page],
     on: () => undefined,
     off: () => undefined,
     addInitScript: async () => ({ dispose: async () => undefined }),
     newCDPSession: async () => ({
-      send: async (method: string, params?: unknown) => void cdp.push([method, params]),
+      once: () => undefined,
+      send: async (method: string, params?: unknown) => {
+        if (page.isClosed()) throw new Error("Target page, context or browser has been closed");
+        cdp.push([method, params]);
+      },
       detach: async () => void cdp.push(["detach", undefined]),
     }),
     route: async (match: (url: URL) => boolean, run: (route: Route) => Promise<void>) => void (handler = { match, run }),
@@ -146,6 +150,7 @@ function fakeContext() {
       await whileSwitching.run?.();
     },
   } as unknown as BrowserContext;
+  const page = { context: () => context, isClosed: () => false } as Page;
   const answer = async (method: string, url: string): Promise<Answered> => {
     const request = { url: () => url, method: () => method } as Request;
     const out: Answered = { request };
@@ -158,7 +163,7 @@ function fakeContext() {
     } as unknown as Route);
     return out;
   };
-  return { context, answer, offline, whileSwitching, cdp, routed: () => handler !== undefined };
+  return { context, page, answer, offline, whileSwitching, cdp, routed: () => handler !== undefined };
 }
 
 async function answering(mocks: MockRule[]) {
@@ -292,9 +297,9 @@ describe("offline", () => {
   });
 
   it("is told to a page that loads at a persona's speed, which would keep it online", async () => {
-    const { context, cdp } = fakeContext();
+    const { context, page, cdp } = fakeContext();
     const speed = { label: "3G", downloadThroughput: 100, uploadThroughput: 50, latency: 300, offline: false };
-    const stop = await emulateSpeed(context, {} as Page, speed);
+    const stop = await emulateSpeed(context, page, speed);
     await setOffline(context, true);
     await setOffline(context, false);
     const sent = cdp.filter(([m]) => m === "Network.emulateNetworkConditions").map(([, p]) => p);
@@ -305,14 +310,62 @@ describe("offline", () => {
       { ...conditions, offline: false },
     ]);
     await stop();
+    expect(cdp.at(-1)).toEqual(["Network.emulateNetworkConditions", { downloadThroughput: -1, uploadThroughput: -1, latency: 0, offline: false }]);
     await setOffline(context, true);
-    expect(cdp.filter(([m]) => m === "Network.emulateNetworkConditions")).toHaveLength(3);
+    expect(cdp.filter(([m]) => m === "Network.emulateNetworkConditions")).toHaveLength(4);
+  });
+
+  it("closes no connection, and switches off what rules and a speed needed, once the page is online", async () => {
+    const { context, page, cdp } = await answering([{ url: "**/a", status: 200 }]);
+    const stop = await emulateSpeed(context, page, { label: "", downloadThroughput: 1, uploadThroughput: 1, latency: 1, offline: false });
+    await setOffline(context, true);
+    const before = cdp.length;
+    await setMocks(context, checkMocks([]));
+    await stop();
+    // Network.disable would tell the page that it is online.
+    expect(cdp.slice(before)).toEqual([
+      ["Network.setBypassServiceWorker", { bypass: false }],
+      ["Network.emulateNetworkConditions", { downloadThroughput: -1, uploadThroughput: -1, latency: 0, offline: true }],
+    ]);
+    await setOffline(context, false);
+    expect(cdp.slice(before + 2)).toEqual([
+      ["Network.emulateNetworkConditions", { downloadThroughput: -1, uploadThroughput: -1, latency: 0, offline: false }],
+      ["Network.disable", undefined],
+    ]);
+    await setOffline(context, true);
+    await setOffline(context, false);
+    expect(cdp).toHaveLength(before + 4);
+  });
+
+  it("keeps service workers out while there are rules, also after the page was offline", async () => {
+    const { context, cdp } = await answering([{ url: "**/a", status: 200 }]);
+    await setOffline(context, true);
+    await setOffline(context, false);
+    expect(cdp.map(([method]) => method)).toEqual(["Network.enable", "Network.setBypassServiceWorker"]);
+  });
+
+  it("leaves a page its speed when the rules end", async () => {
+    const { context, page, cdp } = await answering([{ url: "**/a", status: 200 }]);
+    await emulateSpeed(context, page, { label: "", downloadThroughput: 1, uploadThroughput: 1, latency: 1, offline: false });
+    await setMocks(context, checkMocks([]));
+    expect(cdp.slice(-2)).toEqual([
+      ["Network.disable", undefined],
+      ["Network.emulateNetworkConditions", { downloadThroughput: 1, uploadThroughput: 1, latency: 1, offline: false }],
+    ]);
+  });
+
+  it("comes back when a page that had a speed was closed meanwhile", async () => {
+    const { context, page } = fakeContext();
+    await emulateSpeed(context, page, { label: "", downloadThroughput: 1, uploadThroughput: 1, latency: 1, offline: false });
+    await setOffline(context, true);
+    Object.assign(page, { isClosed: () => true });
+    await expect(setOffline(context, false)).resolves.toBeUndefined();
   });
 
   it("holds for a page that is given a speed while the browser is offline", async () => {
-    const { context, cdp } = fakeContext();
+    const { context, page, cdp } = fakeContext();
     await setOffline(context, true);
-    await emulateSpeed(context, {} as Page, { label: "", downloadThroughput: 1, uploadThroughput: 1, latency: 1, offline: false });
+    await emulateSpeed(context, page, { label: "", downloadThroughput: 1, uploadThroughput: 1, latency: 1, offline: false });
     expect(cdp.at(-1)).toEqual(["Network.emulateNetworkConditions", expect.objectContaining({ offline: true })]);
   });
 });

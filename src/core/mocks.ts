@@ -20,16 +20,21 @@
  * before the network is asked, and it does nothing on a page that loads at
  * a persona's speed: of two network conditions set for one page the first
  * one holds. {@link setOffline} takes care of both.
+ *
+ * Rules and a speed go through the connection that is kept to each page (see
+ * page-connection.ts), so what they needed is switched off when they end.
+ * {@link switchOff} does what cannot be done offline.
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { BrowserContext, CDPSession, Page, Request, Route } from "playwright";
+import type { BrowserContext, Page, Request, Route } from "playwright";
 import { z } from "zod";
 
 import { browserNameOf } from "./browser/browser-name.js";
 import { clipText } from "./error-text.js";
 import { getLogger } from "./logger.js";
-import type { NetworkProfile } from "./network-profiles.js";
+import { NETWORK_PROFILES, type NetworkProfile } from "./network-profiles.js";
+import { connectionTo } from "./page-connection.js";
 import { checkUploads, UploadRefusedError } from "./upload-guard.js";
 import { urlGlob, UrlGlobError } from "./url-glob.js";
 
@@ -245,8 +250,10 @@ interface Simulation {
   offline: boolean;
   /** Set while the rules are on: takes them off again. */
   remove?: () => Promise<void>;
-  /** The connections that hold a page at a persona's speed. */
-  speeds: Map<CDPSession, NetworkProfile>;
+  /** The pages held at a persona's speed. */
+  speeds: Map<Page, NetworkProfile>;
+  /** The pages whose requests the browser reports to us, which passing service workers by needs. */
+  reported: Set<Page>;
   /** There are or were rules. */
   hadRules?: true;
   /** There can be none from now on. */
@@ -258,7 +265,7 @@ const answered = new WeakSet<Request>();
 
 function simulationOf(context: BrowserContext): Simulation {
   let sim = simulations.get(context);
-  if (!sim) simulations.set(context, (sim = { rules: [], given: [], offline: false, speeds: new Map() }));
+  if (!sim) simulations.set(context, (sim = { rules: [], given: [], offline: false, speeds: new Map(), reported: new Set() }));
   return sim;
 }
 
@@ -310,6 +317,7 @@ export async function setMocks(context: BrowserContext, { rules }: CheckedMocks)
     const { remove } = sim;
     sim.remove = undefined;
     await remove?.();
+    await switchOff(sim);
   } else if (!sim.remove) sim.remove = await answerRequests(context, sim);
 }
 
@@ -317,7 +325,7 @@ async function answerRequests(context: BrowserContext, sim: Simulation): Promise
   const match = (url: URL): boolean => sim.rules.some((r) => r.matches(url.href));
   const handler = (route: Route): Promise<void> => answer(route, sim);
   await context.route(match, handler);
-  const letIn = await keepServiceWorkersOut(context);
+  const letIn = await keepServiceWorkersOut(context, sim.reported);
   return async () => {
     await letIn();
     await context.unroute(match, handler);
@@ -355,17 +363,16 @@ function count(sim: Simulation, rule: Rule, asked: string): void {
 }
 
 /** Let no page start a service worker, and let every request go past those there are. Returns what ends it. */
-async function keepServiceWorkersOut(context: BrowserContext): Promise<() => Promise<void>> {
+async function keepServiceWorkersOut(context: BrowserContext, reported: Set<Page>): Promise<() => Promise<void>> {
   // Never answered, as when the browser is slow: a page that is told no may
   // report an error the site does not have.
   const noStart = await context.addInitScript(() => {
     if (navigator.serviceWorker) navigator.serviceWorker.register = () => new Promise(() => {});
   });
-  const sessions: CDPSession[] = [];
   const pass = async (page: Page): Promise<void> => {
     try {
-      const cdp = await context.newCDPSession(page);
-      sessions.push(cdp);
+      const cdp = await connectionTo(page);
+      reported.add(page);
       await cdp.send("Network.enable");
       await cdp.send("Network.setBypassServiceWorker", { bypass: true });
     } catch (err) {
@@ -376,7 +383,8 @@ async function keepServiceWorkersOut(context: BrowserContext): Promise<() => Pro
   await Promise.all(context.pages().map(pass));
   return async () => {
     context.off("page", pass);
-    await Promise.allSettled([noStart.dispose(), ...sessions.map((cdp) => cdp.detach())]);
+    const letBack = async (page: Page): Promise<void> => void (await (await connectionTo(page)).send("Network.setBypassServiceWorker", { bypass: false }));
+    await Promise.allSettled([noStart.dispose(), ...[...reported].map(letBack)]);
   };
 }
 
@@ -386,22 +394,44 @@ export async function setOffline(context: BrowserContext, offline: boolean): Pro
   if (sim.offline === offline) return;
   // Before the browser is told, so that no rule answers in between.
   if (offline) sim.offline = true;
-  await Promise.all([context.setOffline(offline), ...[...sim.speeds].map(([cdp, speed]) => sendSpeed(cdp, speed, offline))]);
+  for (const page of sim.speeds.keys()) if (page.isClosed()) sim.speeds.delete(page);
+  await Promise.all([context.setOffline(offline), ...[...sim.speeds].map(([page, speed]) => sendSpeed(page, speed, offline))]);
   sim.offline = offline;
+  await switchOff(sim);
+}
+
+const FULL_SPEED = NETWORK_PROFILES.broadband!;
+
+/**
+ * Switch off what rules and speeds that have ended still have on. Not while
+ * the pages are offline: the browser would tell them that they are online.
+ */
+async function switchOff(sim: Simulation): Promise<void> {
+  if (sim.offline) return;
+  for (const [page, speed] of sim.speeds) if (speed === FULL_SPEED) sim.speeds.delete(page);
+  if (sim.remove) return;
+  const pages = [...sim.reported];
+  sim.reported.clear();
+  await Promise.allSettled(
+    pages.map(async (page) => {
+      await (await connectionTo(page)).send("Network.disable");
+      // That ended the speed it holds, too.
+      const speed = sim.speeds.get(page);
+      if (speed) await sendSpeed(page, speed, false);
+    }),
+  );
 }
 
 /** Load `page` at the speed of `profile`. Returns what ends it. */
 export async function emulateSpeed(context: BrowserContext, page: Page, profile: NetworkProfile): Promise<() => Promise<void>> {
   const sim = simulationOf(context);
-  const cdp = await context.newCDPSession(page);
-  const stop = async (): Promise<void> => {
-    sim.speeds.delete(cdp);
-    // The speed is this connection's: it ends with it.
-    await cdp.detach();
+  const load = async (speed: NetworkProfile): Promise<void> => {
+    sim.speeds.set(page, speed);
+    await sendSpeed(page, speed, sim.offline);
   };
-  sim.speeds.set(cdp, profile);
+  const stop = (): Promise<void> => load(FULL_SPEED).finally(() => switchOff(sim));
   try {
-    await sendSpeed(cdp, profile, sim.offline);
+    await load(profile);
   } catch (err) {
     await stop().catch(() => undefined);
     throw err;
@@ -409,8 +439,8 @@ export async function emulateSpeed(context: BrowserContext, page: Page, profile:
   return stop;
 }
 
-async function sendSpeed(cdp: CDPSession, profile: NetworkProfile, offline: boolean): Promise<void> {
-  await cdp.send("Network.emulateNetworkConditions", {
+async function sendSpeed(page: Page, profile: NetworkProfile, offline: boolean): Promise<void> {
+  await (await connectionTo(page)).send("Network.emulateNetworkConditions", {
     offline: offline || profile.offline,
     downloadThroughput: profile.downloadThroughput,
     uploadThroughput: profile.uploadThroughput,

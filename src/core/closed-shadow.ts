@@ -6,6 +6,8 @@
  */
 import type { CDPSession, Frame, Page } from "playwright";
 
+import { connectionTo } from "./page-connection.js";
+
 /** What the protocol says about a node, as far as it is used here. */
 interface DomNode {
   nodeName: string;
@@ -53,25 +55,13 @@ async function countFields(cdp: CDPSession): Promise<number> {
   return count;
 }
 
-/** Kept as long as the page: when a connection to it ends, a page that was taken offline is told that it is online again. */
-const connections = new WeakMap<Page | Frame, CDPSession>();
-
+/** The connection to `target`, ready to be asked about its elements. Undefined when it has none of its own. */
 async function connect(page: Page, target: Page | Frame): Promise<CDPSession | undefined> {
-  const kept = connections.get(target);
   try {
-    await kept?.send("DOM.enable");
-    if (kept) return kept;
-  } catch {
-    // The frame has gone to another process.
-    connections.delete(target);
-  }
-  try {
-    const cdp = await page.context().newCDPSession(target);
-    connections.set(target, cdp);
+    const cdp = await connectionTo(page, target);
     await cdp.send("DOM.enable");
     return cdp;
   } catch {
-    // Another browser than Chromium, or a frame that the connection of the page around it reaches.
     return undefined;
   }
 }

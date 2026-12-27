@@ -459,7 +459,7 @@ describe("secrets", () => {
   });
 
   it("writes an ordinary value", () => {
-    for (const names of [["state"], ["author"], ["username", "Email"], ["search"]]) {
+    for (const names of [["state"], ["author"], ["username", "Email"], ["search"], ["One-time donation"], ["Map assets"]]) {
       expect(write([{ type: "fill", selector: "#it", value: "Texas" }], {}, [{ field: { sensitive: false, names } }]).code).toContain('.fill("Texas")');
     }
   });

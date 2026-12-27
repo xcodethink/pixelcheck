@@ -51,11 +51,11 @@ import { clipFirstLine, COVERED, coveredBy, describeError } from "../error-text.
 import { checkSaveTest, saveTest, type SavedTest, type SaveTest } from "../codegen/save-test.js";
 import type { FieldFacts } from "../codegen/redact-values.js";
 import { givenTexts, type RecordedRun, type StepFacts } from "../codegen/playwright-test.js";
-import { FIELD_TERMS, headingsToCheck, readFieldInPage, RunTrace, type ReadField } from "../codegen/run-trace.js";
+import { headingsToCheck, readFieldInPage, RunTrace, type ReadField } from "../codegen/run-trace.js";
 import { DEFAULT_MODELS } from "../models.js";
 import { checkMocks, rulesOf, setOffline, takeSimulation, type CheckedMocks, type MockRule, type SimulationReport } from "../mocks.js";
 import { stagehandActFailure } from "../stagehand-act-result.js";
-import { domResult, readDomSummary, type DomResult } from "../../agent/dom-summary.js";
+import { domResult, FIELD_TERMS, readDomSummary, type DomResult } from "../../agent/dom-summary.js";
 import {
   captureLayout,
   changedSinceCaptureStart,

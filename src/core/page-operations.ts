@@ -12,6 +12,7 @@ import type { Locator, Page } from "playwright";
 import { endsWithCall, orCancelled, settlesWithin } from "./call-scope.js";
 import { clipText } from "./error-text.js";
 import { actOnFirstMatch, severalMatched } from "./first-match.js";
+import { connectionTo } from "./page-connection.js";
 import { PageNotAnsweringError, withinReadLimit } from "./page-read-limit.js";
 import { checkUploads } from "./upload-guard.js";
 
@@ -323,15 +324,10 @@ const NO_EARLIER_PAGE = "There is no earlier page to go back to in this tab. Ope
 /** The address Back leads to; null when there is none, undefined when the browser does not tell. */
 async function earlierAddress(page: Page): Promise<string | null | undefined> {
   try {
-    const cdp = await page.context().newCDPSession(page);
-    try {
-      const { currentIndex, entries } = await cdp.send("Page.getNavigationHistory");
-      const url = entries[currentIndex - 1]?.url;
-      // A new tab begins empty.
-      return url === undefined || url === "about:blank" ? null : url;
-    } finally {
-      await cdp.detach().catch(() => undefined);
-    }
+    const { currentIndex, entries } = await (await connectionTo(page)).send("Page.getNavigationHistory");
+    const url = entries[currentIndex - 1]?.url;
+    // A new tab begins empty.
+    return url === undefined || url === "about:blank" ? null : url;
   } catch {
     return undefined;
   }

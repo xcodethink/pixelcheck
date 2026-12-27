@@ -206,7 +206,8 @@ page itself, in a `computer_use` step, the computer-use fallback of an
 as the browser draws it, and other fields show what they hold. Text on
 the page outside form fields is not masked anywhere. A field inside a
 closed shadow root is masked in Chromium only, where the browser's
-developer protocol reaches it.
+developer protocol reaches it. The choice a drop-down list (`<select>`)
+shows is masked in the page summary, not in a screenshot.
 
 To disable (e.g., a test fixture page where redaction would interfere
 with the audit), set `AUDIT_REDACT_INPUTS=0`, or for an audit run:

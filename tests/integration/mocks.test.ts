@@ -33,6 +33,9 @@ addEventListener("online", () => say("net", "Back online"));
 load();
 </script>`;
 
+/** Also lists what it was told of its connection, in order. */
+const TOLD = `${SHOP}<p id="told">told:</p><script>for (const e of ["offline", "online"]) addEventListener(e, () => { document.getElementById("told").textContent += " " + e; });</script>`;
+
 /** Asks for one address and shows the answer. */
 const ASKS = (address: string): string => `<!doctype html><title>Asks</title><h1 id="answer">Loading…</h1><script>
 fetch(${JSON.stringify(address)}).then((r) => r.text()).catch(() => "nothing").then((t) => { document.querySelector("h1").textContent = "Answer: " + t; });
@@ -61,6 +64,7 @@ beforeAll(async () => {
     hits.set(pathname, reached(pathname) + 1);
     const page = (html: string): void => void res.setHeader("content-type", "text/html; charset=utf-8").end(html);
     if (pathname === "/shop") return page(SHOP);
+    if (pathname === "/told") return page(TOLD);
     if (pathname === "/shop-with-worker") return page(SHOP + WITH_WORKER);
     if (pathname === "/worker.js") return void res.setHeader("content-type", "text/javascript").end(WORKER);
     if (pathname === "/leads-away") return page(`<title>Leads away</title><a id="link" href="${elsewhere()}">Go</a> <a id="moved" href="/moved">Go</a> <button onclick="window.open('${elsewhere()}')">Go</button>`);
@@ -285,6 +289,29 @@ describe("a session", () => {
     expect(shown(back)).toContain("Back online");
     expect(back.json.offline).toBeUndefined();
   }, 60_000);
+
+  /** What the page was told of its connection since it was opened, in order. */
+  const told = async (session: string): Promise<string> =>
+    /told:( \w+)*/.exec(shown(await server.call("see", { session })))![0];
+
+  it.each<[string, () => Promise<Reply>, object?]>([
+    ["a close-up", () => server.call("see", { session: "told", zoom: { selector: "#orders" } })],
+    ["a look for an earlier page", () => server.call("act", { session: "told", steps: [{ type: "back" }] })],
+    ["the end of its rules", () => server.call("see", { session: "told", mocks: [] }), { mocks: [{ url: "**/api/orders", status: 500 }] }],
+    ["a call at a persona's speed", () => server.call("see", { session: "told" }), { persona: "vn-vietnamese-free-mobile" }],
+  ])("does not tell a page that is offline that it is online, after %s", async (_what, use, opening = {}) => {
+    await server.call("see", { session: "told", url: `${origin}/told`, offline: true, ...opening });
+    expect(await told("told")).toBe("told: offline");
+    await use();
+    expect(await told("told")).toBe("told: offline");
+
+    // And it does come back when a call says so.
+    hits = new Map();
+    await server.call("see", { session: "told", offline: false });
+    expect(await told("told")).toBe("told: offline online");
+    await server.call("act", { session: "told", steps: [{ type: "click", selector: "#again" }, { type: "wait_for", selector: "text=/^Orders: real/" }] });
+    expect(reached("/api/orders")).toBe(1);
+  }, 120_000);
 
   it("uses the rules in a tab the page opens", async () => {
     const reply = await server.call("act", {

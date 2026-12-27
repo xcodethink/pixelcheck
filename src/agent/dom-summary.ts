@@ -183,8 +183,9 @@ export const SECRET_FIELD_MARKER = "data-pixelcheck-secret";
 /**
  * A field whose name, id, `autocomplete`, placeholder or label matches this
  * holds something that must not be shown: its value is masked in the page
- * summary, and in screenshots (src/core/recorder.ts). Passed into the page
- * as a string, so every reader of field values uses one list.
+ * summary, in screenshots (src/core/recorder.ts), and in the reply and the
+ * saved test of an `act` call (src/core/codegen/run-trace.ts). Passed into
+ * the page as a string, so every reader of field values uses one list.
  *
  * It covers every name the screenshot masking matched before the two
  * shared it (`cc_number`, `aws_secret`, ...), except a bare "pin" inside
@@ -193,7 +194,7 @@ export const SECRET_FIELD_MARKER = "data-pixelcheck-secret";
  * `userPin`, which readers split at each lowercase-to-uppercase step.
  */
 export const SENSITIVE_FIELD_HINT =
-  "pass|pwd|otp|2fa|mfa|cvc|cvv|card|cc[-_]?num|ssn|secret|token|auth|session|(?:^|[^a-z])pin(?:[^a-z]|$)|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number|api[-_]?key|access[-_]?key|aws[-_]?(?:access|secret)|private[-_]?key|recovery[-_]?code|backup[-_]?code|social[-_]?security";
+  "pass|pwd|otp|2fa|mfa|cvc|cvv|card|cc[-_]?num|ssn|secret|token|auth|session|(?:^|[^a-z])pin(?:[^a-z]|$)|bearer|csrf|xsrf|credential|security[-_]?code|account[-_]?number|api[-_]?key|access[-_]?key|aws[-_]?(?:access|secret)|private[-_]?key|recovery[-_]?code|backup[-_]?code|social[-_]?security|one[-_]?time[-_]?(?:code|pass|pin)|verif[a-z]*[-_]?(?:code|number)|confirmation[-_]?code|digit[-_]?code|(?:^|_)cc-|(?:^|[^a-z])iban";
 
 /**
  * Words that contain one of the terms above and name nothing secret:
@@ -202,10 +203,28 @@ export const SENSITIVE_FIELD_HINT =
  * terms, so `article_author` is shown and `author_token` is not. Only as
  * words of their own: next to another letter ("encompass") they stay.
  *
- * Every reader looks at a name twice: split at each lowercase-to-uppercase
- * step (`userPin` as `user_Pin`) and as it is written.
+ * Every reader takes white space for `_`, so that "Security code" is
+ * `Security_code`, and looks at a name twice: split at each
+ * lowercase-to-uppercase step (`userPin` as `user_Pin`) and as it is written.
  */
 export const SAFE_FIELD_WORDS = "(?<![a-z])(?:authors?|passengers?|discard|compass)(?![a-z])";
+
+/**
+ * What every reader of field values is given, in the page. The label of a
+ * field is the text of the `<label>` elements it belongs to and of what its
+ * `aria-labelledby` names. It counts only for `labelled`, the fields that take
+ * typed or chosen text: "Save this card" beside a checkbox hides nothing. Text
+ * inside `notWords` is not part of it: the options of a list are what the
+ * field can hold, not what it is called. `labelMax` characters of each are read.
+ */
+export const FIELD_TERMS = {
+  hint: SENSITIVE_FIELD_HINT,
+  safeWords: SAFE_FIELD_WORDS,
+  secretMarker: SECRET_FIELD_MARKER,
+  labelled: `select, textarea, input:not(${["file", "checkbox", "radio", "submit", "button", "reset", "image", "hidden", "range", "color"].map((type) => `[type="${type}"]`).join(", ")})`,
+  notWords: "select, textarea, datalist, script, style, noscript, template",
+  labelMax: 200,
+};
 
 /** How much of a control's own text its line shows. */
 const CONTROL_TEXT_MAX = 60;
@@ -362,9 +381,7 @@ export async function readDomSummary(
         selectedMax,
         brokenMax,
         altMax,
-        sensitiveHint,
-        secretMarker,
-        safeWords,
+        fieldTerms,
         errorDocument,
         scope,
         frames,
@@ -1021,8 +1038,12 @@ export async function readDomSummary(
         // LLM. The screenshot path masks password/secret/card inputs; this
         // text path must too, or a typed password/OTP/token/server-reflected
         // secret leaks even with --redact-inputs on.
-        const SENSITIVE_HINT = new RegExp(sensitiveHint, "i");
-        const SAFE_WORDS = new RegExp(safeWords, "gi");
+        const SENSITIVE_HINT = new RegExp(fieldTerms.hint, "i");
+        const SAFE_WORDS = new RegExp(fieldTerms.safeWords, "gi");
+        // The `<label>` elements of each field, found in one pass when the
+        // first one is needed: `labels` of a field looks through the whole
+        // page each time.
+        let labelsOf: Map<Element, Element[]> | null = null;
         for (const el of controls) {
           if (!usable.has(el)) continue;
           totalInteractive++;
@@ -1042,8 +1063,27 @@ export async function readDomSummary(
               absHref = "";
             }
           }
-          // See SAFE_FIELD_WORDS. A loop, not a helper function: see the
-          // note on `__name` in src/core/recorder.ts.
+          // See SAFE_FIELD_WORDS and FIELD_TERMS. Loops, not helper
+          // functions: see the note on `__name` in src/core/recorder.ts.
+          let label = "";
+          if (el.matches(fieldTerms.labelled)) {
+            if (!labelsOf) {
+              labelsOf = new Map();
+              for (const tree of new Set([(scope?.getRootNode() ?? document) as ParentNode, ...shadows])) {
+                for (const one of Array.from(tree.querySelectorAll("label"))) {
+                  if (one.control) labelsOf.set(one.control, [...(labelsOf.get(one.control) ?? []), one]);
+                }
+              }
+            }
+            for (const by of [...(labelsOf.get(el) ?? []), ...(el.ariaLabelledByElements ?? [])]) {
+              const end = label.length + fieldTerms.labelMax;
+              const texts = document.createTreeWalker(by, NodeFilter.SHOW_TEXT);
+              while (label.length < end && texts.nextNode()) {
+                if (!texts.currentNode.parentElement?.closest(fieldTerms.notWords)) label += (texts.currentNode.nodeValue ?? "").replace(/\s+/g, " ");
+              }
+              label += " ";
+            }
+          }
           let namedSensitive = false;
           for (const raw of [
             el.getAttribute("name") ?? "",
@@ -1051,14 +1091,15 @@ export async function readDomSummary(
             el.getAttribute("autocomplete") ?? "",
             placeholder,
             ariaLabel,
+            label,
           ]) {
-            const split = raw.replace(/([a-z])([A-Z])/g, "$1\n$2").replace(SAFE_WORDS, "");
+            const split = raw.replace(/\s+/g, "_").replace(/([a-z])([A-Z])/g, "$1\n$2").replace(SAFE_WORDS, "");
             if (SENSITIVE_HINT.test(split.replace(/\n/g, "_")) || SENSITIVE_HINT.test(split.replace(/\n/g, ""))) {
               namedSensitive = true;
               break;
             }
           }
-          const isSensitiveField = type === "password" || type === "hidden" || namedSensitive || el.hasAttribute(secretMarker);
+          const isSensitiveField = type === "password" || type === "hidden" || namedSensitive || el.hasAttribute(fieldTerms.secretMarker);
           const isTickable = tag === "input" && (type === "checkbox" || type === "radio");
           const isMultiSelect = tag === "select" && (el as HTMLSelectElement).multiple;
           // An unticked checkbox with no `value` attribute still has the
@@ -1121,6 +1162,8 @@ export async function readDomSummary(
             options = select.options.length;
             fullText = isMultiSelect || isSensitiveField || !chosen ? "" : chosen.label || chosen.text;
           }
+          // The text in a <textarea> is the value it began with.
+          if (tag === "textarea" && isSensitiveField) fullText = "";
           fullText = fullText.trim().replace(/\s+/g, " ");
           // A field shows its value or placeholder, and an input button its
           // value (or the browser's own "Submit" or "Reset"): a title there
@@ -1510,9 +1553,7 @@ export async function readDomSummary(
         selectedMax: SELECTED_MAX,
         brokenMax: BROKEN_IMAGES_MAX,
         altMax: ALT_TEXT_MAX,
-        sensitiveHint: SENSITIVE_FIELD_HINT,
-        secretMarker: SECRET_FIELD_MARKER,
-        safeWords: SAFE_FIELD_WORDS,
+        fieldTerms: FIELD_TERMS,
         errorDocument: ERROR_DOCUMENT.source,
         minFontPx: MIN_FONT_PX,
         minContrast: MIN_CONTRAST,

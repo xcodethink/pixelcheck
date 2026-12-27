@@ -704,6 +704,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Password fields in closed shadow roots are masked in screenshots** in
   Chromium. The masking worked through the page's DOM, which cannot get into
   one; those fields are now found through the browser's developer protocol.
+- **A field that only its label tells to be secret is hidden.** `Card number`
+  in a `<label>`, or in what `aria-labelledby` names, now counts as the
+  field's own name does: the value is hidden in the page summary, masked in
+  screenshots and an environment variable in a saved test. So does a name of
+  several words, such as the placeholder `Verification code`, and the list
+  has the names of one-time and confirmation codes and of an IBAN. A text
+  area with such a name no longer shows the text it began with. Any field
+  whose label has a word such as `card`, `token` or `session` in it is hidden
+  too.
 
 ### Known limits
 
