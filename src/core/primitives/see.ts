@@ -36,6 +36,7 @@ import { DEFAULT_MODELS } from "../models.js";
 import { launchAndOpenPage } from "../browser/open-page.js";
 import { findPageProblem, type PageProblem } from "../block-page.js";
 import { throwIfCallCancelled } from "../call-scope.js";
+import { Downloads, type DownloadReport } from "../downloads.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { domResult, readDomSummary, type DomResult } from "../../agent/dom-summary.js";
@@ -252,6 +253,10 @@ export interface SeeResult extends SimulationReport {
   may_still_be_loading?: boolean;
   /** A CAPTCHA, a check of the browser or a refusal in place of the page asked for, or a blank page and why. Absent for an ordinary page. */
   page_problem?: PageProblem;
+  /** File names of the downloads that started, at most five. No file is saved. */
+  downloads?: string[];
+  /** What a caller should know of how the page opened, or of its downloads. */
+  warning?: string;
   note: string | null;
   /** Set only in an MCP reply to a call with a goal that no model answered. */
   goal_for_caller?: string;
@@ -312,6 +317,8 @@ export type OpenFn = (cfg: {
   page: Page;
   /** False when the settle step ran out of time. Absent when it did not run. */
   settled?: boolean;
+  /** What the caller should know of how the page opened. */
+  warning?: string;
   consoleErrors: ConsoleError[];
   /** Optional WhiteboxCollector attached on `defaultOpen`. Test seams
    *  may omit it; the see primitive then skips diagnostics. (ADR-034) */
@@ -453,6 +460,9 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
    *  inner try, surfaced on the result if collection succeeded. */
   let diagnostics: SeeResult["diagnostics"] = undefined;
   let context: BrowserContext | undefined;
+  const downloads = new Downloads();
+  let started: DownloadReport | undefined;
+  let openedWarning: string | undefined;
 
   try {
     const open = opts._open ?? defaultOpen;
@@ -472,6 +482,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
       offline: opts.offline,
       onPage: (page) => {
         context = page.context();
+        downloads.listen(page);
       },
     });
     mayStillBeLoading = opened.settled === false;
@@ -659,6 +670,8 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
         consoleErrors: opened.consoleErrors,
         network: diagnostics?.network,
       });
+      started = downloads.taken();
+      openedWarning = opened.warning;
     } finally {
       await opened.close().catch(() => {});
     }
@@ -680,9 +693,12 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
       { err: errorMsg, url: opts.url, runDir },
       "see: navigation failed",
     );
+  } finally {
+    downloads.stop();
   }
 
   const durationMs = Date.now() - t0;
+  const warning = [openedWarning, started?.warning].filter(Boolean).join(" ");
   return {
     schema_version: RESULT_SCHEMA_VERSION,
     url_input: opts.url,
@@ -702,6 +718,8 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
     ...(context ? takeSimulation(context) : {}),
     ...(mayStillBeLoading ? { may_still_be_loading: true } : {}),
     ...(pageProblem ? { page_problem: pageProblem } : {}),
+    ...(started ? { downloads: started.downloads } : {}),
+    ...(warning ? { warning } : {}),
     note,
     ...(visualState ? { visual_state: visualState } : {}),
     ...(keyElements?.length ? { key_elements: keyElements } : {}),

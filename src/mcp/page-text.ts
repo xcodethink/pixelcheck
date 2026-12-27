@@ -115,7 +115,7 @@ function consoleEntrySource(entry: Record<string, unknown>): string | undefined 
  * console entry's with that of the address it names, see
  * `consoleEntrySource`):
  *   - what the page wrote: `title`, `dom.headings`, `dom.summary`,
- *     `dom.text_excerpt`, the list of `refs`, each console message's text and location, the
+ *     `dom.text_excerpt`, the list of `refs`, the names of `downloads`, each console message's text and location, the
  *     value a `fill` step read back from its field, the address a step of
  *     `act` led to (`navigated_to`), what its steps tell of dialogs, tabs,
  *     options, controls and downloads (a tab's with its own origin), the title and text of every popup, each cookie's name (and its path, unless that is short
@@ -179,6 +179,8 @@ function markCapture(capture: Record<string, unknown>, source: string, marker: P
   const quotes = (text: unknown): unknown => (typeof text === "string" ? markQuotes(text, (s) => marker.wrap(s, source)) : text);
 
   capture.title = wrap(capture.title);
+  // The names the page gave the files it started to download.
+  if (Array.isArray(capture.downloads)) capture.downloads = capture.downloads.map((name) => wrap(name));
   // What a request to judge the page gives to read.
   for (const key of ["page_text", "measurements"]) {
     if (typeof capture[key] === "string") capture[key] = wrap(capture[key]);

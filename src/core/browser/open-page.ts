@@ -32,6 +32,7 @@ import { gotoChecked, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor, registerGuard, startScopedGuardProxy } from "../net-guard/scope.js";
 import { withinReadLimit } from "../page-read-limit.js";
 import { settleAfterLoad, settleAfterStep, trackRequests, type RequestTracker } from "../page-settle.js";
+import { isUnfinished } from "../unfinished-page.js";
 import type { WaitFor } from "../primitives/see.js";
 import type { ConsoleError } from "../types.js";
 import { listenForConsoleErrors, newConsoleErrorLog } from "../console-errors.js";
@@ -62,6 +63,8 @@ export interface OpenedPage {
   page: Page;
   /** False when the settle step ran out of time. Absent when it did not run. */
   settled?: boolean;
+  /** What the caller should know of how the page opened. */
+  warning?: string;
   consoleErrors: ConsoleError[];
   whitebox: WhiteboxCollector;
   performance: PerformanceSignalCollector;
@@ -163,13 +166,14 @@ async function openGuardedPage(
   cfg.onPage?.(page);
 
   const { consoleErrors, whitebox, performance } = await watchPage(context, page, cfg.networkProfile);
-  let settled = await load(page, cfg);
-  if (cfg.offline) settled = await cutOff(page, settled);
+  const { warning, ...loaded } = await load(page, cfg);
+  const settled = cfg.offline ? await cutOff(page, loaded.settled) : loaded.settled;
 
   return {
     context,
     page,
     ...(settled === undefined ? {} : { settled }),
+    ...(warning === undefined ? {} : { warning }),
     consoleErrors,
     whitebox,
     performance,
@@ -221,15 +225,16 @@ async function watchPage(context: BrowserContext, page: Page, networkProfile: st
   }
 }
 
-/** Open `cfg.url` in `page` and wait for it. Returns whether it settled, or undefined when that was not asked for. */
-async function load(page: Page, cfg: OpenPageConfig): Promise<boolean | undefined> {
+/** Open `cfg.url` in `page` and wait for it. `settled` is undefined when that was not asked for. */
+async function load(page: Page, cfg: OpenPageConfig): Promise<Pick<OpenedPage, "settled" | "warning">> {
   // Counted from before the navigation, so a request the page sends while
   // it loads holds the settle step until it finishes.
   const requests = cfg.settle ? trackRequests(page) : undefined;
   let settled: boolean | undefined;
+  let warning: string | undefined;
   try {
     const limits = { timeout: cfg.timeoutMs, ...endsWithCall() };
-    await gotoChecked(page, cfg.url, { waitUntil: navigationWaitUntil(cfg.waitFor), ...limits });
+    await gotoChecked(page, cfg.url, { waitUntil: navigationWaitUntil(cfg.waitFor), ...limits }, (told) => (warning = told));
     if (typeof cfg.waitFor === "object" && cfg.waitFor.type === "selector") {
       await page.waitForSelector(cfg.waitFor.selector, limits);
     }
@@ -246,7 +251,7 @@ async function load(page: Page, cfg: OpenPageConfig): Promise<boolean | undefine
   }
   // The page may have sent the browser somewhere the guard refuses while it settled.
   await throwIfGuardRefused(page);
-  return settled;
+  return { settled, warning };
 }
 
 /** The same for the document `page` already holds. */
@@ -256,7 +261,8 @@ async function waitForOpenPage(page: Page, cfg: OpenPageConfig, requests: Reques
   let settled: boolean | undefined;
   if (cfg.settle) settled = await settleAfterStep(page, requests);
   else if (typeof waitFor === "object") await page.waitForSelector(waitFor.selector, limits);
-  else await page.waitForLoadState(waitFor, limits);
+  // One whose loading was given up is as far as it gets, but for its network.
+  else if (waitFor === "networkidle" || !(await isUnfinished(page))) await page.waitForLoadState(waitFor, limits);
   await throwIfGuardRefused(page);
   return settled;
 }
@@ -320,6 +326,7 @@ export async function openPageInSession(
     // A page that is to load first needs the connection until it has.
     if (cfg.offline === false || (cfg.offline && !stay)) await withinReadLimit(setOffline(context, false), "taking it back online");
     let settled: boolean | undefined;
+    let warning: string | undefined;
     if (stay) {
       const requests = trackRequests(page, { navigations: true });
       try {
@@ -329,7 +336,7 @@ export async function openPageInSession(
       }
     } else {
       beginChainFor(page, cfg.url);
-      settled = await load(page, cfg);
+      ({ settled, warning } = await load(page, cfg));
     }
     if (cfg.offline) settled = await cutOff(page, settled);
     const { consoleErrors, whitebox, performance } = watch;
@@ -337,6 +344,7 @@ export async function openPageInSession(
       context,
       page,
       ...(settled === undefined ? {} : { settled }),
+      ...(warning === undefined ? {} : { warning }),
       consoleErrors,
       whitebox,
       performance,

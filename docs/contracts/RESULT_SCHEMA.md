@@ -180,6 +180,17 @@ was given; an explicit value (`load`, `domcontentloaded`, `networkidle`, a
 selector) is used exactly as before, with no settle step. To wait for a
 specific element, pass it as `wait_for`.
 
+A page can go elsewhere before it has loaded, to a file that the browser
+downloads or to an address that answers 204 No Content or 205 Reset Content.
+It then stays where it is and never finishes loading, so the call shows it as
+it was then and does not wait, unless `wait_for` is `networkidle`. On
+`SeeResult`, `downloads` names the files that the page started to download,
+before or after it had loaded, and `warning` says what happened. In `act`
+both are in the `output` of a step: the first one for the address of the
+call, or the `goto` step. `extract`, `judge`, `compare` and `diagnose` read
+the page as it is and name neither. An address that itself answers 204 or
+205 has no page, and the call fails and says so.
+
 In `act`, a step that acts on the page (`click`, `fill`, `fill_secret`, `press`, `select`,
 `upload`, `drag`, `back`, `offline`, a natural-language step, a `tab` step
 that switches or closes) is waited for in the same way, up to 3 seconds, when the page is captured next: before a
@@ -515,7 +526,7 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare`,
   `dom.text_excerpt`, the console messages and their locations, the title
   and text of each popup, `navigated_to` on a step, and in a step's `output`
   the `message` of each dialog, the title and address of each tab (with that
-  tab's origin), `downloads`, `selected` and `options`, the `url` of each entry
+  tab's origin), `downloads` (also those of `see`), `selected` and `options`, the `url` of each entry
   of `diagnostics.failures`,
   storage keys, cookie names, and cookie paths other than short plain ones
   such as `/` or `/app` (letters, digits, `/`, `_` and `-`). The origin is
@@ -624,8 +635,8 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   reply before they are done" above), values and
   optional fields: `error_code` on `see` and `act` results and on an `act`
   step, `summary`, `failures` and
-  `file` in `diagnostics`, `inline_image` and `goal_for_caller` on
-  `SeeResult`, `navigated_to` on an `act` step, `horizontal_scrollable` in
+  `file` in `diagnostics`, `inline_image`, `goal_for_caller`, `downloads` and
+  `warning` on `SeeResult`, `navigated_to` on an `act` step, `horizontal_scrollable` in
   `layout`, `not_scored` on `JudgeResult`, `CompareResult` and visual
   scoring, `judged_by` and `not_scored` on audits, `first_side` and the mode `single_pass` on `CompareResult`,
   `dropped_findings` on `DiagnoseResult` and `lcp_breakdown` in its

@@ -84,6 +84,12 @@ beforeAll(async () => {
       return;
     }
     const s = `http://127.0.0.1:${SECRET}`;
+    if (req.url === "/fetches") {
+      // Goes for a file while its picture still loads.
+      const go = `<script>setTimeout(() => { location.href = "${s}/file.csv"; }, 200)</script>`;
+      res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>Fetches</title><h1>Fetches</h1><img src="/slow.png">${go}`);
+      return;
+    }
     res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><title>Guard page</title>
 <h1>Guard page</h1>
 <img src="/ok.png">
@@ -179,6 +185,23 @@ describe.each([
       });
       expect(secretHits).toEqual([]);
       expect(r.text).toContain(`- http://127.0.0.1:${SECRET} (`);
+    }, 90_000);
+
+    it("says that it refused the file a page went for before it had loaded, not that the page stayed", async () => {
+      secretHits.length = 0;
+      const url = `http://site.test:${PAGE}/fetches`;
+      const refused = `Could not open ${url}: PixelCheck's network guard refused http://127.0.0.1:${SECRET} (this machine (loopback)), so there is no page to read.`;
+      const replies = await Promise.all([
+        call("see", { url }),
+        call("act", { url, steps: [{ type: "wait", ms: 10 }] }),
+        call("act", { url: `http://site.test:${PAGE}/ok.png`, steps: [{ type: "goto", url }] }),
+      ]);
+      for (const r of replies) {
+        expect(r.isError, r.text).toBe(true);
+        expect(r.text).toContain(refused);
+        expect(r.text).not.toMatch(/download|It stayed as it was/);
+      }
+      expect(secretHits).toEqual([]);
     }, 90_000);
 
     it("refuses a URL whose name resolves to a private address before starting a browser", async () => {

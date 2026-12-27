@@ -431,6 +431,15 @@
           ],
           "additionalProperties": false
         },
+        "downloads": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "warning": {
+          "type": "string"
+        },
         "note": {
           "type": [
             "string",
