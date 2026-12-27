@@ -533,6 +533,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a status that does not exist. They no longer pass. A screenshot that
   could not be compared with its baseline is a warning of the run. The
   `error` a `custom` step returns is in the report.
+- **Three settings of a check had no effect, and now have.** `exclude` of
+  `assert_a11y` leaves out the elements it names. `timeout` of `assert_dom` is
+  how long the check waits for all it expects before it fails. `dimensions` of
+  `assert_visual` is what the critic scores in that step, in place of the
+  scenario's `scoring_dimensions`; how scores are worked out is as before.
+  `timeout` on a step that does not read it is a warning. See
+  [MIGRATION.md](MIGRATION.md#scenarios-and-personas).
 - **A `custom` step finds its file.** A relative `handler` was looked up in
   PixelCheck's own folder, so the example in the guide could not work. It is
   now seen from the folder of the scenario file. An absolute path works on

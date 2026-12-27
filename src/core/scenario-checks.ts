@@ -26,6 +26,9 @@ const LIMITS: Record<string, string[]> = {
   interaction: ["must_change", "url_must_change", "title_must_change", "interactive_must_change", "min_text_length_delta"],
 };
 
+/** The steps that read `timeout`. */
+const TIMED = ["visit", "wait_for", "assert_dom", "custom"];
+
 /** The problems of a scenario file's content, as it was parsed and before the schema reads it. */
 export function scenarioProblems(scenario: unknown): { errors: string[]; warnings: string[] } {
   const errors: string[] = [];
@@ -45,6 +48,9 @@ export function scenarioProblems(scenario: unknown): { errors: string[]; warning
     const type = String(step.type);
     const fields = STEP_FIELDS.get(type);
     if (!fields) return;
+    if (step.timeout !== undefined && !TIMED.includes(type)) {
+      warnings.push(`${place}: \`timeout\` has no effect on ${type}.${type === "check_email" ? " Use `wait_seconds`." : ""}`);
+    }
     if (/^(assert|check)_/.test(type)) {
       refuseUnknown(step, fields, place, type);
       if (type === "assert_dom") refuseUnknown(step.expected, DOM_EXPECTED, place, type, "expected.");

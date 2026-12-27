@@ -708,6 +708,8 @@ async function handleAssertVisual(
       persona: ctx.persona,
       scenario: ctx.scenario,
       instruction,
+      // A step the agent's model wrote is scored like the rest of its run.
+      dimensions: origin === "scenario" && step.dimensions?.length ? step.dimensions : ctx.scenario.scoring_dimensions,
       imageBuffers,
       stepId: step.id,
     });
@@ -770,14 +772,35 @@ async function handleAssertDom(
   step: Extract<Step, { type: "assert_dom" }>,
   ctx: StepContext,
 ): Promise<Partial<StepResult>> {
-  const locator = ctx.page.locator(step.selector);
+  const deadline = step.timeout === undefined ? undefined : Date.now() + step.timeout;
+  for (;;) {
+    const left = deadline === undefined ? undefined : Math.max(0, deadline - Date.now());
+    const failures = await domFailures(step, ctx.page).catch((err: unknown) => {
+      // A new page is on its way, and the check has time to see it.
+      if (left && /context was destroyed|navigat/i.test(String(err))) return ["the page was being replaced"];
+      throw err;
+    });
+    if (failures.length === 0) return { status: "pass" };
+    if (!left) throw new Error(`assert_dom failed: ${failures.join("; ")}${deadline === undefined ? "" : ` (waited ${step.timeout} ms)`}`);
+    await ctx.page.waitForTimeout(Math.min(100, left));
+  }
+}
+
+/** What the page does not have of all that the step expects. */
+async function domFailures(step: Extract<Step, { type: "assert_dom" }>, page: Page): Promise<string[]> {
+  const locator = page.locator(step.selector);
   const expected = step.expected ?? {};
   const failures: string[] = [];
 
-  // textContent() waits for an element that is not there yet. The two others
-  // do not, and throw for a selector the browser cannot read.
+  // textContent() waits for an element that is not there yet, so a check that
+  // looks again itself asks for the text only once the element is there. The
+  // two others do not wait, and throw for a selector the browser cannot read.
+  const readText = async () => {
+    if (step.timeout === undefined) return locator.first().textContent();
+    return (await locator.count()) > 0 ? locator.first().textContent({ timeout: 1_000 }) : null;
+  };
   const isVisible = expected.visible === undefined ? undefined : await locator.first().isVisible();
-  const text = expected.text_contains === undefined ? undefined : await locator.first().textContent().catch(() => null);
+  const text = expected.text_contains === undefined ? undefined : await readText().catch(() => null);
   const count = await locator.count();
   if (count === 0 && expected.count === undefined && expected.visible !== false) {
     failures.push(`nothing on the page matches ${JSON.stringify(step.selector)}`);
@@ -788,11 +811,7 @@ async function handleAssertDom(
     }
     if (expected.count !== undefined && count !== expected.count) failures.push(`expected count ${expected.count}, got ${count}`);
   }
-
-  if (failures.length > 0) {
-    throw new Error(`assert_dom failed: ${failures.join("; ")}`);
-  }
-  return { status: "pass" };
+  return failures;
 }
 
 /**
@@ -856,12 +875,9 @@ async function handleAssertA11y(
         const axe = (window as any).axe;
         if (!axe) throw new Error("axe-core not available after injection");
 
-        return axe.run(document, {
+        return axe.run(runOpts.exclude.length > 0 ? { exclude: runOpts.exclude } : document, {
           runOnly: { type: "tag", values: runOpts.tags },
           resultTypes: ["violations", "passes", "incomplete"],
-          ...(runOpts.exclude.length > 0
-            ? { exclude: runOpts.exclude.map((s: string) => [s]) }
-            : {}),
         });
       },
       { tags: axeTags, exclude },
@@ -1089,16 +1105,19 @@ async function maybeDiff(
 }
 
 /**
- * Steps the outer retry does not re-run, since a failed attempt may have
- * acted on the page: `act` (its own fallback cascade is its recovery),
- * `computer_use`, `custom`, and `assert_visual` with `critical_review`.
+ * Steps the outer retry does not re-run. A failed attempt may have acted on
+ * the page: `act` (its own fallback cascade is its recovery), `computer_use`,
+ * `custom`, and `assert_visual` with `critical_review`. Or it has already
+ * looked again and again for as long as it was given: `assert_dom` with a
+ * `timeout`.
  */
 function runsOnce(step: Step): boolean {
   return (
     step.type === "act" ||
     step.type === "computer_use" ||
     step.type === "custom" ||
-    (step.type === "assert_visual" && step.critical_review)
+    (step.type === "assert_visual" && step.critical_review) ||
+    (step.type === "assert_dom" && step.timeout !== undefined)
   );
 }
 

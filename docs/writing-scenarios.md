@@ -63,8 +63,8 @@ them stops before any browser opens. A `custom` step gets the component as
   description: Optional human note
   critical: false                   # if true, fail aborts the scenario
   critical_review: false            # if true, escalate critic to Computer Use second pass
-  retry: 2                          # 0..5, exponential backoff; ignored (0) for act, computer_use, custom, and assert_visual with critical_review
-  timeout: 15000                    # per-step timeout in ms (overrides default)
+  retry: 2                          # 0..5, exponential backoff; ignored (0) for act, computer_use, custom, assert_visual with critical_review, and assert_dom with timeout
+  timeout: 15000                    # in ms, on visit (default 30000), wait_for (15000) and assert_dom (none); a custom handler can read it
   fallback: computer_use            # what to do on terminal failure: computer_use | skip | fail
 ```
 
@@ -78,6 +78,7 @@ them stops before any browser opens. A `custom` step gets the component as
     visible: true                   # or false: hidden, or not on the page
     text_contains: USD              # in the first match
     count: 3                        # exactly; 0 for none
+  timeout: 5000                     # optional: wait up to 5 s for all of this, then fail
 ```
 
 A field that a check does not have is an error when the file is loaded, since
@@ -187,6 +188,10 @@ somewhere. Read the scenario, or run it with only the variables it needs in the
 environment.
 
 ## Example: critical visual assertion with escalation
+
+`dimensions` is what the critic scores in this step. Without it, the
+scenario's `scoring_dimensions` are used. Here any name is allowed. In the
+report, each dimension is the average of the checks that scored it.
 
 ```yaml
 - id: rate-checkout

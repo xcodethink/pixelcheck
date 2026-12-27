@@ -122,6 +122,15 @@ do but update and restart the client. What follows matters if you
 
   Every other scenario loads as before. Where a dropped field changes what is
   tested, such as `expected` on an `act` step, the run prints a warning.
+- **Three settings that did nothing in 4.0.x now work.** Look at them if your
+  scenarios have them:
+  - `exclude` in `assert_a11y`: what it names is no longer checked, so there
+    can be fewer violations and a higher score.
+  - `timeout` in `assert_dom`: the check waits up to that long, once, and
+    `retry` is not used. Without it, nothing changes.
+  - `dimensions` in `assert_visual`: the critic scores these in that step.
+    Before, it scored the scenario's `scoring_dimensions` in every step. To
+    keep that, remove `dimensions`.
 - **Your `personas/` folder no longer hides the bundled personas.** If a
   scenario's `applies_to` names a bundled persona that your folder does not
   have, the scenario was skipped for it and now runs. Remove the id from
