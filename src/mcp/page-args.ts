@@ -97,3 +97,6 @@ export const CRITERIA_ITEMS = {
   properties: { id: { type: "string" }, label: { type: "string" }, description: { type: "string" } },
   required: ["id", "label", "description"],
 } as const;
+
+/** The same in a few words, for the tools next to `judge`. */
+export const CRITERIA_SHOWN = { type: "array", description: "Your own criteria: [{id, label, description}].", items: { type: "object" } } as const;

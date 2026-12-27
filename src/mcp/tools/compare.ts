@@ -49,7 +49,7 @@ import { stampedTextResult, type ToolContent, type ToolResult } from "../result.
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { loadPersonaHints, withPersonaNotice, personaArg } from "../helpers.js";
-import { DESCRIBED_IN, undescribedArgs, CAPTURE_ARG, CONTENT_ARGS, CRITERIA_ITEMS, HEADLESS_ARG, LOADING_ARGS, MODEL_ARG, VIEWER_ARGS } from "../page-args.js";
+import { DESCRIBED_IN, undescribedArgs, CAPTURE_ARG, CONTENT_ARGS, CRITERIA_ITEMS, CRITERIA_SHOWN, HEADLESS_ARG, LOADING_ARGS, MODEL_ARG, VIEWER_ARGS } from "../page-args.js";
 import type { ToolDefinition } from "../registry.js";
 
 /** One page of the two. */
@@ -62,14 +62,11 @@ const SIDE = {
   },
 };
 
-/** The second page takes what the first does, which says it. */
-const OTHER_SIDE = { ...undescribedArgs({ side: SIDE }).side, description: "The other page, as `a`." };
-
 const inputSchema = {
   type: "object",
   properties: {
     a: SIDE,
-    b: OTHER_SIDE,
+    b: SIDE,
     mode: {
       type: "string",
       enum: ["double_blind", "fast"],
@@ -250,8 +247,9 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
 export const compareTool: ToolDefinition<ToolContent> = {
   name: "compare",
   description:
-    "Compare two pages by a rubric: scores and a winner (a, b or tie) per criterion with a reason, the overall winner and the main difference. No API key: you are the judge. The reply (status awaiting_judgement) shows both pages, in random order, with the criteria and an answer_format; look, then tell your user, or call again with judgement_id and answer to have the winners worked out from your scores, and saved. With ANTHROPIC_API_KEY a vision model judges, each side alone too." +
+    "Compare two pages by a rubric: scores and a winner (a, b or tie) per criterion with a reason, the overall winner and the main difference. No API key: you are the judge. The reply (status awaiting_judgement) shows both pages, in random order, with the criteria and an answer_format; look, then tell your user, or call again with judgement_id and answer to have the winners worked out from your scores, and saved. With ANTHROPIC_API_KEY a vision model judges." +
     DESCRIBED_IN("see", "judge"),
+  shownArgs: { b: { type: "object", description: "The other page, as `a`." }, custom_criteria: CRITERIA_SHOWN },
   kind: "primitive",
   resultSchema: "CompareResult",
   cacheable: false,

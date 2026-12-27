@@ -119,7 +119,7 @@ export const stepShape = {
     },
     to_bottom: {
       type: "boolean",
-      description: "[scroll] To the bottom instead.",
+      description: "[scroll] To the end.",
     },
     index: {
       ...ONE_OR_SEVERAL("number"),
@@ -151,7 +151,7 @@ export const stepShape = {
     instruction: {
       type: "string",
       description:
-        "[act] In words, e.g. 'Click Sign up in the navigation'.",
+        "[act] E.g. 'Click Sign up in the navigation'.",
     },
     goal: {
       type: "string",
@@ -507,7 +507,7 @@ function refuseStagehand(steps: ActStep[], engine: unknown): void {
 export const actTool: ToolDefinition<ToolContent> = {
   name: "act",
   description:
-    "Open a URL and run steps on the page, such as click, fill, select, upload, drag, tab and screenshot. Returns each step's status, then the page as `see` does. Fixed steps need no API key. Two need ANTHROPIC_API_KEY: `act`, an instruction in words, which also needs `pixelcheck install agent`, and `note`, a question to a vision model. A call keeps no cookies, logins or page state, unless it names a `session`." +
+    "Open a URL and run steps on the page, such as click, fill, upload and screenshot. Returns each step's status, then the page as `see` does. Fixed steps need no API key. Two need ANTHROPIC_API_KEY: `act`, an instruction in words, which also needs `pixelcheck install agent`, and `note`, a question to a vision model. A call keeps no cookies, logins or page state, unless it names a `session`." +
     DESCRIBED_IN("see"),
   kind: "primitive",
   resultSchema: "ActResult",

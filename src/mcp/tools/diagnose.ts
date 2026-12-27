@@ -54,7 +54,7 @@ import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { markPageText } from "../page-text.js";
 import { loadPersonaHints, withPersonaNotice } from "../helpers.js";
-import { DESCRIBED_IN, undescribedArgs, CACHE_ARGS, CRITERIA_ITEMS, HEADLESS_ARG, LOADING_ARGS, MODEL_ARG, VIEWER_ARGS } from "../page-args.js";
+import { DESCRIBED_IN, undescribedArgs, CACHE_ARGS, CRITERIA_ITEMS, CRITERIA_SHOWN, HEADLESS_ARG, LOADING_ARGS, MODEL_ARG, VIEWER_ARGS } from "../page-args.js";
 import type { ToolDefinition } from "../registry.js";
 
 const inputSchema = {
@@ -69,7 +69,7 @@ const inputSchema = {
       description: "For its looks: as `rubrics` in `judge`.",
       items: { type: "string", enum: ["aesthetic", "dark_pattern", "custom"] },
     },
-    visual_custom_criteria: { type: "array", description: "For its looks: your own criteria, as in `judge`.", items: CRITERIA_ITEMS },
+    visual_custom_criteria: { type: "array", items: CRITERIA_ITEMS },
     visual_model: { type: "string", description: "For its looks. Default: `model`." },
     ...WAIT_ARG,
   },
@@ -172,6 +172,7 @@ export const diagnoseTool: ToolDefinition<ToolContent> = {
   description:
     "Find what is wrong with one page, why, and how to fix it: findings with severity, evidence and the standard they break (Core Web Vitals, WCAG, OWASP, GDPR), from its speed, network, cookies, storage and looks, and a health score from 0 to 100. Loads the page 3 times, to time it. No API key: you are the judge. The reply (status awaiting_judgement) has the images, the measurements and an answer_format; look, then tell your user, or call again with judgement_id and answer to have it checked, scored and saved. With ANTHROPIC_API_KEY a vision model judges." +
     DESCRIBED_IN("see", "judge"),
+  shownArgs: { visual_custom_criteria: { ...CRITERIA_SHOWN, description: `For its looks. ${CRITERIA_SHOWN.description}` } },
   kind: "preset",
   resultSchema: "DiagnoseResult",
   cacheable: true,

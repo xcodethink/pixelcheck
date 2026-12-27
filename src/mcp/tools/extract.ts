@@ -70,7 +70,7 @@ const inputSchema = {
         'JSON Schema of the data, root type "object". Read: type, properties, required, items, enum, description, nullable; oneOf, anyOf, allOf, not, $ref and const are refused. Without it `data` is {extraction: string}, by `instruction`.',
       additionalProperties: true,
     },
-    instruction: { type: "string", description: "What to find, in words. Default: from the schema's top-level fields." },
+    instruction: { type: "string", description: "What to find. Default: from the schema's top-level fields." },
     selector: { type: "string", description: "Read only this part, e.g. `main`." },
     ...undescribedArgs({ ...JUDGEMENT_ARGS, model: MODEL_ARG }),
     ...undescribedArgs({ ...VIEWER_ARGS, ...LOADING_ARGS, ...CONTENT_ARGS, ...CACHE_ARGS }),

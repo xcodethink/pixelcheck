@@ -41,13 +41,13 @@ const inputSchema = {
       type: "array",
       items: { type: "string" },
       description:
-        "What must hold for the goal to be met, in words.",
+        "What must hold for the goal to be met.",
     },
     max_actions: {
       type: "integer",
       minimum: 1,
       maximum: MAX_EXPLORE_ACTIONS,
-      description: "The most actions. Default 30.",
+      description: "Default 30.",
     },
     ...undescribedArgs({ persona: { type: "string" }, budget_usd: BUDGET_ARG, ...AUDIT_ARGS, ...WAIT_ARG }),
   },

@@ -35,7 +35,7 @@ const inputSchema = {
     persona: {
       type: "string",
       description:
-        "Id from list_personas. Without one, or for an unknown id, a default is used; the reply says which.",
+        "Id from list_personas. Without one, or for an unknown id, a default; the reply says which.",
     },
     budget_usd: BUDGET_ARG,
     cost_mode: {

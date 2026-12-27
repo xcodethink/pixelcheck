@@ -39,7 +39,7 @@ export function toolAnnotations(
 
 /** The spec-compliant `Tool` shape sent in `tools/list`. */
 export function toMcpTool(
-  def: Pick<ToolDefinition, "name" | "description" | "inputSchema" | "sideEffects" | "annotations">,
+  def: Pick<ToolDefinition, "name" | "description" | "inputSchema" | "shownArgs" | "sideEffects" | "annotations">,
 ): {
   name: string;
   description: string;
@@ -49,7 +49,7 @@ export function toMcpTool(
   return {
     name: def.name,
     description: def.description,
-    inputSchema: def.inputSchema,
+    inputSchema: def.shownArgs ? { ...def.inputSchema, properties: { ...(def.inputSchema.properties as object), ...def.shownArgs } } : def.inputSchema,
     annotations: { ...toolAnnotations(def.sideEffects), ...def.annotations },
   };
 }

@@ -48,7 +48,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const listPersonasTool: ToolDefinition = {
   name: "list_personas",
   description:
-    "The personas: id, name, country, language, device, payment tier, locale and viewport. Those in personas_dir (default ./personas) first, then the bundled ones. The ids are what `persona` takes in other tools.",
+    "The personas, with country, language, device, locale and viewport. Those in personas_dir (default ./personas) first, then the bundled ones. The ids are what `persona` takes in other tools.",
   kind: "meta",
   resultSchema: "ListPersonasResult",
   cacheable: false,

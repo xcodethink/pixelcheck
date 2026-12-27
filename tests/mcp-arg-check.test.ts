@@ -17,6 +17,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
+import { toMcpTool } from "../src/mcp/annotations.js";
 import { argNotice, argProblems, unmatchedNotice } from "../src/mcp/arg-check.js";
 import { ToolRegistry, type ToolDefinition } from "../src/mcp/registry.js";
 import type { ToolContent } from "../src/mcp/result.js";
@@ -174,6 +175,15 @@ describe("argProblems on the real tools", () => {
   it("says that audit_url ignores the scenario argument it no longer has", () => {
     expect(problems("audit_url", { url: "https://example.com", scenario: "scenarios/smoke.yaml" })).toEqual([
       "`scenario` is not a parameter of audit_url and was ignored.",
+    ]);
+  });
+
+  it("checks what clients are shown in fewer words as well", () => {
+    const shown = toMcpTool(real("compare")).inputSchema.properties as Record<string, unknown>;
+    expect(shown.b).toEqual({ type: "object", description: "The other page, as `a`." });
+    expect(problems("compare", { a: { url: "u" }, b: { url: "u", fullpage: true }, rubrics: ["custom"], custom_criteria: [{ id: "x", label: "X" }] })).toEqual([
+      expect.stringContaining("b.fullpage"),
+      expect.stringMatching(/custom_criteria.*description/),
     ]);
   });
 

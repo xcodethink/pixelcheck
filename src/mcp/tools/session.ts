@@ -26,7 +26,7 @@ const inputSchema = {
       type: "string",
       description: "Leave it out for all of this server.",
     },
-    profile: { type: "string", description: "For forget: the saved profile to delete." },
+    profile: { type: "string", description: "For forget." },
     folder: { type: "string", description: "For export: a new folder in the project. Default: one in ~/.pixelcheck/exports." },
   },
   required: ["action"],

@@ -139,6 +139,12 @@ export interface ToolDefinition<C extends ToolContent = TextContent> {
    * optionally `required`).
    */
   inputSchema: Record<string, unknown>;
+  /**
+   * Arguments that clients are shown in fewer words than `inputSchema` has,
+   * where those would repeat what stands next to them. A call is still
+   * checked against `inputSchema`.
+   */
+  shownArgs?: Record<string, Record<string, unknown>>;
   /** Discrimination for client UX and `list_capabilities`. */
   kind: ToolKind;
   /**
