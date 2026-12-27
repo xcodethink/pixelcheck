@@ -122,6 +122,10 @@ do but update and restart the client. What follows matters if you
 
   Every other scenario loads as before. Where a dropped field changes what is
   tested, such as `expected` on an `act` step, the run prints a warning.
+- **Your `personas/` folder no longer hides the bundled personas.** If a
+  scenario's `applies_to` names a bundled persona that your folder does not
+  have, the scenario was skipped for it and now runs. Remove the id from
+  `applies_to` if you do not want that.
 - **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
   letters, digits, `-`, `_` and `.`, and does not start with `.`. A file
   with another id does not load, and the error names the file. Change the

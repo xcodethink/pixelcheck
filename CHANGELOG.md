@@ -459,6 +459,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without `mode: autonomous`. A misplaced or misspelled field elsewhere is a
   warning. See
   [MIGRATION.md](MIGRATION.md#scenarios-and-personas).
+- **A project's `personas/` folder adds to the bundled personas**, and replaces
+  those with the same id. It used to hide all of them, so the starter scenario
+  of `pixelcheck init` ran as nobody once the folder existed. A bundled
+  persona is used only where a scenario or `--persona` names it. The run says
+  how many personas come from where.
 - **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
   letters, digits, `-`, `_` and `.`, and does not start with `.`. A persona
   or scenario file with another id does not load; the error names the file.
@@ -503,6 +508,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   issues found". The step and its error are now also in those, in
   `summary.md`, `audit.sarif`, the GitHub annotations, the interactive
   report, the log and the summary on the terminal.
+- **A run with nothing to run says why.** Instead of "Empty execution matrix"
+  it names the persona or scenario id that does not exist and the one that was
+  probably meant, or the personas each scenario applies to, a command that
+  works and the line to add. Such an id next to others that do exist is a
+  warning. A run in which no unit ran no longer exits 0.
 - **More checks that could not check say so.** `assert_dom` with
   `visible: false` passed for a selector the browser cannot read,
   `assert_visual` for a reply without a score or an issue, and a `custom` step

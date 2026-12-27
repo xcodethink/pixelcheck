@@ -13,7 +13,7 @@ import { writeHtmlReport, writeMarkdownSummary } from "../src/core/reporter.js";
 import { renderPdfHtml } from "../src/core/reporter-pdf.js";
 import { writeSpaReport } from "../src/core/reporter-spa.js";
 import { failedStepLines, stepProblems } from "../src/core/step-problems.js";
-import type { AuditRun, Issue, ScenarioRunResult, StepResult } from "../src/core/types.js";
+import { ProjectConfigSchema, type AuditRun, type Issue, type ScenarioRunResult, type StepResult } from "../src/core/types.js";
 
 const step = (over: Partial<StepResult>): StepResult => ({ step_id: "prices", step_type: "assert_dom", status: "fail", duration_ms: 1, retries_used: 0, ...over });
 const issue = (over: Partial<Issue>): Issue => ({ severity: "medium", description: "The footer is grey", recommendation: "Make it darker", ...over });
@@ -31,10 +31,11 @@ function audit(...results: ScenarioRunResult[]): AuditRun {
     schema_version: "1.0.0", run_id: "2026-01-01_000000_manual", project_name: "shop", base_url: "https://shop.example",
     started_at: "2026-01-01T00:00:00.000Z", finished_at: "2026-01-01T00:00:01.000Z", duration_ms: 1000, results,
     summary: {
-      total: results.length, pass: having("pass"), pass_with_issues: having("pass_with_issues"), fail: having("fail"),
+      planned: results.length, total: results.length, pass: having("pass"), pass_with_issues: having("pass_with_issues"), fail: having("fail"),
       total_cost_usd: 0, total_issues: results.flatMap((r) => r.issues).length, critical_issues: 0,
     },
     redact_patterns: ["hunter2"],
+    config: ProjectConfigSchema.parse({ project_name: "shop", base_url: "https://shop.example" }),
   };
 }
 const texts = (r: ScenarioRunResult) => stepProblems(r).map((p) => p.text);

@@ -52,3 +52,28 @@ describe("a scenario file with a field that is ignored", { timeout: SPAWN_TIMEOU
     expect(status).toBe(0);
   });
 });
+
+describe("which personas a project has", { timeout: SPAWN_TIMEOUT_MS }, () => {
+  const own = { id: "me", display_name: "Me", country: "US", language: "English", locale: "en-US", timezone: "UTC", device_class: "desktop", payment_tier: "free", mental_model: "a visitor" };
+
+  it("its own and the bundled ones, and the run says how many of each", () => {
+    const folder = project("own-personas", [{ id: "shop", applies_to: { personas: ["me", BUNDLED] }, steps }], [own]);
+    const { status, stdout } = pixelcheck("run", "--project", folder, "--dry-run", "--no-preflight");
+    expect(stdout).toMatch(/Personas loaded: 20 \(1 from .*own-personas[\\/]personas, 19 built in\)/);
+    expect(stdout).toContain(`  - shop × me\n  - shop × ${BUNDLED}\n`);
+    expect(status).toBe(0);
+  });
+
+  it("a persona the scenario does not apply to is answered with the command that works", () => {
+    const folder = project("not-applied", [{ id: "shop", applies_to: { personas: ["me"] }, steps }], [own]);
+    const { status, stderr } = pixelcheck("run", "--project", folder, "--persona", BUNDLED, "--dry-run");
+    expect(stderr).toContain('"shop" applies to me\nRun: pixelcheck run --project not-applied --dry-run --persona me\n');
+    expect(status).toBe(1);
+  });
+
+  it("`explore` names a persona that does not exist before it asks for a key", () => {
+    const { status, stderr } = pixelcheck("explore", "--url", "https://shop.example", "--goal", "Look", "--persona", "uk-english-powr-desktop");
+    expect(stderr).toContain(`No persona has the id "uk-english-powr-desktop". Did you mean "${BUNDLED}"?`);
+    expect(status).toBe(1);
+  });
+});
