@@ -37,6 +37,7 @@ import {
   buildRedactPatterns,
 } from "./secrets.js";
 import type { CriticResult } from "./critic.js";
+import { stepReason } from "./step-problems.js";
 import { BASELINE_CREATED, type DiffResult } from "./visual-diff.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 import { getCostGuard, withCostRun } from "./cost-guard.js";
@@ -693,11 +694,14 @@ async function runOne(
             {
               scenarioId: opts.scenario.id,
               stepId: step.id,
-              error: result.error ?? null,
+              error: stepReason(result) ?? null,
             },
             `critical step failed — aborting unit`,
           );
           break;
+        }
+        if (result.status === "fail" || result.status === "warn") {
+          log.warn({ scenarioId: opts.scenario.id, stepId: step.id, stepType: step.type, status: result.status, error: stepReason(result) ?? null }, "step did not pass");
         }
 
         // A skipped CRITICAL step means the user could not complete the action

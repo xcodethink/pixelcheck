@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AuditRun, ScenarioRunResult, Issue } from "./types.js";
+import type { AuditRun, ScenarioRunResult, Issue, StepResult } from "./types.js";
 import { redactDeep, buildRedactPatterns } from "./secrets.js";
 import { HistoryFileError, loadHistory, type HistoryEntry } from "./history.js";
 import { getLogger } from "./logger.js";
@@ -8,6 +8,7 @@ import { escapeHtml } from "./html-escape.js";
 import { isRunScored, isUnitScored, NOT_SCORED_TEXT } from "./unit-score.js";
 import { networkGuardLines } from "./net-guard/run-guard.js";
 import { reportLink } from "./report-links.js";
+import { stepProblems, stepReason } from "./step-problems.js";
 import { spaT } from "./reporter-spa-i18n.js";
 import { CALLER_TAG } from "./run-dir.js";
 
@@ -121,6 +122,11 @@ export function writeMarkdownSummary(
         );
         lines.push(`  - Recommendation: ${escapeMdCell(issue.recommendation)}`);
       }
+    }
+    const steps = stepProblems(r);
+    if (steps.length > 0) {
+      lines.push("", "**Steps that did not pass:**");
+      for (const s of steps) lines.push(`- [${s.status.toUpperCase()}] ${escapeMdCell(s.text)}`);
     }
     lines.push("");
   }
@@ -455,10 +461,14 @@ function renderUnit(r: ScenarioRunResult, runDir: string): string {
       </div>`,
     )
     .join("");
+  const reason = (s: StepResult) => {
+    const why = stepReason(s);
+    return why ? ` — ${escapeHtml(why)}` : "";
+  };
   const steps = r.steps
     .map(
       (s) =>
-        `<li><span class="st">${escapeHtml(s.status.toUpperCase())}</span> ${escapeHtml(s.step_id)} (${escapeHtml(s.step_type)}, ${s.duration_ms}ms${s.retries_used ? `, retries=${s.retries_used}` : ""}${s.execution_method && s.execution_method !== "stagehand" ? `, via=${escapeHtml(s.execution_method)}` : ""})${s.error ? ` — ${escapeHtml(s.error)}` : ""}</li>`,
+        `<li><span class="st">${escapeHtml(s.status.toUpperCase())}</span> ${escapeHtml(s.step_id)} (${escapeHtml(s.step_type)}, ${s.duration_ms}ms${s.retries_used ? `, retries=${s.retries_used}` : ""}${s.execution_method && s.execution_method !== "stagehand" ? `, via=${escapeHtml(s.execution_method)}` : ""})${reason(s)}</li>`,
     )
     .join("");
   const screenshots = r.steps

@@ -119,7 +119,7 @@ export async function executeStep(
     result = await withRetry(
       runOnce,
       { maxRetries, backoffMs: 1000, ...(noRerun ? { maxRetriesCeiling: 0 } : {}) },
-      step.type,
+      `${step.type} step "${step.id}"`,
       {
         onRetry: (_err, retryNumber) => {
           retriesUsed = retryNumber;

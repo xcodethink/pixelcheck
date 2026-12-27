@@ -22,6 +22,7 @@ import type { AuditRun, Issue } from "../core/types.js";
 import { WCAG_CATALOG, wcagHelpUrl, type WcagSuccessCriterion } from "../core/wcag.js";
 import { t, type Locale } from "../core/i18n.js";
 import { pixelcheckHome } from "../core/home-dir.js";
+import { stepProblems, type StepProblem } from "../core/step-problems.js";
 
 // ─────────────────────────────────────────────────────────────
 // Public types
@@ -64,6 +65,8 @@ export interface ExplainResult {
   matched_issues: ExplainedIssue[];
   related_issues: ExplainedIssue[];
   total_issues_in_report: number;
+  /** The steps that kept a unit from passing without leaving an issue. */
+  failed_steps: Array<Omit<StepProblem, "text"> & { scenario_id: string; persona_id: string }>;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -343,6 +346,9 @@ export function runExplain(query: string, audit: AuditRun): ExplainResult {
     matched_issues: matched,
     related_issues: related,
     total_issues_in_report: allFlat.length,
+    failed_steps: audit.results.flatMap((r) =>
+      stepProblems(r).map(({ step_id, step_type, status, reason }) => ({ scenario_id: r.scenario_id, persona_id: r.persona_id, step_id, step_type, status, reason })),
+    ),
   };
 }
 
@@ -369,7 +375,11 @@ export function renderExplainText(result: ExplainResult, locale: Locale = "en"):
   lines.push(`Total issues in report: ${result.total_issues_in_report}`);
   lines.push("");
 
+  const failedSteps = result.failed_steps.map((s) => `  [${s.status.toUpperCase()}] Step "${s.step_id}" (${s.step_type}): ${s.reason}\n    ${s.scenario_id} / ${s.persona_id}`);
+  if (failedSteps.length > 0) lines.push(`--- ${t("steps_not_passed", locale)} (${failedSteps.length}) ---`, "", ...failedSteps, "");
+
   if (result.matched_issues.length === 0) {
+    if (result.total_issues_in_report === 0 && failedSteps.length > 0) return lines;
     lines.push("No matching issues found.");
     lines.push("");
     if (result.total_issues_in_report === 0) {

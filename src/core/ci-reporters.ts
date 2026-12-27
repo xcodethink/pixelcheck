@@ -9,7 +9,8 @@
  *     CircleCI legacy reporters. One <testcase> per (scenario × persona);
  *     status="fail" emits <failure>, "pass_with_issues" emits <error>.
  *   - SARIF 2.1.0 (audit.sarif) — GitHub Security tab + Code Scanning
- *     (Advanced Security) + GitLab SAST. One result per issue, with
+ *     (Advanced Security) + GitLab SAST. One result per issue and per
+ *     step that did not pass without one, with
  *     severity-mapped `level`, ruleId derived from dimension, and
  *     properties carrying score/cost so downstream tools can filter.
  *   - JSONL (audit.jsonl) — one record per line for streaming consumers
@@ -33,6 +34,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { AuditRun, Issue, ScenarioRunResult } from "./types.js";
 import { redactDeep, buildRedactPatterns } from "./secrets.js";
 import { findWcagCriterion, wcagHelpUrl, wcagSarifRuleId } from "./wcag.js";
+import { stepProblems } from "./step-problems.js";
 import { getPackageVersion } from "./version.js";
 import { isUnitScored, NOT_SCORED_TEXT } from "./unit-score.js";
 
@@ -193,21 +195,40 @@ function summarizeIssuesForFailure(r: ScenarioRunResult): {
   summary: string;
   detail: string;
 } {
-  if (r.issues.length === 0) {
+  const steps = stepProblems(r);
+  if (r.issues.length === 0 && steps.length === 0) {
     return {
       summary: r.status === "fail" ? "Audit failed" : "Audit warned",
       detail: `Score: ${unitScoreText(r)}`,
     };
   }
-  const top = r.issues[0]!;
-  const summary = `[${top.severity.toUpperCase()}] ${top.description}`;
-  const detail = r.issues
-    .map(
-      (i, idx) =>
-        `${idx + 1}. [${i.severity.toUpperCase()}] ${i.description}\n   → ${i.recommendation}`,
-    )
+  // What failed the unit: a critical issue, then a failed step.
+  const top = r.issues.find((i) => i.severity === "critical") ?? (steps.some((s) => s.status === "fail") ? undefined : r.issues[0]);
+  const step = steps.find((s) => s.status === "fail") ?? steps[0];
+  const summary = top ? `[${top.severity.toUpperCase()}] ${top.description}` : (step?.text ?? "");
+  const detail = [
+    ...r.issues.map((i) => `[${i.severity.toUpperCase()}] ${i.description}\n   → ${i.recommendation}`),
+    ...steps.map((s) => s.text),
+  ]
+    .map((text, idx) => `${idx + 1}. ${text}`)
     .join("\n");
   return { summary, detail };
+}
+
+const FAILED_STEP = "failed_step";
+
+/** A unit's issues, and its steps that did not pass without one as issues, for formats that list one finding at a time. */
+function findingsOf(r: ScenarioRunResult): Issue[] {
+  return [
+    ...r.issues,
+    ...stepProblems(r).map((s): Issue => ({
+      severity: s.status === "fail" ? "high" : "medium",
+      step_id: s.step_id,
+      dimension: FAILED_STEP,
+      description: s.text,
+      recommendation: "Open audit.html for the screenshot of this step.",
+    })),
+  ];
 }
 
 function renderSystemOut(r: ScenarioRunResult): string {
@@ -346,7 +367,7 @@ export function renderSarif(audit: AuditRun, tool: SarifToolDriver = defaultTool
 
   for (const r of audit.results) {
     const locUri = `audit/${r.scenario_id}/${r.persona_id}`;
-    for (const issue of r.issues) {
+    for (const issue of findingsOf(r)) {
       const ruleId = ruleIdForIssue(issue);
       if (!ruleMap.has(ruleId)) {
         ruleMap.set(ruleId, buildRule(ruleId, issue));
@@ -365,7 +386,7 @@ export function renderSarif(audit: AuditRun, tool: SarifToolDriver = defaultTool
           },
         ],
         partialFingerprints: {
-          primaryLocationLineHash: fingerprint(ruleId, locUri, issue.description, seen),
+          primaryLocationLineHash: fingerprint(ruleId, locUri, findingKey(issue), seen),
         },
         properties: {
           severity: issue.severity,
@@ -405,6 +426,11 @@ export function renderSarif(audit: AuditRun, tool: SarifToolDriver = defaultTool
       },
     ],
   };
+}
+
+/** What stays the same when the finding is found again: of a step not its reason, which can hold a count or a time. */
+function findingKey(issue: Issue): string {
+  return issue.dimension === FAILED_STEP ? `step ${issue.step_id}` : issue.description;
 }
 
 function ruleIdForIssue(issue: Issue): string {
@@ -536,7 +562,7 @@ export function renderJsonLines(audit: AuditRun): string[] {
 
 /**
  * Render GitHub Actions workflow-command lines for every issue in the
- * audit. Each line follows the `::level file=...,title=...::message`
+ * audit, and every step that did not pass without one. Each line follows the `::level file=...,title=...::message`
  * shape that GitHub Actions parses to attach inline annotations to PR
  * diffs and surface them in the workflow run summary.
  *
@@ -561,7 +587,7 @@ export function writeGithubAnnotationsReport(
 export function renderGithubAnnotations(audit: AuditRun): string[] {
   const lines: string[] = [];
   for (const r of audit.results) {
-    for (const issue of r.issues) {
+    for (const issue of findingsOf(r)) {
       const level = SEVERITY_LEVELS[issue.severity].gha;
       const file = `audit/${r.scenario_id}/${r.persona_id}`;
       const title = `[${issue.severity.toUpperCase()}] ${r.scenario_name} × ${r.persona_display_name}`;

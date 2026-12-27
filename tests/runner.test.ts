@@ -132,6 +132,7 @@ import { checkedTag } from "../src/core/run-dir.js";
 import { pendingAtExit } from "../src/core/delete-at-exit.js";
 import { saveAuditToHistory, loadHistory } from "../src/core/history.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
+import { getLogger } from "../src/core/logger.js";
 import { BASELINE_CREATED } from "../src/core/visual-diff.js";
 import {
   CallCancelledError,
@@ -757,6 +758,22 @@ describe("runAudit — status determination", () => {
         (i) => i.severity === "critical" && /skipped/i.test(i.description),
       ),
     ).toBe(true);
+  });
+
+  it("the log names each step that did not pass, and why", async () => {
+    const seen = [vi.spyOn(getLogger("runner"), "warn"), vi.spyOn(getLogger("runner"), "error")];
+    mockStepHandler.mockReset()
+      .mockResolvedValueOnce(makeStepResult({ step_id: "prices", step_type: "assert_dom", status: "warn", error: "expected count 10, got 2" }))
+      .mockResolvedValueOnce(makeStepResult({ step_id: "a11y", step_type: "assert_a11y", status: "warn", output: { error: "axe-core failed" } }))
+      .mockResolvedValueOnce(makeStepResult({ step_id: "ok" }))
+      .mockResolvedValueOnce(makeStepResult({ step_id: "pay", status: "fail", error: "Timeout" }));
+    const persona = mkPersona();
+    const steps = ["prices", "a11y", "ok", "pay"].map((id) => ({ id, type: "visit", url: "https://example.com", critical: id === "pay" }));
+    const scenario = mkScenario({ steps: steps as Scenario["steps"] });
+    await runAudit({ config: mkConfig(), personas: new Map([[persona.id, persona]]), scenarios: [scenario], matrix: [{ scenario, personaId: persona.id }], outputRoot: tmp });
+    const lines = seen.flatMap((spy) => spy.mock.calls.map((call) => call[0] as unknown as Record<string, unknown>)).map((c) => [c.stepId, c.error]);
+    seen.forEach((spy) => spy.mockRestore());
+    expect(lines).toEqual([["prices", "expected count 10, got 2"], ["a11y", "axe-core failed"], ["pay", "Timeout"]]);
   });
 
   it("aborts subsequent steps after a critical step fails", async () => {

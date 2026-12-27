@@ -497,6 +497,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is kept to 200 characters, and eight messages were longer and lost their
   end, which said what to do: for a folder that is not read, the setting that
   allows it.
+- **Every report says which step failed, and why.** When a unit failed or
+  passed with issues because of a step, only the HTML report gave the reason;
+  `junit.xml` said "Audit failed", and the PDF and `pixelcheck explain` "No
+  issues found". The step and its error are now also in those, in
+  `summary.md`, `audit.sarif`, the GitHub annotations, the interactive
+  report, the log and the summary on the terminal.
 - **More checks that could not check say so.** `assert_dom` with
   `visible: false` passed for a selector the browser cannot read,
   `assert_visual` for a reply without a score or an issue, and a `custom` step

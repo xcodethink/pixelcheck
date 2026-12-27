@@ -12,6 +12,7 @@ vi.mock("../src/core/email.js", async (original) => ({ ...(await original<object
 vi.mock("../src/core/page-stability.js", () => ({ waitForPageStable: async () => undefined }));
 
 import { CriticReplyError } from "../src/core/critic.js";
+import { getLogger } from "../src/core/logger.js";
 import { executeStep, type StepContext } from "../src/handlers/index.js";
 
 const page = (over: Record<string, unknown> = {}) => ({ url: () => "https://shop.example/", evaluate: async () => false, addScriptTag: async () => {}, on: () => {}, off: () => {}, ...over });
@@ -80,6 +81,13 @@ describe("an element check", () => {
     const missing = await check(0);
     expect(missing.status).not.toBe("pass");
     expect(missing.error).toBe('assert_dom failed: nothing on the page matches ".price"');
+  });
+
+  it("is named in the log of its attempts", async () => {
+    const error = vi.spyOn(getLogger("retry"), "error");
+    await check(0);
+    expect(error.mock.calls.map(([fields]) => (fields as unknown as { label: string }).label)).toEqual(['assert_dom step "check"']);
+    error.mockRestore();
   });
 
   it("without the element meets only an expectation that it is absent", async () => {

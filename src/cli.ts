@@ -34,7 +34,8 @@ import { preflightUrls } from "./core/url-preflight.js";
 import { networkGuardLines, RunGuard, type NetGuardMode } from "./core/net-guard/run-guard.js";
 import { writtenUrls } from "./core/written-urls.js";
 import { resolvePersonaSecrets } from "./core/persona.js";
-import { buildRedactPatterns, getStripeSecrets, redact } from "./core/secrets.js";
+import { buildRedactPatterns, getStripeSecrets, redact, redactDeep } from "./core/secrets.js";
+import { failedStepLines } from "./core/step-problems.js";
 import {
   saveAuditToHistory,
   loadHistory,
@@ -1949,8 +1950,8 @@ async function runCommand(opts: RunOpts): Promise<void> {
   // stderr so they attach inline to PR diffs without the user needing to
   // wire a separate workflow step. Other CI vendors don't have an
   // equivalent inline-annotation stdio convention.
-  if (detectCiEnvironment() === "github-actions" && audit.summary.total_issues > 0) {
-    for (const line of renderGithubAnnotations(audit)) {
+  if (detectCiEnvironment() === "github-actions") {
+    for (const line of renderGithubAnnotations(redactDeep(audit, buildRedactPatterns(audit.redact_patterns ?? [])))) {
       process.stderr.write(line + "\n");
     }
   }
@@ -1986,6 +1987,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
       `${chalk.red("FAIL")} ${audit.summary.fail}  ` +
       `(${audit.summary.critical_issues} critical issues)`,
   );
+  for (const line of failedStepLines(audit)) console.log(`    ${line}`);
   console.log(`  Cost: $${audit.summary.total_cost_usd.toFixed(3)}`);
   reportEnvironmentFailures(audit);
   printNetworkGuard(audit.network_guard);
