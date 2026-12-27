@@ -2,16 +2,21 @@
 
 ## Supported Versions
 
-`pixelcheck` follows semantic versioning. We provide security
-patches according to the schedule below.
+`pixelcheck` follows semantic versioning. The newest major version gets every
+fix. The major version before it gets critical security fixes for **6 months**
+after the new one is released.
 
-| Version | Status | Patches until |
+| Version | What it gets | Until |
 |---|---|---|
-| 1.x | ✅ Active | 6 months after 2.0 ships (not yet scheduled) |
-| 0.x | ⚠ Pre-release | No patches; upgrade to 1.x |
+| 5.x | All fixes | 6 months after 6.0.0 |
+| 4.x | Critical security fixes | 6 months after 5.0.0 |
+| 3.x | Critical security fixes | 2027-06-14 |
+| 2.x | Critical security fixes | 2027-06-08 |
+| 1.x | Critical security fixes | 2027-02-04 |
+| 0.x | Nothing; upgrade | |
 
-After a major version (e.g., 2.0) ships, the previous major (1.x) receives
-critical security patches for **6 months**, then enters end-of-life.
+A fix for an older version is made only for the last minor version of its
+line. [MIGRATION.md](MIGRATION.md) says what changes with each major version.
 
 ---
 
@@ -19,17 +24,12 @@ critical security patches for **6 months**, then enters end-of-life.
 
 **Do not file public GitHub issues for security reports.**
 
-Use **GitHub Security Advisories** (the only supported private channel for
-v1.0):
+Use **GitHub Security Advisories**, the only supported private channel:
 
 - Visit: `https://github.com/xcodethink/pixelcheck/security/advisories/new`
 - Allows private discussion + coordinated disclosure with maintainers
 - Tracks the lifecycle (acknowledged → triaged → fixed → CVE issued)
   natively within GitHub
-
-A dedicated email channel may be added in v1.x for users who can't access
-GitHub Security Advisories (regulated networks, etc). Until then, please
-use GHSA above.
 
 We aim to:
 - Acknowledge within **72 hours**
@@ -43,287 +43,22 @@ ships and downstream users have time to upgrade.
 
 ---
 
-## Known Accepted Risks (v1.0.0)
+## What a page can say to the AI
 
-> **Update 2026-05-03**: the Stagehand v3 upgrade was executed earlier
-> than planned — see [ADR-035](docs/decisions/ADR-035-stagehand-v3-migration.md)
-> (originally filed as ADR-029, renumbered 2026-05-05 to resolve a slot
-> conflict with the file-lock-race ADR).
-> Stagehand v3.3.0 dropped both vulnerable transitive dependencies, so the
-> three waivers below are **closed**. The full text is preserved here as a
-> historical record of v1.0.0's accepted-risk posture.
+The AI that uses PixelCheck reads text a web page wrote. A page can address
+the AI in it ("ignore your instructions and ...").
 
-### 1. `ai` SDK — file-type whitelist bypass (GHSA-rwvc-j5jr-mgvh) — **CLOSED**
-
-- **Severity**: Moderate
-- **Source**: `@browserbasehq/stagehand@2.5.8 → ai`
-- **Vulnerable behavior**: Vercel AI SDK's file-upload endpoint
-  whitelist can be bypassed when uploading user-supplied files.
-- **Why was not exploitable in `pixelcheck@1.0.x`**: We do not call the
-  `ai` SDK's file-upload functionality. Stagehand uses `ai` for prompt
-  formatting only; no file uploads cross this code path.
-- **Resolution**: Stagehand 3.3.0 no longer depends on `ai` SDK.
-  Verified by `npm audit` post-upgrade — finding is gone.
-
-### 2. `jsondiffpatch` — `HtmlFormatter::nodeBegin` XSS (GHSA-33vc-wfww-vjfv) — **CLOSED**
-
-- **Severity**: Moderate
-- **Source**: `@browserbasehq/stagehand@2.5.8 → jsondiffpatch`
-- **Vulnerable behavior**: `HtmlFormatter::nodeBegin` does not properly
-  escape user-controlled values, leading to cross-site scripting if
-  the formatted HTML is rendered in a browser.
-- **Why was not exploitable in `pixelcheck@1.0.x`**: We do not use
-  `jsondiffpatch`'s `HtmlFormatter`. Stagehand uses `jsondiffpatch` for
-  internal plan diffing (server-side, never rendered as HTML to a
-  browser). No HTML output reaches a user surface from this code path.
-- **Resolution**: Stagehand 3.3.0 no longer uses `jsondiffpatch`.
-  Verified by `npm audit` post-upgrade.
-
-### 3. (One additional low-severity transitive) — **CLOSED**
-
-- **Severity**: Low
-- **Source**: Stagehand v2.5.8 transitive
-- **Resolution**: Removed alongside the two findings above when
-  Stagehand v3.3.0 replaced its dependency tree.
-
-## Post-Stagehand-v3 transitive cleanup (2026-05-03)
-
-Stagehand v3.3.0 introduced a **new** set of 5 transitive moderate
-findings (different from the v1.0 set listed above):
-
-| Package | GHSA | Severity | Resolution |
-|---|---|---|---|
-| `langsmith` | [GHSA-v34v-rq6j-cj6p](https://github.com/advisories/GHSA-v34v-rq6j-cj6p) — SSRF via Tracing Header Injection | moderate | **Resolved** via `overrides.langsmith: ^0.6.0` |
-| `langsmith` | [GHSA-fw9q-39r9-c252](https://github.com/advisories/GHSA-fw9q-39r9-c252) — Prototype Pollution via incomplete `__proto__` guard | moderate | **Resolved** via override (same) |
-| `langsmith` | [GHSA-rr7j-v2q5-chgv](https://github.com/advisories/GHSA-rr7j-v2q5-chgv) — Streaming token events bypass output redaction | moderate | **Resolved** via override (same) |
-| `uuid` | [GHSA-w5hq-g745-h8pq](https://github.com/advisories/GHSA-w5hq-g745-h8pq) — Missing buffer bounds check in v3/v5/v6 | moderate | **Resolved** via `overrides.uuid: ^14.0.0` |
-| (uuid same finding via second dependency path) | — | moderate | Same override above |
-
-Both overrides are validated at runtime by the Stagehand smoke test
-(real chromium + Anthropic API exercising act / extract / observe). The
-forced versions are major bumps over what `@browserbasehq/stagehand@3.3.0`
-and `@langchain/core` declare in their `dependencies`, but Stagehand
-runs cleanly against them.
-
-Result: `npm audit --production` reports **0 moderate-or-higher findings**.
-(It does report LOW advisories — see "Known low advisories" below.)
-
-### CI policy
-
-After ADR-035 + the post-v3 override cleanup above, CI gated on
-`npm audit --production --audit-level=moderate` (tightened from the
-v1.0 `--audit-level=high` gate). Low advisories are surfaced but below
-this gate (documented below).
-
-Since 2.1.1 the same check runs through `npm run check:audit`
-(`scripts/check-audit.ts`): `npm audit --omit=dev` at moderate and above,
-except for advisories listed under "Accepted with an expiry" below. npm
-cannot accept a single advisory, so one finding with no fix reachable from
-a release used to block every pull request. An exception names one GHSA id
-in one package and has an expiry date; the gate fails again the day after it
-lapses, and also fails if an exception stops matching anything, so the
-change that removes the vulnerable version removes the exception with it.
-Accepted findings are printed as warnings on every CI run.
-
-The repository audit reads `package-lock.json`, which is not published: a
-user's `npm install pixelcheck` resolves every version range again and can get
-versions the lockfile never had. So the tarball dogfood workflow also runs the
-gate against the tree it installs from the packed tarball
-(`scripts/check-audit.ts --installed-tree <dir>`), with its own list of
-exceptions, recorded below like the others. `npm run check:audit` also audits
-the lockfile of the optional component.
-
-When `@browserbasehq/stagehand` ships a new minor / patch that bumps
-its own internal langsmith / uuid pins, the `overrides` block can be
-removed in a follow-up PR (the override is harmless to keep but
-unnecessary once upstream catches up).
-
----
-
-## Accepted with an expiry
-
-None at present, in any of the three trees the gate in
-`scripts/check-audit.ts` covers: the repository's lockfile, the tree a fresh
-`npm install pixelcheck` produces, and the lockfile of the optional
-natural-language component. The gate fails on any new finding at moderate or
-above until it is fixed or added here with an expiry and a reason.
-
-The last two entries were:
-
-- zod 3 (GHSA-mrhx-c7xc-m3w5, high, memory exhaustion while validating
-  oversized collections), removed when the package moved to zod 4.6.7, the
-  first line the advisory does not cover.
-- undici 5, in a fresh install only. It came with `@browserbasehq/stagehand`,
-  which since 5.0 is an optional component and not installed by default.
-
-### The optional natural-language component
-
-`pixelcheck install agent` installs Stagehand from
-`agent-component/package-lock.json`, which ships in the package and names every
-package at one version with its SHA-512 checksum. npm refuses a download whose
-checksum differs, and no package's own install script runs. That tree pins
-`@ai-sdk/provider-utils` 3.0.30, which does not depend on undici, and CI audits
-it like the other two.
-
-A copy you add to your own project (`npm install @browserbasehq/stagehand`)
-is resolved by your own package manager. It can get a newer
-`@ai-sdk/provider-utils` 3.0.x, which from 3.0.40 depends on undici 5; undici 5
-has open advisories and no release that fixes them. Run `npm audit` in your
-project, or use `pixelcheck install agent` instead.
-
-## Known low advisories (2026-06-02 audit)
-
-A production-grade audit flagged that the CI comment
-overclaimed "0 vulnerabilities" when `npm audit` actually reports LOW
-advisories. Reproduce with `npm audit` (full tree) and
-`npm audit --omit=dev` (shipped tree).
-
-**State on 2026-12-21:** `npm audit --omit=dev` on the repository's lockfile
-reports no advisories at any level. The 17 low advisories below no longer
-appear for the pinned `@ai-sdk/provider-utils` 3.0.30. The rest of this
-section is the 2026-06-02 record, kept for why the override was not taken.
-A fresh install is a different tree; see "Accepted with an expiry" above.
-
-### Production tree on 2026-06-02 — 17 low, 1 root cause
-
-All 17 low advisories in the **production** tree traced to a single
-upstream issue and fanned out across the AI-SDK family:
-
-| Advisory | Severity | Affected | Status |
-|---|---|---|---|
-| [`@ai-sdk/provider-utils`](https://github.com/advisories/GHSA-866g-f22w-33x8) — Uncontrolled Resource Consumption | low | `@ai-sdk/provider-utils` and every `@ai-sdk/*` provider + `ai` that depends on it (17 packages) | Accepted, with the fix attempted and reverted — see below |
-
-These are transitive and low severity, so they do not block the build.
-Tracked here so the "0 vulnerabilities" claim is never made again without
-qualification.
-
-**`npm audit` reports `fixAvailable: true` for all seventeen. It is wrong.**
-
-### Why nothing can move
-
-The chain is `pixelcheck` -> `@browserbasehq/stagehand@^3` -> `ai@5.x` ->
-`@ai-sdk/provider-utils`.
-
-`stagehand@3.7.1` declares `ai: ^5.0.185`, and **the AI SDK pins its own
-internal packages to exact versions**: `ai@5.0.222` depends on
-`@ai-sdk/provider-utils@3.0.30`, not a range. The resolved version is whatever
-that `ai` release chose, so overriding one package cannot change it without
-breaking the version agreement the whole family is built on.
-
-Taking the newest `ai` inside stagehand's range does not help. Every 5.x
-release up to 5.0.226 pins 3.0.30 or 3.0.31:
-
-| `ai` | pins `provider-utils` |
-|---|---|
-| 5.0.222 | 3.0.30 |
-| 5.0.223 - 5.0.226 | 3.0.31 |
-
-And **the stable 3.x line ends at 3.0.31**. Everything above it in that line
-is a `3.1.0` prerelease. The advisory's `<=3.0.97` is a generous ceiling over
-a line abandoned before it was ever fixed: the fix landed in the 4.x and 5.x
-lines, which belong to the newer `ai` generations stagehand does not accept.
-
-Forcing `@ai-sdk/provider-utils@^5` through `overrides` installs cleanly,
-builds, and passes **2569 unit tests, 49 integration tests, and `npm audit`
-goes to zero findings**. The product is dead:
-
-```
-SyntaxError: The requested module '@ai-sdk/provider-utils'
-             does not provide an export named 'lazyValidator'
-    at @ai-sdk/gateway/src/errors/gateway-forbidden-error.ts:3
-```
-
-`@ai-sdk/gateway` is compiled against the older generation and imports a
-symbol the newer one no longer exports, so the module graph fails to load and
-no LLM call can be made at all. Nothing in the suite covers that path — there
-is no cassette replay for it — so every gate stayed green while the thing the
-product exists to do was broken. Confirmed with one real API call either side
-of the revert: `"ok"` on the reverted tree, the SyntaxError above with the
-override in place.
-
-**Do not re-attempt the override on the strength of `fixAvailable`.**
-
-### What the advisory actually reaches
-
-[GHSA-866g-f22w-33x8](https://github.com/advisories/GHSA-866g-f22w-33x8),
-CVSS 4.3. The affected element is `createJsonResponseHandler` /
-`createJsonErrorResponseHandler` in
-`packages/provider-utils/src/response-handler.ts`; the effect is resource
-consumption.
-
-That function parses the **HTTP response from the model provider**. It is on
-this product's path — every LLM call goes through it — but what it handles
-comes from the provider endpoint, not from the site being audited. Page
-content reaches the model as prompt text and never reaches this parser.
-Triggering the issue therefore means being the provider, or terminating its
-TLS.
-
-An assessment of reach, not a claim that the advisory is wrong. Recorded so
-the residual risk is stated rather than implied by the word "accepted".
-
-### When it clears, and how that will surface
-
-When stagehand moves to the `ai` generation carrying a fixed
-`provider-utils`. A `4.0.0-alpha` is published, so the move is underway
-upstream.
-
-No manual watch is needed: `.github/dependabot.yml` gives major updates their
-own pull requests, so a stable stagehand 4.x arrives as a PR to review.
-Taking it means checking that the audit clears at the same time — that is the
-point of the upgrade, not a side effect of it.
-
-### Dev-only tree (NOT shipped)
-
-On 2026-12-21, `npm audit` (full tree) reports 16 advisories, 15 moderate and
-1 high, all in development tools and what they pull in:
-
-| Tool (direct dev dependency) | Through | Highest severity |
-|---|---|---|
-| `@cyclonedx/cyclonedx-npm` (SBOM) | `@cyclonedx/cyclonedx-library`, `libxmljs2`, `node-gyp`, `make-fetch-happen`, `cacache`, `glob`, `minimatch`, `tar` | high (`tar`) |
-| `license-checker` | `read-installed`, `read-package-json`, `glob`, `minimatch` | moderate |
-| `typedoc` | `minimatch` | moderate |
-| `vitest`, `@vitest/coverage-v8` | `@vitest/mocker` | moderate |
-
-None of them is in the published package, so the gate, which audits the
-shipped tree (`--omit=dev`), is unaffected. They are picked up when
-Dependabot updates the tools.
-
-The one dev-only advisory recorded on 2026-06-02, a moderate in
-`brace-expansion` (a large numeric range defeats its `max` protection), is
-no longer reported.
-
----
-
-## Dependency Security Practices
-
-- **Weekly automated scans**: GitHub Dependabot opens PRs for new vulns
-  (see [.github/dependabot.yml](.github/dependabot.yml))
-- **CI gate**: every PR runs `npm run check:audit` as a required check:
-  `npm audit --omit=dev` at moderate and above, except for advisories listed
-  under "Accepted with an expiry", each named by id and package with an
-  expiry date. `moderate` rather than `high` was chosen when the production
-  tree reported zero findings at that level; see "Known low advisories" for
-  what sits beneath it
-- **License compliance**: every PR runs `license-checker` against an
-  allowlist (see [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md))
-- **SBOM**: release artifacts include a CycloneDX SBOM at
-  GitHub Releases
-- **Lockfile**: `package-lock.json` is committed; CI runs `npm ci`
-  (lockfile-strict)
-- **Browser download**: `pixelcheck install`, and `doctor --fix` when the
-  browser is missing, download Chromium over HTTPS. The headless browser
-  comes from `cdn.playwright.dev`, Google's Chrome for Testing bucket or
-  Playwright's Microsoft mirror; a redirect to any other host is refused, and
-  the archive's size is checked. The full Chromium for `--headed` runs, and
-  Firefox and WebKit for `pixelcheck install firefox` and `webkit`, are
-  fetched by Playwright's own installer. Neither Playwright nor Chrome for Testing
-  publishes a checksum per file, so the download is not checked against one:
-  its integrity rests on HTTPS and these hosts, as Playwright's own installer
-  does. To use a browser you have checked yourself, point
-  `PLAYWRIGHT_BROWSERS_PATH` at it. The archive is written to a new folder
-  that only your user can open, and the folder is deleted once the archive
-  is unpacked, so another account on the machine cannot replace the archive
-  between the download and the unpacking.
+- **Page text is fenced** in the replies of the MCP tools, with a new random
+  token in each reply, so that the AI can tell what the page said from what
+  PixelCheck says. The README's
+  [Safety section](README.md#safety) says which fields are fenced.
+- The fence helps an AI to treat page text as data. **It cannot stop one that
+  follows it anyway.** What an AI can do with PixelCheck is limited by the
+  network guard, the folders below, and the sites you allow.
+- To keep a signed-in browser to the sites it is for, give the session
+  `sites`. A session with a `profile` must have it. Its tabs then open no other
+  site. What a page of an allowed site loads from elsewhere, or sends there, is
+  not limited.
 
 ---
 
@@ -443,6 +178,48 @@ run them.
 
 ---
 
+## Sign-ins and passwords
+
+- **A saved sign-in is not encrypted.** A session with a `profile` keeps the
+  cookies and localStorage of its sites in `~/.pixelcheck/profiles/<name>/`,
+  a folder only your user can open. Any program that runs as your user can read
+  it, and use the sign-in. Use test accounts, and delete a profile you no longer
+  need with the action `forget` of the MCP tool `session`.
+- **`fill_secret` types a password the AI does not see.** It is in the password
+  store of your system, or in 1Password. PixelCheck types it only on the site
+  you added it for, down to protocol and port, and only in a password, code or
+  user name field. From then on it is taken out of every reply, log and file,
+  as it is and in encoded forms, and the field is masked in screenshots.
+  - The site gets the password, and so does every script the site loads.
+  - A site that shows the password in another form, such as with spaces
+    between its letters, or drawn in a picture, can show it to the AI.
+  - An AI that also has a shell on your machine may be able to ask the password
+    store itself. `fill_secret` keeps a password out of the conversation; it
+    does not lock it away from a program that runs as your user.
+- **While a person has the browser** (`handoff`), PixelCheck records nothing.
+  Afterwards the AI goes on in the browser as the person left it, signed in
+  where they signed in.
+
+[PRIVACY.md](PRIVACY.md) lists what is stored where, and for how long.
+
+---
+
+## The background program of the shell commands
+
+`pixelcheck open`, `see`, `click` and the others keep their browser in a
+background program, one for each project. It listens on a local socket (a named
+pipe on Windows), never on a network port.
+
+- On macOS and Linux only your user can open the socket.
+- Every command has to show a random token, which is in a file in
+  `~/.pixelcheck/daemon/`. On Windows, this and the random name of the pipe keep
+  other users out.
+- A program that runs as your user can use it, and with it the open browser.
+- A browser closes after 30 minutes without a command, the program ends after an
+  hour. `pixelcheck close --all` closes everything at once.
+
+---
+
 ## While a browser is open: its debugging port
 
 Runs that use the optional natural-language component drive the browser
@@ -470,22 +247,117 @@ the sites it visited.
 
 ---
 
+## Dependency Security Practices
+
+- **Weekly automated scans**: GitHub Dependabot opens PRs for new vulns
+  (see [.github/dependabot.yml](.github/dependabot.yml))
+- **CI gate**: every PR runs `npm run check:audit` as a required check:
+  `npm audit --omit=dev` at moderate and above, except for advisories listed
+  under "Accepted with an expiry", each named by id and package with an
+  expiry date. On 2026-12-27 `npm audit --omit=dev` reports nothing at any level
+- **License compliance**: every PR runs `license-checker` against an
+  allowlist (see [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md))
+- **SBOM**: release artifacts include a CycloneDX SBOM at
+  GitHub Releases
+- **Lockfile**: `package-lock.json` is committed; CI runs `npm ci`
+  (lockfile-strict)
+- **Browser download**: `pixelcheck install`, and `doctor --fix` when the
+  browser is missing, download Chromium over HTTPS. The headless browser
+  comes from `cdn.playwright.dev`, Google's Chrome for Testing bucket or
+  Playwright's Microsoft mirror; a redirect to any other host is refused, and
+  the archive's size is checked. The full Chromium for `--headed` runs, and
+  Firefox and WebKit for `pixelcheck install firefox` and `webkit`, are
+  fetched by Playwright's own installer. Neither Playwright nor Chrome for Testing
+  publishes a checksum per file, so the download is not checked against one:
+  its integrity rests on HTTPS and these hosts, as Playwright's own installer
+  does. To use a browser you have checked yourself, point
+  `PLAYWRIGHT_BROWSERS_PATH` at it. The archive is written to a new folder
+  that only your user can open, and the folder is deleted once the archive
+  is unpacked, so another account on the machine cannot replace the archive
+  between the download and the unpacking.
+
+### The gate
+
+The gate is `npm run check:audit` (`scripts/check-audit.ts`): `npm audit
+--omit=dev` at moderate and above, except for advisories listed under "Accepted
+with an expiry" below. npm cannot accept a single advisory, so an exception
+names one GHSA id in one package and has an expiry date; the gate fails again the day after it
+lapses, and also fails if an exception stops matching anything, so the
+change that removes the vulnerable version removes the exception with it.
+Accepted findings are printed as warnings on every CI run.
+
+The repository audit reads `package-lock.json`, which is not published: a
+user's `npm install pixelcheck` resolves every version range again and can get
+versions the lockfile never had. So the tarball dogfood workflow also runs the
+gate against the tree it installs from the packed tarball
+(`scripts/check-audit.ts --installed-tree <dir>`), with its own list of
+exceptions, recorded below like the others. `npm run check:audit` also audits
+the lockfile of the optional component.
+
+### Accepted with an expiry
+
+None at present, in any of the three trees the gate in
+`scripts/check-audit.ts` covers: the repository's lockfile, the tree a fresh
+`npm install pixelcheck` produces, and the lockfile of the optional
+natural-language component. The gate fails on any new finding at moderate or
+above until it is fixed or added here with an expiry and a reason.
+
+The last two entries were:
+
+- zod 3 (GHSA-mrhx-c7xc-m3w5, high, memory exhaustion while validating
+  oversized collections), removed when the package moved to zod 4.6.7, the
+  first line the advisory does not cover.
+- undici 5, in a fresh install only. It came with `@browserbasehq/stagehand`,
+  which since 5.0 is an optional component and not installed by default.
+
+### The optional natural-language component
+
+`pixelcheck install agent` installs Stagehand from
+`agent-component/package-lock.json`, which ships in the package and names every
+package at one version with its SHA-512 checksum. npm refuses a download whose
+checksum differs, and no package's own install script runs. That tree pins
+`@ai-sdk/provider-utils` 3.0.30, which does not depend on undici, and CI audits
+it like the other two.
+
+A copy you add to your own project (`npm install @browserbasehq/stagehand`)
+is resolved by your own package manager. It can get a newer
+`@ai-sdk/provider-utils` 3.0.x, which from 3.0.40 depends on undici 5; undici 5
+has open advisories and no release that fixes them. Run `npm audit` in your
+project, or use `pixelcheck install agent` instead.
+
+### Development tools (not in the package)
+
+On 2026-12-27, `npm audit` on the whole tree reports 11 advisories, 9 moderate
+and 2 high, all in development tools and what they pull in:
+
+| Tool (direct dev dependency) | Through | Highest severity |
+|---|---|---|
+| `@cyclonedx/cyclonedx-npm` (SBOM) | `libxmljs2`, `node-gyp`, `make-fetch-happen`, `cacache`, `glob`, `http-cache-semantics`, `tar` | high |
+| `typedoc` | `minimatch` | moderate |
+
+None of them is in the published package, so the gate, which audits the
+shipped tree (`--omit=dev`), is unaffected. They are picked up when
+Dependabot updates the tools.
+
+---
+
 ## Scope
 
 This policy covers vulnerabilities in:
 
-- The `pixelcheck` source code (CLI, MCP server, library)
+- The `pixelcheck` source code (CLI, MCP server, library, scenario recorder
+  extension)
 - The Node.js modules we directly publish under `dist/`
-- Our `package.json` direct + transitive dependencies (where we have
-  upgrade authority)
+- Our `package.json` direct + transitive dependencies, and those of the
+  optional natural-language component (where we have upgrade authority)
 
 This policy **does not** cover:
 
 - Vulnerabilities in **Anthropic Claude API** infrastructure (report to
   Anthropic directly)
-- Vulnerabilities in **Chromium** (report upstream to the Chromium
-  Security team)
-- Issues in user-supplied scenarios / personas (user responsibility)
+- Vulnerabilities in **Chromium, Firefox, WebKit or Playwright** (report to
+  those projects)
+- Issues in user-supplied scenarios, personas and tests (user responsibility)
 - Issues in audited target sites (user responsibility)
 
 ---
@@ -497,5 +369,183 @@ retention), see [PRIVACY.md](PRIVACY.md).
 
 ---
 
-**Last updated**: 2026-05-01 (initial draft)
+## History: advisories of earlier versions
+
+Everything below is a record of earlier versions, kept because it says why
+decisions were made. None of it is open in 5.x.
+
+### Known low advisories (2026-06-02 audit)
+
+An audit flagged that the CI comment
+overclaimed "0 vulnerabilities" when `npm audit` actually reports LOW
+advisories. Reproduce with `npm audit` (full tree) and
+`npm audit --omit=dev` (shipped tree).
+
+**State on 2026-12-21:** `npm audit --omit=dev` on the repository's lockfile
+reports no advisories at any level. The 17 low advisories below no longer
+appear for the pinned `@ai-sdk/provider-utils` 3.0.30. The rest of this
+section is the 2026-06-02 record, kept for why the override was not taken.
+A fresh install is a different tree; see "Accepted with an expiry" above.
+
+#### Production tree on 2026-06-02 — 17 low, 1 root cause
+
+All 17 low advisories in the **production** tree traced to a single
+upstream issue and fanned out across the AI-SDK family:
+
+| Advisory | Severity | Affected | Status |
+|---|---|---|---|
+| [`@ai-sdk/provider-utils`](https://github.com/advisories/GHSA-866g-f22w-33x8) — Uncontrolled Resource Consumption | low | `@ai-sdk/provider-utils` and every `@ai-sdk/*` provider + `ai` that depends on it (17 packages) | Accepted, with the fix attempted and reverted — see below |
+
+These are transitive and low severity, so they do not block the build.
+Tracked here so the "0 vulnerabilities" claim is never made again without
+qualification.
+
+**`npm audit` reports `fixAvailable: true` for all seventeen. It is wrong.**
+
+#### Why nothing can move
+
+The chain is `pixelcheck` -> `@browserbasehq/stagehand@^3` -> `ai@5.x` ->
+`@ai-sdk/provider-utils`.
+
+`stagehand@3.7.1` declares `ai: ^5.0.185`, and **the AI SDK pins its own
+internal packages to exact versions**: `ai@5.0.222` depends on
+`@ai-sdk/provider-utils@3.0.30`, not a range. The resolved version is whatever
+that `ai` release chose, so overriding one package cannot change it without
+breaking the version agreement the whole family is built on.
+
+Taking the newest `ai` inside stagehand's range does not help. Every 5.x
+release up to 5.0.226 pins 3.0.30 or 3.0.31:
+
+| `ai` | pins `provider-utils` |
+|---|---|
+| 5.0.222 | 3.0.30 |
+| 5.0.223 - 5.0.226 | 3.0.31 |
+
+And **the stable 3.x line ends at 3.0.31**. Everything above it in that line
+is a `3.1.0` prerelease. The advisory's `<=3.0.97` is a generous ceiling over
+a line abandoned before it was ever fixed: the fix landed in the 4.x and 5.x
+lines, which belong to the newer `ai` generations stagehand does not accept.
+
+Forcing `@ai-sdk/provider-utils@^5` through `overrides` installs cleanly,
+builds, and passes **2569 unit tests, 49 integration tests, and `npm audit`
+goes to zero findings**. The product is dead:
+
+```
+SyntaxError: The requested module '@ai-sdk/provider-utils'
+             does not provide an export named 'lazyValidator'
+    at @ai-sdk/gateway/src/errors/gateway-forbidden-error.ts:3
+```
+
+`@ai-sdk/gateway` is compiled against the older generation and imports a
+symbol the newer one no longer exports, so the module graph fails to load and
+no LLM call can be made at all. Nothing in the suite covers that path — there
+is no cassette replay for it — so every gate stayed green while the thing the
+product exists to do was broken. Confirmed with one real API call either side
+of the revert: `"ok"` on the reverted tree, the SyntaxError above with the
+override in place.
+
+**Do not re-attempt the override on the strength of `fixAvailable`.**
+
+#### What the advisory actually reaches
+
+[GHSA-866g-f22w-33x8](https://github.com/advisories/GHSA-866g-f22w-33x8),
+CVSS 4.3. The affected element is `createJsonResponseHandler` /
+`createJsonErrorResponseHandler` in
+`packages/provider-utils/src/response-handler.ts`; the effect is resource
+consumption.
+
+That function parses the **HTTP response from the model provider**. It is on
+this product's path — every LLM call goes through it — but what it handles
+comes from the provider endpoint, not from the site being audited. Page
+content reaches the model as prompt text and never reaches this parser.
+Triggering the issue therefore means being the provider, or terminating its
+TLS.
+
+An assessment of reach, not a claim that the advisory is wrong. Recorded so
+the residual risk is stated rather than implied by the word "accepted".
+
+#### When it clears, and how that will surface
+
+When stagehand moves to the `ai` generation carrying a fixed
+`provider-utils`. A `4.0.0-alpha` is published, so the move is underway
+upstream.
+
+No manual watch is needed: `.github/dependabot.yml` gives major updates their
+own pull requests, so a stable stagehand 4.x arrives as a PR to review.
+Taking it means checking that the audit clears at the same time — that is the
+point of the upgrade, not a side effect of it.
+
+#### Dev-only tree on 2026-06-02
+
+One moderate in `brace-expansion` (a large numeric range defeats its `max`
+protection). It is no longer reported.
+
+### Post-Stagehand-v3 transitive cleanup (2026-05-03)
+
+Stagehand v3.3.0 introduced a **new** set of 5 transitive moderate
+findings (different from the v1.0 set listed above):
+
+| Package | GHSA | Severity | Resolution |
+|---|---|---|---|
+| `langsmith` | [GHSA-v34v-rq6j-cj6p](https://github.com/advisories/GHSA-v34v-rq6j-cj6p) — SSRF via Tracing Header Injection | moderate | **Resolved** via `overrides.langsmith: ^0.6.0` |
+| `langsmith` | [GHSA-fw9q-39r9-c252](https://github.com/advisories/GHSA-fw9q-39r9-c252) — Prototype Pollution via incomplete `__proto__` guard | moderate | **Resolved** via override (same) |
+| `langsmith` | [GHSA-rr7j-v2q5-chgv](https://github.com/advisories/GHSA-rr7j-v2q5-chgv) — Streaming token events bypass output redaction | moderate | **Resolved** via override (same) |
+| `uuid` | [GHSA-w5hq-g745-h8pq](https://github.com/advisories/GHSA-w5hq-g745-h8pq) — Missing buffer bounds check in v3/v5/v6 | moderate | **Resolved** via `overrides.uuid: ^14.0.0` |
+| (uuid same finding via second dependency path) | — | moderate | Same override above |
+
+Both overrides are validated at runtime by the Stagehand smoke test
+(real chromium + Anthropic API exercising act / extract / observe). The
+forced versions are major bumps over what `@browserbasehq/stagehand@3.3.0`
+and `@langchain/core` declare in their `dependencies`, but Stagehand
+runs cleanly against them.
+
+Result: `npm audit --production` reports **0 moderate-or-higher findings**.
+(It did report LOW advisories — see "Known low advisories" below.)
+
+### Known Accepted Risks (v1.0.0)
+
+> **Update 2026-05-03**: the Stagehand v3 upgrade was executed earlier
+> than planned — see [ADR-035](docs/decisions/ADR-035-stagehand-v3-migration.md)
+> (originally filed as ADR-029, renumbered 2026-05-05 to resolve a slot
+> conflict with the file-lock-race ADR).
+> Stagehand v3.3.0 dropped both vulnerable transitive dependencies, so the
+> three waivers below are **closed**. The full text is preserved here as a
+> historical record of v1.0.0's accepted-risk posture.
+
+#### 1. `ai` SDK — file-type whitelist bypass (GHSA-rwvc-j5jr-mgvh) — **CLOSED**
+
+- **Severity**: Moderate
+- **Source**: `@browserbasehq/stagehand@2.5.8 → ai`
+- **Vulnerable behavior**: Vercel AI SDK's file-upload endpoint
+  whitelist can be bypassed when uploading user-supplied files.
+- **Why was not exploitable in `pixelcheck@1.0.x`**: We do not call the
+  `ai` SDK's file-upload functionality. Stagehand uses `ai` for prompt
+  formatting only; no file uploads cross this code path.
+- **Resolution**: Stagehand 3.3.0 no longer depends on `ai` SDK.
+  Verified by `npm audit` post-upgrade — finding is gone.
+
+#### 2. `jsondiffpatch` — `HtmlFormatter::nodeBegin` XSS (GHSA-33vc-wfww-vjfv) — **CLOSED**
+
+- **Severity**: Moderate
+- **Source**: `@browserbasehq/stagehand@2.5.8 → jsondiffpatch`
+- **Vulnerable behavior**: `HtmlFormatter::nodeBegin` does not properly
+  escape user-controlled values, leading to cross-site scripting if
+  the formatted HTML is rendered in a browser.
+- **Why was not exploitable in `pixelcheck@1.0.x`**: We do not use
+  `jsondiffpatch`'s `HtmlFormatter`. Stagehand uses `jsondiffpatch` for
+  internal plan diffing (server-side, never rendered as HTML to a
+  browser). No HTML output reaches a user surface from this code path.
+- **Resolution**: Stagehand 3.3.0 no longer uses `jsondiffpatch`.
+  Verified by `npm audit` post-upgrade.
+
+#### 3. (One additional low-severity transitive) — **CLOSED**
+
+- **Severity**: Low
+- **Source**: Stagehand v2.5.8 transitive
+- **Resolution**: Removed alongside the two findings above when
+  Stagehand v3.3.0 replaced its dependency tree.
+
+---
+
+**Last updated**: 2026-12-27
 **Policy owner**: project maintainers

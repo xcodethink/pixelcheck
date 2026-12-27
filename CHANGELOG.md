@@ -470,6 +470,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **When the browser cannot start, the error quotes what it wrote**, such as
   the name of a library the system lacks. Only "Target page, context or
   browser has been closed" was passed on.
+- **SECURITY.md is about the versions in use.** It still named 1.x as the
+  supported version. It now says which versions get fixes and until when, and
+  what saved sign-ins, `fill_secret` and the background program protect against
+  and what they do not. Closed advisories of earlier versions moved to its end.
 - **The documents match the program.** They named commands, options, settings
   and step types that do not exist, an example scenario that did not load, and
   a container recipe that could not work. A test now compares them with the
