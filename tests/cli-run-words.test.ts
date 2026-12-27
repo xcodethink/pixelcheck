@@ -64,6 +64,27 @@ describe("which personas a project has", { timeout: SPAWN_TIMEOUT_MS }, () => {
     expect(status).toBe(0);
   });
 
+  it("a folder that `--personas` names and that is not there ends the run, also next to `--project`", () => {
+    const folder = project("no-such-personas", [{ id: "shop", applies_to: { personas: [BUNDLED] }, steps }]);
+    const tasks = path.join(dir, "tasks.jsonl");
+    fs.writeFileSync(tasks, JSON.stringify({ task_id: "t1", intent: "Look", start_url: "https://shop.example", eval: { eval_types: ["string_match"], reference_answers: { must_include: ["x"] } } }));
+    for (const command of [["run", "--project", folder, "--dry-run"], ["benchmark", "--tasks", tasks]]) {
+      const { status, stderr } = pixelcheck(...command, "--personas", "persnas");
+      expect(stderr).toMatch(/--personas: there is no folder .*[\\/]cli-run-words-[^\\/]+[\\/]persnas\. Without this option/);
+      expect(status).toBe(1);
+    }
+    const withoutIt = pixelcheck("run", "--project", folder, "--dry-run", "--no-preflight");
+    expect(withoutIt).toMatchObject({ status: 0, stdout: expect.stringContaining("Personas loaded: 19 built in") });
+  });
+
+  it("a folder that `--personas` names is used in place of the one in `--project`", () => {
+    const folder = project("two-folders", [{ id: "shop", applies_to: { personas: ["me"] }, steps }]);
+    project("elsewhere", [], [own]);
+    const { status, stdout } = pixelcheck("run", "--project", folder, "--personas", "elsewhere/personas", "--dry-run", "--no-preflight");
+    expect(stdout).toContain("  - shop × me\n");
+    expect(status).toBe(0);
+  });
+
   it("a persona the scenario does not apply to is answered with the command that works", () => {
     const folder = project("not-applied", [{ id: "shop", applies_to: { personas: ["me"] }, steps }], [own]);
     const { status, stderr } = pixelcheck("run", "--project", folder, "--persona", BUNDLED, "--dry-run");

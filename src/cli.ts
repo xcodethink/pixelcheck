@@ -238,9 +238,9 @@ program
       "Without it such a step fails.",
     false,
   )
-  .action(async (opts) => {
+  .action(async (opts, command: Command) => {
     try {
-      await runCommand(opts);
+      await runCommand({ ...opts, personas: personasFolder(command) });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       // Friendly catch for ANTHROPIC_API_KEY missing: rather
@@ -1363,7 +1363,8 @@ program
   )
   .option("--guard", GUARD_HELP)
   .option("--no-guard", NO_GUARD_HELP)
-  .action(async (opts: BenchmarkCliOpts) => {
+  .action(async (opts: BenchmarkCliOpts, command: Command) => {
+    const personasDir = personasFolder(command) ?? opts.personas;
     const { loadTasks } = await import("./benchmark/loader.js");
     const { runBenchmark } = await import("./benchmark/runner.js");
     const { ProjectConfigSchema } = await import("./core/types.js");
@@ -1383,7 +1384,7 @@ program
       process.exit(1);
     }
 
-    const personas = loadProjectPersonas(opts.personas);
+    const personas = loadProjectPersonas(personasDir);
     const config = ProjectConfigSchema.parse({
       project_name: "benchmark",
       base_url: tasks[0]!.start_url,
@@ -1623,7 +1624,8 @@ program.parse();
 interface RunOpts {
   project?: string;
   config: string;
-  personas: string;
+  /** Only when the option was given. */
+  personas?: string;
   scenarios: string;
   out: string;
   scenario: string[];
@@ -1655,6 +1657,17 @@ interface RunOpts {
   allowCustomHandlers: boolean;
 }
 
+/** The folder `--personas` names, which has to be there, or undefined without the option. */
+function personasFolder(command: Command): string | undefined {
+  if (command.getOptionValueSource("personas") !== "cli") return undefined;
+  const dir = path.resolve(command.getOptionValue("personas") as string);
+  if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    safeError(chalk.red("\n[FATAL]"), `--personas: there is no folder ${dir}. Without this option, the project's \`personas\` folder is used if there is one, and the built-in personas.`);
+    process.exit(1);
+  }
+  return dir;
+}
+
 async function runCommand(opts: RunOpts): Promise<void> {
   // Surface --no-redact-inputs as an env var so deeply-nested handlers
   // (recorder.screenshot / recorder.screenshotSegments) can read it without
@@ -1678,14 +1691,14 @@ async function runCommand(opts: RunOpts): Promise<void> {
     }
     opts.config = projectConfig;
     opts.scenarios = path.join(projectDir, "scenarios");
-    opts.personas = path.join(projectDir, "personas");
+    opts.personas ??= path.join(projectDir, "personas");
   }
 
   // Load config + validate env
   const config = loadProjectConfig(path.resolve(opts.config));
 
   // Load personas + scenarios
-  const personasDir = path.resolve(opts.personas);
+  const personasDir = path.resolve(opts.personas ?? "personas");
   const personas = loadProjectPersonas(personasDir);
   const loadWarnings: string[] = [];
   const scenariosDir = path.resolve(opts.scenarios);
