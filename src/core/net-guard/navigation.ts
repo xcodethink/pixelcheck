@@ -669,7 +669,7 @@ export async function gotoChecked(
     // called it (a timeout, an interrupted navigation). For a refused tunnel,
     // only a hop of this navigation counts, never another request's refusal.
     const stop = landing.stop ?? (tunnel ? hopStop(landing, firstLine(message)) : undefined);
-    if (!stop) throw withCause(err, page as Page, url);
+    if (!stop) throw withCause(cutOff(scope, landing.hops.at(-1) ?? url) ?? err, page as Page, url);
     if (stop.kind === "site") {
       await stay(page, scope, stop);
       throw refusedSite(scope.sites!, url, stop, true);
@@ -681,7 +681,20 @@ export async function gotoChecked(
   // The navigation's final response; a URL other than the one asked for was a redirect.
   if (!landing.stop && response) landing.stop = answered(landing, response, true);
   await throwIfGuardRefused(page);
+  const cut = response && cutOff(scope, response.url());
+  if (cut) throw withCause(cut, page as Page, url);
   return response;
+}
+
+/**
+ * The error for a page whose site stopped answering in the middle of it, as
+ * the guard's proxy saw it. It keeps that for WebKit alone, which on Linux
+ * has the same words for a connection closed without a page, and on Windows
+ * shows the half that arrived as the page.
+ */
+function cutOff(scope: NetGuardScope, url: string): Error | undefined {
+  if (!scope.proxies.some((proxy) => proxy.wasCut(url))) return undefined;
+  return new DroppedPageError(`page.goto: The connection was lost in the middle of the page at ${url}`);
 }
 
 /**

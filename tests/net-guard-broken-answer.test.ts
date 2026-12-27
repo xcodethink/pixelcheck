@@ -154,9 +154,25 @@ describe("a site's answer that breaks part-way through", () => {
         socket.resume();
         socket.write(`GET http://${SITE}:${port}/x HTTP/1.1\r\nHost: ${SITE}:${port}\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`);
       });
+    const url = `http://${SITE}:${port}/x`;
     expect(await ends()).toBe("closed");
+    expect(g.wasCut(url)).toBe(false);
     g.resetWhenCut();
     expect(await ends()).toBe("ECONNRESET");
+    // Kept until it is asked about, and by its own address only.
+    expect(g.wasCut(`${url}/other`)).toBe(false);
+    expect(g.wasCut(`${url}#part`)).toBe(true);
+    expect(g.wasCut(url)).toBe(false);
+  });
+
+  it("keeps the latest of the answers that were cut off, and not every one of a long session", async () => {
+    const port = await rawServer(CASES[2]![1], 1);
+    _setDialForTests((address) => (address === SITE ? "127.0.0.1" : address));
+    g = await startGuardProxy({ policy: policy() });
+    g.resetWhenCut();
+    const url = (n: number): string => `http://${SITE}:${port}/${n}`;
+    for (let n = 0; n <= 50; n++) await fetchViaGuard(g, url(n));
+    expect([g.wasCut(url(0)), g.wasCut(url(1)), g.wasCut(url(50))]).toEqual([false, true, true]);
   });
 
   it("still passes a whole chunked answer on as complete", async () => {

@@ -140,6 +140,23 @@ describe("gotoChecked", () => {
     expect(visited.at(-1)).toBe("about:blank");
   });
 
+  it.each<[string, Parameters<typeof fakePage>[0]]>([
+    ["shows the half that arrived, as on Windows", { answer: response("http://127.0.0.1:3000/half") }],
+    ["has the words of a connection closed without a page, as on Linux", { hops: [{ url: "http://127.0.0.1:3000/half" }], error: new Error("page.goto: Error receiving data: Connection reset by peer") }],
+  ])("fails for a page whose site stopped in the middle of it, also when WebKit %s", async (_what, moves) => {
+    const { page } = fakePage(moves, "webkit");
+    const cut = new Set(["http://127.0.0.1:3000/half"]);
+    const visit = (): Promise<unknown> =>
+      inScope(() => {
+        currentNetGuard()!.proxies.push({ wasCut: (url: string) => cut.delete(url), close: async () => undefined } as never);
+        return gotoChecked(page, "http://127.0.0.1:3000/half");
+      }).catch((e: unknown) => e);
+    expect(((await visit()) as Error).message).toContain("The connection was lost in the middle of the page at http://127.0.0.1:3000/half");
+    // Once: what the site answers the next time is another page.
+    const again = await visit();
+    expect(again instanceof Error ? again.message : "").not.toContain("in the middle of the page");
+  });
+
   describe("in WebKit, which has other words for it on each system", () => {
     const refused = "The operation couldn’t be completed. (kCFErrorDomainCFNetwork error 310.)";
     const visit = async (moves: Parameters<typeof fakePage>[0]) => {
