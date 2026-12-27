@@ -12,12 +12,14 @@ import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
-import type { Page } from "playwright";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { chromium, type Browser, type Page } from "playwright";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type TestContext } from "vitest";
 import { WebSocketServer } from "ws";
 
-import { OTHER_BROWSERS, type BrowserName } from "../../src/core/browser/browser-name.js";
-import { launchAndOpenPage } from "../../src/core/browser/open-page.js";
+import { BROWSER_NAMES, OTHER_BROWSERS, type BrowserName } from "../../src/core/browser/browser-name.js";
+import { launchAndOpenPage, openPageOnBrowser } from "../../src/core/browser/open-page.js";
+import { homeCleared, launchOther } from "../../src/core/browser/other-browsers.js";
+import { launchWithBrowserAutoInstall } from "../../src/core/browser-install.js";
 import { _setResolverForTests } from "../../src/core/net-guard/judge.js";
 import { gotoChecked } from "../../src/core/net-guard/navigation.js";
 import { policyFromEnv } from "../../src/core/net-guard/policy.js";
@@ -54,61 +56,108 @@ const html = (res: http.ServerResponse, body: string): void => {
   res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`<!doctype html><html lang="en">${body}</html>`);
 };
 
-describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
-  const FIXTURES = path.resolve("tests/fixtures");
-  /** Pages with something on them for each part of a result. */
-  const PAGES = [
-    "form-page.html",
-    "a11y-broken-page.html",
-    "lazy-load-page.html",
-    "dense-scroll-page.html",
-    "prompt-injection-page.html",
-    "test-site/index.html",
-    "test-site/sign-in.html",
-    "test-site/overlay.html",
-    "test-site/slow.html",
-    "test-site/success.html",
-  ];
-  const OWN: Record<string, string> = {
-    "/problems":
-      `<title>Problems</title><h1>Problems</h1><img src="/missing.png" alt="a chart" width="80" height="40"><p>Shown</p>` +
-      `<script>fetch("/data.json"); console.assert(1 === 2, "one is not two"); setTimeout(() => { throw new Error("nobody caught it"); }, 5);</script>`,
-    "/report": `<title>Report</title><p id="total">Total 42</p><button id="close" onclick="window.close()">Close</button>`,
-    "/steps":
-      `<title>Steps</title><h1>Steps</h1><style>#menu { display: none } #open:hover + #menu { display: block } #from, #to { width: 60px; height: 40px }</style>` +
-      `<button id="open">Menu</button><div id="menu">Settings</div><select id="size"><option value="s">Small</option><option value="m">Medium</option></select>` +
-      `<input id="file" type="file" onchange="say('got ' + this.files[0].name)"><input id="name" onkeydown="if (event.key === 'Enter') say('hello ' + this.value)">` +
-      `<div id="from" draggable="true">Card</div><div id="to">Done</div><button id="ask" onclick="say(confirm('Delete it?') ? 'deleted' : 'kept')">Delete</button>` +
-      `<a id="tab" href="/report" target="_blank">Report</a><button id="window" onclick="window.open('/report')">Window</button><a id="save" href="/export.csv" download>Export</a><a id="next" href="/report">Next</a><p id="out"></p>` +
-      `<script>const say = (t) => { document.getElementById("out").textContent = t; }; const to = document.getElementById("to"); to.ondragover = (e) => e.preventDefault(); to.ondrop = (e) => { e.preventDefault(); say("dropped"); };</script>`,
-    // The first text is white on white; the dark box touches it.
-    "/faint": `<title>Faint</title><div style="color: #fff">Not to be seen<span style="display: inline-block; width: 20px; height: 10px; background: #000"></span></div><p>Shown</p>`,
-    "/denied": `<title>Access Denied</title><h1>Access Denied</h1>You don't have permission to access "http://shop.example/" on this server.<p>Reference #18.2c5f1ab8.1766.3f2a</p>`,
-    // Goes on while its picture still loads.
-    "/leaves": `<title>Leaves</title><img src="/never" alt=""><script>fetch("/never").catch(() => {}); setTimeout(() => { location.href = "/report"; }, 300)</script>`,
-    // Goes, once it is there, to an address that never answers.
-    "/moves-on": `<title>Moving on</title><h1>Moving on</h1><script>addEventListener("load", () => setTimeout(() => { location.href = "/never"; }, 650))</script>`,
-    "/logs": `<title>Logs</title><script>const e = new TypeError("not saved"); console.error("saving failed:", e.message); console.error(e); console.error("state", { step: 2 });</script>`,
-  };
-  let site: http.Server;
-  let origin: string;
+const FIXTURES = path.resolve("tests/fixtures");
+/** Pages with something on them for each part of a result. */
+const PAGES = [
+  "form-page.html",
+  "a11y-broken-page.html",
+  "lazy-load-page.html",
+  "dense-scroll-page.html",
+  "prompt-injection-page.html",
+  "test-site/index.html",
+  "test-site/sign-in.html",
+  "test-site/overlay.html",
+  "test-site/slow.html",
+  "test-site/success.html",
+];
+const OWN: Record<string, string> = {
+  "/problems":
+    `<title>Problems</title><h1>Problems</h1><img src="/missing.png" alt="a chart" width="80" height="40"><p>Shown</p>` +
+    `<script>fetch("/data.json"); console.assert(1 === 2, "one is not two"); setTimeout(() => { throw new Error("nobody caught it"); }, 5);</script>`,
+  "/report": `<title>Report</title><p id="total">Total 42</p><button id="close" onclick="window.close()">Close</button>`,
+  "/steps":
+    `<title>Steps</title><h1>Steps</h1><style>#menu { display: none } #open:hover + #menu { display: block } #from, #to { width: 60px; height: 40px }</style>` +
+    `<button id="open">Menu</button><div id="menu">Settings</div><select id="size"><option value="s">Small</option><option value="m">Medium</option></select>` +
+    `<input id="file" type="file" onchange="say('got ' + this.files[0].name)"><input id="name" onkeydown="if (event.key === 'Enter') say('hello ' + this.value)">` +
+    `<div id="from" draggable="true">Card</div><div id="to">Done</div><button id="ask" onclick="say(confirm('Delete it?') ? 'deleted' : 'kept')">Delete</button>` +
+    `<a id="tab" href="/report" target="_blank">Report</a><button id="window" onclick="window.open('/report')">Window</button><a id="save" href="/export.csv" download>Export</a><a id="next" href="/report">Next</a><p id="out"></p>` +
+    `<script>const say = (t) => { document.getElementById("out").textContent = t; }; const to = document.getElementById("to"); to.ondragover = (e) => e.preventDefault(); to.ondrop = (e) => { e.preventDefault(); say("dropped"); };</script>`,
+  // The first text is white on white; the dark box touches it.
+  "/faint": `<title>Faint</title><div style="color: #fff">Not to be seen<span style="display: inline-block; width: 20px; height: 10px; background: #000"></span></div><p>Shown</p>`,
+  "/denied": `<title>Access Denied</title><h1>Access Denied</h1>You don't have permission to access "http://shop.example/" on this server.<p>Reference #18.2c5f1ab8.1766.3f2a</p>`,
+  // Goes on while its picture still loads.
+  "/leaves": `<title>Leaves</title><img src="/never" alt=""><script>fetch("/never").catch(() => {}); setTimeout(() => { location.href = "/report"; }, 300)</script>`,
+  // Goes, once it is there, to an address that never answers.
+  "/moves-on": `<title>Moving on</title><h1>Moving on</h1><script>addEventListener("load", () => setTimeout(() => { location.href = "/never"; }, 650))</script>`,
+  "/logs": `<title>Logs</title><script>const e = new TypeError("not saved"); console.error("saving failed:", e.message); console.error(e); console.error("state", { step: 2 });</script>`,
+};
+let pageServer: http.Server;
+let pageOrigin: string;
 
-  beforeAll(async () => {
-    site = http.createServer((req, res) => {
-      const { pathname } = new URL(req.url ?? "/", "http://x");
-      if (pathname === "/denied") return void res.writeHead(403, { "content-type": "text/html; charset=utf-8" }).end(OWN[pathname]);
-      if (OWN[pathname]) return html(res, OWN[pathname]);
-      if (pathname === "/never") return;
-      if (pathname === "/export.csv") return void res.writeHead(200, { "content-type": "text/csv" }).end("a,b");
-      const file = path.join(FIXTURES, pathname);
-      if (PAGES.includes(pathname.slice(1))) return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(fs.readFileSync(file));
-      res.writeHead(404).end();
-    });
-    origin = `http://127.0.0.1:${await listen(site)}`;
+beforeAll(async () => {
+  pageServer = http.createServer((req, res) => {
+    const { pathname } = new URL(req.url ?? "/", "http://x");
+    if (pathname === "/denied") return void res.writeHead(403, { "content-type": "text/html; charset=utf-8" }).end(OWN[pathname]);
+    if (OWN[pathname]) return html(res, OWN[pathname]);
+    if (pathname === "/never") return;
+    if (pathname === "/export.csv") return void res.writeHead(200, { "content-type": "text/csv" }).end("a,b");
+    const file = path.join(FIXTURES, pathname);
+    if (PAGES.includes(pathname.slice(1))) return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(fs.readFileSync(file));
+    res.writeHead(404).end();
   });
-  afterAll(() => close(site));
+  pageOrigin = `http://127.0.0.1:${await listen(pageServer)}`;
+});
+afterAll(() => close(pageServer));
 
-  const look = (page: string, name: BrowserName): Promise<SeeResult> => see({ url: `${origin}${page}`, browser: name, artifactsRoot: workspace });
+/**
+ * One browser of each kind for the calls that are about a page and not about
+ * the start of a browser: every call has a context of its own in it, as it has
+ * in the browser it would start. That a call starts one and ends it is tested
+ * through the MCP server below.
+ */
+const started = new Map<BrowserName, Promise<Browser>>();
+const start = (name: BrowserName): Promise<Browser> =>
+  name === "chromium"
+    ? launchWithBrowserAutoInstall((args) => chromium.launch({ headless: true, args }), { headless: true })
+    : launchOther(name, { headless: true }, (type, options) => type.launch(options));
+const openInStarted: typeof launchAndOpenPage = async ({ browser: name = "chromium", ...cfg }) => {
+  if (!started.has(name)) started.set(name, start(name));
+  const browser = await started.get(name)!;
+  const lent = { newContext: (options) => browser.newContext(options), close: async () => undefined } as Partial<Browser>;
+  return openPageOnBrowser(lent as Browser, cfg);
+};
+afterAll(async () => {
+  for (const starting of started.values()) {
+    const browser = await starting;
+    await browser.close();
+    await homeCleared(browser);
+  }
+});
+
+const answers = new Map<string, Map<BrowserName, Promise<unknown>>>();
+/**
+ * What each of these browsers answers to `what`. They are asked at the same
+ * time and only once, because a call mostly waits for a page to be still.
+ */
+function answersTo<T>(what: string, names: readonly BrowserName[], ask: (name: BrowserName) => Promise<T>): Map<BrowserName, Promise<T>> {
+  if (!answers.has(what)) {
+    answers.set(what, new Map(names.map((name) => [name, ask(name)])));
+    // The case that is about it fails, not the one before it.
+    for (const answer of answers.get(what)!.values()) answer.catch(() => undefined);
+  }
+  return answers.get(what) as Map<BrowserName, Promise<T>>;
+}
+
+describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
+  /** What this browser and Chromium answer. */
+  const withChromium = <T>(what: string, ask: (name: BrowserName) => Promise<T>): Promise<[T, T]> => {
+    const all = answersTo(what, BROWSER_NAMES, ask);
+    return Promise.all([all.get(browser)!, all.get("chromium")!]);
+  };
+  const lookAt = (page: string) => (name: BrowserName): Promise<SeeResult> =>
+    see({ url: `${pageOrigin}${page}`, browser: name, artifactsRoot: workspace, cache: false, _open: openInStarted });
+  const look = (page: string): Promise<SeeResult> => answersTo(page, OTHER_BROWSERS, lookAt(page)).get(browser)!;
+  const lookInBoth = (page: string): Promise<[SeeResult, SeeResult]> => withChromium(page, lookAt(page));
 
   /** What does not depend on the fonts and the speed of a browser. */
   const facts = (r: SeeResult): object => ({
@@ -120,13 +169,18 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
     width: r.screenshot?.width,
     overflow: r.layout?.horizontal_overflow,
     problem: r.page_problem,
-    failed: r.diagnostics?.network?.requests.filter((q) => (q.status ?? 0) >= 400).map((q) => [q.url, q.status]),
+    // A page can ask for several things at the same moment, which are answered in any order.
+    failed: r.diagnostics?.network?.requests.filter((q) => (q.status ?? 0) >= 400).map((q) => `${q.status} ${q.url}`).sort(),
     requests: r.diagnostics?.network?.request_count,
     loading: r.may_still_be_loading,
   });
 
-  it.each([...PAGES.map((p) => `/${p}`), "/problems", "/faint", "/denied"])("is what Chromium shows: %s", async (page) => {
-    const [ours, chromium] = [await look(page, browser), await look(page, "chromium")];
+  const COMPARED = [...PAGES.map((p) => `/${p}`), "/problems", "/faint", "/denied"];
+  it.each(COMPARED)("is what Chromium shows: %s", async (page) => {
+    // The next page can load meanwhile.
+    const next = COMPARED[COMPARED.indexOf(page) + 1];
+    if (next) answersTo(next, BROWSER_NAMES, lookAt(next));
+    const [ours, chromium] = await lookInBoth(page);
     expect(facts(ours)).toEqual(facts(chromium));
     expect(ours.status).toBe("ok");
     expect(ours.browser).toBe(browser);
@@ -135,27 +189,27 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
 
   // Chromium does not answer about such a page at all; the others still do.
   it("is still loading while it is on its way to another address", async () => {
-    const r = await look("/moves-on", browser);
+    const r = await look("/moves-on");
     expect(r.error).toBeUndefined();
     expect(r.may_still_be_loading).toBe(true);
   }, 120_000);
 
   it("has each of its problems once, in the words Chromium has for them", async () => {
     const told = (r: SeeResult): string[] => r.console!.errors.map((e) => `${e.type}: ${e.text}`).sort();
-    const [ours, chromium] = [await look("/problems", browser), await look("/problems", "chromium")];
+    const [ours, chromium] = await lookInBoth("/problems");
     expect(told(ours)).toEqual(told(chromium));
     expect(ours.console!.errors_count).toBe(4);
   }, 120_000);
 
   it("has none of the requests of a page that it has left", async () => {
-    const r = await look("/leaves", browser);
+    const r = await look("/leaves");
     expect(r.title).toBe("Report");
     expect(r.console!.errors).toEqual([]);
     expect(r.console!.errors_count).toBe(0);
   }, 60_000);
 
   it("has what the page logged, with what is in its objects", async () => {
-    const { console: seen } = await look("/logs", browser);
+    const { console: seen } = await look("/logs");
     const texts = seen!.errors.map((e) => e.text);
     expect(texts[0]).toBe("saving failed: not saved");
     expect(texts[1]).toMatch(/^TypeError: not saved/);
@@ -164,7 +218,7 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
   }, 60_000);
 
   it("says nothing of how much moved on it, which this browser does not measure", async () => {
-    const { diagnostics } = await look("/problems", browser);
+    const [{ diagnostics }] = await lookInBoth("/problems");
     expect(diagnostics!.performance!.cls).toBeNull();
     expect(diagnostics!.performance!.load_ms).toBeGreaterThan(0);
   }, 60_000);
@@ -174,11 +228,11 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
     fs.writeFileSync(file, "one box");
     vi.stubEnv("PIXELCHECK_UPLOAD_DIR", workspace);
     /** Run them on a new page, and show what is on it after each. */
-    const run = async (name: BrowserName, steps: ActStep[]) => {
-      const r = await act({ url: `${origin}/steps`, browser: name, steps, artifactsRoot: workspace });
+    const run = async (name: BrowserName, steps: ActStep[]): Promise<object> => {
+      const r = await act({ url: `${pageOrigin}/steps`, browser: name, steps, artifactsRoot: workspace, _open: openInStarted });
       return { steps: r.steps.map(({ status, output, error, navigated_to }) => ({ status, output, error, navigated_to })), title: r.title, url: r.url_final, text: r.dom?.text_excerpt };
     };
-    for (const steps of [
+    const each = [
       [{ type: "hover", selector: "#open" }, { type: "wait_for", selector: "#menu", state: "visible" }, { type: "select", selector: "#size", label: "Medium" }],
       [{ type: "upload", selector: "#file", files: ["order.txt"] }],
       [{ type: "fill", selector: "#name", value: "Ana" }, { type: "press", selector: "#name", key: "Enter" }],
@@ -190,10 +244,12 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
       [{ type: "click", selector: "#window" }, { type: "tab", do: "switch", index: 1 }, { type: "click", selector: "#close" }],
       [{ type: "click", selector: "#save" }],
       [{ type: "click", selector: "#next" }, { type: "back" }, { type: "back" }],
-    ] as ActStep[][]) {
-      const [ours, chromium] = [await run(browser, steps), await run("chromium", steps)];
+    ] as ActStep[][];
+    const compare = async (steps: ActStep[]): Promise<void> => {
+      const [ours, chromium] = await withChromium(JSON.stringify(steps), (name) => run(name, steps));
       expect(ours, JSON.stringify(steps)).toEqual(chromium);
-    }
+    };
+    for (let i = 0; i < each.length; i += 2) await Promise.all(each.slice(i, i + 2).map(compare));
     vi.unstubAllEnvs();
   }, 300_000);
 
@@ -201,11 +257,11 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
     const free = http.createServer();
     const port = await listen(free);
     await close(free);
-    const refused = await see({ url: `http://127.0.0.1:${port}/`, browser, artifactsRoot: workspace });
+    const refused = await see({ url: `http://127.0.0.1:${port}/`, browser, artifactsRoot: workspace, cache: false, _open: openInStarted });
     expect(refused.status).toBe("error");
     expect(refused.error).toContain("nothing accepted the connection");
     expect(refused.error).toContain(`127.0.0.1:${port}`);
-    const port1 = await see({ url: "http://127.0.0.1:1/", browser, artifactsRoot: workspace });
+    const port1 = await see({ url: "http://127.0.0.1:1/", browser, artifactsRoot: workspace, cache: false, _open: openInStarted });
     expect(port1.error).toContain("the browser refuses to open that port");
   }, 60_000);
 });
@@ -365,13 +421,13 @@ describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
     expect(r.text).toContain(`- http://evil.test:${SECRET} (`);
   }, 90_000);
 
-  it.each(["site.test", "127.0.0.1"])("carries the WebSocket of a page to its own site: %s", async (host) => {
+  it.concurrent.each(["site.test", "127.0.0.1"])("carries the WebSocket of a page to its own site: %s", async (host) => {
     const r = await call("see", { url: `http://${host}:${SITE}/live` });
     expect(r.isError, r.text).toBe(false);
     expect(r.text).toContain("Live: /feed got ping");
   }, 90_000);
 
-  it.each(["site.test", "127.0.0.1"])("lets a page wait for an answer of its own site: %s", async (host) => {
+  it.concurrent.each(["site.test", "127.0.0.1"])("lets a page wait for an answer of its own site: %s", async (host) => {
     const r = await call("see", { url: `http://${host}:${SITE}/asks` });
     expect(r.isError, r.text).toBe(false);
     expect(r.text).toContain("GET answered, POST answered");
@@ -394,7 +450,7 @@ describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
   }, 90_000);
 
   // WebTransport is only there on a page the browser holds for safe, as one of this machine is.
-  it.each(["site.test", "127.0.0.1"])("leaves a page no WebRTC or WebTransport, whose UDP would go around it: %s", async (host) => {
+  it.concurrent.each(["site.test", "127.0.0.1"])("leaves a page no WebRTC or WebTransport, whose UDP would go around it: %s", async (host) => {
     const r = await call("see", { url: `http://${host}:${SITE}/rtc` });
     expect(r.isError, r.text).toBe(false);
     for (const where of ["page", "frame", "transport", "worker"]) expect(r.text).toContain(`; ${where} none`);
@@ -554,17 +610,23 @@ describe("the pages WebKit opens behind the network guard", () => {
   }, 60_000);
 
   it("stay the ones in its tabs, wherever a page sends them", async () => {
-    const at = await call("see", { url: `${origin}/?goes`, browser: "webkit" });
-    expect(at.isError, at.text).toBe(true);
-    expect(at.text).toContain(`${other}, which WebKit does not open`);
-    for (const id of ["link", "form", "script"]) {
-      const r = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: `#${id}` }, { type: "wait", ms: 300 }] });
-      expect(r.isError, `${id}: ${r.text}`).toBe(true);
-      expect(r.text).toMatch(new RegExp(`The page tried to go to ${other}, which WebKit does not open, and was stopped`));
-    }
-    const direct = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "goto", url: `${other}/goto` }] });
-    expect(direct.isError).toBe(true);
-    expect(direct.text).toContain("WebKit opens only pages on localhost");
+    // This one goes before it has loaded, so the call ends when its time is up.
+    const goes = async (): Promise<void> => {
+      const r = await call("see", { url: `${origin}/?goes`, browser: "webkit", timeout_ms: 6_000 * SLOW });
+      expect(r.isError, r.text).toBe(true);
+      expect(r.text).toContain(`${other}, which WebKit does not open`);
+    };
+    const others = async (): Promise<void> => {
+      for (const id of ["link", "form", "script"]) {
+        const r = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: `#${id}` }, { type: "wait", ms: 300 }] });
+        expect(r.isError, `${id}: ${r.text}`).toBe(true);
+        expect(r.text).toMatch(new RegExp(`The page tried to go to ${other}, which WebKit does not open, and was stopped`));
+      }
+      const direct = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "goto", url: `${other}/goto` }] });
+      expect(direct.isError).toBe(true);
+      expect(direct.text).toContain("WebKit opens only pages on localhost");
+    };
+    await Promise.all([goes(), others()]);
     expect(visits()).toEqual([]);
     // The page's own image is not a page.
     expect(hits).toContain("GET /pixel.png");
@@ -578,17 +640,22 @@ describe("the pages WebKit opens behind the network guard", () => {
   }, 60_000);
 
   it("are the ones in new tabs too; the reply says which was stopped", async () => {
-    const tab = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#tab" }, { type: "wait", ms: 500 }, { type: "tab", do: "list" }] });
-    expect(tab.isError, tab.text).toBe(false);
-    expect(tab.text).toContain(`site_refused: A page tried to go to a site that WebKit does not open, and was stopped: ${other}, in a new tab.`);
-    expect(visits()).toEqual([]);
-    const hop = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#hop-tab" }, { type: "wait", ms: 500 }, { type: "tab", do: "list" }] });
-    expect(hop.isError, hop.text).toBe(false);
-    expect(hop.text).toContain(`site_refused: A page went to a site that WebKit does not open, and was closed again: ${other}, in a new tab.`);
-    expect(hop.text).not.toContain("Elsewhere");
-    const near = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#near" }, { type: "tab", do: "switch", index: 1 }, { type: "click", selector: "#script" }] });
-    expect(near.isError).toBe(true);
-    expect(near.text).toContain("which WebKit does not open");
+    const stopped = async (): Promise<void> => {
+      const tab = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#tab" }, { type: "wait", ms: 500 }, { type: "tab", do: "list" }] });
+      expect(tab.isError, tab.text).toBe(false);
+      expect(tab.text).toContain(`site_refused: A page tried to go to a site that WebKit does not open, and was stopped: ${other}, in a new tab.`);
+      expect(visits()).toEqual([]);
+      const hop = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#hop-tab" }, { type: "wait", ms: 500 }, { type: "tab", do: "list" }] });
+      expect(hop.isError, hop.text).toBe(false);
+      expect(hop.text).toContain(`site_refused: A page went to a site that WebKit does not open, and was closed again: ${other}, in a new tab.`);
+      expect(hop.text).not.toContain("Elsewhere");
+    };
+    const fromNewTab = async (): Promise<void> => {
+      const near = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#near" }, { type: "tab", do: "switch", index: 1 }, { type: "click", selector: "#script" }] });
+      expect(near.isError).toBe(true);
+      expect(near.text).toContain("which WebKit does not open");
+    };
+    await Promise.all([stopped(), fromNewTab()]);
   }, 120_000);
 
   it("are the same for as long as a session is open, which goes on after a stop", async () => {
@@ -615,9 +682,6 @@ describe("the pages WebKit opens behind the network guard", () => {
 describe.each(OTHER_BROWSERS)("%s through the MCP server", (browser) => {
   let site: http.Server;
   let origin: string;
-  let server: RealServer | undefined;
-  let home: string;
-  let temp: string;
   let hanging = 0;
 
   beforeAll(async () => {
@@ -630,22 +694,26 @@ describe.each(OTHER_BROWSERS)("%s through the MCP server", (browser) => {
     origin = `http://127.0.0.1:${await listen(site)}`;
   });
   afterAll(() => close(site));
-  beforeEach(() => {
-    home = fs.mkdtempSync(path.join(workspace, "home-"));
-    temp = path.join(home, "tmp");
+
+  /** The folders of one case. The servers it starts keep their files there, and end with it. */
+  const folders = (test: Pick<TestContext, "onTestFinished">) => {
+    const home = fs.mkdtempSync(path.join(workspace, "home-"));
+    const temp = path.join(home, "tmp");
     fs.mkdirSync(temp);
-  });
-  afterEach(async () => {
-    await server?.close();
-    server = undefined;
-  });
+    const servers: RealServer[] = [];
+    test.onTestFinished(async () => void (await Promise.all(servers.map((server) => server.close()))));
+    const start = async (env: Record<string, string> = {}): Promise<RealServer> => {
+      const server = await startRealServer(path.join(home, "data"), { TMPDIR: temp, TEMP: temp, TMP: temp, ...env });
+      servers.push(server);
+      return server;
+    };
+    /** What the browsers of these servers keep in the temp folder. */
+    const leftBehind = (): string[] => fs.readdirSync(temp).filter((n) => /^(pixelcheck-|playwright_)/.test(n));
+    return { home, start, leftBehind };
+  };
 
-  const start = async (env: Record<string, string> = {}): Promise<RealServer> =>
-    (server = await startRealServer(path.join(home, "data"), { TMPDIR: temp, TEMP: temp, TMP: temp, ...env }));
-  /** What the browsers of this test's servers keep in the temp folder. */
-  const leftBehind = (): string[] => fs.readdirSync(temp).filter((n) => /^(pixelcheck-|playwright_)/.test(n));
-
-  it("is not downloaded when it is missing: the reply says how to install it, within a second", async () => {
+  it("is not downloaded when it is missing: the reply says how to install it, within a second", async (test) => {
+    const { home, start, leftBehind } = folders(test);
     const empty = path.join(home, "browsers");
     fs.mkdirSync(empty);
     const s = await start({ PLAYWRIGHT_BROWSERS_PATH: empty });
@@ -659,7 +727,8 @@ describe.each(OTHER_BROWSERS)("%s through the MCP server", (browser) => {
     expect(leftBehind()).toEqual([]);
   }, 60_000);
 
-  it("leaves nothing when a call has ended, whether the page opened or not", async () => {
+  it.concurrent("leaves nothing when a call has ended, whether the page opened or not", async (test) => {
+    const { start, leftBehind } = folders(test);
     const s = await start();
     expect((await s.call("see", { url: `${origin}/`, browser })).json).toMatchObject({ status: "ok", browser });
     expect(leftBehind()).toEqual([]);
@@ -669,7 +738,8 @@ describe.each(OTHER_BROWSERS)("%s through the MCP server", (browser) => {
     expect(leftBehind()).toEqual([]);
   }, 60_000);
 
-  it("stays open in a session, and leaves nothing when that is closed", async () => {
+  it.concurrent("stays open in a session, and leaves nothing when that is closed", async (test) => {
+    const { start, leftBehind } = folders(test);
     const s = await start();
     const first = await s.call("see", { session: "shop", browser, url: `${origin}/in` });
     expect(first.json).toMatchObject({ status: "ok", browser });
@@ -692,7 +762,8 @@ describe.each(OTHER_BROWSERS)("%s through the MCP server", (browser) => {
     expect(leftBehind()).toEqual([]);
   }, 120_000);
 
-  it("goes on after an address that did not open", async () => {
+  it.concurrent("goes on after an address that did not open", async (test) => {
+    const { start } = folders(test);
     const s = await start();
     const free = http.createServer();
     const down = `http://127.0.0.1:${await listen(free)}/`;
@@ -704,20 +775,23 @@ describe.each(OTHER_BROWSERS)("%s through the MCP server", (browser) => {
     expect((await s.call("see", { session: "shop", url: `${origin}/` })).json).toMatchObject({ status: "ok", title: expect.stringContaining("Page of nobody") });
   }, 120_000);
 
-  it.runIf(POSIX)(`ends when the server is killed, ${KILLS} times out of ${KILLS}, and the next server deletes its files`, async () => {
-    for (let i = 0; i < KILLS; i++) {
-      const s = await start();
+  it.runIf(POSIX)(`ends when the server is killed, ${KILLS} times out of ${KILLS}, and the next server deletes its files`, async (test) => {
+    const { home, start, leftBehind } = folders(test);
+    const kill = async (i: number, inCall: boolean): Promise<void> => {
+      // Records of its own: a server that starts ends the browsers it finds in the records of a killed one.
+      const s = await start({ PIXELCHECK_HOME: path.join(home, `data-${i}`) });
       await s.call("see", { session: "shop", browser, url: `${origin}/`, wait_for: "load" });
-      // Every other time in the middle of a call as well.
       const before = hanging;
-      if (i % 2 === 1) void s.call("see", { browser, url: `${origin}/hang` }).catch(() => undefined);
-      if (i % 2 === 1) await waitUntil(10_000 * SLOW, () => hanging > before, "the second browser to ask for its page");
+      if (inCall) void s.call("see", { browser, url: `${origin}/hang` }).catch(() => undefined);
+      if (inCall) await waitUntil(10_000 * SLOW, () => hanging > before, "the second browser to ask for its page");
       const started = processesUnder(s.pid);
       expect(started.length).toBeGreaterThan(1);
       s.kill();
       await waitUntil(5_000 * SLOW, () => running(started).length === 0, `${browser} to end after its server was killed (${i + 1})`);
       await s.close();
-    }
+    };
+    // Two at a time, one of them in the middle of a call as well.
+    for (let i = 0; i < KILLS; i += 2) await Promise.all([kill(i, false), kill(i + 1, true)]);
     const next = await start();
     await next.call("list_capabilities", {});
     await vi.waitFor(() => expect(leftBehind()).toEqual([]), { timeout: 20_000 * SLOW, interval: 100 });
