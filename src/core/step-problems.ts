@@ -23,7 +23,8 @@ const MAX_REASON = 300;
 /** The steps of a unit that failed or ended with a warning, except those whose issue already says why. */
 export function stepProblems(unit: Pick<ScenarioRunResult, "steps" | "issues">): StepProblem[] {
   const problems: StepProblem[] = [];
-  for (const step of unit.steps) {
+  // `explain` reads files, and one from elsewhere may leave the steps out.
+  for (const step of unit.steps ?? []) {
     if (step.status !== "fail" && step.status !== "warn") continue;
     if (!step.error && unit.issues.some((i) => i.step_id === step.step_id)) continue;
     const reason = oneLine(stepReason(step) ?? "no reason was recorded");
