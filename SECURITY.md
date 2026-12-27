@@ -145,7 +145,8 @@ of such a site can send requests to servers on this machine.
   leaves that page at once, and the reply holds nothing of it.
 - What an allowed page loads from other sites, such as fonts and scripts, is
   not limited to that list. It goes through the guard as in Chromium, with
-  the exception above.
+  the exception above. On Windows video and audio do not either: the system
+  loads them itself, from any address, a private one included.
 
 WebRTC and WebTransport are switched off in WebKit as well, and a session
 takes neither `sites` nor `profile`.

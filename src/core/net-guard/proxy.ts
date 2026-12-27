@@ -102,10 +102,13 @@ export interface GuardProxy {
   beginChain(url: string): void;
   /**
    * From now on reset the connection to the browser, instead of closing it,
-   * when a site's answer stops before its end. WebKit takes a chunked answer
-   * from a proxy for whole when the connection is only closed.
+   * when a site's answer stops before its end, and keep its address for
+   * `wasCut`. WebKit takes a chunked answer from a proxy for whole when the
+   * connection is only closed, and on Windows also when it is reset.
    */
   resetWhenCut(): void;
+  /** Whether the answer to `url` stopped before its end since this was last asked. */
+  wasCut(url: string): boolean;
   /** For a run: the browser's own account of its requests, which whoever opens the context has to feed (seen-requests.ts). */
   readonly seen?: SeenRequests;
   /** Requests refused so far, oldest first: the first 50, and the rest only counted (records.ts). */
@@ -193,6 +196,9 @@ interface Destination {
 
 /** How long a name's address may take to answer before the next one is tried. */
 const NEXT_ADDRESS_AFTER_MS = 2_000;
+
+/** How many answers that were cut off are kept: a page is asked about as soon as it has opened. */
+const MAX_CUTS = 50;
 
 /**
  * Connection options for `to`: a name with several addresses is tried at
@@ -590,7 +596,8 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   const blocked = newGuardRecords<BlockedRequest>();
   const failed = newGuardRecords<FailedRequest>();
 
-  let resets = false;
+  /** The answers that were cut off, when they are kept; the latest last. */
+  let cuts: Set<string> | undefined;
 
   // Loopback origins ("scheme:port") the caller gave in the current chain.
   // localhost, 127.0.0.0/8 and [::1] count as the same host.
@@ -911,8 +918,11 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
         if (res.writableEnded || res.destroyed) return;
         answer?.unpipe(res);
         if (timedOut) res.end();
-        else if (resets) res.socket?.resetAndDestroy();
-        else res.destroy();
+        else if (cuts) {
+          cuts.add(url.href);
+          if (cuts.size > MAX_CUTS) cuts.delete([...cuts][0]!);
+          res.socket?.resetAndDestroy();
+        } else res.destroy();
       };
       // Whether the browser's request has no body, so it can be sent again.
       const bodiless =
@@ -1144,7 +1154,8 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     })();
   });
 
-  // A WebSocket sent as a plain request, as WebKit does on macOS for ws://.
+  // A WebSocket sent as a plain request, as WebKit does on macOS for ws://,
+  // and on Windows, where it asks for the path alone, as it would the site.
   // The site is asked by the guard, so that nothing but a WebSocket it takes
   // goes on over the browser's connection.
   server.on("upgrade", (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -1157,7 +1168,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
       if (!authorized(req)) return answer(407, `Proxy-Authenticate: ${PROXY_CHALLENGE}\r\n`);
       let url: URL;
       try {
-        url = new URL(req.url ?? "");
+        url = new URL(req.url?.startsWith("/") ? `ws://${header(req.headers, "host")}${req.url}` : (req.url ?? ""));
       } catch {
         return answer(400);
       }
@@ -1220,7 +1231,8 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
   return {
     proxy: { server: `http://127.0.0.1:${port}`, username, password, bypass: "<-loopback>" },
     beginChain,
-    resetWhenCut: () => void (resets = true),
+    resetWhenCut: () => void (cuts ??= new Set()),
+    wasCut: (address) => cuts?.delete(address.replace(/#.*$/s, "")) === true,
     ...(seen ? { seen } : {}),
     blocked,
     failed,

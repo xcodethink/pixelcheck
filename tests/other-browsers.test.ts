@@ -235,4 +235,17 @@ describe("launchOther", () => {
       vi.restoreAllMocks();
     }
   });
+
+  it("names WebKit's first page before its marks on Windows, where the first switch it does not know is taken for one", async () => {
+    plant("webkit");
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      const { given, browser } = await start({}, undefined, "webkit");
+      expect(given.args).toEqual(["about:blank", expect.stringMatching(/^--pixelcheck-home=/)]);
+      await browser.close();
+      await homeCleared(browser);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });

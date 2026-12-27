@@ -1,7 +1,7 @@
 /**
  * A WebSocket that a browser sends to the network guard's proxy as a plain
  * request with an `Upgrade`, and not through a tunnel: WebKit does so for
- * `ws://` on macOS. The same rules hold as for one in a tunnel.
+ * `ws://` on macOS and Windows. The same rules hold as for one in a tunnel.
  */
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -73,14 +73,14 @@ interface Reply {
 }
 
 /** Ask the guard for a WebSocket at `url`, as WebKit does. */
-function connect(url: string, { origin = "http://site.test", signedIn = true, upgrade = "websocket" } = {}): Promise<Reply> {
+function connect(url: string, { origin = "http://site.test", signedIn = true, upgrade = "websocket", byPath = false } = {}): Promise<Reply> {
   const proxy = guard!.proxy;
   const at = new URL(proxy.server);
   return new Promise((resolve, reject) => {
     const req = http.request({
       host: at.hostname,
       port: at.port,
-      path: url,
+      path: byPath ? url.replace(/^ws:\/\/[^/]+/, "") : url,
       headers: {
         Host: new URL(url).host,
         Origin: origin,
@@ -158,6 +158,18 @@ describe("a WebSocket sent to the guard without a tunnel", () => {
     expect((await connect(`ws://localhost:${port}/`, { origin: `http://localhost:${port}` })).status).toBe(403);
     expect(guard.blocked.map(({ target }) => target)).toEqual(["inside.test:80", "169.254.169.254:80", `localhost:${port}`]);
     expect(asked).toEqual([]);
+  });
+
+  it("may be asked for by its path alone, as WebKit does on Windows, under the same rules", async () => {
+    guard = await startGuardProxy({ policy: policy() });
+    const r = await connect(`ws://site.test:${port}/live?room=1`, { byPath: true });
+    expect(r.status).toBe(101);
+    expect(asked[0]).toMatchObject({ url: "/live?room=1", headers: { host: `site.test:${port}` } });
+    expect((await connect(`ws://127.0.0.1:${port}/hmr`, { byPath: true })).status).toBe(403);
+    expect((await connect("ws://inside.test/", { byPath: true })).status).toBe(403);
+    expect((await connect(`ws://site.test:${port}/live`, { byPath: true, signedIn: false })).status).toBe(407);
+    expect(asked).toHaveLength(1);
+    expect(guard.blocked.map(({ target }) => target)).toEqual([`127.0.0.1:${port}`, "inside.test:80"]);
   });
 
   it("needs the guard's password", async () => {
