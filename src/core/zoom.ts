@@ -201,9 +201,13 @@ async function regionArea(page: Page, region: ZoomRegion): Promise<Area> {
 
 async function elementArea(page: Page, selector: string, element: Locator): Promise<Area> {
   const before = await element.boundingBox({ timeout: FIND_LIMIT_MS });
-  await element.scrollIntoViewIfNeeded({ timeout: FIND_LIMIT_MS });
+  if (!before) throw new Error(`${named(selector)} has no size of its own, only what is in it has: it is not drawn (display: contents). Name an element inside it.`);
+  await element.scrollIntoViewIfNeeded({ timeout: FIND_LIMIT_MS }).catch((err: unknown) => {
+    if (!(err instanceof Error && err.name === "TimeoutError")) throw err;
+    throw new Error(`${named(selector)} did not stay in one place for ${FIND_LIMIT_MS / 1_000} s, so it was not scrolled to: it may be moving. Pass a region in place of the selector.`);
+  });
   const box = await element.boundingBox({ timeout: FIND_LIMIT_MS });
-  if (box?.x !== before?.x || box?.y !== before?.y) {
+  if (box?.x !== before.x || box?.y !== before.y) {
     await contentLoaded(page, element);
   }
   return elementPlace(page, selector, element);

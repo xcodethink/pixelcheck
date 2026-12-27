@@ -28,6 +28,9 @@ const page = (card: string): string => `<!doctype html><style>
   </style><title>Zoom</title><div class="top"></div>
   <div class="price" hidden></div><div class="price">$19.90</div><div class="far"></div><div class="wide"></div><div class="huge"></div>
   <div class="gone" style="display: none">not shown</div>
+  <div class="loose" style="display: contents"><p style="position: absolute; left: 700px; top: 200px">in it</p></div>
+  <div class="moving" style="position: absolute; left: 700px; top: 260px; width: 20px; height: 20px; animation: to-and-fro 1s linear infinite alternate"></div>
+  <style>@keyframes to-and-fro { to { transform: translateX(300px) } }</style>
   <img class="lazy" loading="lazy" src="/slow.svg" style="position: absolute; left: 600px; top: 5800px; width: 60px; height: 40px">
   <div class="scroller"><i></i><div class="inner"></div></div>
   <form><input name="card-number" autocomplete="cc-number" value="${card}"></form>
@@ -122,7 +125,7 @@ describe("see with zoom", () => {
     expect(await middle(huge.screenshot!.path)).toBe("0,170,170");
   }, 60_000);
 
-  it("tells an element that is not there from one that is not visible", async () => {
+  it("tells an element that is not there from one that is not visible, has no size or does not keep still", async () => {
     const none = await look({ selector: ".nothing" });
     expect(none).toMatchObject({ status: "error", screenshot: null });
     expect(none.zoom).toBeUndefined();
@@ -130,6 +133,10 @@ describe("see with zoom", () => {
     const hidden = await look({ selector: ".gone" });
     expect(hidden.status).toBe("error");
     expect(hidden.error).toMatch(/^\.gone is on the page but not visible/);
+    const loose = await look({ selector: ".loose" });
+    expect(loose.error).toBe(".loose has no size of its own, only what is in it has: it is not drawn (display: contents). Name an element inside it.");
+    const moving = await look({ selector: ".moving" });
+    expect(moving.error).toBe(".moving did not stay in one place for 3 s, so it was not scrolled to: it may be moving. Pass a region in place of the selector.");
     const wrong = await look({ selector: "div[[" });
     expect(wrong.status).toBe("error");
     expect(wrong.error).toContain("div[[");
