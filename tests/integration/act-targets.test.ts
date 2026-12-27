@@ -18,6 +18,9 @@ import { startRealServer, type RealServer, type Reply } from "../helpers/real-se
 /** Made up. The first is on a page's button, the others are typed or in a field. */
 const SECRETS = ["hunter2-typed", "4000-in-a-field"];
 
+/** What a field of a page has in it when it opens. */
+const PERSON = "ana.of.the.third.floor";
+
 /** Controls that tell `top.log` what was done with them. */
 const PARTS = (where: string): string => `<button onclick="top.log('${where} clicked')">Join</button>
 <input aria-label=Town onchange="top.log('${where} town ' + this.value)" onkeydown="if (event.key === 'Enter') top.log('${where} entered')">
@@ -45,6 +48,7 @@ const PAGES: Record<string, string> = {
   "/form": `<title>Form</title>${LOG}<label>Password <input type=password></label><label>Card number <input name=card value="${SECRETS[1]}"></label>
     <div role=button tabindex=0 draggable=true style="width:200px">Item one</div><div role=group aria-label=Done style="height:80px;border:1px solid" ondragover="event.preventDefault()" ondrop="top.log('dropped')">Done</div>
     <button onclick="document.querySelector('h1').textContent = 'Signed in'">Sign in</button><h1>Form</h1>`,
+  "/remind": `<title>Remind</title>${LOG}<label><input type=checkbox onchange="top.log('on')"> Send the reminder to <input value="${PERSON}"></label>`,
   "/embeds": `<title>Embeds</title>${LOG}<iframe src="OTHER/widget" title=Widget></iframe><button>Here</button>`,
   "/widget": `<button onclick="fetch('/used', { method: 'POST' })">Buy</button><input aria-label=Code onkeydown="fetch('/used', { method: 'POST' })">`,
 };
@@ -190,6 +194,8 @@ describe("a number", () => {
   it("of an element that was drawn again, of another page or that no list had is told at once", async () => {
     const at = await numbers("/rows");
     const [ana, save] = [at('near "Ana Edit"'), at('button "Save"')];
+    // The row the button is in: numbered before it, but no control, so not in the list.
+    await stale(ana.replace(/\d+$/, (n) => String(Number(n) - 1)));
     ok(await act([{ type: "click", find: { role: "button", name: "Redraw" } }, { type: "click", ref: save }, logged("saved")]));
     await stale(ana);
     await stale("e9999");
@@ -301,4 +307,11 @@ describe("what is kept of it", () => {
     expect(run.failures).toEqual([]);
     expect(run).toMatchObject({ status: "passed", passed: 1 });
   }, 120_000);
+
+  it("leaves a step to be finished by hand when the element's name has in it what a field holds", async () => {
+    ok(await act([{ type: "click", find: { role: "checkbox", name: "Send the reminder" } }, logged("on")], { url: `${origin}/remind`, save_test: { file: "tests/remind.spec.ts" } }));
+    const code = fs.readFileSync(path.join(project, "tests/remind.spec.ts"), "utf-8");
+    expect(code).toContain("TODO");
+    expect(code).not.toContain(PERSON);
+  }, 60_000);
 });
