@@ -30,7 +30,7 @@ Without one, tests are looked for in the first of these folders that exists: `te
 
 | Option | What it does |
 |---|---|
-| `tests/e2e/login.spec.ts` | Only this file, or the files in this folder. `:12` after a file runs the test on that line. The name is an exact path from the project's folder, not a pattern, and must be in the project. |
+| `tests/e2e/login.spec.ts` | Only this file, or the files in this folder. `:12` after a file runs the test that line is in, so the line of a failure can be used as it is. The name is an exact path from the project's folder, not a pattern, and must be in the project. |
 | `--grep <pattern>` | Only tests whose title matches this regular expression. |
 | `--browser <name>` | Run in `chromium`, `firefox` or `webkit`: see [below](#which-browser). |
 | `--workers <n>` | How many tests run at the same time, 1 to 64. |

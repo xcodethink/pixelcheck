@@ -43,7 +43,12 @@ type, written to be read in full by a client that truncates long errors:
   keeps only `path`;
 - if the body is still too long, `diagnostics` lists are cut, then
   `diagnostics` is dropped and `dom` set to `null`, then other lists and
-  text are shortened. A second line of `error` says what was cut.
+  text are shortened. Of the steps of `act`, the details go first, then the
+  steps that passed or were skipped, and a failed step only when there is no
+  room for its number and one line;
+- a second line of `error` says what was cut: which steps are left out and
+  how they went, and how much of each list there is. It ends with the path
+  of `reply.json`, in the folder of the call, which has the whole reply.
 
 Every reply is JSON without indentation.
 
@@ -116,8 +121,11 @@ could not be measured.
 ### The page summary: controls and images
 
 `dom.summary` lists the page's headings and controls. A control's line has
-its element and id, its type, role, label and address, its state (`[checked]`,
-`[expanded]`, `[editable]`, ...), its text, and its value. A `<select>` is
+its element and id, its type, role, name and address, its state (`[checked]`,
+`[expanded]`, `[editable]`, ...), its text, and its value. The name of a
+field is what labels it: `label` is its `<label>` or what `aria-labelledby`
+names, at most 80 characters and the same name `refs` lists. What another
+field in the label holds is `…` there. A `<select>` is
 named by the option it shows and ends with `options: N`, the number of
 options it has; a `<select multiple>` lists the selected values instead
 (`selected=["a", "b"]`).
@@ -213,9 +221,12 @@ when the page that was read is not what a visitor would come for:
   refusal is in the page's place.
 - `captcha_in_form`: an ordinary page with a CAPTCHA next to its form.
 - `blank`: no text, picture or control on the page.
+- `not_loaded`: the page a step went to did not load, and the browser shows
+  one of its own in its place. `url_final` is the address that did not load.
 
 `evidence` holds at least one entry: the signs the first four were told by
-(two at least), or why a blank page is blank. The entries are PixelCheck's
+(two at least), or why the page is blank or did not load, also when the call
+itself is why (`offline`, a rule of `mocks`). The entries are PixelCheck's
 words, never the page's. The field does not change `status`: the call
 worked. It is absent for an ordinary page, and also for a block page that
 shows fewer than two known signs, so its absence is no proof of the page.

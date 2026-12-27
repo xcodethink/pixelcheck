@@ -1038,13 +1038,14 @@ const MayStillBeLoadingField = z.boolean().optional();
 /** Added in 5.0.0. Set when the page the call read is not what a visitor
  *  would come for: a CAPTCHA in its place (`captcha`), a check of the
  *  browser that had not ended after 15 s (`bot_check`), a page that says
- *  access was refused (`blocked`), or nothing at all (`blank`). With
+ *  access was refused (`blocked`), nothing at all (`blank`), or the
+ *  browser's own page for one that did not load (`not_loaded`). With
  *  `captcha_in_form` it is an ordinary page with a CAPTCHA next to its form.
- *  `evidence` says what it was told by, two signs at least, or why a blank
- *  page is blank. */
+ *  `evidence` says what it was told by, two signs at least, or why a page
+ *  is blank or did not load. */
 const PageProblemField = z
   .object({
-    kind: z.enum(["captcha", "bot_check", "blocked", "captcha_in_form", "blank"]),
+    kind: z.enum(["captcha", "bot_check", "blocked", "captcha_in_form", "blank", "not_loaded"]),
     evidence: z.array(z.string()).min(1),
   })
   .optional();

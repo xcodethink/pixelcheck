@@ -17,10 +17,12 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
-import { argNotice, argProblems } from "../src/mcp/arg-check.js";
+import { argNotice, argProblems, unmatchedNotice } from "../src/mcp/arg-check.js";
 import { ToolRegistry, type ToolDefinition } from "../src/mcp/registry.js";
 import type { ToolContent } from "../src/mcp/result.js";
 import { ALL_TOOLS, makeCallToolHandler } from "../src/mcp/server.js";
+import { actTool } from "../src/mcp/tools/act.js";
+import { judgeTool } from "../src/mcp/tools/judge.js";
 import { seeTool } from "../src/mcp/tools/see.js";
 
 function real(name: string): ToolDefinition<ToolContent> {
@@ -344,7 +346,7 @@ describe("tools/call: the argument check", () => {
     expect(reply.content.map((b) => b.text)).toEqual(["TOOL", "DATA NOTICE", "VERSION NOTICE"]);
   });
 
-  it("lists the problems on a failed call too", async () => {
+  it("lists the problems on a failed call too, without saying that it ran", async () => {
     const reply = await call(
       probe(async () => {
         throw new Error("page did not load");
@@ -352,7 +354,11 @@ describe("tools/call: the argument check", () => {
       BAD,
     );
     expect(reply.isError).toBe(true);
-    expect(reply.content[1]!.text).toBe(argNotice("probe", BAD_LIST));
+    expect(reply.content[1]!.text).toBe(
+      "Argument check: these arguments do not match the input schema of probe.\n" +
+        "- `fullPage` is not a parameter of probe. Did you mean `full_page`?\n" +
+        '- `full_page` must be a boolean (true or false), not the string "false".',
+    );
   });
 
   it("refuses a strict tool with bad arguments without running it", async () => {
@@ -375,6 +381,28 @@ describe("tools/call: the argument check", () => {
       "DATA NOTICE",
       "VERSION NOTICE",
     ]);
+  });
+
+  it("says of a refused call neither that it ran nor twice what is wrong", async () => {
+    let ran = false;
+    const refused = async (args: Record<string, unknown>): Promise<(string | undefined)[]> => {
+      const { inputSchema } = judgeTool;
+      const tool = { ...probe(async () => ((ran = true), { content: [{ type: "text", text: "TOOL" }] })), inputSchema };
+      return (await call(tool, { url: "https://example.com", viewport_width: 100, viewport_height: 100, ...args })).content.map((b) => b.text);
+    };
+    for (const given of [{ mocks: [{ url: "**/x", status: 500 }] }, { offline: true }, { browser: "firefox" }]) {
+      const blocks = await refused(given);
+      expect(blocks).toEqual([expect.stringMatching(/^probe was not run: it does not take `\w+`/), "DATA NOTICE", "VERSION NOTICE"]);
+    }
+    const [, more] = await refused({ mocks: [], fullPage: true });
+    expect(more).toBe("Argument check: these arguments do not match the input schema of probe.\n- `fullPage` is not a parameter of probe. Did you mean `full_page`?");
+    expect(ran).toBe(false);
+  });
+
+  it("gives the accepted values when the tool only says that one is wrong", () => {
+    const steps = [{ type: "evaluate" }];
+    expect(unmatchedNotice(actTool, { url: "https://example.com", steps }, "act failed: steps[0].type unknown: evaluate")).toMatch(/^Argument check: these arguments .*\n- `steps\[0\]\.type` must be one of "goto", /);
+    expect(unmatchedNotice(actTool, { url: "https://example.com", steps: [] }, "")).toBeNull();
   });
 
   it("runs a strict tool whose arguments are fine", async () => {

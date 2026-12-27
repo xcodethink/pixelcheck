@@ -12,6 +12,18 @@ import * as fs from "node:fs";
 /** The variable that names the file to write to. */
 export const PROGRESS_FILE_VARIABLE = "PIXELCHECK_TEST_PROGRESS";
 
+/** Set to have it list where the tests are as well. */
+export const PLACES_VARIABLE = "PIXELCHECK_TEST_PLACES";
+
+/** Where a test starts, or a group of them, which has no title here. */
+export interface TestPlace {
+  file: string;
+  line: number;
+  column: number;
+  /** The names of its groups and its own. */
+  title: string | null;
+}
+
 /** A project of the configuration. One without projects has a single one, whose name is empty. */
 export interface ProjectBrowser {
   name: string;
@@ -19,7 +31,7 @@ export interface ProjectBrowser {
 }
 
 export type ProgressLine =
-  | { total: number; projects: ProjectBrowser[] }
+  | { total: number; projects: ProjectBrowser[]; places?: TestPlace[] }
   | { outcome: string; project: string; file: string; line: number; titles: string[]; error: string | null };
 
 /** The parts of Playwright's reporter interface used here. */
@@ -27,6 +39,17 @@ interface Project {
   name?: string;
   /** A device of Playwright's list names its browser as `defaultBrowserType`. */
   use?: { browserName?: string; defaultBrowserType?: string };
+}
+type Location = Omit<TestPlace, "title">;
+interface Suite {
+  type?: string;
+  location?: Location;
+  parent?: Suite;
+}
+interface ListedTest {
+  location: Location;
+  parent?: Suite;
+  titlePath(): string[];
 }
 interface TestCase {
   retries: number;
@@ -41,6 +64,20 @@ interface TestResult {
   error?: { message?: string };
 }
 
+/** Each group of `tests` before the first test in it. */
+function placesOf(tests: ListedTest[]): TestPlace[] {
+  const groups = new Set<Suite>();
+  return tests.flatMap((test) => {
+    const around: TestPlace[] = [];
+    for (let suite = test.parent; suite; suite = suite.parent) {
+      if (suite.type !== "describe" || !suite.location || groups.has(suite)) continue;
+      groups.add(suite);
+      around.unshift({ ...suite.location, title: null });
+    }
+    return [...around, { ...test.location, title: test.titlePath().slice(3).join(" › ") }];
+  });
+}
+
 export default class ProgressReporter {
   private readonly file = process.env[PROGRESS_FILE_VARIABLE];
 
@@ -50,11 +87,13 @@ export default class ProgressReporter {
   }
 
   onBegin(config: { projects: Project[] }, suite: { allTests(): unknown[] }): void {
+    const tests = suite.allTests();
     const projects = config.projects.map(({ name = "", use }) => ({
       name,
       browser: use?.browserName ?? use?.defaultBrowserType ?? "chromium",
     }));
-    this.write({ total: suite.allTests().length, projects });
+    const places = process.env[PLACES_VARIABLE] ? { places: placesOf(tests as ListedTest[]) } : {};
+    this.write({ total: tests.length, projects, ...places });
   }
 
   onTestEnd(test: TestCase, result: TestResult): void {

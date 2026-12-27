@@ -19,14 +19,13 @@ import type { BrowserContext, Frame, Page } from "playwright";
 
 import { fenceUntrusted } from "../../agent/untrusted-content.js";
 import { redactText } from "../url-redaction.js";
-import { elementFacts, FACTS_ARG, PLAIN_CONTROLS, withoutValues, type ElementFacts } from "./mask.js";
+import { elementFacts, FACTS_ARG, PLAIN_CONTROLS, shownName, type ElementFacts } from "./mask.js";
 
 /** Listed from the start of the page, and from its end: a dialog's buttons are often last. */
 export const REFS_FIRST = 160;
 export const REFS_LAST = 40;
 /** Elements looked at. Each costs about 2 ms. */
 const LOOKED_AT_MAX = 1_000;
-const NAME_MAX = 80;
 const NEAR_MAX = 40;
 const TESTID_MAX = 60;
 
@@ -213,9 +212,9 @@ export async function usableOf(page: Page, nodes: readonly SnapshotNode[]): Prom
   });
 }
 
-/** A name as a result shows it: on one line, without what fields hold, and not too long. */
+/** The name of an element as a result shows it. */
 export function nameOf({ node, facts }: { node: SnapshotNode; facts: ElementFacts }): string {
-  return clip(redactText(tidy(withoutValues(node.name || facts.text, facts.embedded))), NAME_MAX);
+  return shownName(node.name || facts.text, facts.embedded);
 }
 
 /**

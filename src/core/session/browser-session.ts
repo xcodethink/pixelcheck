@@ -16,6 +16,7 @@ import type { BrowserContext, Cookie, Page } from "playwright";
 
 import { CallCancelledError, runInCallScope, settlesWithin } from "../call-scope.js";
 import { deleteAtExit, keepAtExit } from "../delete-at-exit.js";
+import { addressOf } from "../failed-load.js";
 import { getLogger } from "../logger.js";
 import { keepSiteCode, takeSimulation } from "../mocks.js";
 import { followPage, passOverRefusedSite, untoldRefusals } from "../net-guard/navigation.js";
@@ -177,7 +178,7 @@ export class BrowserSession {
   }
 
   get url(): string {
-    return this.current?.url() ?? "about:blank";
+    return this.current ? addressOf(this.current) : "about:blank";
   }
 
   /** The only sites its tabs may go to: those it was opened with, or what WebKit opens. */

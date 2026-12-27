@@ -14,6 +14,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { JSHandle, Page } from "playwright";
 
+import { addressOf } from "./failed-load.js";
 import { readPngSize } from "./image.js";
 import { PageNotAnsweringError, readTitle, withinReadLimit } from "./page-read-limit.js";
 import { trackRequests, type RequestTracker } from "./page-settle.js";
@@ -209,7 +210,7 @@ export async function startCapture(page: Page, requestedUrl: string): Promise<Ca
   const changes = await countChanges(page);
   let url = requestedUrl;
   try {
-    url = page.url() || requestedUrl;
+    url = addressOf(page) || requestedUrl;
   } catch {
     // The requested address stands.
   }
@@ -257,7 +258,7 @@ const withoutHash = (url: string): string => url.replace(/#.*$/, "");
 export async function changeSinceCapture(page: Page, start: CaptureStart): Promise<CaptureChange> {
   let moved: CaptureChange = "none";
   try {
-    const now = page.url();
+    const now = addressOf(page);
     if (now !== start.url) moved = withoutHash(now) === withoutHash(start.url) ? "content" : "page";
   } catch {
     // No address to compare; the count below still runs.

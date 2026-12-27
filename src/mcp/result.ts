@@ -17,6 +17,9 @@
  * client does not cut the reason off.
  */
 
+import * as fs from "node:fs";
+import * as path from "node:path";
+
 import type { z } from "zod";
 import { attachSchemaVersion, validateResult } from "../core/result-schema.js";
 import { shapeReply } from "./reply-shape.js";
@@ -141,9 +144,12 @@ export function firstErrorLine(message: string): string {
   return line ?? "";
 }
 
+/** `text` cut to `max` characters. A fence around page text (page-text.ts) that is open at the cut is closed. */
 function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
+  const cut = text.slice(0, Math.max(0, max - 1)).replace(/<<<(?:UNTRUSTED|END)[^>]*>{0,2}$/, "");
+  const [, token, after] = /^[\s\S]*<<<UNTRUSTED:(\w+)[^>]*>>>([\s\S]*)$/.exec(cut) ?? [];
+  return token !== undefined && !after!.includes(`<<<END:${token}`) ? `${cut}…<<<END:${token}>>>` : `${cut}…`;
 }
 
 /** Rebuild `obj` with `lead` keys first, the rest in their original order. */
@@ -154,19 +160,19 @@ function leadWith(obj: Json, lead: readonly string[]): Json {
   return out;
 }
 
-/** Arrays cut to `maxItems` and strings to `maxChars`, at every depth.
- *  Objects keep all their keys, so required fields survive. Counts stored
- *  alongside lists (`errors_count`, `request_count`) are numbers and pass
- *  through, so they still report the full totals. */
-function shrink(value: unknown, maxItems: number, maxChars: number): unknown {
+/**
+ * Arrays cut to `maxItems` and strings to `maxChars`, at every depth.
+ * Objects keep all their keys, so required fields survive. Each array that
+ * was cut is told to `onCut`, with where it is and how long it was.
+ */
+function shrink(value: unknown, maxItems: number, maxChars: number, onCut: (cut: string) => void, at = ""): unknown {
   if (typeof value === "string") return truncate(value, maxChars);
   if (Array.isArray(value)) {
-    return value.slice(0, maxItems).map((v) => shrink(v, maxItems, maxChars));
+    if (value.length > maxItems) onCut(`${at} ${maxItems} of ${value.length}`);
+    return value.slice(0, maxItems).map((v) => shrink(v, maxItems, maxChars, onCut, at));
   }
   if (isPlainObject(value)) {
-    const out: Json = {};
-    for (const [k, v] of Object.entries(value)) out[k] = shrink(v, maxItems, maxChars);
-    return out;
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shrink(v, maxItems, maxChars, onCut, at ? `${at}.${k}` : k)]));
   }
   return value;
 }
@@ -210,76 +216,132 @@ function failureBase(stamped: Json): Json {
   return leadWith(out, FAILURE_LEAD_KEYS);
 }
 
+/** The characters kept of a failed step's error, longest first. */
+const STEP_ERROR_CHARS = [200, 100];
+
+/** `[0, 1, 2, 5]` as "0-2, 5". */
+function ranges(numbers: readonly number[]): string {
+  const runs: Array<[number, number]> = [];
+  for (const n of numbers) {
+    const last = runs.at(-1);
+    if (last && n === last[1] + 1) last[1] = n;
+    else runs.push([n, n]);
+  }
+  return runs.map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`)).join(", ");
+}
+
+/** What the note says of the steps that are not in the reply. Null when all are. */
+function stepsLeftOut(steps: readonly Json[], shown: readonly Json[]): string | null {
+  const parts = ([["error", "FAILED"], ["ok", "passed"], ["skipped", "skipped"]] as const).flatMap(([status, word]) => {
+    const left = steps.filter((s) => s.status === status && !shown.some((t) => t.index === s.index));
+    return left.length > 0 ? [`${left.length} ${word} step${left.length === 1 ? "" : "s"} (${ranges(left.map((s) => s.index as number))})`] : [];
+  });
+  return parts.length > 0 ? `Left out: ${parts.join(", ")}` : null;
+}
+
+/**
+ * The steps of a call in fewer characters, the failed ones to the last:
+ * first the details of the others go, then the others, then the ends of the
+ * errors. A failed step is left out only when not even that is enough.
+ */
+function* shorterSteps(steps: readonly Json[]): Generator<{ steps: Json[]; note: string | null }> {
+  const brief = ({ index, type, status, duration_ms, error, error_code }: Json, max: number): Json => ({
+    index,
+    type,
+    status,
+    duration_ms,
+    ...(error === undefined ? {} : { error: truncate(firstErrorLine(String(error)), max) }),
+    ...(error_code === undefined ? {} : { error_code }),
+  });
+  yield { steps: steps.map((s) => brief(s, STEP_ERROR_CHARS[0]!)), note: "steps without their details" };
+  const failed = steps.filter((s) => s.status === "error");
+  for (const max of STEP_ERROR_CHARS) {
+    const shown = failed.map((s) => brief(s, max));
+    yield { steps: shown, note: stepsLeftOut(steps, shown) };
+  }
+  for (let n = failed.length - 1; n > 0; n--) {
+    const shown = failed.slice(0, n).map((s) => brief(s, STEP_ERROR_CHARS.at(-1)!));
+    yield { steps: shown, note: stepsLeftOut(steps, shown) };
+  }
+}
+
 /**
  * Successively smaller versions of a failure reply. Each step keeps the
  * result valid against its schema: it only drops optional fields, nulls
- * nullable ones, and shortens lists and strings.
+ * nullable ones, and shortens lists and strings. `cut` says what it did.
  */
-function* failureCandidates(base: Json): Generator<{ value: Json; note?: string }> {
-  yield { value: base };
-
+function* failureCandidates(base: Json): Generator<{ value: Json; cut: string[] }> {
   if (isPlainObject(base.diagnostics)) {
     // The path of the file with the full diagnostics stays whole.
     const { file } = base.diagnostics;
-    const short = { ...(shrink(base.diagnostics, 5, 300) as Json), ...(file === undefined ? {} : { file }) };
-    yield {
-      value: { ...base, diagnostics: short },
-      note: "diagnostics lists cut to 5 entries",
-    };
+    const cut: string[] = [];
+    const short = { ...(shrink(base.diagnostics, 5, 300, (c) => cut.push(c), "diagnostics") as Json), ...(file === undefined ? {} : { file }) };
+    yield { value: { ...base, diagnostics: short }, cut: cut.length > 0 ? cut : ["diagnostics text shortened"] };
   }
 
   const dropped: string[] = [];
   const withoutBulk: Json = { ...base };
   if ("diagnostics" in withoutBulk) {
     delete withoutBulk.diagnostics;
-    dropped.push("diagnostics");
+    dropped.push("diagnostics omitted");
   }
   if (withoutBulk.dom != null) {
     withoutBulk.dom = null;
-    dropped.push("dom");
+    dropped.push("dom omitted");
   }
-  if (dropped.length > 0) {
-    yield { value: withoutBulk, note: `${dropped.join(" and ")} omitted` };
-  }
+  if (dropped.length > 0) yield { value: withoutBulk, cut: dropped };
 
   // The lead keys (reason, URLs, screenshot and report paths) stay whole:
-  // a shortened path is a wrong path.
-  const lead = new Set<string>(FAILURE_LEAD_KEYS);
-  const everythingShort: Json = {};
-  for (const [k, v] of Object.entries(withoutBulk)) {
-    everythingShort[k] = lead.has(k) ? v : shrink(v, 3, 200);
+  // a shortened path is a wrong path. So do the steps, which come after.
+  const { steps } = withoutBulk;
+  const whole = new Set<string>([...FAILURE_LEAD_KEYS, "steps"]);
+  const lists: string[] = [];
+  const everythingShort = Object.fromEntries(
+    Object.entries(withoutBulk).map(([k, v]) => [k, whole.has(k) ? v : shrink(v, 3, 200, (c) => lists.push(c), k)]),
+  );
+  const short = [...dropped, ...lists, "text shortened"];
+  yield { value: everythingShort, cut: short };
+  if (!Array.isArray(steps)) return;
+  for (const shorter of shorterSteps(steps as Json[])) {
+    const note = shorter.note === null ? [] : [shorter.note];
+    yield { value: { ...withoutBulk, steps: shorter.steps }, cut: [...dropped, ...note] };
+    yield { value: { ...everythingShort, steps: shorter.steps }, cut: [...short, ...note] };
   }
-  yield {
-    value: everythingShort,
-    note: [...dropped.map((d) => `${d} omitted`), "lists and text shortened"].join(", "),
-  };
 }
 
 /**
  * Render a failed result as the text of an MCP error reply: valid JSON for
  * the result's schema, at most FAILURE_REPLY_MAX_CHARS characters, with the
  * reason, the URL and the screenshot path (when there is one) at the top.
- * When detail had to be cut, a second line of `error` says what was cut.
+ * When detail had to be cut, a second line of `error` says what was cut,
+ * and where the whole reply is: `save` writes it and gives its path, or
+ * null when it could not.
  *
  * Written without indentation: a failure reply is read for its first few
  * fields, and indentation alone can push a second screenshot path (a
  * compare has one per side) past the first 1,000 characters.
  */
-export function formatFailureReply<T>(schema: z.ZodType<T>, stamped: Json): string {
+export function formatFailureReply<T>(schema: z.ZodType<T>, stamped: Json, save: () => string | null = () => null): string {
   const base = failureBase(stamped);
+  const fits = (value: Json): string | null => {
+    const text = JSON.stringify(value);
+    return text.length <= FAILURE_REPLY_MAX_CHARS ? text : null;
+  };
   // A candidate that fits but does not validate is kept as a fallback: the
   // producer's payload may already have drifted from its schema, and the
   // shortening steps cannot repair that.
-  let fitsButInvalid: string | undefined;
+  let fitsButInvalid = fits(base) ?? undefined;
+  if (fitsButInvalid !== undefined && schema.safeParse(base).success) return fitsButInvalid;
+  const file = save();
+  const where = file === null ? "" : ` Whole reply: ${file}`;
+  const noted = (value: Json, cut: string[]): Json => ({
+    ...value,
+    error: `${String(value.error)}\n(Reply shortened to stay under ${FAILURE_REPLY_MAX_CHARS} characters: ${cut.join("; ")}.${where})`,
+  });
   for (const candidate of failureCandidates(base)) {
-    const value = candidate.note
-      ? {
-          ...candidate.value,
-          error: `${String(candidate.value.error)}\n(Reply shortened to stay under ${FAILURE_REPLY_MAX_CHARS} characters: ${candidate.note}.)`,
-        }
-      : candidate.value;
-    const text = JSON.stringify(value);
-    if (text.length > FAILURE_REPLY_MAX_CHARS) continue;
+    const value = noted(candidate.value, candidate.cut);
+    const text = fits(value);
+    if (text === null) continue;
     if (schema.safeParse(value).success) return text;
     fitsButInvalid ??= text;
   }
@@ -287,6 +349,18 @@ export function formatFailureReply<T>(schema: z.ZodType<T>, stamped: Json): stri
   // No step fits: a result with lead fields thousands of characters long.
   // Send the reason alone rather than JSON cut mid-value.
   return truncate(String(base.error), FAILURE_REPLY_MAX_CHARS);
+}
+
+/** Write a reply that is about to be shortened to the folder of its call. Null when that cannot be done. */
+function saveWhole(folder: unknown, reply: unknown): string | null {
+  if (typeof folder !== "string") return null;
+  const file = path.join(folder, "reply.json");
+  try {
+    fs.writeFileSync(file, `${JSON.stringify(reply, null, 2)}\n`, { mode: 0o600 });
+    return file;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -310,7 +384,8 @@ export function stampedTextResult<T>(resultName: string, schema: z.ZodType<T>, v
   validateResult(resultName, schema, stamped);
   const shown = shapeReply(resultName, stamped);
   if (isExecutionFailure(resultName, shown)) {
-    return errorResult(formatFailureReply(schema, shown as Json));
+    const folder = (stamped as Json).artifacts_dir;
+    return errorResult(formatFailureReply(schema, shown as Json, () => saveWhole(folder, shown)));
   }
   return textResult(JSON.stringify(cacheHitFirst(shown)));
 }

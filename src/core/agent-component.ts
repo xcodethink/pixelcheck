@@ -153,8 +153,9 @@ export async function requireAgentComponent(who: string, lookup: AgentLookup = d
   const result = await findAgentComponent(lookup);
   if (result.found) return result.Stagehand;
   // An MCP reply keeps 200 characters of the first line, so it says what to do.
+  const key = process.env.ANTHROPIC_API_KEY ? "" : " and set ANTHROPIC_API_KEY";
   const lines = [
-    `Stagehand not installed. Run \`${AGENT_INSTALL_COMMAND}\`, then try again. No browser was opened.`,
+    `Stagehand not installed. Run \`${AGENT_INSTALL_COMMAND}\`${key}, then try again. No browser was opened.`,
     `${who} needs it to act on natural-language instructions. It is optional and not part of the default install: ` +
       `the command puts about 125 MB into ${lookup.home} and does not change your project.`,
   ];

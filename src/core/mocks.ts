@@ -276,9 +276,31 @@ function simulationOf(context: BrowserContext): Simulation {
   return sim;
 }
 
+/** Whether `context` is offline because it was asked to be. */
+export function isOffline(context: BrowserContext): boolean {
+  return simulations.get(context)?.offline === true;
+}
+
 /** Whether PixelCheck answered `request` by a rule, so that it never reached a server. */
 export function isMocked(request: Request): boolean {
   return answered.has(request);
+}
+
+const NOT_THE_SITE = "so the site is not the cause.";
+
+/** Why `request` failed, when that was simulated. */
+export function simulatedFailure(context: BrowserContext, request: Request): string | undefined {
+  if (isOffline(context)) return `the browser is offline as asked, ${NOT_THE_SITE} \`offline: false\` ends that.`;
+  return answered.has(request) ? `a rule of \`mocks\` with \`fail: true\` fails it, ${NOT_THE_SITE}` : undefined;
+}
+
+/** What is simulated and makes `url` load later in `page`, and what to do about it. */
+export function delayOf(page: Page, url?: string): string | undefined {
+  const sim = simulations.get(page.context());
+  const rule = url === undefined ? undefined : sim?.rules.find((r) => r.matches(url));
+  if (rule && rule.delayMs > 0) return `A rule of \`mocks\` holds it back for ${rule.delayMs} ms. Pass a larger timeout_ms.`;
+  const speed = sim?.speeds.get(page);
+  return speed && speed !== FULL_SPEED ? `The persona's speed is ${speed.label.split(" (")[0]}. Raise timeout_ms or pass network_profile: "none".` : undefined;
 }
 
 /** The rules in use in `context`, as they were given. */

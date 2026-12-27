@@ -6,10 +6,12 @@
  * least one test ran, none failed, and Playwright ended with exit code 0.
  * Anything else has a status of its own.
  */
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { z } from "zod";
 
 import { clipText } from "../error-text.js";
+import { lastLineOfCall } from "./test-lines.js";
 
 const ErrorSchema = z.object({ message: z.string().optional() });
 const LocationSchema = z.object({ file: z.string(), line: z.number() });
@@ -29,7 +31,7 @@ const TestSchema = z.object({
   status: z.enum(["expected", "unexpected", "flaky", "skipped"]),
 });
 
-const SpecSchema = z.object({ title: z.string(), file: z.string(), line: z.number(), tests: z.array(TestSchema) });
+const SpecSchema = z.object({ title: z.string(), file: z.string(), line: z.number(), column: z.number().optional(), tests: z.array(TestSchema) });
 
 const SuiteSchema = z.object({
   title: z.string(),
@@ -74,7 +76,7 @@ export type TestRunStatus = "passed" | "passed_with_flaky" | "failed" | "no_test
 export interface TestFailure {
   /** The test file, from the project folder. */
   file: string;
-  /** The line that failed, or the line the test starts on when the failure is in another file. */
+  /** The line that failed, or the line the test starts on when that is not in the test: `error` then begins with where it is. */
   line: number;
   /** The names of its groups and its own; with more than one browser project, the project first. */
   title: string;
@@ -183,6 +185,15 @@ function errorsOf(attempt: Attempt | undefined): string[] {
   return [first, ...rest].flatMap((e) => (e?.message ? [plainError(e.message)] : []));
 }
 
+/** The last line of the test `spec` in `file`; null when the file does not tell. */
+function lastLine(file: string, { line, column = 1 }: Spec): number | null {
+  try {
+    return lastLineOfCall(fs.readFileSync(file, "utf8"), line, column);
+  } catch {
+    return null;
+  }
+}
+
 export interface SummaryOptions {
   projectDir: string;
   /** What Playwright ended with; null when it was ended by a signal. */
@@ -208,11 +219,13 @@ export function summarize(report: Report, { projectDir, exitCode, durationMs }: 
       return found?.path ? fromProject(found.path) : null;
     };
     const said = errorsOf(last).join("\n");
+    const inTest = at !== undefined && path.resolve(at.file) === file && at.line >= spec.line && at.line <= (lastLine(file, spec) ?? Infinity);
+    const elsewhere = at && !inTest && said ? `At ${fromProject(path.resolve(at.file))}:${at.line}: ` : "";
     return {
       file: fromProject(file),
-      line: at && path.resolve(at.file) === file ? at.line : spec.line,
+      line: inTest ? at.line : spec.line,
       title: `${manyProjects ? `[${test.projectName}] ` : ""}${titles.join(" › ")}`,
-      error: said || (test.expectedStatus === "failed" ? "The test is marked as failing, but it passed." : "Playwright gave no reason."),
+      error: elsewhere + said || (test.expectedStatus === "failed" ? "The test is marked as failing, but it passed." : "Playwright gave no reason."),
       trace: attached((name) => name === "trace"),
       screenshot: attached((name) => name === "screenshot"),
       diff: attached((name) => /-diff(\.\w+)?$/.test(name)),

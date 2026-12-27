@@ -66,6 +66,7 @@ const NOT_THE_SITE: Partial<Record<PageProblem["kind"], string>> = {
   captcha: "a CAPTCHA",
   bot_check: "a check of the browser",
   blocked: "a refusal",
+  not_loaded: "one that did not load",
 };
 
 function whyNot({ results, problem }: FinishedRun): string | undefined {

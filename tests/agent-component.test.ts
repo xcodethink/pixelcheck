@@ -10,7 +10,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   agentComponentDir,
@@ -139,6 +139,16 @@ describe("requireAgentComponent", () => {
     expect(second).toContain("The scenario checkout needs it");
     expect(second).toContain("optional");
     expect(second).toContain(home);
+  });
+
+  it.each([
+    ["names the key too when that is missing as well", "", "Stagehand not installed. Run `pixelcheck install agent` and set ANTHROPIC_API_KEY, then try again. No browser was opened."],
+    ["asks for the component alone when there is a key", "a-key", "Stagehand not installed. Run `pixelcheck install agent`, then try again. No browser was opened."],
+  ])("%s", async (_name, key, line) => {
+    vi.stubEnv("ANTHROPIC_API_KEY", key);
+    const err = await requireAgentComponent("An `act` step", lookup()).catch((e: Error) => e.message);
+    vi.unstubAllEnvs();
+    expect(String(err).split("\n")[0]).toBe(line);
   });
 
   it("names the version it found when that one is not supported", async () => {

@@ -59,6 +59,7 @@ export default defineConfig({
         "tests/integration/dom-summary-unread.test.ts",
         "tests/integration/dom-summary-under-tsx.test.ts",
         "tests/integration/dom-summary-shown.test.ts",
+        "tests/integration/dom-summary-names.test.ts",
         "tests/integration/act-fill-readback.test.ts",
         "tests/integration/act-operations.test.ts",
         "tests/integration/see-zoom.test.ts",

@@ -389,9 +389,6 @@ function describeTool(def: ToolDefinition<ToolContent>): Record<string, unknown>
       api_keys: [...def.requires.apiKeys],
       ...(def.requires.optionalApiKeys ? { optional_api_keys: [...def.requires.optionalApiKeys] } : {}),
       browser: def.requires.browser,
-      ...(def.requires.personasDir !== undefined
-        ? { personas_dir: def.requires.personasDir }
-        : {}),
       ...(def.requires.scenariosDir !== undefined
         ? { scenarios_dir: def.requires.scenariosDir }
         : {}),

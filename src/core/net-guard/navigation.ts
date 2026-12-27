@@ -48,6 +48,7 @@
 import type { Frame, Page, Request, Response } from "playwright";
 
 import { browserNameOf, errorPageOf } from "../browser/browser-name.js";
+import { withCause } from "../failed-load.js";
 import { DroppedPageError, gotoUnlessDropped, type OnStay } from "../goto-dropped.js";
 import {
   CLASS_TEXT,
@@ -668,7 +669,7 @@ export async function gotoChecked(
     // called it (a timeout, an interrupted navigation). For a refused tunnel,
     // only a hop of this navigation counts, never another request's refusal.
     const stop = landing.stop ?? (tunnel ? hopStop(landing, firstLine(message)) : undefined);
-    if (!stop) throw err;
+    if (!stop) throw withCause(err, page as Page, url);
     if (stop.kind === "site") {
       await stay(page, scope, stop);
       throw refusedSite(scope.sites!, url, stop, true);

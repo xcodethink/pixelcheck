@@ -526,7 +526,8 @@ export const actTool: ToolDefinition<ToolContent> = {
     "network_egress",
     "fs_writes_artifacts",
   ],
-  requires: { apiKeys: ["ANTHROPIC_API_KEY"], browser: true },
+  // Only for its act and note steps.
+  requires: { apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
   handler: withPersonaNotice(handler),
 };

@@ -69,6 +69,13 @@ describe("a call with a number out of range", () => {
     );
   });
 
+  it("leaves alone one side of a viewport, which is not used without the other, and says only that", async () => {
+    const { got, texts } = await call("see", { url: "https://example.com", viewport_width: 100 });
+    expect(got).toEqual({ url: "https://example.com", viewport_width: 100 });
+    expect(texts.slice(1).join("\n")).toContain("`viewport_width` was given without `viewport_height`, so no viewport was applied. Give both.");
+    expect(texts.join("\n")).not.toContain("was used");
+  });
+
   it("covers each step of act and each side of compare", async () => {
     const steps = [
       { type: "click", selector: "#a", timeout_ms: 3e9 },

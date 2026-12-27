@@ -22,7 +22,8 @@ import type { PerformanceSignalCollector } from "../../agent/signals/performance
 import { launchWithBrowserAutoInstall } from "../browser-install.js";
 import { waitOutBotCheck } from "../block-page.js";
 import { endsWithCall, orCancelled, settlesWithin } from "../call-scope.js";
-import { emulateSpeed, setMocks, setOffline, type CheckedMocks } from "../mocks.js";
+import { watchFailedLoads } from "../failed-load.js";
+import { emulateSpeed, isOffline, setMocks, setOffline, type CheckedMocks } from "../mocks.js";
 import { checkBrowser, errorPageOf, refuseUnsupported, type BrowserName } from "./browser-name.js";
 import { CLOSE_LIMIT_MS, closeNow, markerOf } from "./close-on-cancel.js";
 import { homeCleared, launchOther } from "./other-browsers.js";
@@ -199,6 +200,7 @@ interface PageWatch {
 /** Load the page at the given network speed from now on, and gather what happens on it. */
 async function watchPage(context: BrowserContext, page: Page, networkProfile: string | undefined): Promise<PageWatch> {
   const stops: Array<() => unknown> = [];
+  watchFailedLoads(context);
   const stop = async (): Promise<void> => {
     await Promise.allSettled(stops.map(async (s) => s()));
   };
@@ -308,7 +310,8 @@ export async function openPageInSession(
     // Where the page went by itself since the last call.
     await throwIfGuardRefused(page);
     if (await errorPageOf(page)) {
-      throw new Error("The last address this session opened did not load, so there is no page to go on with. Pass url to open one.");
+      const offline = isOffline(context) ? ", and `offline: false`: the session is offline" : "";
+      throw new Error(`The last address this session opened did not load, so there is no page to go on with. Pass url to open one${offline}.`);
     }
   }
   cfg.onPage?.(page);

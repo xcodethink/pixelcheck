@@ -156,7 +156,9 @@ describe("how far each page was covered", () => {
     look(e, "/no-picture", {}, { screenshot: null });
     look(e, "/close-up", {}, { zoom: { region: {} } });
     look(e, "/empty", {}, { page_problem: { kind: "blank", evidence: ["nothing on it"] } });
-    for (const at of ["/no-summary", "/no-picture", "/close-up", "/empty"]) expect(page(e, at), at).toMatchObject({ level: "tried" });
+    look(e, "/gone", {}, { page_problem: { kind: "not_loaded", evidence: ["the browser is offline as asked."] } });
+    for (const at of ["/no-summary", "/no-picture", "/close-up", "/empty", "/gone"]) expect(page(e, at), at).toMatchObject({ level: "tried" });
+    expect(page(e, "/gone")!.not_covered).toEqual({ reason: "failed", detail: "the page did not load" });
   });
 
   it("is checked only when something was done on a page that was seen, and a wait_for showed the result", () => {

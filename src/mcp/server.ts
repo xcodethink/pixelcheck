@@ -69,7 +69,7 @@ import { withCostRun } from "../core/cost-guard.js";
 import { BrowserArgumentError } from "../core/browser/browser-name.js";
 import { cancelledBrowsersClosed } from "../core/browser/close-on-cancel.js";
 import { runInCallScope } from "../core/call-scope.js";
-import { argNotice, argProblems, argRefusal } from "./arg-check.js";
+import { argNotice, argProblems, argRefusal, unmatchedNotice } from "./arg-check.js";
 import { browserRefusal } from "./browser-arg.js";
 import { simulationRefusal } from "./simulation.js";
 import { boundArgs, boundsNotice } from "./bounded-args.js";
@@ -338,16 +338,13 @@ export function makeCallToolHandler(
     const { name, arguments: given = {} } = req.params;
     const work = (ctx: ToolCallContext): Promise<ToolResult<ToolContent>> => withCostRun(async () => {
       let result: ToolResult<ToolContent>;
-      let problems: string[] = [];
-      let bounds: string[] = [];
+      const tool = registry.get(name);
+      const { args, notes } = tool ? boundArgs(tool, given) : { args: given, notes: [] };
+      const refusal = tool ? (tool.strictArgs ? argRefusal(tool, args) : (simulationRefusal(tool, args) ?? browserRefusal(tool, args))) : null;
+      let ended = refusal !== null;
       // Every browser context the call opens goes through the network guard
       // (src/core/net-guard), and what it refused is said in the reply.
       const guard = runWithNetGuard(policyFromEnv(), async (): Promise<ToolResult<ToolContent>> => {
-        const tool = registry.get(name);
-        const { args, notes } = tool ? boundArgs(tool, given) : { args: given, notes: [] };
-        bounds = notes;
-        const refusal = tool ? (tool.strictArgs ? argRefusal(tool, args) : (simulationRefusal(tool, args) ?? browserRefusal(tool, args))) : null;
-        if (tool && !tool.strictArgs) problems = argProblems(tool, args);
         if (refusal) return errorResult(refusal);
         // The call scope carries the cancel signal to the browser launcher,
         // the model client and the result cache (see call-scope.ts). A call
@@ -372,13 +369,17 @@ export function makeCallToolHandler(
         result = await guard.result;
       } catch (err) {
         result = thrownToolError(name, err, given.url);
+        ended = true;
       } finally {
         await closeScope(guard.scope);
       }
       // Arguments the tool could not use: listed after its own blocks and
       // before the server's notices, never corrected (arg-check.ts). Only
       // numbers out of range are, each with a note (bounded-args.ts).
-      const checked = withNotice(withNotice(result, argNotice(name, problems)), boundsNotice(name, bounds));
+      const [first] = result.content;
+      const problems =
+        !tool || tool.strictArgs ? null : ended ? unmatchedNotice(tool, args, first?.type === "text" ? first.text : "") : argNotice(name, argProblems(tool, args));
+      const checked = withNotice(withNotice(result, problems), refusal ? null : boundsNotice(name, notes));
       const refused = withNotice(checked, blockedNotice(guard.scope.blocked, guard.scope.policy.invalidHosts) ?? null);
       // What the upstream proxy could not carry, naming the proxy, not the page.
       const guarded = withNotice(refused, failedNotice(guard.scope.failed) ?? null);

@@ -10,6 +10,8 @@
  * `embedded` for the caller to take out of the name, and go no further.
  */
 
+import { redactText } from "../url-redaction.js";
+
 /** Less opaque than this is not seen; the same limit as the page summary's. */
 const MIN_OPACITY = 0.05;
 
@@ -160,4 +162,17 @@ export function withoutValues(name: string, values: readonly string[]): string {
     else out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${value.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu"), "…");
   }
   return out;
+}
+
+/** Longest a control's name may be in a result. */
+const NAME_MAX = 80;
+
+/**
+ * The name of a control as a result shows it, in the list of `refs` and in
+ * the page summary: on one line, without the `values` other fields put into
+ * it, without credentials, and not too long.
+ */
+export function shownName(name: string, values: readonly string[] = []): string {
+  const shown = redactText(withoutValues(name, values).replace(/\s+/g, " ").trim());
+  return shown.length > NAME_MAX ? `${shown.slice(0, NAME_MAX - 1)}…` : shown;
 }

@@ -111,6 +111,13 @@ describe("a failure", () => {
     expect(failure({ at: { file: path.join(root, "helper.ts"), line: 99 } }).line).toBe(14);
   });
 
+  it("before its test, such as in a hook, has the line of the test, which can be run again, and says where it is", () => {
+    const at = (file: string, line: number) => failure({ error: "Error: it broke", at: { file: path.join(root, file), line } });
+    expect(at("a.spec.ts", 5)).toMatchObject({ line: 14, error: "At tests/e2e/a.spec.ts:5: Error: it broke" });
+    expect(at("helper.ts", 99).error).toBe("At tests/e2e/helper.ts:99: Error: it broke");
+    expect(at("a.spec.ts", 17).error).toBe("Error: it broke");
+  });
+
   it("names the browser project when there is more than one", () => {
     expect(failure({ project: "chromium" }).title).toBe("pays");
     const run = read([{ ...failed, project: "chromium" }, { ...failed, project: "firefox" }], 1);

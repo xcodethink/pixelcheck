@@ -29,11 +29,12 @@ import { browserAt, installAdvice, missingBrowser, NO_PROJECTS, noProjectIn, pro
 import { deleteFolders } from "./browser-folders.js";
 import { runnerPreload } from "./module-hook.js";
 import { endRun } from "./process-tree.js";
-import { followProgress, progressReporter, readProjects, type TestProgress } from "./progress.js";
-import { PROGRESS_FILE_VARIABLE } from "./progress-reporter.js";
+import { followProgress, progressReporter, readListed, type Listed, type TestProgress } from "./progress.js";
+import { PLACES_VARIABLE, PROGRESS_FILE_VARIABLE } from "./progress-reporter.js";
 import { parseReport, summarize, withoutColours, type TestRunStatus, type TestSummary } from "./report-summary.js";
 import { resolvePlaywright, type PlaywrightCopy } from "./resolve-playwright.js";
 import { compareTestCode } from "./test-code-counts.js";
+import { lineOfTest, noTestAt } from "./test-lines.js";
 
 /** How long a whole run may take unless the caller says otherwise. */
 export const DEFAULT_TIME_LIMIT_MS = 10 * 60_000;
@@ -57,7 +58,7 @@ const OUTPUT_TAIL_CHARS = 1_000;
 export interface RunTestsOptions {
   /** The project: its tests, its configuration and its `.env` are used, and nothing outside it. */
   projectDir: string;
-  /** Test files or folders to run, from the project folder; `file:line` for one test. All of them by default. */
+  /** Test files or folders to run, from the project folder; `file:line` for the test the line is in. All of them by default. */
   files?: readonly string[];
   /** Run only tests whose title matches this regular expression. */
   grep?: string;
@@ -119,9 +120,15 @@ export function testEnvironment(projectDir: string, base: NodeJS.ProcessEnv = pr
 interface TestFile {
   /** From the project folder. */
   file: string;
+  /** Its real path. */
+  real: string;
   /** What Playwright gets: a regular expression for the full path. */
   filter: string;
+  line?: number;
 }
+
+/** A test file as Playwright takes it. */
+const withLine = ({ filter, line }: TestFile): string => (line === undefined ? filter : `${filter}:${line}`);
 
 /**
  * Playwright takes file arguments as regular expressions. Each name is
@@ -130,7 +137,8 @@ interface TestFile {
  * read as an option.
  */
 function locateFile(projectDir: string, given: string): TestFile {
-  const [, name, line] = /^(.*?)(:\d+)?$/s.exec(given)!;
+  // Playwright prints a column as well, which says nothing more.
+  const [, name, line] = /^(.*?)(?::(\d+)(?::\d+)?)?$/s.exec(given)!;
   const full = path.resolve(projectDir, name!);
   const file = path.relative(projectDir, full);
   let real: string;
@@ -145,7 +153,7 @@ function locateFile(projectDir: string, given: string): TestFile {
   }
   const pattern = full.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
   const filter = fs.statSync(real).isDirectory() ? `^${pattern}${file === "" ? "" : "[\\\\/]"}` : `^${pattern}$`;
-  return { file, filter: `${filter}${line ?? ""}` };
+  return { file, real, filter, ...(line === undefined ? {} : { line: Number(line) }) };
 }
 
 function isFolder(p: string): boolean {
@@ -190,7 +198,7 @@ function runnerArgs(
 ): string[] {
   return [
     "test",
-    ...files.map((f) => f.filter),
+    ...files.map(withLine),
     `--config=${config}`,
     ...browserArgs,
     // Its value is optional, so another option has to follow it.
@@ -314,29 +322,33 @@ function projectRecord(projectDir: string): string {
 const NO_FILE = "(?!)";
 
 /**
- * What Playwright is told so that the tests run in `browser`. With a
- * configuration of the project's, `config`, it is first asked which
- * projects that has, which opens no browser and runs no test. The answer
- * goes into `file`.
+ * Ask Playwright for the projects of its configuration, and where the tests
+ * in `filters` are. This opens no browser and runs no test. The answer goes
+ * into `file`; null when there is none.
  */
-async function argsForBrowser(browser: BrowserName, config: string | undefined, file: string, start: Start): Promise<string[]> {
-  if (config === undefined) return projectsIn(browser, NO_PROJECTS)!;
+async function list(filters: readonly string[], config: string, file: string, start: Start): Promise<Listed | null> {
   const reporter = progressReporter();
-  if (reporter !== null) {
-    const args = ["test", NO_FILE, `--config=${config}`, `--reporter=${reporter}`, "--list", "--pass-with-no-tests"];
-    await start(args, { [PROGRESS_FILE_VARIABLE]: file }, "ignore");
-  }
-  const projects = readProjects(file);
-  const args = projectsIn(browser, projects);
-  if (args === null) throw new CannotRun("error", noProjectIn(browser, projects!));
-  return args;
+  if (reporter === null) return null;
+  const args = ["test", ...filters, `--config=${config}`, `--reporter=${reporter}`, "--list", "--pass-with-no-tests"];
+  await start(args, { [PROGRESS_FILE_VARIABLE]: file, [PLACES_VARIABLE]: "1" }, "ignore");
+  return readListed(file);
+}
+
+/** `file` with the line its test starts on in place of the one that was given, which can be any line of the test. */
+function atItsTest(file: TestFile, places: Listed["places"]): TestFile {
+  const here = places.filter((p) => path.relative(file.real, p.file) === "");
+  // Without a test, or when they cannot be listed, Playwright says what is wrong.
+  if (file.line === undefined || here.length === 0) return file;
+  const line = lineOfTest(here, readText(file.real) ?? "", file.line);
+  if (line === null) throw new CannotRun("no_tests", noTestAt(slashes(file.file), file.line, here));
+  return { ...file, line };
 }
 
 /** Run with the project's lock held. `homes` is a folder for the browsers' home folders. */
 async function runLocked(opts: RunTestsOptions, projectDir: string, record: string, homes: string): Promise<TestRun> {
   // It may have been cancelled while it waited for the lock.
   if (opts.signal?.aborted) throw new CallCancelledError(opts.signal.reason);
-  const files = (opts.files ?? []).map((f) => locateFile(projectDir, f));
+  let files = (opts.files ?? []).map((f) => locateFile(projectDir, f));
   const own = CONFIG_FILES.map((name) => path.join(projectDir, name)).find((file) => fs.existsSync(file));
   const testDir = own ? null : testFolder(projectDir, files);
   const playwright = resolvePlaywright(projectDir);
@@ -344,7 +356,20 @@ async function runLocked(opts: RunTestsOptions, projectDir: string, record: stri
   if (missing) throw new CannotRun("error", missing);
   const timeLimitMs = Math.min(MAX_TIME_LIMIT_MS, opts.timeLimitMs ?? DEFAULT_TIME_LIMIT_MS);
   const start = starter(playwright, projectDir, homes, timeLimitMs, opts.signal);
-  const browserArgs = opts.browser === undefined ? [] : await argsForBrowser(opts.browser, own, path.join(homes, "projects.jsonl"), start);
+  const withLines = files.some((f) => f.line !== undefined);
+  let browserArgs: string[] = [];
+  if (withLines || (opts.browser !== undefined && own)) {
+    const filters = withLines ? files.map((f) => f.filter) : [NO_FILE];
+    const listed = await list(filters, own ?? writeOwnConfig(homes, testDir!), path.join(homes, "listed.jsonl"), start);
+    files = files.map((f) => atItsTest(f, listed?.places ?? []));
+    if (opts.browser !== undefined && own) {
+      const args = projectsIn(opts.browser, listed?.projects ?? null);
+      if (args === null) throw new CannotRun("error", noProjectIn(opts.browser, listed!.projects));
+      browserArgs = args;
+    }
+  }
+  // A project without a configuration has no projects.
+  if (opts.browser !== undefined && !own) browserArgs = projectsIn(opts.browser, NO_PROJECTS)!;
 
   const testsDir = path.join(projectDir, "reports", "tests");
   const id = `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomBytes(3).toString("hex")}`;
@@ -415,7 +440,7 @@ async function runLocked(opts: RunTestsOptions, projectDir: string, record: stri
   if (missing_browser) summary.error += ` ${installAdvice(playwright, browserAt(missing_browser))}`;
   if (summary.status === "no_tests" && summary.skipped === 0) {
     const asked = [
-      ...(files.length > 0 ? [`the files ${files.map((f) => slashes(f.file)).join(", ")}`] : []),
+      ...(files.length > 0 ? [`the files ${files.map((f) => slashes(f.file) + (f.line === undefined ? "" : `:${f.line}`)).join(", ")}`] : []),
       ...(opts.grep === undefined ? [] : [`the pattern ${JSON.stringify(opts.grep)}`]),
     ];
     const where = testDir ? slashes(path.relative(projectDir, testDir)) || "the project" : "the folders its configuration names";

@@ -502,6 +502,36 @@ lists what changes, first of all that steps in words need
 
 ### Fixed
 
+- **A shortened reply hides no failure.** The reply to a failed `act` call is
+  kept short, and showed only the first three steps: of ten that failed, one.
+  Every failed step is now in it, before the details of those that passed.
+  The reply says how many steps are left out, which, and how they went, how
+  much of each other list there is, and names a file with all of it.
+- **The `file:line` of a failed test runs that test again.** `run_tests` and
+  `pixelcheck test` took only the line its `test(` is on, and said for any
+  other that the project has no tests. Any line of a test now means that test,
+  and a line in none is answered with the tests nearby. When a hook or a
+  helper fails, the failure has the line of the test and says where it was.
+- `list_capabilities` no longer says that `act` needs an API key, which only
+  its `act` and `note` steps do, or that audits and `list_personas` need a
+  `personas` folder.
+- **`dom.summary` names a field by its label**: `<input type="text"
+  label="Town">`, as `refs` does. It showed a field labelled by a `<label>` or
+  `aria-labelledby` without a name.
+- **A page that did not load because of a simulation is not blamed on the
+  site.** After an `offline` step a link led to "the site sent a page without
+  content", at `chrome-error://chromewebdata/`. The reply now says that the
+  browser is offline as asked, or that a rule of `mocks` failed the page, and
+  gives the address that did not load. `page_problem` has a new kind for it,
+  `not_loaded`. A page a rule answers for with an error or with nothing is
+  called the rule's, and a page that took too long names the rule's delay or
+  the persona's network speed.
+- A call that was refused no longer says in the next line that it ran and
+  ignored the argument it was refused for.
+- One side of a viewport alone was reported as not applied and, when it was out
+  of range, as "so 200 was used". Now only the first, which is true.
+- An `act` step without a key fails before a browser is opened, and when the
+  optional component is missing too, one message names both.
 - **A reply is about one page.** A sign-in form that goes on to the account a
   moment after the click was read while the page changed: the reply of `act`
   could have the address and title of the form and the text of the account.

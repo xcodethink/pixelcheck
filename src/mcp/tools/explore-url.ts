@@ -191,12 +191,7 @@ export const exploreUrlTool: ToolDefinition = {
     "fs_writes_artifacts",
     "fs_writes_history",
   ],
-  requires: {
-    apiKeys: [],
-    optionalApiKeys: ["ANTHROPIC_API_KEY"],
-    browser: true,
-    personasDir: true,
-  },
+  requires: { apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"], browser: true },
   inputSchema,
   handler,
 };

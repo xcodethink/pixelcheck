@@ -107,6 +107,50 @@ for (const name of ["one", "two"]) test(name, async ({ page }) => {
     expect(started.length).toBeGreaterThan(6);
   }
 
+  it("runs the test again that a failure's file and line name, wherever the test failed", async () => {
+    const SHOP = `import { test, expect } from "@playwright/test";
+import { opened } from "./opened";
+test("opens", async ({ page }) => {
+  await opened(page);
+});
+test.describe("checkout", () => {
+  test.beforeEach(async () => {
+    expect(process.env.HOOK).toBeUndefined();
+  });
+  test("shows the total", async ({ page }) => {
+    await page.setContent("<h1>Shop</h1>");
+    await expect(page.getByRole("heading")).toHaveText("Total", { timeout: 300 });
+  });
+});`;
+    writeFile(dir, "tests/e2e/shop.spec.ts", SHOP);
+    writeFile(dir, "tests/e2e/opened.ts", `import { expect } from "@playwright/test";
+export const opened = async (page) => {
+  await expect(page.getByRole("heading")).toHaveText("Shop", { timeout: 300 });
+};`);
+    const run = async (args: Record<string, unknown>) => {
+      const reply = (await call(args)) as { isError?: boolean; content: Array<{ text: string }> };
+      return JSON.parse(reply.content[0]!.text);
+    };
+    const all = await run({});
+    expect(all).toMatchObject({ failed: 2 });
+    for (const { file, line, title } of all.failures) {
+      const again = await run({ files: [`${file}:${line}`] });
+      expect(again.failures.map((f: { title: string }) => f.title), `${file}:${line}`).toEqual([title]);
+    }
+    const [helper] = all.failures.filter((f: { title: string }) => f.title === "opens");
+    expect(helper).toMatchObject({ line: 3, error: expect.stringContaining("tests/e2e/opened.ts:3") });
+    // As Playwright prints it, with the column.
+    expect(await run({ files: ["tests/e2e/shop.spec.ts:12:5"] })).toMatchObject({ failed: 1, failures: [{ title: "checkout › shows the total" }] });
+
+    writeFile(dir, ".env", "HOOK=1\n");
+    const inHook = await run({ files: ["tests/e2e/shop.spec.ts:12"] });
+    expect(inHook.failures).toMatchObject([{ line: 10, error: expect.stringContaining("tests/e2e/shop.spec.ts:8") }]);
+
+    const none = await run({ files: ["tests/e2e/shop.spec.ts:8", "tests/e2e/shop.spec.ts:3"] });
+    expect(none).toMatchObject({ status: "no_tests", passed: 0, failed: 0 });
+    expect(none.error).toMatch(/^No test is on line 8 of tests\/e2e\/shop\.spec\.ts\. .*line 3 \("opens"\) and line 10 \("checkout › shows the total"\)/);
+  }, 90_000);
+
   it("leaves no process three seconds after the client cancels it", async () => {
     const cancel = new AbortController();
     await startEndless(cancel.signal);

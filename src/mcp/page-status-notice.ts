@@ -40,7 +40,7 @@ interface PageReply {
   page_problem?: PageProblem;
   diagnostics?: {
     network?: {
-      requests?: ReadonlyArray<{ url: string; resource_type?: string; status: number | null }>;
+      requests?: ReadonlyArray<{ url: string; resource_type?: string; status: number | null; mocked?: true }>;
       failures?: ReadonlyArray<{ url: string; resource_type?: string }>;
       truncated_count?: number;
     };
@@ -73,6 +73,12 @@ export function pageErrorStatus(reply: PageReply): number | undefined {
   const [status] = answers;
   if (typeof status !== "number" || answers.some((s) => s !== status)) return undefined;
   return status >= 400 ? status : undefined;
+}
+
+/** Whether a rule of the call answered for the final page. */
+function isMockedPage({ url_final, diagnostics }: PageReply): boolean {
+  const final = withoutFragment(redactUrl(url_final ?? ""));
+  return diagnostics?.network?.requests?.some((r) => r.mocked && r.resource_type === "document" && withoutFragment(r.url) === final) === true;
 }
 
 /** Statuses that send the browser on to another request; the page is what comes after. */
@@ -127,7 +133,9 @@ export function pageStatusNotice(reply: PageReply, env: NodeJS.ProcessEnv = proc
   const status = pageErrorStatus(reply);
   if (status === undefined) return null;
   const text = STATUS_CODES[status];
-  const answered = `The page answered HTTP ${status}${text ? ` (${text})` : ""}. `;
+  const answer = `The page answered HTTP ${status}${text ? ` (${text})` : ""}`;
+  if (isMockedPage(reply)) return `${answer}, as a rule of \`mocks\` says. The reply describes that answer, not the site.`;
+  const answered = `${answer}. `;
   // A proxy that cannot reach the site answers with one of these itself, and
   // the page log cannot tell its error page from the site's.
   const proxy = GATEWAY_ERRORS.has(status) && reply.url_final ? fetchingProxy(reply.url_final, env) : undefined;
@@ -146,8 +154,10 @@ export function pageStatusNotice(reply: PageReply, env: NodeJS.ProcessEnv = proc
 export function pageNotice(reply: PageReply): string | null {
   const { page_problem: problem } = reply;
   if (!problem) return pageStatusNotice(reply);
+  const ordinary = problem.kind === "blank" || problem.kind === "captcha_in_form" || problem.kind === "not_loaded";
+  if (!ordinary && isMockedPage(reply)) return `The page is what a rule of \`mocks\` says, not the site: one that stands in the way (${problem.evidence.join("; ")}).`;
   const said = explainProblem(problem);
   // The other kinds name the status among their evidence.
-  const status = problem.kind === "blank" || problem.kind === "captcha_in_form" ? pageStatusNotice(reply) : null;
+  const status = ordinary ? pageStatusNotice(reply) : null;
   return status ? `${said} ${status}` : said;
 }

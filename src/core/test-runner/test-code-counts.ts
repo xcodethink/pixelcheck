@@ -25,6 +25,11 @@ export type TestCodeCounts = z.infer<typeof CountsSchema>;
 const NOT_CODE =
   /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|(?<=(?:^|[(,=:[!&|?{};>\n]|\breturn)\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/\w*/g;
 
+/** `source` with spaces for its comments, quoted text and regular expressions: what is left is where it was. */
+export function withoutText(source: string): string {
+  return source.replace(NOT_CODE, (text) => text.replace(/[^\n]/g, " "));
+}
+
 /** The assertions and skips written in `source`. */
 export function countTestCode(source: string): TestCodeCounts {
   const code = source.replace(NOT_CODE, (text) => (text.startsWith("//") || text.startsWith("/*") ? " " : '""'));

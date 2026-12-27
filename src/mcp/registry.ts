@@ -72,14 +72,13 @@ export interface ToolRequirements {
   apiKeys: string[];
   /**
    * Keys the tool uses when they are set and works without: the AI that
-   * called it then does the part a model would have done.
+   * called it then does the part a model would have done. In `act`, two
+   * types of step fail without one.
    */
   optionalApiKeys?: string[];
   /** Whether the handler launches a Chromium instance. */
   browser: boolean;
-  /** Whether the project is expected to ship a personas/ directory. */
-  personasDir?: boolean;
-  /** Whether the project is expected to ship a scenarios/ directory. */
+  /** Whether the project has to have a scenarios/ directory. */
   scenariosDir?: boolean;
 }
 

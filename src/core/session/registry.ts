@@ -12,6 +12,7 @@ import type { Cookie } from "playwright";
 
 import { refuseUnsupported, type OtherBrowser } from "../browser/browser-name.js";
 import { callSignal, CallCancelledError } from "../call-scope.js";
+import { addressOf } from "../failed-load.js";
 import { gotoChecked } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
 import { howLong, SessionArgumentError, SessionError, type SessionNotice } from "./errors.js";
@@ -215,7 +216,7 @@ export class BrowserSessionRegistry {
     const problem = this.deps.whyNoWindow();
     if (problem) throw new SessionArgumentError(problem);
     const left = {
-      url: page.url(),
+      url: addressOf(page),
       viewport: page.viewportSize() ?? undefined,
       otherTabs: old.tabs - 1,
       // Those without an expiry date go when a browser closes, and a sign-in

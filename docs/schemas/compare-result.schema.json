@@ -422,7 +422,8 @@
                             "bot_check",
                             "blocked",
                             "captcha_in_form",
-                            "blank"
+                            "blank",
+                            "not_loaded"
                           ]
                         },
                         "evidence": {
@@ -1233,7 +1234,8 @@
                     "bot_check",
                     "blocked",
                     "captcha_in_form",
-                    "blank"
+                    "blank",
+                    "not_loaded"
                   ]
                 },
                 "evidence": {
@@ -1604,7 +1606,8 @@
                             "bot_check",
                             "blocked",
                             "captcha_in_form",
-                            "blank"
+                            "blank",
+                            "not_loaded"
                           ]
                         },
                         "evidence": {
@@ -2415,7 +2418,8 @@
                     "bot_check",
                     "blocked",
                     "captcha_in_form",
-                    "blank"
+                    "blank",
+                    "not_loaded"
                   ]
                 },
                 "evidence": {

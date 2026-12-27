@@ -110,19 +110,32 @@ export function argNotice(toolName: string, problems: string[]): string | null {
  * its input schema, or null when they do not and the tool may run.
  */
 export function argRefusal(tool: CheckedTool, args: Record<string, unknown>): string | null {
-  let problems: string[];
-  try {
-    const found = new Problems();
-    schemaProblems(tool, args, found, false);
-    problems = found.list;
-  } catch {
-    return null;
-  }
+  const problems = schemaErrors(tool, args);
   if (problems.length === 0) return null;
   return (
     `${tool.name} was not run: its arguments do not match its input schema. Fix them and call again.\n` +
     listed(problems)
   );
+}
+
+/**
+ * The reply block for a call that was refused, or ended without a result:
+ * what else is wrong with its arguments, besides those `error` names.
+ */
+export function unmatchedNotice(tool: CheckedTool, args: Record<string, unknown>, error: string): string | null {
+  const problems = schemaErrors(tool, args).filter((p) => !error.includes(/`[^`]+`/.exec(p)?.[0] ?? p));
+  return problems.length === 0 ? null : `Argument check: these arguments do not match the input schema of ${tool.name}.\n${listed(problems)}`;
+}
+
+/** What of `args` breaks the schema, for a tool that did not run with them. */
+function schemaErrors(tool: CheckedTool, args: Record<string, unknown>): string[] {
+  try {
+    const found = new Problems();
+    schemaProblems(tool, args, found, false);
+    return found.list;
+  } catch {
+    return [];
+  }
 }
 
 /** Problem sentences, at most one per argument and rule. */

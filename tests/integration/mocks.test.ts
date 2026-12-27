@@ -75,6 +75,7 @@ beforeAll(async () => {
     if (pathname === "/shop-with-worker") return page(SHOP + WITH_WORKER);
     if (pathname === "/worker.js") return void res.setHeader("content-type", "text/javascript").end(WORKER);
     if (pathname === "/leads-away") return page(`<title>Leads away</title><a id="link" href="${elsewhere()}">Go</a> <a id="moved" href="/moved">Go</a> <button onclick="window.open('${elsewhere()}')">Go</button>`);
+    if (pathname === "/late") return void setTimeout(() => page("<h1>Late</h1>"), 3_000);
     if (pathname === "/asks-metadata") return page(ASKS(METADATA));
     if (pathname === "/asks-moved") return page(ASKS("/api/moved"));
     if (pathname === "/account") return page(MADE_OF);
@@ -408,4 +409,87 @@ describe("a session", () => {
     await look({ mocks: [] });
     expect(shown(await look({}))).toContain("Orders: from the store");
   }, 120_000);
+});
+
+describe("a page that did not load", () => {
+  const says = (reply: Reply): string => reply.texts.join("\n");
+  const NOT_THE_SITE = "so the site is not the cause";
+
+  it("is put down to the offline browser, and named by its own address, after a click", async () => {
+    const reply = await server.call("act", { url: `${origin}/leads-away`, steps: [{ type: "offline" }, { type: "click", selector: "#moved" }] });
+    expect(reply.json).toMatchObject({ status: "ok", url_final: `${origin}/moved`, offline: true, page_problem: { kind: "not_loaded" } });
+    expect(reply.json.steps[1]).toMatchObject({ status: "ok" });
+    expect(said(reply, "The page at url_final did not load:")).toContain(NOT_THE_SITE);
+    expect(said(reply, "The page at url_final did not load:")).toContain("`offline: false`");
+    expect(says(reply)).not.toMatch(/chrome-error|the site sent|The page is blank/);
+    expect(problems("act", reply.json)).toBeUndefined();
+  }, 60_000);
+
+  it.each<[string, object, object[], string]>([
+    ["goto, offline", {}, [{ type: "offline" }, { type: "goto", url: "/shop" }], "`offline: false`"],
+    ["back, offline", {}, [{ type: "goto", url: "/shop" }, { type: "offline" }, { type: "back" }], "`offline: false`"],
+    ["goto, with a rule that fails it", { mocks: [{ url: "**/shop", fail: true }] }, [{ type: "goto", url: "/shop" }], "`mocks`"],
+  ])("is not the site's fault in the error of a step: %s", async (_name, args, steps, how) => {
+    const given = steps.map((s) => ("url" in s ? { ...s, url: `${origin}${s.url as string}` } : s));
+    const reply = await server.call("act", { url: `${origin}/leads-away`, ...args, steps: given });
+    expect(reply.json.status).toBe("error");
+    const [first] = (reply.json.error as string).split("\n");
+    expect(first).toContain(NOT_THE_SITE);
+    expect(first).toContain(how);
+    expect(first).not.toContain("…");
+    expect(says(reply)).not.toMatch(/chrome-error|Retry|the site sent/);
+  }, 60_000);
+
+  it("is put down to the rule that failed it", async () => {
+    const reply = await server.call("act", { url: `${origin}/leads-away`, mocks: [{ url: "**/moved", fail: true }], steps: [{ type: "click", selector: "#moved" }] });
+    expect(reply.json).toMatchObject({ status: "ok", url_final: `${origin}/moved`, page_problem: { kind: "not_loaded" } });
+    expect(said(reply, "The page at url_final did not load:")).toMatch(/a rule of `mocks` with `fail: true`.* so the site is not the cause/);
+    const opened = await server.call("see", { url: `${origin}/shop`, mocks: [{ url: "**/shop", fail: true }] });
+    expect(opened.json.error).toMatch(/^Could not open \S+\/shop: a rule of `mocks` with `fail: true`.* so the site is not the cause/);
+  }, 60_000);
+
+  it("is put down to what the browser says when nothing is simulated", async () => {
+    // The offline time is over when the page fails to load.
+    const reply = await server.call("act", {
+      url: `${origin}/shop`,
+      mocks: [{ url: "**/page", body: `<title>Page</title><a id="odd" href="http://127.0.0.1:9/">Go</a>` }],
+      steps: [{ type: "offline" }, { type: "offline", offline: false }, { type: "goto", url: `${origin}/page` }, { type: "click", selector: "#odd" }],
+    });
+    expect(reply.json).toMatchObject({ status: "ok", url_final: "http://127.0.0.1:9/", page_problem: { kind: "not_loaded" } });
+    expect(said(reply, "The page at url_final did not load:")).toContain("the browser refuses to open that port");
+    expect(says(reply)).not.toContain(NOT_THE_SITE);
+  }, 60_000);
+
+  it("leaves a session offline at an address, and says how to go on", async () => {
+    const session = "gone";
+    await server.call("act", { session, url: `${origin}/leads-away`, offline: true, steps: [{ type: "click", selector: "#moved" }] });
+    const opened = await server.call("see", { session, url: `${origin}/shop` });
+    expect(opened.json.error).toContain(NOT_THE_SITE);
+    const stayed = await server.call("see", { session });
+    expect(stayed.json).toMatchObject({ status: "error", url_final: `${origin}/shop` });
+    expect(stayed.json.error).toContain("`offline: false`");
+    const back = await server.call("see", { session, url: `${origin}/shop`, offline: false });
+    expect(back.json).toMatchObject({ status: "ok", url_final: `${origin}/shop` });
+  }, 60_000);
+
+  it("names the rule or the speed that made it take longer", async () => {
+    const slow = await server.call("see", { url: `${origin}/shop`, timeout_ms: 1_000, mocks: [{ url: "**/shop", body: "<h1>Late</h1>", delay_ms: 5_000 }] });
+    expect(slow.json.error).toMatch(/^Opening \S+\/shop timed out after 1000 ms\. A rule of `mocks` holds it back for 5000 ms\. /);
+    const far = await server.call("see", { url: `${origin}/late`, timeout_ms: 1_000, persona: "id-indonesian-free-mobile" });
+    expect(far.json.error).toMatch(/^Opening \S+\/late timed out after 1000 ms\. The persona's speed is 3G\. Raise timeout_ms or pass network_profile: "none"\./);
+  }, 60_000);
+});
+
+describe("a page that a rule answers for", () => {
+  it.each<[string, object, string]>([
+    ["with an error", { status: 500, body: "<h1>Down</h1>" }, "HTTP 500 (Internal Server Error)"],
+    ["with nothing", { body: "" }, "The page is blank"],
+    ["with a refusal", { status: 403, body: "<h1>You have been blocked</h1>" }, "access was refused"],
+  ])("is not described as the site's: %s", async (_name, rule, what) => {
+    const reply = await server.call("see", { url: `${origin}/shop`, mocks: [{ url: "**/shop", ...rule }] });
+    const line = reply.texts.at(-1)!;
+    expect(line).toContain(what);
+    expect(line).toContain("a rule of `mocks`");
+    expect(line).not.toMatch(/the site sent|The site refused|Do not retry/);
+  }, 60_000);
 });

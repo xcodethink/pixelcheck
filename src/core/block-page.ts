@@ -14,7 +14,9 @@
  */
 import type { Frame, Page, Request } from "playwright";
 
-import { browserNameOf } from "./browser/browser-name.js";
+import { browserNameOf, errorPageOf } from "./browser/browser-name.js";
+import { netReason } from "./error-text.js";
+import { failedLoadOf } from "./failed-load.js";
 import { getLogger } from "./logger.js";
 import { withinReadLimit } from "./page-read-limit.js";
 import type { ConsoleError } from "./types.js";
@@ -27,12 +29,13 @@ const log = getLogger("block-page");
  * - `blocked`: the site refused this browser or address.
  * - `captcha_in_form`: an ordinary page with a CAPTCHA next to its form.
  * - `blank`: nothing to see on the page.
+ * - `not_loaded`: the browser's own page, for one that did not load.
  */
-export type PageProblemKind = "captcha" | "bot_check" | "blocked" | "captcha_in_form" | "blank";
+export type PageProblemKind = "captcha" | "bot_check" | "blocked" | "captcha_in_form" | "blank" | "not_loaded";
 
 export interface PageProblem {
   kind: PageProblemKind;
-  /** The signs it was told by; for a blank page, why it is blank. */
+  /** The signs it was told by; for a page that is blank or did not load, why. */
   evidence: string[];
 }
 
@@ -208,7 +211,7 @@ export interface PageFindings {
   stillLoading: boolean;
   consoleErrors: readonly ConsoleError[];
   network?: {
-    requests: ReadonlyArray<{ resource_type?: string; status: number | null; duration_ms: number | null }>;
+    requests: ReadonlyArray<{ resource_type?: string; status: number | null; duration_ms: number | null; mocked?: true }>;
     failures: ReadonlyArray<{ resource_type?: string }>;
   };
 }
@@ -226,12 +229,17 @@ export function blankPageOf(signs: PageSigns, { stillLoading, consoleErrors, net
     ...(threw ? ["a script of the page ended with an error"] : []),
     ...(waiting ? ["it was still loading"] : []),
   ];
-  const empty = signs.scripts === 0 ? "the site sent a page without content" : "its scripts ran without an error and put nothing on it";
+  const sender = network?.requests.filter((r) => r.resource_type === "document").at(-1)?.mocked ? "a rule of `mocks`" : "the site";
+  const empty = signs.scripts === 0 ? `${sender} sent a page without content` : "its scripts ran without an error and put nothing on it";
   return { kind: "blank", evidence: why.length > 0 ? why : [empty] };
 }
 
 /** What is wrong with the page a call has read, if anything. Never throws. */
 export async function findPageProblem(page: Page, findings: PageFindings): Promise<PageProblem | undefined> {
+  if (await errorPageOf(page)) {
+    const last = failedLoadOf(page);
+    return { kind: "not_loaded", evidence: [last?.simulated ?? netReason(last?.error ?? "no reason given")] };
+  }
   const signs = await readSigns(page);
   return signs && (blockPageOf(signs) ?? blankPageOf(signs, findings));
 }
@@ -266,6 +274,7 @@ const MEANING: Record<PageProblemKind, (evidence: string) => string> = {
     `The site refused this browser, so this is not the page that was asked for (${e}). Do not retry: that can make the block last longer. ${ASK}.`,
   captcha_in_form: () => "The page has a CAPTCHA next to its form. PixelCheck does not solve one, so sending the form may need a person (handoff).",
   blank: (e) => `The page is blank: no text, picture or control on it. Why: ${e}.`,
+  not_loaded: (e) => `The page at url_final did not load: ${e} The reply describes the browser's own page in its place.`,
 };
 
 /** What the problem means for whoever asked for the page, an AI above all, and what to do. */

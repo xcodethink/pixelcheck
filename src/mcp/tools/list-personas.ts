@@ -48,7 +48,7 @@ export const listPersonasTool: ToolDefinition = {
   cacheable: false,
   costEstimateUsd: { typical: 0, min: 0, max: 0, unit: "per_call" },
   sideEffects: ["fs_reads"],
-  requires: { apiKeys: [], browser: false, personasDir: true },
+  requires: { apiKeys: [], browser: false },
   inputSchema,
   handler,
 };
