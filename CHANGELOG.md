@@ -471,6 +471,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tokens, signatures and one-time codes that the page put there are
   `[redacted]`. Those the call itself gave stay, so the address still opens
   the page. Results of the library are as they were.
+- **A run of functional scenarios that all pass exits 0.** Without a step that
+  gives a score, such as `assert_visual`, `pixelcheck run` said that the units
+  "were not evaluated" and exited 1. They are now judged by their steps. A run
+  that should have a score and got none still exits 1, and `--min-score` is
+  not met by a run that gives no score (exit code 3).
+- **A `custom` step finds its file.** A relative `handler` was looked up in
+  PixelCheck's own folder, so the example in the guide could not work. It is
+  now seen from the folder of the scenario file. An absolute path works on
+  Windows as well.
 - **`assert_a11y` works on sites with a strict content security policy.** The
   checker was added to the page as a script, which such a site refuses, so the
   step failed there.

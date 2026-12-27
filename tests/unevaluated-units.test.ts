@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import type { AuditRun, ScenarioResult } from "../src/core/types.js";
+import type { AuditRun, Scenario, ScenarioResult } from "../src/core/types.js";
+import { unevaluatedUnits } from "../src/core/unevaluated.js";
 
 /**
  * A unit that produced no scores was never evaluated.
@@ -18,9 +19,8 @@ import type { AuditRun, ScenarioResult } from "../src/core/types.js";
  * The recorded data was already correct — `scores: []`, `overall_score: 0`.
  * Only the summary's reading of it was wrong.
  *
- * This pins the discriminator the CLI now uses. The printed output and exit
- * code are exercised by running the binary against an unreachable API, which a
- * unit test cannot stage.
+ * A functional scenario has no step that gives a score. It is judged by its
+ * steps, so a run of such scenarios that all pass is a clean run.
  */
 
 function unit(overrides: Partial<ScenarioResult>): ScenarioResult {
@@ -45,10 +45,16 @@ function unit(overrides: Partial<ScenarioResult>): ScenarioResult {
   } as ScenarioResult;
 }
 
-/** The discriminator itself, kept in one place so both sides agree on it. */
-function unevaluated(audit: Pick<AuditRun, "results">): ScenarioResult[] {
-  return audit.results.filter((r) => r.scores.length === 0);
+type Steps = Array<{ type: string }>;
+function scenarios(steps: Steps, mode: Scenario["mode"] = "scripted"): Map<string, Pick<Scenario, "mode" | "steps">> {
+  return new Map([["s", { mode, steps } as unknown as Pick<Scenario, "mode" | "steps">]]);
 }
+const reviewed = scenarios([{ type: "visit" }, { type: "assert_visual" }]);
+
+function unevaluated(audit: Pick<AuditRun, "results">, of = reviewed): ScenarioResult[] {
+  return unevaluatedUnits(audit.results, of);
+}
+const steps = (...status: string[]): Partial<ScenarioResult> => ({ steps: status.map((s) => ({ status: s })) }) as unknown as Partial<ScenarioResult>;
 
 describe("detecting units that were never evaluated", () => {
   it("treats an empty score list as not evaluated, whatever the status says", () => {
@@ -108,5 +114,22 @@ describe("detecting units that were never evaluated", () => {
     const audit = { results: [unit({}), unit({}), unit({})] };
     const missed = unevaluated(audit);
     expect(missed.length === audit.results.length).toBe(true);
+  });
+
+  it("judges a functional scenario by its steps", () => {
+    const functional = scenarios([{ type: "visit" }, { type: "assert_dom" }, { type: "screenshot" }]);
+    for (const status of ["pass", "warn", "fail"]) expect(unevaluated({ results: [unit(steps("pass", status))] }, functional)).toEqual([]);
+  });
+
+  it("flags a unit whose accessibility check, model driver or scenario left no score", () => {
+    expect(unevaluated({ results: [unit(steps("pass", "warn"))] }, scenarios([{ type: "assert_a11y" }]))).toHaveLength(1);
+    expect(unevaluated({ results: [unit(steps("pass"))] }, scenarios([], "autonomous"))).toHaveLength(1);
+    expect(unevaluated({ results: [unit(steps("pass"))] }, new Map())).toHaveLength(1);
+  });
+
+  it("flags steps in words that did not all pass: that can be the model", () => {
+    const words = scenarios([{ type: "visit" }, { type: "act" }]);
+    expect(unevaluated({ results: [unit(steps("pass", "warn"))] }, words)).toHaveLength(1);
+    expect(unevaluated({ results: [unit(steps("pass", "pass"))] }, words)).toEqual([]);
   });
 });

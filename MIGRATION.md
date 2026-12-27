@@ -92,6 +92,9 @@ do but update and restart the client. What follows matters if you
   `--allow-custom-handlers` to `pixelcheck run` (in a program,
   `runAudit({ allowCustomHandlers: true })`) if your scenarios have such
   steps. Without it the file they name is not loaded and the step fails.
+- **`pixelcheck run` exits with 0 when functional scenarios pass.** A run
+  without any step that gives a score exited with 1 also when every step had
+  passed. A job that expected 1 there sees 0 now.
 - **`pixelcheck doctor` exits with 0 without an API key.** A missing key was a
   failure before. A script that used the exit code to look for the key has to
   look at the variable itself.

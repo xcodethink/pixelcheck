@@ -37,6 +37,11 @@ beforeAll(async () => {
   fs.copyFileSync(path.resolve("personas", "uk-english-power-desktop.yaml"), path.join(dir, "personas", "uk.yaml"));
   fs.writeFileSync(path.join(dir, "config.yaml"), `project_name: no key\nbase_url: http://localhost:${port}\n`);
   scenario("fixed", "  - id: heading\n    type: assert_dom\n    selector: h1\n  - id: access\n    type: assert_a11y\n    standard: best-practice\n");
+  scenario("functional", "  - id: heading\n    type: assert_dom\n    selector: h1\n    expected: { text_contains: App }\n");
+  scenario("own-code", "  - id: mine\n    type: custom\n    handler: ./handlers/mine.mjs\n");
+  scenario("own-code-plain", "  - id: mine\n    type: custom\n    handler: handlers/mine.mjs\n");
+  fs.mkdirSync(path.join(dir, "scenarios", "handlers"));
+  fs.writeFileSync(path.join(dir, "scenarios", "handlers", "mine.mjs"), 'export default async () => ({ status: "pass", output: { ran: "yes" } });\n');
   scenario("rated", "  - id: rate\n    type: assert_visual\n    instruction: rate the page\n");
 });
 
@@ -97,6 +102,29 @@ describe("pixelcheck run without an API key", () => {
     expect(audit.summary.total_cost_usd).toBe(0);
     expect(fs.existsSync(path.join(dir, "home", "consent.json"))).toBe(false);
   }, 90_000);
+
+  it("exits 0 when every step of a functional scenario passed, though nothing gave a score", async () => {
+    const { code, out } = await run("--scenario", "functional");
+    expect(code, out).toBe(0);
+    expect(out).not.toContain("not evaluated");
+  }, 90_000);
+
+  it("does not call --min-score met when nothing gives a score", async () => {
+    const { code, out } = await run("--scenario", "functional", "--min-score", "7");
+    expect(code, out).toBe(3);
+    expect(out).toContain("No scenario of this run gives a score");
+  }, 90_000);
+
+  it("finds the file of a custom step from the scenario's folder", async () => {
+    for (const id of ["own-code", "own-code-plain"]) {
+      const refused = await run("--scenario", id);
+      expect(refused.code, refused.out).toBe(1);
+      expect(refused.out).toContain("--allow-custom-handlers");
+      const { code, out, audits } = await run("--scenario", id, "--allow-custom-handlers");
+      expect(code, out).toBe(0);
+      expect(JSON.stringify(JSON.parse(fs.readFileSync(audits[0]!, "utf8")).results[0].steps)).toContain('"ran":"yes"');
+    }
+  }, 120_000);
 
   it("stops before it opens anything when a step needs a model, and says which", async () => {
     const { code, out, audits } = await run();
