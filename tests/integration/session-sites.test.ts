@@ -56,12 +56,17 @@ beforeAll(async () => {
         <button id="ahead-later" onclick="setTimeout(() => { location.href = '${other}/ahead'; }, 4000)">later</button>`,
       "/own": `<a id="out" href="${other}/from-tab">out</a><a id="out-tab" href="${other}/tab-of-tab" target="_blank">out</a>`,
       "/sends-on": `<script>location.replace("${other}/sends-on")</script>`,
+      // Before it has loaded, which it then never does.
+      "/sends-on-loading": `<img src="/slow"><script>setTimeout(() => { location.href = "${other}/loading"; }, 200)</script>`,
+      // Stopped there, it goes to a page on the list, which takes its time.
+      "/sends-on-twice": `<script>location.href = "${other}/first"; setTimeout(() => { location.href = "/slow"; }, 200)</script>`,
       "/embeds": `<iframe src="${other}/frame"></iframe><img src="${other}/image.png">`,
     };
     if (req.url === "/moved") {
       res.writeHead(302, { location: `${other}/moved` }).end();
       return;
     }
+    if (req.url === "/slow") return void setTimeout(() => res.end(page("Slow page")), 2_000);
     res.end(page(pages[req.url ?? "/"] ?? ""));
   });
   // The network guard lets the page reach the other server, so that only the list is in its way.
@@ -136,6 +141,25 @@ describe("a page that leads to a site not on the list", () => {
     expect(sendsOn.json.error).toContain(`${other}, which is not one of this session's sites`);
     expect(reached).toEqual([]);
   }, 60_000);
+
+  it("ends the call then, and not when its time is up, if the page had not loaded yet", async () => {
+    for (const path of ["/sends-on", "/sends-on-loading"]) {
+      const began = performance.now();
+      const { json } = await server.call("see", { session: "shop", url: shop + path });
+      expect(json.error).toContain(`Could not open ${shop}${path}: it led to ${other}, which is not one of this session's sites.`);
+      // The time is up after 30 s.
+      expect(performance.now() - began).toBeLessThan(15_000);
+    }
+    expect(reached).toEqual([]);
+  }, 90_000);
+
+  it("waits for the page that a stopped one goes to instead", async () => {
+    const { json } = await server.call("see", { session: "shop", url: `${shop}/sends-on-twice` });
+    expect(json.error).toContain(`The page tried to go to ${other}, which is not one of this session's sites, and was stopped.`);
+    const next = await server.call("see", { session: "shop" });
+    expect(next.json).toMatchObject({ status: "ok", url_final: `${shop}/slow` });
+    expect(reached).toEqual([]);
+  }, 90_000);
 
   it("does not fail the next call when it did so between two calls", async () => {
     await click("later");

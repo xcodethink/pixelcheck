@@ -27,11 +27,11 @@ function openingPage(browser = "chromium") {
         }),
     ),
   });
-  const request = (over: { nav?: boolean; frame?: unknown; error?: string } = {}) => ({
+  const request = (over: { nav?: boolean; frame?: unknown; error?: string; url?: string } = {}) => ({
     isNavigationRequest: () => over.nav ?? true,
     frame: () => over.frame ?? MAIN,
     failure: () => ({ errorText: over.error ?? "net::ERR_CONTENT_LENGTH_MISMATCH" }),
-    url: () => "http://site.example/half",
+    url: () => over.url ?? "http://site.example/half",
   });
   return { page: page as never, events, request, finish: (r: unknown) => finish(r), end: (e: Error) => end(e) };
 }
@@ -111,6 +111,45 @@ describe("gotoUnlessDropped", () => {
     const opening = gotoUnlessDropped(page, "http://site.example/");
     events.emit("requestfailed", request(over));
     expect(await stateAfterASecond(opening)).toBe("still opening");
+  });
+
+  describe("when the page goes elsewhere before it has loaded, and is stopped", () => {
+    const ELSEWHERE = "http://elsewhere.example/";
+    const isStopped = (url: string): boolean => url.startsWith(ELSEWHERE);
+    // As Chromium says it, and WebKit on macOS, on Linux, and in words nobody has seen yet.
+    const words = ["net::ERR_ABORTED", "cancelled", "Load request cancelled", "", "Something new"];
+
+    it.each(words)("ends, whatever the browser calls it: %j", async (error) => {
+      const { page, events, request } = openingPage();
+      const opening = gotoUnlessDropped(page, "http://site.example/", undefined, isStopped);
+      const stopped = request({ url: ELSEWHERE, error });
+      events.emit("request", stopped);
+      events.emit("requestfailed", stopped);
+      expect(await stateAfterASecond(opening)).toContain(`at ${ELSEWHERE}`);
+      expect(events.listenerCount("requestfailed") + events.listenerCount("request")).toBe(0);
+    });
+
+    it.each([
+      ["a download or another address the page gave up", { url: "http://site.example/file.csv", error: "net::ERR_ABORTED" }, undefined],
+      ["a frame of it", { url: ELSEWHERE, frame: CHILD, error: "net::ERR_ABORTED" }, undefined],
+      // The browser still tells when the network is idle.
+      ["the page, and the wait is for the network", { url: ELSEWHERE, error: "net::ERR_ABORTED" }, { waitUntil: "networkidle" as const }],
+    ])("goes on waiting when it was %s", async (_what, over, options) => {
+      const { page, events, request } = openingPage();
+      const opening = gotoUnlessDropped(page, "http://site.example/", options, isStopped);
+      events.emit("requestfailed", request(over));
+      expect(await stateAfterASecond(opening)).toBe("still opening");
+    });
+
+    it("goes on waiting for the page it goes to instead", async () => {
+      const { page, events, request, finish } = openingPage();
+      const opening = gotoUnlessDropped(page, "http://site.example/", undefined, isStopped);
+      events.emit("requestfailed", request({ url: ELSEWHERE, error: "net::ERR_ABORTED" }));
+      events.emit("request", request({ url: "http://site.example/slow" }));
+      expect(await stateAfterASecond(opening)).toBe("still opening");
+      finish("the response");
+      await expect(opening).resolves.toBe("the response");
+    });
   });
 
   it("goes on waiting when the page moves on to another document", async () => {
