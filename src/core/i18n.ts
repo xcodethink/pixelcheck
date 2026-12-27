@@ -208,6 +208,7 @@ const en = {
     "Anthropic's Claude model then scored the screenshots and the data of the pages against a fixed set of criteria.",
   pdf_judged_by_caller:
     "The AI that called PixelCheck went through the pages itself and scored them against a fixed set of criteria. PixelCheck checked that every issue points to a step that was recorded.",
+  pdf_judged_by_nobody: "No AI scored the pages: the steps passed or failed by fixed rules, and an accessibility score, if there is one, is counted from the problems found.",
   pdf_methodology_title: "Methodology",
   pdf_no_scenarios: "No scenarios ran in this audit.",
   pdf_personas_in_run: "Personas in this run",
@@ -330,6 +331,7 @@ const zhCN: Record<keyof typeof en, string> = {
   pdf_methodology_intro: "PixelCheck 在真实的浏览器里打开页面，按每个模拟用户的设备来设置浏览器，然后把每个场景从头到尾走一遍。过程中录下的截图、页面数据和控制台信息，就是后面打分和核对的依据。",
   pdf_judged_by_model: "之后由 Anthropic 的 Claude 模型按一套固定的标准，给截图和页面数据打分。",
   pdf_judged_by_caller: "页面由调用 PixelCheck 的 AI 自己走了一遍，并按一套固定的标准打分。PixelCheck 核对过，每个问题都对应一个有记录的步骤。",
+  pdf_judged_by_nobody: "没有 AI 给页面打分：步骤是否通过由固定规则判断；如果有无障碍分数，它是按发现的问题数量算出来的。",
   pdf_methodology_title: "方法说明",
   pdf_no_scenarios: "本次审计未运行任何场景。",
   pdf_personas_in_run: "本次运行的模拟用户",
@@ -439,6 +441,7 @@ const ja: Record<keyof typeof en, string> = {
   pdf_methodology_intro: "PixelCheck は実際のブラウザーでページを開き、各ペルソナの端末に合わせてブラウザーを設定したうえで、シナリオを最初から最後まで実行しました。その間に記録したスクリーンショット、ページのデータ、コンソールのメッセージが採点の根拠になります。",
   pdf_judged_by_model: "その後、Anthropic の Claude モデルが、決められた基準に沿ってスクリーンショットとページのデータを採点しました。",
   pdf_judged_by_caller: "PixelCheck を呼び出した AI が自らページを操作し、決められた基準に沿って採点しました。すべての問題が記録済みのステップに対応していることは、PixelCheck が確認しています。",
+  pdf_judged_by_nobody: "AI による採点は行っていません。ステップの合否は決められたルールで判定し、アクセシビリティのスコアがある場合は、見つかった問題の数から計算しています。",
   pdf_methodology_title: "評価方法",
   pdf_no_scenarios: "この監査ではシナリオが実行されませんでした。",
   pdf_personas_in_run: "今回のペルソナ",
@@ -552,6 +555,7 @@ const es: Record<keyof typeof en, string> = {
     "Después, el modelo Claude de Anthropic puntuó las capturas y los datos de las páginas según unos criterios fijos.",
   pdf_judged_by_caller:
     "La propia IA que llamó a PixelCheck recorrió las páginas y las puntuó según unos criterios fijos. PixelCheck comprobó que cada incidencia remite a un paso registrado.",
+  pdf_judged_by_nobody: "Ninguna IA puntuó las páginas: los pasos se aprobaron o fallaron según reglas fijas, y la puntuación de accesibilidad, si la hay, se calcula a partir de los problemas encontrados.",
   pdf_methodology_title: "Metodología",
   pdf_no_scenarios: "No se ejecutó ningún escenario en esta auditoría.",
   pdf_personas_in_run: "Perfiles en esta ejecución",
@@ -670,6 +674,7 @@ const de: Record<keyof typeof en, string> = {
     "Danach hat das Modell Claude von Anthropic die Screenshots und die Daten der Seiten nach festen Kriterien bewertet.",
   pdf_judged_by_caller:
     "Die KI, die PixelCheck aufgerufen hat, ist die Seiten selbst durchgegangen und hat sie nach festen Kriterien bewertet. PixelCheck hat geprüft, dass jedes Problem auf einen aufgezeichneten Schritt verweist.",
+  pdf_judged_by_nobody: "Keine KI hat die Seiten bewertet: Die Schritte wurden nach festen Regeln bestanden oder nicht, und die Punktzahl für Barrierefreiheit, falls vorhanden, ergibt sich aus den gefundenen Problemen.",
   pdf_methodology_title: "Methodik",
   pdf_no_scenarios: "In diesem Audit wurden keine Szenarien ausgeführt.",
   pdf_personas_in_run: "Personas in diesem Lauf",

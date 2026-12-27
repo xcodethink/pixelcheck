@@ -530,6 +530,13 @@ describe("renderTrendsHtml — who judged", () => {
     expect(onlyCaller.match(/class="cards"/g)).toHaveLength(1);
   });
 
+  it("does not say a model judged runs that no model scored", () => {
+    const byRules = makeEntry({ id: "r", dimensionAverages: { accessibility: 9 }, totalCostUsd: 0 });
+    const html = renderTrendsHtml([caller[0]!, byRules]);
+    expect(html).not.toContain("Judged by a model");
+    expect(html.match(/class="cards"/g)).toHaveLength(2);
+  });
+
   it("does not take another tag for the calling AI's", () => {
     expect(parts(renderTrendsHtml([makeEntry({ tag: "caller-service" }), makeEntry({ tag: null })]))).toHaveLength(0);
   });

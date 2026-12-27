@@ -80,6 +80,14 @@ describe("the history as a table", () => {
     expect(runs.map((r: { judged_by: string }) => r.judged_by)).toEqual(["model", "caller"]);
   });
 
+  it("names no judge for a run that no model and no AI scored", () => {
+    const byRules = { dimensionAverages: { accessibility: 9 }, totalCostUsd: 0 };
+    const history = [entry({ dimensionAverages: {} }), entry(byRules), entry({ ...byRules, totalCostUsd: 0.02 }), entry({ ...byRules, tag: "caller" })];
+    const { runs } = JSON.parse(exportTrends(history, "json"));
+    expect(runs.map((r: { judged_by: string | null }) => r.judged_by)).toEqual(["caller", "model", null, null]);
+    expect(cells(exportTrends(history, "csv")).map((row) => row[4])).toEqual(["judged_by", "caller", "model", "", ""]);
+  });
+
   it("is only a header, or an empty list, without runs", () => {
     expect(cells(exportTrends([], "csv"))).toHaveLength(1);
     expect(JSON.parse(exportTrends([], "json"))).toEqual({ runs: [] });

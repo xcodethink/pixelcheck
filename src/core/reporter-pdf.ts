@@ -28,7 +28,7 @@ import { buildRedactPatterns, redactDeep } from "./secrets.js";
 import { DEFAULT_LOCALE, t, type Locale } from "./i18n.js";
 import { summarizeWcag, wcagHelpUrl, type WcagSummary } from "./wcag.js";
 import { escapeHtml } from "./html-escape.js";
-import { averageUnitScore, isUnitScored } from "./unit-score.js";
+import { averageUnitScore, isUnitScored, judgedBy } from "./unit-score.js";
 import { stepProblems } from "./step-problems.js";
 
 // Re-exported because this module used to own the definition.
@@ -547,9 +547,14 @@ function methodologySection(
   scenarios: string[],
   locale: Locale,
 ): string {
+  const judge = judgedBy(
+    audit.judged_by === "caller",
+    audit.results.flatMap((r) => r.scores.map((s) => s.dimension)),
+    audit.summary.total_cost_usd,
+  );
   return `<section class="section methodology">
     <h2>${escapeHtml(t("pdf_methodology_title", locale))}</h2>
-    <p>${escapeHtml(t("pdf_methodology_intro", locale))}${/^(zh|ja)/.test(locale) ? "" : " "}${escapeHtml(t(audit.judged_by === "caller" ? "pdf_judged_by_caller" : "pdf_judged_by_model", locale))}</p>
+    <p>${escapeHtml(t("pdf_methodology_intro", locale))}${/^(zh|ja)/.test(locale) ? "" : " "}${escapeHtml(t(`pdf_judged_by_${judge ?? "nobody"}`, locale))}</p>
 
     <h3>${escapeHtml(t("pdf_personas_in_run", locale))} (${personas.length})</h3>
     <ul>
@@ -562,7 +567,7 @@ function methodologySection(
     </ul>
 
     <p class="disclaimer">
-      ${escapeHtml(t("pdf_disclaimer", locale))} ${escapeHtml(t("pdf_run_id_archival", locale))}: <code>${escapeHtml(audit.run_id)}</code>.
+      ${judge ? escapeHtml(t("pdf_disclaimer", locale)) : ""} ${escapeHtml(t("pdf_run_id_archival", locale))}: <code>${escapeHtml(audit.run_id)}</code>.
     </p>
   </section>`;
 }

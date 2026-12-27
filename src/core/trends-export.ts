@@ -5,7 +5,7 @@
 
 import type { HistoryEntry } from "./history.js";
 import { CALLER_TAG } from "./run-dir.js";
-import { isRunScored } from "./unit-score.js";
+import { isRunScored, judgedBy } from "./unit-score.js";
 
 export const EXPORT_FORMATS = ["csv", "json"] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
@@ -17,8 +17,8 @@ interface ExportedRun {
   project: string;
   persona?: string;
   tag: string | null;
-  /** The scores of the two are not comparable. */
-  judged_by: "caller" | "model";
+  /** The scores of the two are not comparable. Null when no AI scored the run. */
+  judged_by: "caller" | "model" | null;
   /** Null when nothing in the run was scored. */
   score: number | null;
   passed?: number | null;
@@ -44,7 +44,7 @@ function exportedRun(entry: HistoryEntry, persona: string | undefined): Exported
     project: entry.projectName,
     ...(persona === undefined ? {} : { persona }),
     tag: entry.tag,
-    judged_by: entry.tag === CALLER_TAG ? "caller" : "model",
+    judged_by: judgedBy(entry.tag === CALLER_TAG, Object.keys(entry.dimensionAverages), entry.totalCostUsd),
     score: isRunScored(entry) ? rounded(entry.overallScore) : null,
     ...(persona === undefined
       ? {

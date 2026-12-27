@@ -29,7 +29,7 @@ import { loadHistory } from "./history.js";
 import { DEFAULT_LOCALE, formatRunsCount, t, type Locale } from "./i18n.js";
 import { escapeHtml } from "./html-escape.js";
 import { CALLER_TAG } from "./run-dir.js";
-import { isRunScored } from "./unit-score.js";
+import { isRunScored, judgedBy } from "./unit-score.js";
 
 // Re-exported because this module used to own the definition.
 export { escapeHtml };
@@ -121,7 +121,7 @@ function judgedApart(ordered: HistoryEntry[], locale: Locale, scoresOnly: boolea
   if (byModel.length === 0) return [heading("trends_judged_by_caller"), both(byCaller)].join("\n");
   return [
     `<p class="hint">${escapeHtml(t("trends_judged_hint", locale))}</p>`,
-    heading("trends_judged_by_model"),
+    ...(byModel.some((run) => judgedBy(false, Object.keys(run.dimensionAverages), run.totalCostUsd)) ? [heading("trends_judged_by_model")] : []),
     both(byModel),
     heading("trends_judged_by_caller"),
     both(byCaller),

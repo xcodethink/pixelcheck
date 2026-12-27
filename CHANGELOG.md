@@ -521,6 +521,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `doctor` finds the project and gives the command that runs it, instead of
   advising `pixelcheck init` again. The installation guide is named by its
   full address.
+- **A run that no AI scored no longer says a model did.** `judged_by` in the
+  `trends` export is empty (`null` in JSON) for it, and the PDF report says
+  that its checks follow fixed rules.
 - **More checks that could not check say so.** `assert_dom` with
   `visible: false` passed for a selector the browser cannot read,
   `assert_visual` for a reply without a score or an issue, and a `custom` step
