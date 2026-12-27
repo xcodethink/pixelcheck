@@ -964,6 +964,17 @@ lists what changes, first of all that steps in words need
 - An element that is clickable only through a handler a script added is not
   listed among the controls: the page holds no trace of it. Its text is in
   the page text, and a selector for it works in `act`.
+- Only form fields are hidden. A secret in an editable area that is not one
+  (`contenteditable`) is in the page text and in screenshots, whatever the
+  area is called.
+- `sites` limits where a session's tabs go, not what a page there loads from
+  other sites. A profile holds the sign-ins of every site visited with it.
+- In WebKit on Windows, video and audio are loaded past the network guard.
+  See [SECURITY.md](https://github.com/xcodethink/pixelcheck/blob/main/SECURITY.md).
+- What a model request that timed out has cost is not known, so it is not in
+  the spend ledger and does not count towards a limit.
+- The limits listed under 4.0.1 apply as well, unless an entry above lifts
+  them.
 
 ### How this release was checked
 
