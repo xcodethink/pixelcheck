@@ -297,6 +297,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not list `claude-sonnet-5-6`. A model you name in `config.yaml`, on the
   command line or in a call is used as before. See
   [MIGRATION.md](MIGRATION.md) for how to keep the old ones.
+- **`pixelcheck init` names no model in `config.yaml`**, so a new project
+  follows the defaults of the installed version. The names it wrote stayed
+  behind when the defaults changed. The two notification settings it wrote are
+  gone too: nothing read them. A comment says which environment variables send
+  a message to Slack or Telegram.
 - **`audit_url`, `explore_url` and `diagnose` with an API key can reply before
   they are done**, after 45 seconds, with `status: "running"` and a `job_id`.
   A script that calls them must ask `job_status` for the result, or pass
