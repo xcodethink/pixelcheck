@@ -29,7 +29,7 @@ import { act, type ActStep } from "../../src/core/primitives/act.js";
 import { see, type SeeResult } from "../../src/core/primitives/see.js";
 import { browserSessions } from "../../src/core/session/index.js";
 import { buildDefaultRegistry, makeCallToolHandler } from "../../src/mcp/server.js";
-import { processesUnder, running } from "../helpers/processes.js";
+import { named, processesUnder, running } from "../helpers/processes.js";
 import { startRealServer, waitUntil, type RealServer } from "../helpers/real-server.js";
 
 const POSIX = process.platform !== "win32";
@@ -853,6 +853,8 @@ describe.each(OTHER_BROWSERS)("%s through the MCP server", (browser) => {
   it.concurrent("stays open in a session, and leaves nothing when that is closed", async (test) => {
     const { start, leftBehind } = folders(test);
     const s = await start();
+    // On Windows the server has a console host of its own, which lives as long as it does.
+    const own = processesUnder(s.pid);
     const first = await s.call("see", { session: "shop", browser, url: `${origin}/in` });
     expect(first.json).toMatchObject({ status: "ok", browser });
     const typed = await s.call("act", { session: "shop", url: `${origin}/`, steps: [{ type: "fill", selector: "#note", value: "two boxes" }] });
@@ -867,10 +869,12 @@ describe.each(OTHER_BROWSERS)("%s through the MCP server", (browser) => {
 
     const record = s.records()[0]!;
     expect(record.browser?.pid).toBeGreaterThan(0);
-    const started = processesUnder(s.pid).filter((pid) => pid !== s.pid);
+    const started = processesUnder(s.pid).filter((pid) => !own.includes(pid));
     expect(started).toContain(record.browser!.pid);
     await s.call("session", { action: "close", session: "shop" });
-    await waitUntil(5_000 * SLOW, () => running(started).length === 0, `${browser} to end`);
+    await waitUntil(5_000 * SLOW, () => running(started).length === 0, `${browser} to end`).catch((err: Error) => {
+      throw new Error(`${err.message}; left: ${named(running(started)).join(", ")}`);
+    });
     expect(leftBehind()).toEqual([]);
   }, 120_000);
 

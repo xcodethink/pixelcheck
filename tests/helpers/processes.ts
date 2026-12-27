@@ -39,3 +39,14 @@ export function running(pids: number[]): number[] {
     .filter(([pid, state]) => pid && !state!.startsWith("Z"))
     .map(([pid]) => Number(pid));
 }
+
+/** The pids with the names of their programs, for a message about those that are left. */
+export function named(pids: number[]): string[] {
+  if (pids.length === 0) return [];
+  const [program, args] = WINDOWS
+    ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `Get-Process -Id ${pids.join(",")} -ErrorAction SilentlyContinue|%{"$($_.Id) $($_.ProcessName)"}`]]
+    : ["ps", ["-o", "pid=,comm=", "-p", pids.join(",")]];
+  const { stdout } = spawnSync(program as string, args as string[], { encoding: "utf8" });
+  const lines = (stdout ?? "").split("\n").map((line) => line.trim());
+  return pids.map((pid) => lines.find((line) => line.startsWith(`${pid} `)) ?? `${pid} (ended meanwhile)`);
+}
