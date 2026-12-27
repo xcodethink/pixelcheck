@@ -66,7 +66,7 @@ import { closestName } from "./core/schema-problems.js";
 import { registerSecret } from "./core/logger.js";
 import { DEFAULT_MODELS } from "./core/models.js";
 import { runDoctor, renderDoctorReport } from "./commands/doctor.js";
-import { exitCodeFor } from "./commands/doctor-sections.js";
+import { exitCodeFor, INSTALL_GUIDE } from "./commands/doctor-sections.js";
 import {
   ensureFfmpeg,
   ensureHeadlessShell,
@@ -1052,7 +1052,7 @@ function finishInstall(failed: boolean): void {
     console.log(
       chalk.yellow(
         "Some installs failed. Re-run `pixelcheck install`, or see " +
-          "docs/INSTALLATION.md for offline / proxy setups.",
+          `${INSTALL_GUIDE} for offline / proxy setups.`,
       ),
     );
     process.exit(1);

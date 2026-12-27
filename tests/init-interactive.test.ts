@@ -6,7 +6,7 @@
  * opt-in / API key absence note + sampleSmokeScenarioYaml + writeSampleScenario.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -68,6 +68,25 @@ function makePromptFn(answers: string[]): (q: string) => Promise<string> {
     return supplied!;
   };
 }
+
+describe("what the wizard says it does", () => {
+  it("names both scenario files, and does not promise that the check starts the browser", async () => {
+    const said: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line) => void said.push(String(line)));
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+    try {
+      await runInitInteractive({ startDir: tmpRoot, promptFn: async (question, answer) => (said.push(question), answer ?? "") });
+    } finally {
+      log.mockRestore();
+      vi.unstubAllEnvs();
+    }
+    const text = said.join("\n");
+    expect(text).toContain("scenarios/00-smoke.yaml");
+    expect(text).toContain("scenarios/homepage-smoke.yaml");
+    expect(text).toContain("without starting the browser");
+    expect(text).toContain("needed only for steps a model does");
+  });
+});
 
 describe("runInitInteractive — happy path", () => {
   it("uses all defaults when user just hits enter", async () => {

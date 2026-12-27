@@ -29,6 +29,7 @@
  */
 
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { createRequire } from "node:module";
 import { request } from "node:https";
@@ -39,7 +40,7 @@ import { findBrowser } from "../core/browser/other-browsers.js";
 import { pixelcheckHome } from "../core/home-dir.js";
 import { redactText } from "../core/url-redaction.js";
 import { proxyVariable } from "../core/net-guard/policy.js";
-import { SECTION_TITLES, keyMissing, sectionFailures, type DoctorSection } from "./doctor-sections.js";
+import { INSTALL_GUIDE, SECTION_TITLES, browserStarted, keyMissing, sectionFailures, type DoctorSection } from "./doctor-sections.js";
 import { isShippedAgent } from "./install-agent.js";
 import {
   browsersRoot,
@@ -169,7 +170,7 @@ function checkNodeVersion(): DoctorCheck {
     message: `v${v} is below the supported floor of ${MIN_NODE}`,
     remedy:
       `Upgrade to Node.js ${MIN_NODE} or later. Node 20 reached end-of-life on ` +
-      "2026-04-30 and is no longer supported as of v2.0.0. See docs/INSTALLATION.md.",
+      `2026-04-30 and is no longer supported as of v2.0.0. See ${INSTALL_GUIDE}`,
   };
 }
 
@@ -194,7 +195,7 @@ function checkPlatform(): DoctorCheck {
     status: "warn",
     message: `${platform} ${arch} not in tested matrix`,
     remedy:
-      "Tier-1 platforms: macOS / Linux / Windows. See docs/INSTALLATION.md.",
+      `Tier-1 platforms: macOS / Linux / Windows. See ${INSTALL_GUIDE}`,
   };
 }
 
@@ -252,13 +253,41 @@ function checkApiKey(): DoctorCheck {
   };
 }
 
-function checkConfigYaml(projectDir: string): DoctorCheck {
+/**
+ * The projects in this folder and in its projects/ folder, relative to it:
+ * `pixelcheck init projects/my-app` leaves the person one or two folders
+ * above the project. Of a home folder only projects/ is looked at: macOS
+ * asks for permission when a program looks into Documents or Downloads.
+ */
+function projectsBelow(dir: string): string[] {
+  const foldersIn = (parent: string): string[] => {
+    try {
+      return fs.readdirSync(parent, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules")
+        .map((e) => path.join(parent, e.name));
+    } catch {
+      return [];
+    }
+  };
+  return [...(dir === os.homedir() ? [] : foldersIn(dir)), ...foldersIn(path.join(dir, "projects"))]
+    .filter((d) => fs.existsSync(path.join(d, "config.yaml")) && fs.existsSync(path.join(d, "scenarios")))
+    .map((d) => path.relative(dir, d));
+}
+
+function checkConfigYaml(projectDir: string, below: readonly string[]): DoctorCheck {
   const configPath = path.join(projectDir, "config.yaml");
   if (fs.existsSync(configPath)) {
     return {
       name: "config.yaml",
       status: "ok",
       message: `found at ${configPath}`,
+    };
+  }
+  if (below.length > 0) {
+    return {
+      name: "config.yaml",
+      status: "ok",
+      message: `found in ${below.join(", ")}; run ${below.length > 1 ? "one" : "it"} with \`pixelcheck run --project ${below[0]}\``,
     };
   }
   return {
@@ -269,9 +298,9 @@ function checkConfigYaml(projectDir: string): DoctorCheck {
   };
 }
 
-function checkScenariosDir(projectDir: string): DoctorCheck {
-  const scenariosDir = path.join(projectDir, "scenarios");
-  if (!fs.existsSync(scenariosDir)) {
+function checkScenariosDir(projectDirs: readonly string[]): DoctorCheck {
+  const scenariosDirs = projectDirs.map((d) => path.join(d, "scenarios")).filter((d) => fs.existsSync(d));
+  if (scenariosDirs.length === 0) {
     return {
       name: "scenarios/ directory",
       status: "warn",
@@ -280,7 +309,7 @@ function checkScenariosDir(projectDir: string): DoctorCheck {
         "Create scenarios/ with at least one *.yaml. Run `pixelcheck init` to scaffold.",
     };
   }
-  const files = fs.readdirSync(scenariosDir).filter((f) => f.endsWith(".yaml"));
+  const files = scenariosDirs.flatMap((d) => fs.readdirSync(d)).filter((f) => f.endsWith(".yaml"));
   if (files.length === 0) {
     return {
       name: "scenarios/ directory",
@@ -296,22 +325,22 @@ function checkScenariosDir(projectDir: string): DoctorCheck {
   };
 }
 
-function checkPersonasDir(projectDir: string): DoctorCheck {
-  const personasDir = path.join(projectDir, "personas");
-  if (!fs.existsSync(personasDir)) {
+function checkPersonasDir(projectDirs: readonly string[]): DoctorCheck {
+  const personasDirs = projectDirs.map((d) => path.join(d, "personas")).filter((d) => fs.existsSync(d));
+  if (personasDirs.length === 0) {
     return {
       name: "personas/ directory",
       status: "skip",
       message: "not found (built-in personas will be used)",
     };
   }
-  const files = fs.readdirSync(personasDir).filter((f) => f.endsWith(".yaml"));
+  const files = personasDirs.flatMap((d) => fs.readdirSync(d)).filter((f) => f.endsWith(".yaml"));
   return {
     name: "personas/ directory",
     status: files.length > 0 ? "ok" : "skip",
     message:
       files.length > 0
-        ? `${files.length} custom persona file(s)`
+        ? `${files.length} persona file(s), added to the built-in ones`
         : "exists but empty (built-in personas will be used)",
   };
 }
@@ -387,8 +416,8 @@ async function checkAnthropicReachable(): Promise<DoctorCheck> {
         status: "fail",
         message: `unreachable: ${err.message}`,
         remedy:
-          "Check your firewall / proxy config. See docs/INSTALLATION.md " +
-          "for HTTPS_PROXY / NODE_EXTRA_CA_CERTS setup.",
+          "Check your firewall / proxy config. For HTTPS_PROXY / NODE_EXTRA_CA_CERTS " +
+          `see ${INSTALL_GUIDE}`,
       });
     });
     req.on("timeout", () => {
@@ -1032,9 +1061,11 @@ export async function runDoctor(
   // What audits and model calls also need.
   const keyCheck = checkApiKey();
   audit(keyCheck);
-  audit(checkConfigYaml(projectDir));
-  audit(checkScenariosDir(projectDir));
-  audit(checkPersonasDir(projectDir));
+  const below = fs.existsSync(path.join(projectDir, "config.yaml")) ? [] : projectsBelow(projectDir);
+  const projectDirs = below.length > 0 ? below.map((d) => path.join(projectDir, d)) : [projectDir];
+  audit(checkConfigYaml(projectDir, below));
+  audit(checkScenariosDir(projectDirs));
+  audit(checkPersonasDir(projectDirs));
   audit(await checkAgentComponent());
   const profiles = checkBrowserProfilesInReports(projectDir);
   if (profiles) audit(profiles);
@@ -1182,18 +1213,22 @@ export function renderDoctorReport(
     if (failures > 0) lines.push(`  Not ready: ${failures} blocking failure(s).`);
     else if (section === "audit" && keyMissing(inSection)) lines.push("  Not ready: ANTHROPIC_API_KEY is not set.");
     else lines.push("  Ready.");
+    if (section === "mcp" && failures === 0 && !browserStarted(inSection)) {
+      lines.push("  Not checked: that the browser starts. `pixelcheck doctor` checks it.");
+    }
   }
 
   const failCount = report.checks.filter((c) => c.status === "fail").length;
   const warnCount = report.checks.filter((c) => c.status === "warn").length;
+  const started = browserStarted(report.checks);
   const readyFor = keyMissing(report.checks)
-    ? "The MCP tools are ready, audits and reviews by your AI included; `pixelcheck run` needs ANTHROPIC_API_KEY for the steps a model does."
-    : undefined;
+    ? `The MCP tools ${started ? "are ready" : "need no key"}, audits and reviews by your AI included; \`pixelcheck run\` needs ANTHROPIC_API_KEY for the steps a model does.`
+    : started ? "`pixelcheck run` is ready." : "";
   lines.push("");
   if (failCount === 0 && warnCount === 0) {
-    lines.push(`All checks passed. ${readyFor ?? "You're ready to run `pixelcheck run`."}`);
+    lines.push(`All checks passed. ${readyFor}`.trim());
   } else if (failCount === 0) {
-    lines.push(`${warnCount} warning(s): review the remedies above. ${readyFor ?? "Headless audits are ready to run."}`);
+    lines.push(`${warnCount} warning(s): review the remedies above. ${readyFor}`.trim());
   } else {
     lines.push(
       `${failCount} blocking failure(s); fix the [FAIL] items above before ` +

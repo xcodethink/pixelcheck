@@ -515,6 +515,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warning. A run in which no unit ran no longer exits 0.
 - **An unknown command is called that.** `pixelcheck doktor` reported "too many
   arguments for 'run'"; it now asks whether you meant `doctor`.
+- **`pixelcheck init` and `doctor` say what they did.** The wizard names both
+  scenario files it writes. Its closing check starts no browser, says so, and
+  no longer calls the MCP tools ready. In the folder above a project,
+  `doctor` finds the project and gives the command that runs it, instead of
+  advising `pixelcheck init` again. The installation guide is named by its
+  full address.
 - **More checks that could not check say so.** `assert_dom` with
   `visible: false` passed for a selector the browser cannot read,
   `assert_visual` for a reply without a score or an issue, and a `custom` step

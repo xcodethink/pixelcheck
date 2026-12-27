@@ -14,9 +14,9 @@
  * The wizard:
  *   1. Asks for project name (default: current dir name)
  *   2. Asks for base URL (default: http://localhost:3000)
- *   3. Detects ANTHROPIC_API_KEY in env; if missing, instructs how to set it
- *   4. Offers to create a sample scenario (homepage smoke)
- *   5. Optionally runs `pixelcheck doctor` at the end to sanity-check
+ *   3. Detects ANTHROPIC_API_KEY in env; if missing, says what needs it
+ *   4. Offers a second scenario (homepage-smoke.yaml)
+ *   5. Optionally runs the quick checks of `pixelcheck doctor` at the end
  *
  * The wizard delegates to the same scaffolding logic the non-interactive
  * `init <dir>` already uses — see `scaffoldProject()`.
@@ -93,7 +93,7 @@ export async function runInitInteractive(
       "",
       "This wizard creates a new audit project with:",
       "  - config.yaml (project name + base URL + model defaults)",
-      "  - scenarios/ (at least one starter scenario)",
+      "  - scenarios/00-smoke.yaml (a starter scenario)",
       "",
       "Press Enter to accept the default in [brackets].",
       "",
@@ -117,13 +117,13 @@ export async function runInitInteractive(
     );
 
     const createSampleAnswer = await promptOnce(
-      "Create a sample 'homepage smoke' scenario? (y/n)",
+      "Also write scenarios/homepage-smoke.yaml, a sample with an accessibility check? (y/n)",
       "y",
     );
     const createSampleScenario = /^y/i.test(createSampleAnswer);
 
     const runDoctorAnswer = await promptOnce(
-      "Run `pixelcheck doctor` after setup to verify environment? (y/n)",
+      "Check the environment afterwards, without starting the browser? (y/n)",
       "y",
     );
     const runDoctorAfter = /^y/i.test(runDoctorAnswer);
@@ -132,10 +132,13 @@ export async function runInitInteractive(
       console.log("");
       console.log("Note: ANTHROPIC_API_KEY is not set in your environment.");
       console.log(
-        "      Get one at https://console.anthropic.com and set it before",
+        "      It is needed only for steps a model does, such as assert_visual in the",
       );
       console.log(
-        "      running an audit:  export ANTHROPIC_API_KEY=sk-ant-...",
+        "      starter scenario. Get one at https://console.anthropic.com, then:",
+      );
+      console.log(
+        "      export ANTHROPIC_API_KEY=sk-ant-...",
       );
     }
 
