@@ -121,26 +121,34 @@ const FIREFOX_CODES: Array<[RegExp, string]> = [
   [/^NS_ERROR_NET_(RESET|INTERRUPT|EMPTY_RESPONSE)$/, "EMPTY_RESPONSE"],
 ];
 
-/** WebKit's words for the same: those of the network library it has on macOS, Linux and Windows. */
+/**
+ * WebKit's words for the same: its own, and those of the network library it
+ * has on macOS, Linux (GLib and libsoup) and Windows (libcurl). The first
+ * that fits counts: on Linux "Could not connect to <host>: " comes before
+ * the reason.
+ */
 const WEBKIT_REASONS: Array<[RegExp, string]> = [
-  [/hostname could not be found|^Error resolving |could(n't| not) resolve/i, "NAME_NOT_RESOLVED"],
-  [/^Could(n't| not) connect/i, "CONNECTION_REFUSED"],
+  [/ in the middle of the page$|^Transferred a partial file/, "INCOMPLETE_CHUNKED_ENCODING"],
+  [/hostname could not be found|\bError resolving |could(n't| not) resolve/i, "NAME_NOT_RESOLVED"],
   [/\b(certificate|TLS|SSL)\b/, "CERT_INVALID"],
-  [/^The request timed out|^Connection timed out|I\/O timed out|^Timeout was reached/i, "TIMED_OUT"],
-  [/ in the middle of the page$/, "INCOMPLETE_CHUNKED_ENCODING"],
+  [/\btimed out\b|^Timeout was reached/i, "TIMED_OUT"],
+  [/appears to be offline|network is unreachable|no route to host/i, "INTERNET_DISCONNECTED"],
+  [/connection was lost|terminated unexpectedly|reset by peer|broken pipe|returned nothing|\bdata (from|to) the peer/i, "EMPTY_RESPONSE"],
+  [/^Could(n't| not) connect/i, "CONNECTION_REFUSED"],
   [/^Not allowed to use restricted network port\b/, "UNSAFE_PORT"],
-  [/connection was lost|terminated unexpectedly|returned nothing/i, "EMPTY_RESPONSE"],
   [/\bredirects\b/i, "TOO_MANY_REDIRECTS"],
-  [/appears to be offline/i, "INTERNET_DISCONNECTED"],
-  [/^Aborted: |cancelled$/i, "ABORTED"],
+  [/^Aborted: |cancelled(; maybe frame was detached\?)?$|^Frame load interrupted/i, "ABORTED"],
 ];
+/** What is wrong with a proxy is said in the same words, and not the site's fault. */
+const WEBKIT_PROXY = /\bproxy (server|name)\b/i;
 /** Where they stand when a page did not open. */
 const WEBKIT_LOAD_ERROR = /^page\.(?:goto|reload|goBack|goForward): (.+?)(?: at \S+)?$/;
 
 /** Why a page did not open in WebKit; undefined for a message that is not its own. */
 function webkitReason(line: string): string | undefined {
   const words = WEBKIT_LOAD_ERROR.exec(line)?.[1];
-  const code = words && WEBKIT_REASONS.find(([pattern]) => pattern.test(words))?.[1];
+  if (words === undefined || WEBKIT_PROXY.test(words)) return undefined;
+  const code = WEBKIT_REASONS.find(([pattern]) => pattern.test(words))?.[1];
   return code && NET_REASONS.find(([pattern]) => pattern.test(code))?.[1];
 }
 

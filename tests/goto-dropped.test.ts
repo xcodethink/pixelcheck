@@ -59,14 +59,17 @@ describe("gotoUnlessDropped", () => {
     expect(events.listenerCount("requestfailed") + events.listenerCount("request")).toBe(0);
   });
 
-  it("says that it was in the middle of the page where the browser has the same words for both", async () => {
-    const { page, events, request } = openingPage();
-    const opening = gotoUnlessDropped(page, "http://site.example/half");
-    events.emit("requestfailed", request({ error: "The network connection was lost." }));
-    expect(await stateAfterASecond(opening)).toBe(
-      "page.goto: The network connection was lost in the middle of the page at http://site.example/half",
-    );
-  });
+  // WebKit's, on macOS, Linux and Windows.
+  it.each(["The network connection was lost.", "Connection terminated unexpectedly", "Transferred a partial file"])(
+    "says that it was in the middle of the page where the browser has the same words for both: %s",
+    async (error) => {
+      const { page, events, request } = openingPage();
+      const opening = gotoUnlessDropped(page, "http://site.example/half");
+      events.emit("requestfailed", request({ error }));
+      const words = error.replace(/\.$/, "");
+      expect(await stateAfterASecond(opening)).toBe(`page.goto: ${words} in the middle of the page at http://site.example/half`);
+    },
+  );
 
   /** A console message, as Playwright has it. */
   const said = (text: string, over: { type?: string; url?: string } = {}) => ({
@@ -101,6 +104,8 @@ describe("gotoUnlessDropped", () => {
     ["a request the page gave up", { error: "net::ERR_ABORTED" }],
     ["a request the page gave up in Firefox", { error: "NS_BINDING_ABORTED" }],
     ["a request the page gave up in WebKit", { error: "cancelled" }],
+    ["a download the page started in WebKit", { error: "Frame load interrupted" }],
+    ["a request without a page for an answer in WebKit", { error: "Aborted: 204 No Content" }],
   ])("goes on waiting when %s fails", async (_what, over) => {
     const { page, events, request } = openingPage();
     const opening = gotoUnlessDropped(page, "http://site.example/");

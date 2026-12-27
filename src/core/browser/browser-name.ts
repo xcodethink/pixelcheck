@@ -54,8 +54,11 @@ export function browserNameOf(page: Partial<Pick<Page, "context">>): BrowserName
   }
 }
 
-/** What each browser calls a request that it, or the page, gave up. WebKit's name for it differs between systems. */
-const ABORTED = /^(net::ERR_ABORTED|NS_BINDING_ABORTED|(Load request )?cancelled|Provisional navigation canceled\.)$/i;
+/**
+ * What each browser calls a request that it, or the page, gave up, one that
+ * became a download included. WebKit's words differ between systems.
+ */
+const ABORTED = /^(net::ERR_ABORTED|NS_BINDING_ABORTED|(Load request )?cancelled|Provisional navigation canceled\.|Frame load interrupted|Aborted: .+)$/i;
 
 /** Whether a request with this error text was given up, by the page or the browser, rather than having failed. */
 export function isAborted(errorText: string): boolean {
