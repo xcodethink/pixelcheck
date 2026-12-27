@@ -139,9 +139,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`see` can show one part of a page larger.** `zoom` takes a `selector` or a
   `region` and puts a close-up of it in the reply, drawn at twice its size
   (`scale`, up to 4) and at most 1568 px a side, so that small text can be
-  read. It works in a `session` too, and the page does not notice. The result
-  says in `zoom` what is shown. An element that is not there and one that is
-  not visible are told apart.
+  read. It works in a `session` too and leaves the page as it was. The page
+  notices nothing of a part in view; for one out of view it is scrolled there
+  and back, or told of another window size for a moment, as with a full-page
+  screenshot. The result says in `zoom` what is shown. An element that is not
+  there and one that is not visible are told apart.
 - **`see` can number the controls of a page.** With `refs: true` in a
   `session`, `refs.list` has one line for each button, link and field a person
   could see and use, such as `[e8] button "Pay" (disabled)`, those in frames

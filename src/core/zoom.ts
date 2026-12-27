@@ -5,16 +5,20 @@
  * close-up is not that screenshot enlarged, which would only enlarge its
  * pixels: Chromium draws the area again at the larger size, text included.
  * The page is not told, so it neither changes its layout nor loads other
- * images, and a browser session can go on with it. An image on the page has
- * no more detail than the page loaded.
+ * images. An image on the page has no more detail than the page loaded.
+ *
+ * A browser session goes on with the page, so a close-up leaves it as it was
+ * (page-screen.ts), scrolled to where it was. What it does notice: that it
+ * is scrolled to an element out of view and back, and that its window has
+ * another size for a moment when the area is not all in view.
  */
 import type { Locator, Page } from "playwright";
 
-import { orCancelled } from "./call-scope.js";
+import { orCancelled, settlesWithin } from "./call-scope.js";
 import { clipText } from "./error-text.js";
 import { captureMasked } from "./masked-screenshot.js";
-import { connectionTo } from "./page-connection.js";
 import { withinReadLimit } from "./page-read-limit.js";
+import { captureArea } from "./page-screen.js";
 
 /** The longest side of a close-up, in pixels: what a vision model takes without scaling it down. */
 export const ZOOM_MAX_EDGE = 1568;
@@ -26,6 +30,8 @@ const FIND_LIMIT_MS = 3_000;
 const FIND_INTERVAL_MS = 100;
 /** How long the page gets to start loading what a scroll brought into view. */
 const LAZY_START_MS = 300;
+/** How long a close-up waits for the page to scroll back. A page too busy for that does so when it gets to it. */
+const SCROLL_BACK_LIMIT_MS = 1_000;
 /** How many matches of a selector are looked at for a visible one. */
 const MATCHES_LOOKED_AT = 20;
 
@@ -59,9 +65,27 @@ export function zoomScale(zoom: ZoomOptions): number {
 
 const px = (box: { width: number; height: number }): string => `${Math.round(box.width)}x${Math.round(box.height)} px`;
 
-/** Take the close-up. The page is scrolled to the element when it is out of view. */
+const isWithin = (area: ZoomRegion, view: ZoomRegion): boolean =>
+  area.x >= view.x && area.y >= view.y && area.x + area.width <= view.x + view.width && area.y + area.height <= view.y + view.height;
+
+/** Whether what is further down the page has to be there first: not for an element, which is scrolled to, nor for an area in view. */
+export async function needsWholePage(page: Page, zoom: ZoomOptions): Promise<boolean> {
+  return zoom.selector === undefined && !isWithin(zoom.region, (await measure(page)).viewport);
+}
+
+/** Take the close-up. The page is scrolled to an element that is out of view, and back. */
 export async function captureZoom(page: Page, zoom: ZoomOptions): Promise<{ png: Buffer; info: ZoomInfo }> {
-  const { wanted, area, viewport } = zoom.selector === undefined ? await regionArea(page, zoom.region) : await elementArea(page, zoom.selector);
+  const element = zoom.selector === undefined ? undefined : await firstVisible(page, zoom.selector);
+  const scrollBack = await rememberScroll(page, element);
+  try {
+    return await capture(page, zoom, element);
+  } finally {
+    await scrollBack();
+  }
+}
+
+async function capture(page: Page, zoom: ZoomOptions, element: Locator | undefined): Promise<{ png: Buffer; info: ZoomInfo }> {
+  const { wanted, area, viewport } = zoom.selector === undefined ? await regionArea(page, zoom.region) : await elementArea(page, zoom.selector, element!);
 
   const shown = { ...area, width: Math.min(area.width, ZOOM_MAX_EDGE), height: Math.min(area.height, ZOOM_MAX_EDGE) };
   const notes: string[] = [];
@@ -73,18 +97,9 @@ export async function captureZoom(page: Page, zoom: ZoomOptions): Promise<{ png:
     );
   }
 
-  // An area in view is taken as it stands. One that is not needs the page
-  // laid out beyond the window, which moves what is fixed to the window.
-  const inView =
-    viewport !== undefined &&
-    shown.x >= viewport.x &&
-    shown.y >= viewport.y &&
-    shown.x + shown.width <= viewport.x + viewport.width &&
-    shown.y + shown.height <= viewport.y + viewport.height;
-
   const asked = zoomScale(zoom);
   const fitting = Math.floor(Math.min(asked, ZOOM_MAX_EDGE / shown.width, ZOOM_MAX_EDGE / shown.height) * 100) / 100;
-  const { png, scale } = await captureMaskedAt(page, shown, fitting, inView);
+  const { png, scale } = await captureMaskedAt(page, shown, fitting, isWithin(shown, viewport));
   if (scale < asked) {
     notes.push(
       `Shown at ${scale} times its size, not ${asked}: ` +
@@ -105,24 +120,10 @@ export async function captureZoom(page: Page, zoom: ZoomOptions): Promise<{ png:
 /** `area` with sensitive fields masked, `scale` times its size, or at its own size in a browser that cannot. */
 async function captureMaskedAt(page: Page, area: ZoomRegion, scale: number, inView: boolean): Promise<{ png: Buffer; scale: number }> {
   const chromium = page.context().browser()?.browserType().name() === "chromium";
-  if (!chromium || scale === 1) {
+  if (!chromium) {
     return { png: await captureMasked(page, () => page.screenshot({ clip: area, fullPage: true, type: "png", scale: "css" })), scale: 1 };
   }
-  const cdp = await connectionTo(page);
-  const png = await captureMasked(page, async () => {
-    const { visualViewport } = await withinReadLimit(cdp.send("Page.getLayoutMetrics"), "measuring it");
-    const pixelRatio = await withinReadLimit(
-      page.evaluate(() => window.devicePixelRatio),
-      "measuring it",
-    );
-    const shot = cdp.send("Page.captureScreenshot", {
-      format: "png",
-      clip: { ...area, scale: (scale * (visualViewport.scale ?? 1)) / pixelRatio },
-      captureBeyondViewport: !inView,
-    });
-    return Buffer.from((await withinReadLimit(shot, "taking the close-up")).data, "base64");
-  });
-  return { png, scale };
+  return { png: await captureMasked(page, () => captureArea(page, area, scale, inView)), scale };
 }
 
 interface Area {
@@ -130,8 +131,8 @@ interface Area {
   wanted: { width: number; height: number };
   /** The part of it on the page, in whole pixels. */
   area: ZoomRegion;
-  /** The part of the page in view; absent for an area given as such, which is measured on the whole page. */
-  viewport?: ZoomRegion;
+  /** The part of the page in view. */
+  viewport: ZoomRegion;
 }
 
 /** `box` cut to the page and to whole pixels, or null when nothing of it is on the page. */
@@ -162,18 +163,17 @@ async function measure(page: Page): Promise<{ size: { width: number; height: num
 }
 
 async function regionArea(page: Page, region: ZoomRegion): Promise<Area> {
-  const { size } = await measure(page);
+  const { size, viewport } = await measure(page);
   const area = onPage(region, size);
   if (!area) {
     throw new Error(
       `zoom.region is outside the page: it starts at x ${region.x}, y ${region.y}, and the page is ${px(size)}. Pass an area on the page.`,
     );
   }
-  return { wanted: region, area };
+  return { wanted: region, area, viewport };
 }
 
-async function elementArea(page: Page, selector: string): Promise<Area> {
-  const element = await firstVisible(page, selector);
+async function elementArea(page: Page, selector: string, element: Locator): Promise<Area> {
   const before = await element.boundingBox({ timeout: FIND_LIMIT_MS });
   await element.scrollIntoViewIfNeeded({ timeout: FIND_LIMIT_MS });
   let box = await element.boundingBox({ timeout: FIND_LIMIT_MS });
@@ -185,6 +185,32 @@ async function elementArea(page: Page, selector: string): Promise<Area> {
   const area = box && onPage({ ...box, x: box.x + viewport.x, y: box.y + viewport.y }, size);
   if (!box || !area) throw notVisible(selector);
   return { wanted: box, area, viewport };
+}
+
+/** Runs in the page: where it, and each box in it around `el`, is scrolled to. */
+const scrolledTo = (el: Element | null) => {
+  const boxes: { box: Element; left: number; top: number }[] = [];
+  for (let at: Node | null = el; at; at = (at as Element).assignedSlot ?? at.parentNode ?? (at as Partial<ShadowRoot>).host ?? null) {
+    if (at instanceof Element) boxes.push({ box: at, left: at.scrollLeft, top: at.scrollTop });
+  }
+  return { boxes, left: window.scrollX, top: window.scrollY };
+};
+
+/** Remember where the page, and what is in it around `element`, is scrolled to. The result scrolls it all back, and never rejects. */
+async function rememberScroll(page: Page, element: Locator | undefined): Promise<() => Promise<void>> {
+  const places = element
+    ? await element.evaluateHandle(scrolledTo, undefined, { timeout: FIND_LIMIT_MS })
+    : await withinReadLimit(page.evaluateHandle(scrolledTo, null), "measuring it");
+  return async () => {
+    const back = places.evaluate(({ boxes, left, top }) => {
+      for (const was of boxes) {
+        if (was.box.scrollLeft !== was.left || was.box.scrollTop !== was.top) was.box.scrollTo({ left: was.left, top: was.top, behavior: "instant" });
+      }
+      if (window.scrollX !== left || window.scrollY !== top) window.scrollTo({ left, top, behavior: "instant" });
+    });
+    await settlesWithin(back, SCROLL_BACK_LIMIT_MS);
+    void places.dispose().catch(() => undefined);
+  };
 }
 
 /** Content that loads only once it is scrolled into view gets a moment to do so. */

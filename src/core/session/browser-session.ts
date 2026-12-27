@@ -20,6 +20,7 @@ import { getLogger } from "../logger.js";
 import { takeSimulation } from "../mocks.js";
 import { followPage, passOverRefusedSite, untoldRefusals } from "../net-guard/navigation.js";
 import { PageNotAnsweringError, withinReadLimit } from "../page-read-limit.js";
+import { resizePage } from "../page-screen.js";
 import type { NetGuardPolicy } from "../net-guard/policy.js";
 import {
   closeScope,
@@ -498,7 +499,7 @@ export class BrowserSession {
     if (request.viewport) this.viewport = request.viewport;
     const size = this.viewport;
     // Again for a tab that was opened, or taken, since the call that asked for it.
-    if (size) await withinReadLimit(this.current!.setViewportSize(size), "changing its size");
+    if (size) await withinReadLimit(resizePage(this.current!, size), "changing its size");
   }
 
   private async openTab(): Promise<Page> {
