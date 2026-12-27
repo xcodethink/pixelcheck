@@ -251,7 +251,7 @@ export class BrowserSessionRegistry {
       // The next call finds what the session was, without the window it could not have.
       this.ended.set(name, { how: "closed", settings: { ...settings, headless: true } });
       throw new Error(
-        `Session ${name} could not be opened again with a window, and is closed now. Its sign-ins are kept in the profile ${settings.profile}: ` +
+        `Session ${name} could not be opened again with a window, and is closed now.\nIts sign-ins are kept in the profile ${settings.profile}: ` +
           `a call with a url opens it again without a window.\nDetail: ${err instanceof Error ? err.message : String(err)}`,
         { cause: err },
       );

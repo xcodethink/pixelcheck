@@ -56,9 +56,9 @@ export function assertFolderAllowed(dir: string): void {
   const real = realPath(resolved);
   if (allowedRoots().some((root) => isIn(real, root))) return;
   throw new Error(
-    `Not reading ${resolved}: scenario and persona files are read only from the project the server was started in, ` +
-      `the folders that come with PixelCheck, and the folders in PIXELCHECK_SCENARIO_DIRS. ` +
-      `To use this one, set PIXELCHECK_SCENARIO_DIRS=${resolved} in the PixelCheck MCP server's environment and restart it.`,
+    "This folder is not read. Your user can allow it with PIXELCHECK_SCENARIO_DIRS in the PixelCheck MCP server's environment.\n" +
+      `The entry is PIXELCHECK_SCENARIO_DIRS=${resolved}, and the server has to be restarted. ` +
+      "Scenario and persona files are read only from the project the server was started in, the folders that come with PixelCheck, and those that this variable names.",
   );
 }
 

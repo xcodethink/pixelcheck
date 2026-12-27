@@ -833,7 +833,7 @@ async function runOne(
     ([dimension, arr]) => ({
       dimension,
       score: arr.reduce((a, b) => a + b, 0) / arr.length,
-      justification: `Aggregated across ${arr.length} critic call(s)`,
+      justification: arr.length === 1 ? "From one check" : `Average of ${arr.length} checks`,
     }),
   );
   const overall = overallScore(scores);

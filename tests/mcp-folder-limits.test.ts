@@ -14,6 +14,7 @@ import { buildCapabilities } from "../src/mcp/tools/list-capabilities.js";
 import { auditUrlTool } from "../src/mcp/tools/audit-url.js";
 import { listPersonasTool } from "../src/mcp/tools/list-personas.js";
 import { listScenariosTool } from "../src/mcp/tools/list-scenarios.js";
+import { thrownToolError } from "../src/mcp/server.js";
 
 const PERSONA = `id: u1
 display_name: User One
@@ -39,12 +40,12 @@ let root: string;
 let project: string;
 let outside: string;
 
-/** What the tool answered: its reply's text blocks, or the error it threw. */
-async function reply(tool: { handler: (args: Record<string, unknown>) => Promise<{ content: unknown[] }> }, args: Record<string, unknown>): Promise<string> {
+/** What the client reads: the reply's text blocks, or the reply made of the error, which shortens a long first line. */
+async function reply(tool: { name: string; handler: (args: Record<string, unknown>) => Promise<{ content: unknown[] }> }, args: Record<string, unknown>): Promise<string> {
   try {
     return (await tool.handler(args)).content.map((c) => (c as { text: string }).text).join("\n");
   } catch (err) {
-    return (err as Error).message;
+    return thrownToolError(tool.name, err).content.map((c) => (c as { text: string }).text).join("\n");
   }
 }
 
@@ -78,7 +79,8 @@ describe.each(CASES)("%s", (_name, tool, arg) => {
     fs.symlinkSync(outside, path.join(project, "link"));
     for (const dir of [outside, "../outside", "./link", path.join(project, "scenarios", "..", "..", "outside"), "/etc"]) {
       const text = await ask(dir);
-      expect(text, dir).toContain("PIXELCHECK_SCENARIO_DIRS");
+      // The entry to write, whole, however long the path is.
+      expect(text, dir).toContain(`PIXELCHECK_SCENARIO_DIRS=${path.resolve(project, dir)}`);
       expect(text, dir).not.toMatch(/one\.yaml|user\.yaml|\bu1\b|hosts|passwd/);
     }
   });

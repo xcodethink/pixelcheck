@@ -52,6 +52,7 @@ import {
   isUnitScored,
   NOT_SCORED_TEXT,
 } from "./core/unit-score.js";
+import { unevaluatedUnits } from "./core/unevaluated.js";
 import {
   renderDiffHtml,
   renderDiffJson,
@@ -2017,8 +2018,9 @@ async function runCommand(opts: RunOpts): Promise<void> {
     );
   }
 
-  // A unit that produced no scores was never evaluated, and must not be
-  // summarised as though it had been.
+  // A unit that should have scores and has none was never evaluated, and must
+  // not be summarised as though it had been. (One without a step that gives a
+  // score is judged by its steps.)
   //
   // With the API unreachable, the vision step fails, the step is recorded as a
   // warning, and the unit becomes `pass_with_issues`. The run then prints
@@ -2029,7 +2031,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
   //
   // The data was already right: `scores: []` and `overall_score: 0`. Only the
   // reading was wrong.
-  const unevaluated = audit.results.filter((r) => r.scores.length === 0);
+  const unevaluated = unevaluatedUnits(audit.results, scenarios);
   if (unevaluated.length > 0) {
     console.log("");
     console.log(
@@ -2117,6 +2119,10 @@ async function runCommand(opts: RunOpts): Promise<void> {
   if (guardRefusedSomething(audit.network_guard)) process.exit(1);
   if (audit.summary.fail > 0) process.exit(1);
 
+  if (opts.minScore !== undefined && gateScore.average === null) {
+    console.log(chalk.red(`[QUALITY GATE] No scenario of this run gives a score, so --min-score ${opts.minScore} cannot be met — failing build.`));
+    process.exit(3);
+  }
   if (opts.minScore !== undefined && overallScore < opts.minScore) {
     console.log(
       chalk.red(

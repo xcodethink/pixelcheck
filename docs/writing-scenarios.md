@@ -226,7 +226,7 @@ The auditor automatically creates a mail.tm temp inbox at scenario start if any 
 ```yaml
 - id: install-extension
   type: custom
-  handler: ../scenarios/handlers/install-extension.js
+  handler: ./handlers/install-extension.js   # seen from this scenario file
   inputs:
     extension_path: ../../my-extension/dist
 ```
@@ -237,8 +237,9 @@ you pass `--allow-custom-handlers` to `pixelcheck run` (in a program,
 the step fails, and the message names the file. The network guard does not
 cover connections a handler opens by itself.
 
-Custom handlers are loaded at runtime via `await import(handlerPath)`, so the
-file must be runnable JavaScript on your Node (ship `.js`/`.mjs`, not `.ts`,
+A path is seen from the folder of the scenario file; an absolute path, a
+`file://` URL and the name of an installed package work too. The file is loaded
+with `import()`, so it must be runnable JavaScript on your Node (ship `.js`/`.mjs`, not `.ts`,
 unless you run pixelcheck under a TS loader). Don't import from pixelcheck's
 internal `src/` — only `dist/` is published, so such imports dangle for
 installed users; the step/context shapes are duck-typed at runtime. See the

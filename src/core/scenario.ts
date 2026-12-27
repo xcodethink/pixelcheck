@@ -40,7 +40,17 @@ export function loadScenarioFile(filePath: string): Scenario {
     );
   }
   refusePrivateEnvIn(result.data, filePath);
+  placeHandlers(result.data, path.dirname(path.resolve(filePath)));
   return result.data;
+}
+
+/** A `custom` step names its file as seen from the scenario file. A name that is no file there is left as it is: it can be a package or a URL. */
+function placeHandlers(scenario: Scenario, folder: string): void {
+  for (const step of scenario.steps ?? []) {
+    if (step.type !== "custom" || path.isAbsolute(step.handler)) continue;
+    const file = path.resolve(folder, step.handler);
+    if (/^\.{1,2}[/\\]/.test(step.handler) || fs.existsSync(file)) step.handler = file;
+  }
 }
 
 /** A report is about the real site: a scenario cannot simulate the network, as `see` and `act` can. */

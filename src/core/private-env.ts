@@ -23,7 +23,7 @@ export class PrivateEnvError extends Error {
   constructor(name: string) {
     super(
       `${name} is a PixelCheck setting that scenarios and personas cannot read, so that a copied file ` +
-        "cannot send it anywhere. If the page under test needs this value, set it under another name and use that name.",
+        "cannot send it anywhere.\nIf the page under test needs this value, set it under another name and use that name.",
     );
     this.name = "PrivateEnvError";
   }

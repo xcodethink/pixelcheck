@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import type { Frame, Page, Response } from "playwright";
 import { gotoChecked, throwIfGuardRefused } from "../core/net-guard/navigation.js";
 import { beginChainFor } from "../core/net-guard/scope.js";
@@ -1153,7 +1154,8 @@ async function handleCustom(
   const handlerPath = step.handler;
   if (origin === "model" || !ctx.allowCustomHandlers) throw new CustomHandlerRefusedError(handlerPath, origin);
   try {
-    const mod = (await import(handlerPath)) as {
+    // A Windows path such as C:\\x.js is not something import() takes; its URL is.
+    const mod = (await import(path.isAbsolute(handlerPath) ? pathToFileURL(handlerPath).href : handlerPath)) as {
       default?: (s: typeof step, c: StepContext) => Promise<Partial<StepResult>>;
     };
     if (!mod.default) {

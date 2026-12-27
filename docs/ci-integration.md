@@ -73,7 +73,9 @@ regression from a functional failure.
 The overall score is the average of the units that were scored. A unit with
 no score (a functional scenario with no visual review, or one whose review
 failed) is left out rather than counted as 0, and the gate message says how
-many units were scored. A run in which no unit was scored exits 1.
+many units were scored. A run whose scenarios should have given a score and
+gave none, for example because the model could not be reached, exits 1. A run
+of functional scenarios only is judged by its steps.
 
 GitHub Actions will mark the job as failed for non-zero codes. You may want to allow exit code 2 to pass (warning-only) in your workflow:
 
