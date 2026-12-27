@@ -192,7 +192,10 @@ export class PlanCache {
    */
   store(input: CacheKeyInput, plan: Plan): void {
     if (this._disabled) return;
-    this._db.run("store", undefined, (db) => this._storeIn(db, input, plan));
+    this._db.run("store", undefined, (db) => {
+      this._pruneIn(db);
+      this._storeIn(db, input, plan);
+    });
   }
 
   private _storeIn(db: Database.Database, input: CacheKeyInput, plan: Plan): void {
@@ -243,18 +246,17 @@ export class PlanCache {
     });
   }
 
-  /**
-   * Prune expired entries. Called opportunistically, not on a schedule.
-   */
+  /** Delete expired plans. `store` does it first, so that they do not pile up. */
   prune(): number {
     if (this._disabled) return 0;
-    return this._db.run("prune", 0, (db) => {
-      const result = db.prepare(
-        `DELETE FROM plan_cache
-         WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds`,
-      ).run();
-      return result.changes;
-    });
+    return this._db.run("prune", 0, (db) => this._pruneIn(db));
+  }
+
+  private _pruneIn(db: Database.Database): number {
+    return db.prepare(
+      `DELETE FROM plan_cache
+       WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds`,
+    ).run().changes;
   }
 
   /**

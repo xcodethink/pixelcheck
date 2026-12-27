@@ -124,7 +124,10 @@ export class AgentMemory {
    */
   record(opts: RecordOpts): void {
     if (this._disabled) return;
-    this._db.run("record", undefined, (db) => this._recordIn(db, opts));
+    this._db.run("record", undefined, (db) => {
+      this._pruneIn(db);
+      this._recordIn(db, opts);
+    });
   }
 
   private _recordIn(db: Database.Database, opts: RecordOpts): void {
@@ -204,19 +207,18 @@ export class AgentMemory {
     });
   }
 
-  /**
-   * Delete expired facts. Called opportunistically, not on a schedule.
-   */
+  /** Delete expired facts. `record` does it first, so that they do not pile up. */
   prune(): number {
     if (this._disabled) return 0;
-    return this._db.run("prune", 0, (db) => {
-      const r = db.prepare(
-        `DELETE FROM site_memory
-         WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds
-            OR (contradictions > confirmations + 2)`,
-      ).run();
-      return r.changes;
-    });
+    return this._db.run("prune", 0, (db) => this._pruneIn(db));
+  }
+
+  private _pruneIn(db: Database.Database): number {
+    return db.prepare(
+      `DELETE FROM site_memory
+       WHERE (julianday('now') - julianday(created_at)) * 86400 > ttl_seconds
+          OR (contradictions > confirmations + 2)`,
+    ).run().changes;
   }
 
   size(): number {
