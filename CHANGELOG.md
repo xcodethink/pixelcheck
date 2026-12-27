@@ -986,6 +986,10 @@ lists what changes, first of all that steps in words need
   no false alarm on clean pages (16 of 16).
 - **Upgrading.** A project made with 4.0.x was taken through every line of the
   migration guide.
+- **On Windows** the browser tests run in part. That nothing is left running
+  was checked there for sessions, a killed server, stopped tests and the
+  background program of the shell commands; for a cancelled call, a stopped
+  job and `handoff` it was checked on macOS and Linux only.
 - These runs used the developer's own AI assistant. **Not checked with a real
   model**: what needs a key of its own, which is steps in words, `see` with a
   goal, the bundled scenarios except `00-infra-smoke`, and `pixelcheck
