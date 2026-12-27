@@ -17,8 +17,7 @@ const state = vi.hoisted(() => ({ dir: "" }));
 
 vi.mock("../src/core/persona.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/core/persona.js")>()),
-  resolvePersonasDir: () => state.dir,
-  loadPersonas: vi.fn(async () => new Map([["p1", { id: "p1", country: "US", device_class: "desktop" }]])),
+  loadProjectPersonas: vi.fn(() => new Map([["p1", { id: "p1", country: "US", device_class: "desktop" }]])),
 }));
 
 // The audit pipeline, replaced: the presets only need a finished run back.

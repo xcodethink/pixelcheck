@@ -24,7 +24,7 @@ import { extract } from "../src/core/primitives/extract.js";
 import { judge } from "../src/core/primitives/judge.js";
 import { see } from "../src/core/primitives/see.js";
 import { NETWORK_PROFILES } from "../src/core/network-profiles.js";
-import { loadPersonas, resolvePersonasDir } from "../src/core/persona.js";
+import { loadPersonas, resolveBundledPersonasDir } from "../src/core/persona.js";
 import { argProblems } from "../src/mcp/arg-check.js";
 import { loadPersonaHints } from "../src/mcp/helpers.js";
 import { ALL_TOOLS } from "../src/mcp/server.js";
@@ -63,7 +63,7 @@ describe("a persona's network speed", () => {
   });
 
   it("is read from every bundled persona, and is one the browser can be given", async () => {
-    const personas = [...(await loadPersonas(resolvePersonasDir())).values()];
+    const personas = [...loadPersonas(resolveBundledPersonasDir()!).values()];
     expect(personas.length).toBeGreaterThan(0);
     const unknown = personas.filter((p) => !Object.hasOwn(NETWORK_PROFILES, p.network_profile ?? "")).map((p) => p.id);
     expect(unknown).toEqual([]);

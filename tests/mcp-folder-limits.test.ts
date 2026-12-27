@@ -98,7 +98,10 @@ describe("the folders that are read", () => {
       expect(JSON.parse(await reply(listScenariosTool, args))).toEqual(["one.yaml"]);
     }
     for (const args of [{}, { personas_dir: "personas" }]) {
-      expect(JSON.parse(await reply(listPersonasTool, args))).toMatchObject([{ id: "u1" }]);
+      // Its own first, then the bundled ones.
+      const ids = (JSON.parse(await reply(listPersonasTool, args)) as Array<{ id: string }>).map((p) => p.id);
+      expect(ids[0]).toBe("u1");
+      expect(ids).toContain("us-english-free-mobile");
     }
   });
 

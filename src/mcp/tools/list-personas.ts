@@ -6,7 +6,10 @@
  * only files that are personas.
  */
 
-import { loadPersonaFile, resolvePersonasDir } from "../../core/persona.js";
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+import { loadPersonaFile, resolveBundledPersonasDir } from "../../core/persona.js";
 import { ListPersonasResultSchema } from "../../core/result-schema.js";
 import { assertFolderAllowed, othersNotice, readEach } from "../allowed-folder.js";
 import { stampedTextResult, type ToolResult } from "../result.js";
@@ -24,9 +27,12 @@ const inputSchema = {
 
 async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   if (typeof args.personas_dir === "string") assertFolderAllowed(args.personas_dir);
-  const dir = typeof args.personas_dir === "string" ? args.personas_dir : "./personas";
-  const { found, others } = readEach(resolvePersonasDir(dir), loadPersonaFile);
-  const summary = found.map(({ value: p }) => ({
+  const dir = path.resolve(typeof args.personas_dir === "string" ? args.personas_dir : "personas");
+  const own = fs.existsSync(dir) ? readEach(dir, loadPersonaFile) : { found: [], others: 0 };
+  const packaged = resolveBundledPersonasDir();
+  const personas = [...own.found, ...(packaged ? readEach(packaged, loadPersonaFile).found : [])].map(({ value }) => value);
+  // The project's own come first, and stand in for a bundled one with the same id.
+  const summary = personas.filter((p, i) => personas.findIndex(({ id }) => id === p.id) === i).map((p) => ({
     id: p.id,
     display_name: p.display_name,
     country: p.country,
@@ -36,13 +42,13 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     locale: p.locale,
     ...(p.viewport ? { viewport: p.viewport } : {}),
   }));
-  return withNotice(stampedTextResult("ListPersonasResult", ListPersonasResultSchema, summary), othersNotice(others, "persona"));
+  return withNotice(stampedTextResult("ListPersonasResult", ListPersonasResultSchema, summary), othersNotice(own.others, "persona"));
 }
 
 export const listPersonasTool: ToolDefinition = {
   name: "list_personas",
   description:
-    "The personas: id, name, country, language, device, payment tier, locale and viewport. Reads personas_dir (default ./personas) if there is one, otherwise the bundled personas. The ids are what `persona` takes in other tools.",
+    "The personas: id, name, country, language, device, payment tier, locale and viewport. Those in personas_dir (default ./personas) first, then the bundled ones. The ids are what `persona` takes in other tools.",
   kind: "meta",
   resultSchema: "ListPersonasResult",
   cacheable: false,

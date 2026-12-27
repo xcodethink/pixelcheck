@@ -5,8 +5,7 @@
  * without dragging in `server.ts`.
  */
 
-import * as fs from "node:fs";
-import { defaultPersona, loadPersonas, resolvePersonasDir } from "../core/persona.js";
+import { defaultPersona, loadProjectPersonas } from "../core/persona.js";
 import type { SeePersonaHints } from "../core/primitives/see.js";
 import type { Persona } from "../core/types.js";
 import { stripAnsi, type TextContent, type ToolContent, type ToolResult } from "./result.js";
@@ -145,13 +144,9 @@ export async function loadPersonaHints(
 /** The same for a call that cannot go on without the persona it names. */
 export async function lookUpPersona(id: string | undefined, networkProfile?: unknown): Promise<PersonaLookup> {
   if (!id) return {};
-  const dir = resolvePersonasDir();
-  if (!fs.existsSync(dir)) {
-    return { problem: `Persona ${quoteId(id)} was not found: the persona folder ${dir} does not exist` };
-  }
   let personas: Map<string, Persona>;
   try {
-    personas = await loadPersonas(dir);
+    personas = loadProjectPersonas("./personas");
   } catch (err) {
     const reason = loadErrorOnOneLine(err instanceof Error ? err.message : String(err));
     return { problem: `Persona ${quoteId(id)} could not be loaded (${reason})` };

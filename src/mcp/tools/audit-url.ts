@@ -12,7 +12,7 @@
  */
 
 import * as path from "node:path";
-import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
+import { loadProjectPersonas } from "../../core/persona.js";
 import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { AuditUrlResultSchema } from "../../core/result-schema.js";
 import { whoJudges } from "../../core/judgement/request.js";
@@ -88,7 +88,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   const personasDir =
     typeof args.personas_dir === "string" ? args.personas_dir : "./personas";
 
-  const personas = await loadPersonas(resolvePersonasDir(personasDir));
+  const personas = loadProjectPersonas(personasDir);
   const { persona, notice: personaNotice } = resolvePersonaWithNotice(personas, personaId);
   if (whoJudges(args.judge_by) === "caller") {
     return withNotice(startAudit({ tool: "audit_url", url, persona }), personaNotice ?? null);

@@ -483,6 +483,8 @@ lists what changes, first of all that steps in words need
   of `pixelcheck init` ran as nobody once the folder existed. A bundled
   persona is used only where a scenario or `--persona` names it. The run says
   how many personas come from where.
+  The MCP tools do the same: a call can name any of them, and
+  `list_personas` lists the project's own first.
 - **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
   letters, digits, `-`, `_` and `.`, and does not start with `.`. A persona
   or scenario file with another id does not load; the error names the file.

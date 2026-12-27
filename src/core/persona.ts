@@ -51,23 +51,6 @@ export function resolveBundledPersonasDir(): string | null {
   return null;
 }
 
-/**
- * Resolve a personas directory: prefer an existing user-supplied path, else
- * fall back to the bundled personas/. Without this, MCP tools resolved a
- * CWD-relative "./personas" that almost never exists for a global/MCP install,
- * so the persona feature silently no-op'd for every MCP user — the same class
- * of bug fixed for the CLI in v1.0.1 but never wired into MCP.
- */
-export function resolvePersonasDir(userPath?: string): string {
-  if (userPath) {
-    const resolved = path.resolve(userPath);
-    if (fs.existsSync(resolved)) return resolved;
-  }
-  const bundled = resolveBundledPersonasDir();
-  if (bundled) return bundled;
-  return path.resolve(userPath ?? "personas");
-}
-
 /** The personas that came with the package. */
 const bundled = new WeakSet<Persona>();
 
@@ -77,8 +60,9 @@ const bundled = new WeakSet<Persona>();
  */
 export function loadProjectPersonas(dir: string): Map<string, Persona> {
   const packaged = resolveBundledPersonasDir();
-  if (!packaged) return loadPersonas(dir);
-  return new Map([...loadPersonas(packaged), ...(fs.existsSync(dir) ? loadPersonas(dir) : [])]);
+  const own = path.resolve(dir);
+  if (!packaged) return loadPersonas(own);
+  return new Map([...loadPersonas(packaged), ...(fs.existsSync(own) ? loadPersonas(own) : [])]);
 }
 
 /** How many personas there are and from where: `20 (1 from ./personas, 19 built in)`. */

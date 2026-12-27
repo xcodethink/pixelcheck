@@ -11,7 +11,7 @@
  */
 
 import * as path from "node:path";
-import { loadPersonas, resolvePersonasDir } from "../../core/persona.js";
+import { loadProjectPersonas } from "../../core/persona.js";
 import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { ExploreUrlResultSchema } from "../../core/result-schema.js";
 import { whoJudges } from "../../core/judgement/request.js";
@@ -93,7 +93,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     );
   }
 
-  const personas = await loadPersonas(resolvePersonasDir());
+  const personas = loadProjectPersonas("./personas");
   const { persona, notice: personaNotice } = resolvePersonaWithNotice(personas, personaId);
   if (whoJudges(args.judge_by) === "caller") {
     return withNotice(

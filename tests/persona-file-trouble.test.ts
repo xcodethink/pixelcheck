@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadPersonaFile, loadPersonas, resolvePersonasDir } from "../src/core/persona.js";
+import { loadPersonaFile, loadPersonas, loadProjectPersonas, resolveBundledPersonasDir } from "../src/core/persona.js";
 
 let dir: string;
 const PERSONA = "display_name: A\ncountry: US\nlanguage: en\nlocale: en-US\ntimezone: UTC\ndevice_class: desktop\npayment_tier: free\nmental_model: none\n";
@@ -42,9 +42,9 @@ describe("a persona file that cannot be used", () => {
   });
 });
 
-it("a personas folder that is not there falls back to the ones PixelCheck brings", () => {
-  expect(resolvePersonasDir(dir)).toBe(dir);
-  const bundled = resolvePersonasDir();
-  expect(loadPersonas(bundled).size).toBeGreaterThan(5);
-  expect(resolvePersonasDir(path.join(dir, "nope"))).toBe(bundled);
+it("a personas folder that is empty or not there leaves the ones PixelCheck brings", () => {
+  const bundled = loadPersonas(resolveBundledPersonasDir()!);
+  expect(bundled.size).toBeGreaterThan(5);
+  expect(loadProjectPersonas(dir)).toEqual(bundled);
+  expect(loadProjectPersonas(path.join(dir, "nope"))).toEqual(bundled);
 });

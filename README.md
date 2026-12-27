@@ -404,7 +404,7 @@ pixelcheck trends --format csv > history.csv        # one row per run, for a spr
 pixelcheck trends --format json --output runs.json  # the same for a script
 ```
 
-Scores are averages over all personas unless you name one with `--persona`. How runs ended, their issues and their cost are counted for whole runs, so the view of one persona leaves them out. An export has every run in the history unless `-n` says otherwise, oldest first; `score` is empty (`null` in JSON) for a run in which nothing was scored.
+Scores are averages over all personas unless you name one with `--persona`. How runs ended, their issues and their cost are counted for whole runs, so the view of one persona leaves them out. An export has every run in the history unless `-n` says otherwise, oldest first; `score` is empty (`null` in JSON) for a run in which nothing was scored, and so is `judged_by` for one that no AI scored.
 
 The per-run `audit.html` also includes inline sparkline charts for at-a-glance trends within that single report.
 
@@ -541,8 +541,8 @@ server checks.
 
 ```bash
 npx pixelcheck init
-# Walks you through project name, base URL, sample scenario, and runs
-# `doctor` at the end to confirm setup.
+# Asks for a folder, name, base URL and a sample scenario, and can check
+# your environment at the end (without starting the browser).
 ```
 
 **Non-interactive** (CI / scripted):
@@ -553,7 +553,7 @@ npx pixelcheck init projects/my-app --name "My App" --url https://myapp.com
 
 Either path scaffolds:
 - `config.yaml` (project name + base URL + model defaults + budget)
-- a starter scenario in `scenarios/` (`00-smoke.yaml`; the wizard writes `homepage-smoke.yaml`)
+- a starter scenario in `scenarios/` (`00-smoke.yaml`; the wizard can also write `homepage-smoke.yaml`, with an accessibility check)
 
 ### 4. Set your API key, if you need one
 
@@ -586,7 +586,7 @@ npx pixelcheck run --project projects/my-app
 # Debug mode — visible browser
 npx pixelcheck run --project projects/my-app --headed
 
-# Single persona
+# Single persona (one that the scenario's `applies_to` names)
 npx pixelcheck run --project projects/my-app --persona us-english-free-mobile
 ```
 
@@ -627,7 +627,7 @@ Or dispatch to a central PixelCheck repo that audits all your projects:
         GH_TOKEN: ${{ secrets.GH_PAT }}
 ```
 
-Exit codes: `0` = pass, `1` = fail, `2` = warn, `3` = overall score below `--min-score`. A failure (1) takes precedence over a score below the minimum (3), which takes precedence over warnings (2). See [docs/ci-integration.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/ci-integration.md#exit-codes).
+Exit codes: `0` = pass, `1` = fail, `2` = warn, `3` = overall score below `--min-score`. A failure (1) takes precedence over a score below the minimum (3), which takes precedence over warnings (2). A step that fails is a warning (2) unless it has `critical: true` (1). A run with nothing to run exits 1 and says why. See [docs/ci-integration.md](https://github.com/xcodethink/pixelcheck/blob/main/docs/ci-integration.md#exit-codes).
 
 Gate on the exit code and `--min-score`, not on the number of issues. A model reviews the page, and the same unchanged page can report one or two issues more or fewer from one run to the next.
 
@@ -850,7 +850,7 @@ When it connects, the server sends the client a short set of instructions (what 
 | `run_tests` | preset | You want to run the project's own Playwright tests and get what failed: file, line, message, trace and screenshot. No API key needed. |
 | `job_status` | meta | A call replied with a `job_id` because it was not done after 45 seconds, and you want to know how far it is, or its result. |
 | `job_cancel` | meta | You want to stop such a call. |
-| `list_personas` | meta | Discover the personas (a project's `personas/` folder, or the bundled ones): id, country, language, device, locale and viewport. |
+| `list_personas` | meta | Discover the personas (the bundled ones and those in a project's `personas/` folder): id, country, language, device, locale and viewport. |
 | `list_scenarios` | meta | Discover which scenarios are installed in a project. |
 | `list_capabilities` | meta | Every tool's kind, what it needs (API keys, a browser, project folders), result schema and cost band, plus the environment variables PixelCheck reads and the result-cache state, in under 10,000 characters. Call it to find out which tools need an API key, what a call may cost, or which environment variables apply. |
 | `calibrate_critic` | meta | Run the critic calibration gate against labeled fixtures (returns pass/fail + agreement metrics). |
@@ -1516,7 +1516,7 @@ pixelcheck/
       |-- my-mobile-web/    # Project B
       |    |-- config.yaml
       |    |-- scenarios/
-      |    |-- personas/    # Optional: project-specific persona overrides
+      |    |-- personas/    # Optional: its own personas, added to the shared ones
       |-- my-docs-site/     # Project C
            |-- config.yaml
            |-- scenarios/

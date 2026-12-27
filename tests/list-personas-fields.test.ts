@@ -53,6 +53,6 @@ describe("list_personas fields", () => {
   });
 
   it("says where the list comes from", () => {
-    expect(listPersonasTool.description).toContain("otherwise the bundled personas");
+    expect(listPersonasTool.description).toContain("then the bundled ones");
   });
 });

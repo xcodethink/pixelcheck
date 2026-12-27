@@ -82,7 +82,7 @@ const RULES: Array<[rule: string, place: string, words: RegExp[]]> = [
   ["audit_id alone", "audit_url.audit_id", [/awaiting_walkthrough reply/, /Alone: that reply again/]],
   ["the shape of a verdict", "audit_url.verdict", [/verdict_format/]],
   ["the persona of an audit", "audit_url.persona", [/list_personas/, /unknown id/, /the reply says which/]],
-  ["where personas come from", "list_personas", [/default \.\/personas/, /otherwise the bundled personas/, /`persona` takes in other tools/]],
+  ["where personas come from", "list_personas", [/default \.\/personas/, /personas_dir \(default \.\/personas\) first, then the bundled ones/, /`persona` takes in other tools/]],
   ["the arguments an audit that goes on does not need", "explore_url.url", [/Not needed with audit_id, nor is goal/]],
   // The page and the picture.
   ["what see returns", "see", [/headings, controls, visible text/, /screenshot file/, /console errors/, /layout/, /network, cookies, storage, performance and pop-ups/]],

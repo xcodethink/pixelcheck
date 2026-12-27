@@ -12,10 +12,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as os from "node:os";
 
 const state = vi.hoisted(() => ({
-  dir: "",
   personas: new Map<string, unknown>(),
   loadError: undefined as Error | undefined,
 }));
@@ -23,8 +21,7 @@ const state = vi.hoisted(() => ({
 // Partial: the default-persona rule stays real, only the disk access is faked.
 vi.mock("../src/core/persona.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/core/persona.js")>()),
-  resolvePersonasDir: () => state.dir,
-  loadPersonas: vi.fn(async () => {
+  loadProjectPersonas: vi.fn(() => {
     if (state.loadError) throw state.loadError;
     return state.personas;
   }),
@@ -79,7 +76,6 @@ const NOT_FOUND =
   "list_personas describes them.";
 
 beforeEach(() => {
-  state.dir = os.tmpdir();
   state.personas = new Map<string, unknown>([
     [VN.id, VN],
     [JP.id, JP],
@@ -121,12 +117,12 @@ describe("loadPersonaHints", () => {
     expect((await loadPersonaHints(long)).notice).toContain(`Persona "${"x".repeat(79)}…" was not found`);
   });
 
-  it("says so when the persona folder does not exist", async () => {
-    state.dir = "/nonexistent/personas-folder";
+  it("says so when there are no personas at all, not even the bundled ones", async () => {
+    state.loadError = new Error("Personas directory not found: ./personas");
     const r = await loadPersonaHints("ghost");
     expect(r.hints).toBeUndefined();
     expect(r.notice).toBe(
-      'Persona "ghost" was not found: the persona folder /nonexistent/personas-folder does not exist, ' +
+      'Persona "ghost" could not be loaded (Personas directory not found: ./personas), ' +
         "so this call used no persona: locale en-US, timezone UTC, and viewport 1280x800 unless the call set one.",
     );
   });

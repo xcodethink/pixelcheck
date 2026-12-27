@@ -7,17 +7,16 @@ vi.mock("../src/core/primitives/see.js", () => ({
   see: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock("../src/core/persona.js", () => ({
-  resolvePersonasDir: () => process.cwd(), // exists, so loadPersonaHints proceeds
-  loadPersonas: vi.fn(async () => new Map()),
+  loadProjectPersonas: vi.fn(() => new Map()),
 }));
 
 import { seeTool } from "../src/mcp/tools/see.js";
 import { see } from "../src/core/primitives/see.js";
-import { loadPersonas } from "../src/core/persona.js";
+import { loadProjectPersonas } from "../src/core/persona.js";
 import { textOf } from "./helpers/reply-text.js";
 
 const mockSee = vi.mocked(see);
-const mockLoadPersonas = vi.mocked(loadPersonas);
+const mockLoadPersonas = vi.mocked(loadProjectPersonas);
 
 function lastOpts() {
   return mockSee.mock.calls.at(-1)![0] as Record<string, unknown>;
@@ -27,7 +26,7 @@ describe("MCP see — arg mapping + persona resolution", () => {
   beforeEach(() => {
     mockSee.mockClear();
     mockLoadPersonas.mockReset();
-    mockLoadPersonas.mockResolvedValue(new Map());
+    mockLoadPersonas.mockReturnValue(new Map());
     // With a key a model answers the goal, so the goal reaches the primitive.
     vi.stubEnv("ANTHROPIC_API_KEY", "not-a-key");
   });
@@ -133,7 +132,7 @@ describe("MCP see — arg mapping + persona resolution", () => {
   });
 
   it("resolves persona viewport/locale/timezone hints when the id matches", async () => {
-    mockLoadPersonas.mockResolvedValue(
+    mockLoadPersonas.mockReturnValue(
       new Map([
         [
           "jp-mobile",
@@ -144,7 +143,7 @@ describe("MCP see — arg mapping + persona resolution", () => {
             timezone: "Asia/Tokyo",
           },
         ],
-      ]) as unknown as Awaited<ReturnType<typeof loadPersonas>>,
+      ]) as unknown as ReturnType<typeof loadProjectPersonas>,
     );
     await seeTool.handler({ url: "https://example.com", persona: "jp-mobile" });
     expect(lastOpts().persona).toMatchObject({
@@ -156,7 +155,7 @@ describe("MCP see — arg mapping + persona resolution", () => {
   });
 
   it("passes no persona when the id is unknown, and says so", async () => {
-    mockLoadPersonas.mockResolvedValue(new Map());
+    mockLoadPersonas.mockReturnValue(new Map());
     const res = await seeTool.handler({ url: "https://example.com", persona: "ghost" });
     // With the id, the result would name a persona that was not applied.
     expect(lastOpts().persona).toBeUndefined();

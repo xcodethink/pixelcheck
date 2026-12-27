@@ -10,34 +10,30 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   loadPersonas,
+  loadProjectPersonas,
   loadPersonaFile,
   resolvePersonaSecrets,
   resolveEnvPlaceholders,
-  resolvePersonasDir,
   resolveBundledPersonasDir,
   defaultPersona,
   isSecretCredential,
 } from "../src/core/persona.js";
 import type { Persona } from "../src/core/types.js";
 
-describe("resolvePersonasDir (— MCP/global fallback)", () => {
-  it("falls back to the bundled personas/ when no userPath exists", () => {
-    const dir = resolvePersonasDir();
-    expect(dir).toBe(resolveBundledPersonasDir());
-    expect(fs.existsSync(dir)).toBe(true);
-    const yamls = fs.readdirSync(dir).filter((f) => f.endsWith(".yaml"));
-    expect(yamls.length).toBeGreaterThan(0); // the shipped personas
+describe("the personas of a project", () => {
+  it("are the bundled ones when it has no folder of its own", () => {
+    const bundled = loadPersonas(resolveBundledPersonasDir()!);
+    expect(bundled.size).toBeGreaterThan(5);
+    expect(loadProjectPersonas("/nonexistent/personas/xyz")).toEqual(bundled);
   });
 
-  it("falls back to bundled when the user path does not exist", () => {
-    const dir = resolvePersonasDir("/nonexistent/personas/xyz");
-    expect(dir).toBe(resolveBundledPersonasDir());
-  });
-
-  it("prefers an existing user-supplied path", () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "personas-pref-"));
-    expect(resolvePersonasDir(tmp)).toBe(path.resolve(tmp));
-    fs.rmSync(tmp, { recursive: true, force: true });
+  it("are its own as well when it has one", () => {
+    const own = path.join(scratch, "personas");
+    fs.mkdirSync(own);
+    fs.writeFileSync(path.join(own, "u1.yaml"), minimalPersona);
+    const all = loadProjectPersonas(own);
+    expect(all.get("u1")?.display_name).toBe("Tester");
+    expect(all.size).toBe(loadPersonas(resolveBundledPersonasDir()!).size + 1);
   });
 });
 
