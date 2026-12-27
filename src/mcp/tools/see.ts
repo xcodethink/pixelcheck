@@ -34,7 +34,6 @@ import { CACHE_ARGS, CONTENT_ARGS, LOADING_ARGS, VIEWER_ARGS } from "../page-arg
 import { runInPlace, SESSION_ARGS, urlArg, withNotices } from "../session-call.js";
 import { SIMULATION_ARGS, simulationArgs, simulationNotice } from "../simulation.js";
 import type { ToolDefinition } from "../registry.js";
-import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 import { ZOOM_MAX_SCALE, type ZoomOptions, type ZoomRegion } from "../../core/zoom.js";
 
 const inputSchema = {

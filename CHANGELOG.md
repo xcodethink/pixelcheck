@@ -16,6 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A run without any test, or without complete results, never counts as
   passed. Interrupting a run ends its browsers and its web server. See
   [docs/running-tests.md](docs/running-tests.md).
+- **Commands that do one thing in a browser that stays open**, for assistants
+  and scripts with a shell and no MCP client: `pixelcheck open`, `see`,
+  `click`, `fill`, `select`, `press`, `hover`, `upload`, `scroll`, `wait`,
+  `back`, `tab`, `act`, `sessions` and `close`, and `call` for any other MCP
+  tool. They print what the MCP tools reply, or one JSON object with `--json`,
+  and exit with 0 (done), 1 (not done) or 2 (the command or its surroundings
+  were wrong). A background program for each project keeps the browser. It
+  listens on a local socket only its user can open. No browser is left when it
+  is killed, when the terminal is closed, or after 30 minutes without a
+  command; `pixelcheck close --all` closes all at once. `pixelcheck skills get`
+  prints the guide of the installed version, and `skills/pixelcheck` is a skill
+  that tells an assistant to read it. Not tried on Windows yet.
 - **`run_tests`**, a tool for AI agents, does the same over MCP: counts, up to
   ten failures with file, line, message, trace and screenshot, and a note when
   the test files have fewer assertions than at the last run. It has no way to

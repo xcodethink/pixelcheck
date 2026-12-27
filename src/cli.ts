@@ -88,6 +88,7 @@ import {
 import { INSTALL_COMPONENTS, installAll, installComponent, type ComponentInstall } from "./commands/install-components.js";
 import { recordCommand, type RecordCommandOptions } from "./commands/record.js";
 import { secretAddCommand, secretListCommand, secretRemoveCommand, terminalPrompt, type SecretAddOptions } from "./commands/secret.js";
+import { addStepCommands, terminalIo } from "./commands/step.js";
 import { testCommand, type TestCommandOptions } from "./commands/test.js";
 import {
   runInitInteractive,
@@ -941,6 +942,10 @@ program
   .action(async (files: string[], testOpts: TestCommandOptions) => {
     process.exit(await testCommand(files, testOpts, { out: console.log, err: console.error }));
   });
+
+// ── open, see, click, ...: one step at a time, in a browser that stays open ──
+
+addStepCommands(program, terminalIo());
 
 // ── record command: a test out of what a person does ────────────────
 
