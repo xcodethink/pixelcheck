@@ -81,7 +81,8 @@ npm run typecheck:tests         # type-check tests/ against tests/typecheck-base
 npm test                        # full vitest unit suite (4200+ tests)
 npm run test:watch              # vitest in watch mode for active dev
 npm run test:coverage           # generate coverage HTML report
-npm run test:coverage:check     # enforce the coverage floor set in vitest.config.ts (76/64/77/77)
+npm run test:coverage:check     # enforce the coverage floor set in vitest.config.ts (85/79/85/87)
+npm run test:coverage:all       # coverage of the unit run and the browser suite together (slow; not in CI)
 npm run test:integration        # vitest forks pool (file-lock-race)
 npm run test:integration:playwright  # real chromium e2e (recorder/wcag/trends/...)
 npm run bench                   # vitest bench → docs/perf-current.json
@@ -138,8 +139,8 @@ The project has **three test suites**:
 ### Coverage requirements
 
 Per [ADR-017](docs/decisions/ADR-017-coverage-tooling-and-m1-2-phase-1.md),
-the global coverage floor is **74% statements / 62% branches / 75% functions
-/ 75% lines**. The floor ratchets up by ≥1 point on each task that produces
+the global coverage floor is **85% statements / 79% branches / 85% functions
+/ 87% lines**. The floor ratchets up by ≥1 point on each task that produces
 ≥1 point of coverage gain. CI fails any PR that drops below this floor.
 
 To inspect locally:
@@ -148,6 +149,19 @@ To inspect locally:
 npm run test:coverage
 open coverage/index.html
 ```
+
+Part of `src/` runs inside the web page, not in Node: how the page's text and
+controls are read, for example. Node cannot count those lines, so the unit run
+reports them as untested although the browser suite tests them. To count what
+both runs reach in Node, build, then run
+
+```bash
+npm run test:coverage:all
+```
+
+It runs the unit tests and the browser suite, one after the other, and writes
+one merged report to `coverage/`. That takes from ten minutes to an hour,
+depending on the machine, so CI does not run it.
 
 ---
 

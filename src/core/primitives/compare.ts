@@ -828,6 +828,7 @@ export function parseCompareRawJson(
 
   const arr = Array.isArray(obj.per_criterion) ? (obj.per_criterion as unknown[]) : [];
   const perCriterion: CompareCriterionVerdict[] = [];
+  const seen = new Set<string>();
   for (const v of arr) {
     if (!v || typeof v !== "object") continue;
     const o = v as Record<string, unknown>;
@@ -835,6 +836,9 @@ export function parseCompareRawJson(
     if (!allowedIds.has(id)) continue;
     const w = typeof o.winner === "string" ? o.winner : "";
     if (!allowedWinners.has(w as CompareWinner)) continue;
+    // Given twice, a criterion would count twice towards the winner.
+    if (seen.has(id)) continue;
+    seen.add(id);
     const scoreA = clampScoreOrNull(o.score_a);
     const scoreB = clampScoreOrNull(o.score_b);
     perCriterion.push({
@@ -896,9 +900,9 @@ function reconcileWinner(
 }
 
 function clampScoreOrNull(v: unknown): number | null {
-  if (v === null || v === undefined) return null;
-  const n = typeof v === "number" ? v : Number(v);
-  if (!Number.isFinite(n)) return null;
+  // `Number` reads "", false and [] as 0, which would be the worst score.
+  const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
+  if (typeof n !== "number" || !Number.isFinite(n)) return null;
   return Math.min(10, Math.max(0, n));
 }
 

@@ -63,9 +63,8 @@ export class Turns {
         },
       };
       const timer = setTimeout(() => {
-        const ahead = this.waiting.indexOf(waiter);
         leave();
-        reject(this.busy(ahead));
+        reject(this.busy());
       }, this.limitMs);
       this.waiting.push(waiter);
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -83,14 +82,13 @@ export class Turns {
     };
   }
 
-  private busy(ahead: number): SessionError {
+  private busy(): SessionError {
     const running = this.current
       ? `a ${this.current.tool} call has been running in it for ${howLong(performance.now() - this.current.since)}`
       : "another call is using it";
-    const others = ahead > 0 ? `, and ${ahead} more ${ahead === 1 ? "is" : "are"} waiting before this one` : "";
     return new SessionError(
       "session_busy",
-      `Session ${this.session} is busy: ${running}${others}. This call waited ${howLong(this.limitMs)} and did nothing. ` +
+      `Session ${this.session} is busy: ${running}. This call waited ${howLong(this.limitMs)} and did nothing. ` +
         "Try again once that call has ended, or use another session name.",
     );
   }

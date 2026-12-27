@@ -181,14 +181,16 @@ export class NetworkSignalCollector {
       if (matcher.method && r.method.toUpperCase() !== matcher.method.toUpperCase()) {
         return false;
       }
-      if (matcher.status_range && r.status !== null) {
+      // A request that failed or is still waiting has no status and no
+      // duration, so it does not meet a criterion about them.
+      if (matcher.status_range) {
+        if (r.status === null) return false;
         const [min, max] = matcher.status_range;
         if (r.status < min || r.status > max) return false;
       }
       if (
         matcher.max_duration_ms !== undefined &&
-        r.duration_ms !== null &&
-        r.duration_ms > matcher.max_duration_ms
+        (r.duration_ms === null || r.duration_ms > matcher.max_duration_ms)
       ) {
         return false;
       }

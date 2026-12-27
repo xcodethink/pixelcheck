@@ -224,10 +224,18 @@ export default defineConfig({
         //     tools 5-10%→20-94%, observer dashboards/doctor 0/22%→100%,
         //     get_last_report/see→94%. Baseline rose to 81.1 / 69.8 / 82.86 /
         //     82.67; ratchet the floor +2 (keeping the same ~5-6pt gap).
-        statements: 76,
-        branches: 64,
-        functions: 77,
-        lines: 77,
+        //   Error paths, limits and odd input, the cost and network guards
+        //     first: 83.86 / 75.48 / 84.95 / 85.84 → 87.53 / 81.19 / 87.11 /
+        //     89.00, and 86.55 / 80.57 / 86.26 / 88.08 with the background
+        //     program and saved passwords, which are tested with a browser.
+        //     The floor is now one point below what the run reaches. Of the
+        //     untested branches, 1,421 run inside a web page, where Node
+        //     cannot count them; the browser suite tests that code.
+        //     `npm run test:coverage:all` counts both runs.
+        statements: 85,
+        branches: 79,
+        functions: 85,
+        lines: 87,
       },
     },
   },

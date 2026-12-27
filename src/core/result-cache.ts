@@ -56,7 +56,6 @@
  * downstream callers can report savings.
  */
 
-import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
 import type Database from "better-sqlite3";
@@ -413,7 +412,6 @@ export function pruneCache(opts: {
     readEnvNumber("AUDIT_RESULT_CACHE_MAX_DISK_MB", DEFAULT_MAX_DISK_MB);
   const lruEvicted = enforceLruCaps({
     db: handle.db,
-    dbPath,
     maxRows,
     maxDiskMb,
   });
@@ -428,12 +426,11 @@ export function pruneCache(opts: {
  */
 function enforceLruCaps(args: {
   db: Database.Database;
-  dbPath: string;
   maxRows: number;
   maxDiskMb: number;
 }): number {
   let evicted = 0;
-  const { db, dbPath, maxRows, maxDiskMb } = args;
+  const { db, maxRows, maxDiskMb } = args;
 
   // Row-count cap
   if (maxRows > 0) {
@@ -454,22 +451,18 @@ function enforceLruCaps(args: {
     }
   }
 
-  // Disk-MB cap — fs.statSync of the DB file is cheap and matches what
-  // a user `du -h` would report. We don't VACUUM here; freed pages are
-  // reused on the next write. If the user wants tight reclamation,
-  // they can run `sqlite3 result-cache.db "VACUUM"` manually.
+  // Disk-MB cap: the pages the rows use, not the size of the file. SQLite
+  // keeps the pages of deleted rows in the file and writes the next rows
+  // into them, so the file stops growing at the cap but does not shrink:
+  // measured by the file, every prune would go on deleting rows for good.
+  // `sqlite3 result-cache.db "VACUUM"` gives the free pages back.
   if (maxDiskMb > 0) {
     const cap = maxDiskMb * 1024 * 1024;
-    let size: number;
-    try {
-      size = fs.statSync(dbPath).size;
-    } catch {
-      // Brand-new DB or fs error — skip
-      return evicted;
-    }
+    const pages = (name: string): number => Number(db.pragma(name, { simple: true }));
+    const used = (): number => (pages("page_count") - pages("freelist_count")) * pages("page_size");
+    let size = used();
     // Iteratively delete a percentage of remaining rows until under cap
     // (or table is empty). Capped at 6 iterations to bound worst-case.
-    const startSize = size;
     for (let i = 0; i < 6 && size > cap; i++) {
       const row = db
         .prepare(`SELECT COUNT(*) as n FROM result_cache`)
@@ -490,14 +483,7 @@ function enforceLruCaps(args: {
       const justEvicted = Number(info.changes ?? 0);
       if (justEvicted === 0) break;
       evicted += justEvicted;
-      try {
-        size = fs.statSync(dbPath).size;
-      } catch {
-        break;
-      }
-      // Diminishing returns: if size barely changed (< 1% of start),
-      // SQLite isn't releasing pages — stop and let next prune retry.
-      if (i > 0 && Math.abs(size - startSize) < startSize * 0.01) break;
+      size = used();
     }
   }
 

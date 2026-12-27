@@ -443,7 +443,7 @@ See ADR-015 for the full design rationale.
 
 ## Test coverage
 
-Unit tests run with `vitest`; coverage is provided by `@vitest/coverage-v8` and gated through `vitest.config.ts > coverage.thresholds`. `npm run test:coverage` writes a `./coverage/index.html` report; `npm run test:coverage:check` enforces the thresholds (CI gate).
+Unit tests run with `vitest`; coverage is provided by `@vitest/coverage-v8` and gated through `vitest.config.ts > coverage.thresholds`. `npm run test:coverage` writes a `./coverage/index.html` report; `npm run test:coverage:check` enforces the thresholds (CI gate). `npm run test:coverage:all` adds what the browser suite reaches in Node and writes one merged report; it is slow and not part of CI. Functions that run inside a web page are counted by neither.
 
 **What's counted.** `src/**/*.ts` minus entry-points (`cli.ts` / `index.ts` / `mcp/server.ts`) and pure-type contracts (`core/types.ts` / `core/result-schema.ts`). The exclusions are tested through consumer paths (CLI subcommand smoke + MCP `tools/list` handshake + schema round-trip tests); counting them again would dilute the signal without telling us anything about logic correctness.
 

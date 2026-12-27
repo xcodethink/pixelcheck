@@ -333,11 +333,10 @@ function repairTruncatedJson(input: string): string | null {
   // mid-digit (e.g. `123` of `12345`) would otherwise close into
   // structurally-valid-but-WRONG JSON that silently "passes".
   let inBareValue = false;
-  // lastSafeEnd as it stood just before the most recently-closed string. A
-  // closing quote optimistically marks a safe end (good for a string VALUE),
-  // but if the very next structural char is `:` the string was actually a
-  // KEY — `{"k"` is not resumable — so we roll lastSafeEnd back to here.
-  let safeEndBeforeString = -1;
+  // The last character that was neither white space nor part of a string.
+  // Inside an object it tells a string VALUE (after `:`) from a KEY: a key
+  // without its value is not resumable, so it is no safe end.
+  let lastStructural = "";
 
   for (let i = 0; i < input.length; i++) {
     const ch = input[i];
@@ -358,10 +357,8 @@ function repairTruncatedJson(input: string): string | null {
       }
       inStr = !inStr;
       if (!inStr) {
-        // String just closed — remember where we'd fall back to if this
-        // turns out to be a key (see the `:` handler below).
-        safeEndBeforeString = lastSafeEnd;
-        lastSafeEnd = i + 1;
+        const isKey = stack[stack.length - 1] === "{" && lastStructural !== ":";
+        if (!isKey) lastSafeEnd = i + 1;
       }
       continue;
     }
@@ -393,18 +390,14 @@ function repairTruncatedJson(input: string): string | null {
         stack.pop();
         lastSafeEnd = i + 1;
       }
-    } else if (ch === ":") {
-      // The string immediately before this colon was a KEY, not a value, so
-      // its closing quote should not have counted as a safe end (`{"k"` is
-      // not resumable). Roll back to before that key.
-      lastSafeEnd = safeEndBeforeString;
-    } else if (ch === "," || /\s/.test(ch ?? "")) {
+    } else if (ch === ":" || ch === "," || /\s/.test(ch ?? "")) {
       // structural punctuation — don't update lastSafeEnd
     } else {
       // First char of a bare value (number, true, false, null). Provisional
       // only — lastSafeEnd stays put until a delimiter terminates the token.
       inBareValue = true;
     }
+    if (isStructural) lastStructural = ch ?? "";
   }
 
   // An unterminated bare value at end-of-input is dropped: lastSafeEnd was

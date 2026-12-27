@@ -23,6 +23,11 @@
  */
 
 import { defineConfig } from "vitest/config";
+import unitConfig from "./vitest.config.js";
+
+// Counted exactly as in the unit run, or the two could not be merged. The
+// floor is for the unit run; this suite alone reaches only a part of the code.
+const { thresholds: _unitFloor, ...coverage } = unitConfig.test!.coverage!;
 
 export default defineConfig({
   test: {
@@ -139,5 +144,6 @@ export default defineConfig({
     // Same setup as default suite (result-cache disable etc.) so the
     // integration tests share the same module-level state expectations.
     setupFiles: ["./tests/setup.ts"],
+    coverage,
   },
 });

@@ -1659,7 +1659,7 @@ A persistent local cache memoises successful results so repeated identical calls
 | `AUDIT_RESULT_CACHE_TTL_MS` | `86400000` (24h) | Entries older than this are misses + pruned |
 | `AUDIT_RESULT_CACHE_DISABLED` | unset | `1` / `true` to bypass entirely (read = miss, write = no-op) |
 | `AUDIT_RESULT_CACHE_MAX_ROWS` | `10000` | LRU cap; oldest `last_used_at` rows evicted past this. `0` disables. |
-| `AUDIT_RESULT_CACHE_MAX_DISK_MB` | `500` | LRU cap by DB size; same eviction order. `0` disables. |
+| `AUDIT_RESULT_CACHE_MAX_DISK_MB` | `500` | LRU cap by the space the entries use in the database; same eviction order. `0` disables. |
 
 **Per-call overrides.** The MCP arguments on `see`, `extract`, `judge` and `diagnose` are snake_case; `act` and `compare` have none. In library calls the same options are `cache`, `cacheBust` and `cacheTtlMs`.
 

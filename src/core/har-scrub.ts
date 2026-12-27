@@ -196,7 +196,11 @@ function scrubJsonBody(text: string): string {
     return value;
   };
   const walk = (value: unknown, depth: number): unknown => {
-    if (depth > 64) return value;
+    if (depth > 64) {
+      // Not looked into, so not kept either.
+      changed = true;
+      return REDACTED;
+    }
     if (Array.isArray(value)) return value.map((v) => walk(v, depth + 1));
     if (isObject(value)) {
       // A null-prototype object, so a `__proto__` key in the body stays an

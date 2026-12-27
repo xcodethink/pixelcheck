@@ -989,9 +989,10 @@ function parseFinding(
   const rootCause = asNonEmpty(o.root_cause) ?? "";
   const recommendation = asNonEmpty(o.recommendation) ?? "";
 
+  // `Number` reads null, "" and [] as 0, which would be "surely not a defect".
   const confidenceRaw =
-    typeof o.confidence === "number" ? o.confidence : Number(o.confidence);
-  const confidence = Number.isFinite(confidenceRaw)
+    typeof o.confidence === "string" && o.confidence.trim() !== "" ? Number(o.confidence) : o.confidence;
+  const confidence = typeof confidenceRaw === "number" && Number.isFinite(confidenceRaw)
     ? Math.min(1, Math.max(0, confidenceRaw))
     : 0.5;
 
@@ -1114,10 +1115,12 @@ function collectDiagnosticsPaths(
  * the model was actually shown: an exact match, an ancestor of a rendered
  * path (e.g. `/diagnostics/performance`), or a descendant of one (citing a
  * field deeper than the summary rendered). A fabricated section like
- * `/diagnostics/accessibility/*` matches none and is rejected.
+ * `/diagnostics/accessibility/*` matches none and is rejected, and so is
+ * `/diagnostics` itself, which names no measurement.
  */
 function isGroundedPath(refPath: string, validPaths: Set<string>): boolean {
   const p = refPath.replace(/\/+$/, "");
+  if (!p.startsWith("/diagnostics/")) return false;
   if (validPaths.has(p)) return true;
   for (const vp of validPaths) {
     if (vp.startsWith(p + "/") || p.startsWith(vp + "/")) return true;

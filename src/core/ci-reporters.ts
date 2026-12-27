@@ -29,6 +29,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import type { AuditRun, Issue, ScenarioRunResult } from "./types.js";
 import { redactDeep, buildRedactPatterns } from "./secrets.js";
 import { findWcagCriterion, wcagHelpUrl, wcagSarifRuleId } from "./wcag.js";
@@ -63,12 +64,17 @@ function applyRedaction(audit: AuditRun): AuditRun {
 // XML escaping helper (used by JUnit writer)
 // ─────────────────────────────────────────────────────────────
 
+// eslint-disable-next-line no-control-regex
+const NOT_ALLOWED_IN_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|\p{Cs}/gu;
+
 /**
  * Escape a string for safe inclusion in XML attribute or text content.
- * Covers the five XML special characters per the XML 1.0 spec section 2.4.
+ * Covers the five XML special characters per the XML 1.0 spec section 2.4,
+ * and leaves out terminal colours and the characters XML does not allow at
+ * all, escaped or not: with one of them in it, a CI server refuses the file.
  */
 export function escapeXml(s: string): string {
-  return String(s).replace(/[&<>"']/g, (c) => {
+  return stripVTControlCharacters(String(s)).replace(NOT_ALLOWED_IN_XML, "").replace(/[&<>"']/g, (c) => {
     switch (c) {
       case "&":
         return "&amp;";

@@ -243,11 +243,12 @@ export function scoreReport(
 ): GateResult {
   // Only apply overrides that are actually numeric — a naive spread would
   // overwrite defaults with `undefined` from CLI options that weren't supplied,
-  // silently disabling the gate. (Found when v0.3.0-rc.1 was tried against a live model.)
+  // silently disabling the gate; NaN would do the same. (Found when v0.3.0-rc.1 was tried against a live model.)
   const t = { ...DEFAULT_GATE };
-  if (typeof thresholds.min_mean_agreement === "number") t.min_mean_agreement = thresholds.min_mean_agreement;
-  if (typeof thresholds.max_mean_max_distance === "number") t.max_mean_max_distance = thresholds.max_mean_max_distance;
-  if (typeof thresholds.min_fully_aligned_rate === "number") t.min_fully_aligned_rate = thresholds.min_fully_aligned_rate;
+  const given = (n: number | undefined): n is number => Number.isFinite(n);
+  if (given(thresholds.min_mean_agreement)) t.min_mean_agreement = thresholds.min_mean_agreement;
+  if (given(thresholds.max_mean_max_distance)) t.max_mean_max_distance = thresholds.max_mean_max_distance;
+  if (given(thresholds.min_fully_aligned_rate)) t.min_fully_aligned_rate = thresholds.min_fully_aligned_rate;
   const fullyAlignedRate =
     report.total_samples === 0 ? 0 : report.fully_aligned / report.total_samples;
   const violations: string[] = [];

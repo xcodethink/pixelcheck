@@ -376,15 +376,17 @@ export class WhiteboxCollector {
 
   private async snapshotPopup(p: Page, index: number): Promise<PopupSnapshot> {
     if (p.isClosed()) {
-      const cached = this.popupHistory.get(index);
+      // Closed before its page was ever read: its last address is still known.
+      const lastUrl = this.popupHistory.get(index)?.last_seen_url ?? p.url();
+      const title = this.popupHistory.get(index)?.last_seen_title;
       return {
         index,
         url: "",
         title: "",
         body_text: "",
         closed: true,
-        last_seen_url: cached ? redactUrl(cached.last_seen_url) : undefined,
-        last_seen_title: cached ? redactText(cached.last_seen_title) : undefined,
+        last_seen_url: lastUrl && lastUrl !== "about:blank" ? redactUrl(lastUrl) : undefined,
+        last_seen_title: title === undefined ? undefined : redactText(title),
       };
     }
     // Best-effort: give popup time to navigate past about:blank, then read state.
@@ -475,17 +477,12 @@ export class WhiteboxCollector {
 
   private async collectCookies(): Promise<CookieData[]> {
     const raw = (await this.context.cookies().catch(() => [])).slice(0, COOKIE_CAP);
-    // Raw mode only: build a map of {name: value} so we can apply
-    // redactByKey, then re-zip into the per-cookie shape.
-    const redactedValues: Record<string, unknown> = {};
-    if (this.rawValues) {
-      const valueMap: Record<string, string> = {};
-      for (const c of raw) valueMap[c.name] = c.value;
-      Object.assign(redactedValues, redactByKey(valueMap, this.sensitiveKeyPatterns));
-    }
+    // Each cookie by itself: two sites can use the same name.
+    const shown = (c: { name: string; value: string }): string =>
+      this.rawValues && !isSensitiveKey(c.name, this.sensitiveKeyPatterns) ? c.value : COOKIE_VALUE_REDACTED;
     return raw.map((c) => ({
       name: c.name,
-      value: this.rawValues ? String(redactedValues[c.name] ?? c.value) : COOKIE_VALUE_REDACTED,
+      value: shown(c),
       domain: c.domain,
       path: c.path,
       expires: c.expires,

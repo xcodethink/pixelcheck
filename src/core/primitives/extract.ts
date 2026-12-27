@@ -101,7 +101,7 @@ import {
   type SeePersonaHints,
   type WaitFor,
 } from "./see.js";
-import { VisualCollector, shouldScore } from "../visual-collector.js";
+import { VisualCollector } from "../visual-collector.js";
 import { consoleErrorCount } from "../console-errors.js";
 import { screenshotMasked } from "../masked-screenshot.js";
 
@@ -415,6 +415,11 @@ function jsonSchemaToZodInner(
         ],
       );
     }
+  } else if (Array.isArray(schema.type) && schema.type.filter((s) => s !== "null").length > 1) {
+    // `type: ["number", "string"]`: a value of any of them.
+    baseType = z.union(
+      (schema.type as string[]).map((type) => jsonSchemaToZodInner({ ...schema, type, description: undefined }, path)),
+    );
   } else {
     const t = pickPrimaryType(schema);
     const isNullable =
@@ -735,15 +740,10 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
       }
 
       // ADR-034: collect diagnostics before context.close().
-      const visualMode = opts.visualScoring ?? "off";
       // extract always makes an LLM call for the data extraction, so
       // `'auto'` runs unconditionally (the bundled visual scoring is
       // proportionally small overhead vs the host extract call).
-      const visualDecision = shouldScore({
-        mode: visualMode,
-        hasGoal: true,
-      });
-      const visualEnabled = visualMode !== "off";
+      const visualEnabled = (opts.visualScoring ?? "off") !== "off";
       if (opened.whitebox || opened.performance || visualEnabled) {
         diagnostics = { collected_at: "always" };
         if (opened.whitebox) {
@@ -777,9 +777,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
             model: opts.visualModel,
             callVisionImpl: opts._callVision,
           });
-          if (!visualDecision.run) {
-            diagnostics.visual = collector.skip(visualDecision.reason);
-          } else if (!screenshot) {
+          if (!screenshot) {
             diagnostics.visual = collector.skip("no_screenshot");
           } else {
             try {

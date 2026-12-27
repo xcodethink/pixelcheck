@@ -61,6 +61,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:coverage:check": "vitest run --coverage --coverage.thresholdAutoUpdate=false",
+    "test:coverage:all": "node scripts/coverage-all.mjs",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:integration:playwright": "playwright test && npm run lint:report-a11y",
     "test:e2e:replay": "AUDIT_E2E_REPLAY=1 vitest run tests/integration/llm-cassettes.test.ts --no-file-parallelism",

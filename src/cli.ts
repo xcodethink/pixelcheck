@@ -2169,7 +2169,9 @@ function collect(value: string, prev: string[]): string[] {
   return prev.concat([value]);
 }
 
+/** Refused when it is not a number: NaN as a budget is no budget at all. */
 function parseIntOpt(value: string): number {
+  if (!/^\s*\d+\s*$/.test(value)) throw new InvalidArgumentError("It takes a whole number, such as 3.");
   return parseInt(value, 10);
 }
 
@@ -2184,7 +2186,9 @@ function runTagOpt(value: string): string {
 }
 
 function parseFloatOpt(value: string): number {
-  return parseFloat(value);
+  const number = value.trim() === "" ? NaN : Number(value);
+  if (!(number >= 0)) throw new InvalidArgumentError("It takes a number, such as 0.5, without a unit.");
+  return number;
 }
 
 interface BenchmarkCliOpts {

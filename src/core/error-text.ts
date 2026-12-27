@@ -238,7 +238,7 @@ function modelErrorSummary(err: unknown, raw: string): string | null {
 
 /** "click" → "Click", for the start of a sentence. */
 function capitalized(word: string): string {
-  return word.length === 0 ? word : word[0]!.toUpperCase() + word.slice(1);
+  return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
 /** What to do after an action that may have taken effect although its time ran out: not the same again. */

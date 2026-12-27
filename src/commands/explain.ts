@@ -395,7 +395,7 @@ export function renderExplainText(result: ExplainResult, locale: Locale = "en"):
     lines.push("");
     lines.push(`  Why it matters:`);
     for (const part of issue.why_it_matters.split(". ")) {
-      if (part.trim()) lines.push(`    ${part.trim()}.`);
+      if (part.trim()) lines.push(`    ${part.trim().replace(/\.$/, "")}.`);
     }
     lines.push("");
     lines.push(`  How to fix:`);

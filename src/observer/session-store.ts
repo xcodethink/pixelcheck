@@ -284,6 +284,7 @@ export function deriveTimeline(events: ReadonlyArray<AgentEvent>): TimelineStep[
       case "convergence:budget_exceeded":
       case "convergence:loop_detected":
       case "convergence:stuck":
+      case "convergence:no_progress":
         steps.push({
           id: `conv-${event.sequence}`,
           sequence: event.sequence,

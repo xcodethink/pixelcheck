@@ -432,7 +432,7 @@ export function unrunnableExecutableReason(executablePath: string): Promise<stri
 /**
  * Rename a folder. On Windows a virus scanner can hold files that were
  * just written for a moment, so a refused rename is tried again there,
- * for up to about 7 seconds.
+ * for up to about 6 seconds.
  */
 export async function renameFolder(from: string, to: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {

@@ -514,6 +514,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and step types that do not exist, an example scenario that did not load, and
   a container recipe that could not work. A test now compares them with the
   code.
+- **An option that takes a number refuses anything else.** `--budget '$5'`
+  ran without a spending limit, and a gate such as `--min-agreement high` let
+  every score pass. The command now stops before it starts and names the
+  option.
+- **The result cache keeps its entries at the size limit.** The limit was
+  compared with the size of the file, which does not shrink when entries are
+  deleted. Once `AUDIT_RESULT_CACHE_MAX_DISK_MB` was reached, every clean-up
+  deleted more of what was left. It now counts the space the entries use.
+- **An audit's network criterion is met only by an answer.** One that asks
+  for a status, or for an answer within a time, was also met by a request
+  that failed or was still waiting.
+- **`LOG_FILE` is written while the terminal shows the log,** and gets the
+  debug lines `LOG_LEVEL=debug` asks for. In a terminal no file was written,
+  and with a file set everything below `info` was lost.
+- **`junit.xml` is always valid XML.** Terminal colours and control
+  characters in an error message or a page's text got into it, and a CI
+  server then refuses the whole report.
+- `compare` with a model counts a criterion once when the reply lists it
+  twice, and reads a score left blank as missing. It was read as 0, the worst
+  score, and could decide the winner.
+- `diagnose` with a model drops a finding whose only evidence is
+  `/diagnostics`, which names no measurement, and gives a finding without a
+  confidence 0.5. It got 0 and did not count toward the score.
+- A model's reply that was cut off right after the name of a field keeps
+  everything before that name. All of it was lost.
+- `extract` accepts every type of a schema such as
+  `"type": ["number", "string"]`. Only the first one was accepted.
+- A pop-up that closed before it was read is listed with its address, and
+  with `AUDIT_WHITEBOX_RAW_VALUES=1` two cookies with the same name from
+  different sites keep their own values.
+- `--observe` on a port that is in use says so and names `--observe-port`. The
+  run ended with a stack trace.
+- The live dashboard's timeline shows when an exploration stopped because it
+  made no more progress. The error for two persona files with the same id
+  names both files.
 - **A full disk no longer loses a result that was paid for.** `audit_url` and
   `explore_url` with a model, `calibrate_critic`, `pixelcheck calibrate` and
   `pixelcheck benchmark` failed when their report could not be written, and
@@ -718,6 +753,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **A recorded request body is redacted at any depth.** In `network.har`, the
+  part of a JSON body more than 64 levels deep was kept as it was. It is now
+  replaced by the marker.
 - **`npm audit --omit=dev` on a fresh install finds nothing.** The findings
   in undici 5 came with Stagehand. The versions `pixelcheck install agent`
   installs do not include undici.

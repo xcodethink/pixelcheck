@@ -84,17 +84,17 @@ export function loadPersonas(dir: string): Map<string, Persona> {
     .sort();
 
   const map = new Map<string, Persona>();
+  const fileOf = new Map<string, string>();
   for (const file of files) {
     const fullPath = path.join(dir, file);
     const persona = loadPersonaFile(fullPath);
     if (map.has(persona.id)) {
       throw new Error(
-        `Duplicate persona id "${persona.id}" in ${file} and ${
-          map.get(persona.id)?.id
-        }`,
+        `Duplicate persona id "${persona.id}" in ${file} and ${fileOf.get(persona.id)}`,
       );
     }
     map.set(persona.id, persona);
+    fileOf.set(persona.id, file);
   }
   return map;
 }

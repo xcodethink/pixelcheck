@@ -107,7 +107,6 @@ const registeredSecrets = new Set<string>();
 function redactValueString(input: string): string {
   let out = input;
   for (const s of registeredSecrets) {
-    if (!s) continue;
     if (out.includes(s)) out = out.split(s).join(CENSOR);
   }
   return redactText(out);
@@ -263,18 +262,6 @@ function buildOptions(): LoggerOptions {
     },
   };
 
-  if (isPretty()) {
-    opts.transport = {
-      target: "pino-pretty",
-      options: {
-        destination: 2,
-        colorize: true,
-        translateTime: "SYS:HH:MM:ss.l",
-        ignore: "pid,hostname",
-      },
-    };
-  }
-
   return opts;
 }
 
@@ -288,27 +275,36 @@ type PinoDest = ReturnType<typeof pino.destination>;
 let activeFileDestinations: PinoDest[] = [];
 
 function buildDestination() {
-  if (isPretty()) return undefined;
+  // As a stream rather than as the logger's `transport` option, so that
+  // LOG_FILE can be written beside it.
+  const screen = isPretty()
+    ? pino.transport({
+        target: "pino-pretty",
+        options: {
+          destination: 2,
+          colorize: true,
+          translateTime: "SYS:HH:MM:ss.l",
+          ignore: "pid,hostname",
+        },
+      })
+    : pino.destination({ dest: 2, sync: false });
   const file = process.env.LOG_FILE;
-  if (file && file.length > 0) {
-    const stderrDest = pino.destination({ dest: 2, sync: false });
-    const fileDest = pino.destination({ dest: file, sync: false, mkdir: true });
-    activeFileDestinations.push(fileDest);
-    return pino.multistream([
-      { stream: stderrDest },
-      { stream: fileDest },
-    ]);
-  }
-  return pino.destination({ dest: 2, sync: false });
+  if (!file) return screen;
+  const fileDest = pino.destination({ dest: file, sync: false, mkdir: true });
+  activeFileDestinations.push(fileDest);
+  // The logger's level decides what is written; a stream without a level
+  // here would drop everything below info.
+  return pino.multistream([
+    { level: "trace", stream: screen },
+    { level: "trace", stream: fileDest },
+  ]);
 }
 
 let rootLogger: Logger | null = null;
 
 function getRoot(): Logger {
   if (!rootLogger) {
-    const opts = buildOptions();
-    const dest = buildDestination();
-    rootLogger = dest ? pino(opts, dest) : pino(opts);
+    rootLogger = pino(buildOptions(), buildDestination());
   }
   return rootLogger;
 }

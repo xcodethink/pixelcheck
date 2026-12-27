@@ -67,6 +67,9 @@ export class ObserverServer {
     // WebSocket server — upgrades from HTTP
     this._wss = new WebSocketServer({ server: this._httpServer });
     this._wss.on("connection", this._handleWsConnection.bind(this));
+    // It repeats the HTTP server's errors, which `start` reports. Unheard,
+    // one such as a port in use would end the process with a stack trace.
+    this._wss.on("error", () => {});
 
     // Subscribe to event bus — broadcast events to all WS clients
     this._eventBus.on("*", (event: AgentEvent) => {
