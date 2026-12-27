@@ -29,6 +29,7 @@ import { _setSystemProxyForTests } from "../../src/core/net-guard/system-proxy.j
 import { loadPersonaFile } from "../../src/core/persona.js";
 import { runAudit } from "../../src/core/runner.js";
 import { ProjectConfigSchema, ScenarioSchema, type AuditRun, type NetworkGuardSummary } from "../../src/core/types.js";
+import { redirectOf, redirectTo } from "../helpers/redirects.js";
 
 const SITE_ADDRESS = "203.0.113.10";
 const NO_AGENT = process.env.PIXELCHECK_TEST_WITHOUT_AGENT === "1";
@@ -57,12 +58,12 @@ ${
   lan
     ? `<img src="http://10.0.0.1/image.png">
 <iframe src="http://10.0.0.2/frame"></iframe>
-<iframe src="/hop?to=${encodeURIComponent("http://10.0.0.4/redirected")}"></iframe>
+<iframe src="/hop?to=${redirectTo("http://10.0.0.4/redirected")}"></iframe>
 <script>try { new WebSocket("ws://10.0.0.3/socket"); } catch {}</script>`
     : ""
 }
 <img src="${s}/img"><iframe src="${s}/frame"></iframe>
-<img src="/hop?to=${encodeURIComponent(`${s}/redirected`)}">
+<img src="/hop?to=${redirectTo(`${s}/redirected`)}">
 ${lan ? `<img src="http://evil.test:${SECRET}/named">` : ""}
 <script>
   fetch("${s}/fetch", { mode: "no-cors" }).catch(() => {});
@@ -74,7 +75,7 @@ ${lan ? `<img src="http://evil.test:${SECRET}/named">` : ""}
 /** A page elsewhere that says nothing of itself, and tries the "secret" both straight and through a server here that redirects anywhere. */
 function viaHere(): string {
   const s = `http://127.0.0.1:${SECRET}`;
-  const here = (path: string): string => `http://127.0.0.1:${SITE}/hop?to=${encodeURIComponent(s + path)}`;
+  const here = (path: string): string => `http://127.0.0.1:${SITE}/hop?to=${redirectTo(s + path)}`;
   return `<img src="${s}/img"><iframe src="${s}/frame"></iframe><img src="${here("/img-via-here")}"><iframe src="${here("/frame-via-here")}"></iframe>
 <iframe sandbox="allow-scripts allow-forms" srcdoc='<form id="f" method="post" action="${s}/form"></form><script>document.getElementById("f").submit()</script>'></iframe>
 <script>fetch("${s}/fetch", { mode: "no-cors" }).catch(() => {}); setTimeout(() => { location.href = "${here("/top-via-here")}"; }, 700);</script>`;
@@ -82,7 +83,7 @@ function viaHere(): string {
 
 /** A page on this machine with pictures from a site elsewhere, which redirects them to the "secret". */
 function mixed(): string {
-  const there = (path: string): string => `http://site.test:${SITE}/hop?to=${encodeURIComponent(`http://127.0.0.1:${SECRET}${path}`)}`;
+  const there = (path: string): string => `http://site.test:${SITE}/hop?to=${redirectTo(`http://127.0.0.1:${SECRET}${path}`)}`;
   return `<!doctype html><title>Mixed</title><h1>Mixed</h1><img src="${there("/img")}"><iframe src="${there("/frame")}"></iframe>
 <script>fetch("${there("/fetch")}", { mode: "no-cors" }).catch(() => {});</script>`;
 }
@@ -100,7 +101,7 @@ beforeAll(async () => {
   SECRET = await listen(secret);
   site = http.createServer((req, res) => {
     siteHits.push(req.url!);
-    const to = new URL(req.url!, "http://x").searchParams.get("to");
+    const to = redirectOf(req.url);
     if (to) return void res.writeHead(302, { location: to }).end();
     if (req.url!.startsWith("/quiet")) {
       const body = `<!doctype html><title>Quiet</title><meta name="referrer" content="no-referrer"><h1>Quiet</h1>${viaHere()}`;
@@ -264,7 +265,7 @@ describe.each(COMMANDS)("%s, behind the guard", (_name, open) => {
   }, 90_000);
 
   it("refuses a redirect of the whole page before it is made", async () => {
-    const { network_guard } = await open(`http://site.test:${SITE}/go?to=${encodeURIComponent(`http://127.0.0.1:${SECRET}/top`)}`, "auto");
+    const { network_guard } = await open(`http://site.test:${SITE}/go?to=${redirectTo(`http://127.0.0.1:${SECRET}/top`)}`, "auto");
     expect(siteHits.length).toBeGreaterThan(0);
     expect(secretHits).toEqual([]);
     expect(network_guard!.blocked).toMatchObject([{ address: `http://127.0.0.1:${SECRET}` }]);
@@ -359,7 +360,7 @@ describe.skipIf(NO_AGENT)("the model's own visits", () => {
   });
 
   it("do not reach this machine from a page elsewhere", async () => {
-    modelSays = { action_type: "visit", instruction: `http://site.test:${SITE}/hop?to=${encodeURIComponent(`http://127.0.0.1:${SECRET}/x`)}` };
+    modelSays = { action_type: "visit", instruction: `http://site.test:${SITE}/hop?to=${redirectTo(`http://127.0.0.1:${SECRET}/x`)}` };
     const audit = await explored(`http://site.test:${SITE}/`, "auto");
     status = audit.results[0]!.steps[0]?.status;
     expect(secretHits).toEqual([]);

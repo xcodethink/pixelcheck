@@ -477,7 +477,7 @@ describe("the command line (dist/cli.js, so run `npm run build` first)", { timeo
 
     const r = cli("list");
     expect(r.stderr).toBe("");
-    expect(r.stdout).toMatch(new RegExp(`^shop-test  ${SITE}  password, in the `));
+    expect(r.stdout.startsWith(`shop-test  ${SITE}  password, in the `), r.stdout).toBe(true);
     expect(r.status).toBe(0);
   });
 });

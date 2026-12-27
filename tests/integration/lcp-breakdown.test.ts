@@ -26,7 +26,7 @@ const PAGES = {
   "/server": { slow: "first_byte", html: `<main>${HERO}</main>` },
   "/found-late": {
     slow: "load_delay",
-    html: `<main></main><script>setTimeout(() => { document.querySelector("main").innerHTML = ${JSON.stringify(HERO)}; }, ${SLOW_MS})</script>`,
+    html: `<main></main><script>setTimeout(() => { document.querySelector("main").innerHTML = '${HERO}'; }, ${SLOW_MS})</script>`,
   },
   "/download": { slow: "load_duration", html: `<main>${HERO.replace("hero.png", "slow-hero.png")}</main>` },
   "/drawn-late": {
