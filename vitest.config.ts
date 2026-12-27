@@ -124,6 +124,7 @@ export default defineConfig({
       "tests/integration/mcp-client-gone.test.ts",
       "tests/integration/browser-sessions.test.ts",
       "tests/integration/session-process-end.test.ts",
+      "tests/integration/step-commands.test.ts",
       "tests/integration/mcp-sessions.test.ts",
       "tests/integration/session-sites.test.ts",
       "tests/integration/saved-login.test.ts",

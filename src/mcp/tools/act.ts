@@ -38,7 +38,6 @@ import { runInPlace, SESSION_ARGS, sessionArg, urlArg, withNotices } from "../se
 import { SIMULATION_ARGS, simulationArgs, simulationNotice } from "../simulation.js";
 import { SessionArgumentError } from "../../core/session/index.js";
 import type { ToolDefinition } from "../registry.js";
-import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
 /** A field that takes one value, or an array of them. */
 const ONE_OR_SEVERAL = (type: "string" | "number"): { type: string[]; items: { type: string } } => ({

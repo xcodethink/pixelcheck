@@ -794,6 +794,24 @@ Paste these lines into `CLAUDE.md`, `AGENTS.md` or your client's rules file:
 - Do not write a one-off Playwright script for this.
 ```
 
+### From a shell, without MCP
+
+For an assistant or a script that has a shell and no MCP client, the same tools are commands. Each does one thing, and the browser stays open between them:
+
+```bash
+pixelcheck open http://localhost:3000/shop    # look: summary, numbered controls, screenshot file
+pixelcheck fill 'textbox "Town"' "Riga"
+pixelcheck click e8                           # by its number in the last list
+pixelcheck see
+pixelcheck close
+```
+
+They print what the MCP tools reply, or with `--json` one object for a program. The exit code is 0 when it was done, 1 when it was not, and 2 when the command or its surroundings were wrong. `pixelcheck call <tool> '<json>'` runs any of the tools below. No API key is needed.
+
+`pixelcheck skills get` prints the guide for an assistant, always that of the installed version. [skills/pixelcheck/SKILL.md](skills/pixelcheck/SKILL.md) is a skill file that tells your assistant to read it: copy the folder to where your assistant looks for skills, such as `.claude/skills/` in the project.
+
+The browser is kept by a background program, one for each project. It listens on a local socket that only your user can open, never on the network, and shares no browser with the MCP server. A browser closes when you close it, after 30 minutes without a command, and within seconds of the terminal being closed; the program ends after an hour without a command. `pixelcheck close --all` closes everything at once.
+
 ### Check that it runs
 
 `pixelcheck-mcp --version` prints the installed version and `pixelcheck-mcp --help` says what the program is. Started by hand, the server writes `pixelcheck-mcp <version> running on stdio, waiting for an MCP client` to stderr and waits for a client; press Ctrl+C to stop it.

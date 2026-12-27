@@ -59,7 +59,6 @@ import { markPageText } from "../page-text.js";
 import { requireString, loadPersonaHints, withPersonaNotice } from "../helpers.js";
 import { DESCRIBED_IN, undescribedArgs, CACHE_ARGS, CONTENT_ARGS, HEADLESS_ARG, LOADING_ARGS, MODEL_ARG, VIEWER_ARGS } from "../page-args.js";
 import type { ToolDefinition } from "../registry.js";
-import { CONSOLE_ERRORS_KEPT } from "../../core/console-errors.js";
 
 const inputSchema = {
   type: "object",
