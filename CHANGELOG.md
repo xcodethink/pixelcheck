@@ -467,6 +467,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Saved plans and site facts are deleted when they expire.** Autonomous
   audits stopped using them on time, but they stayed in `~/.pixelcheck` for
   good.
+- **When the browser cannot start, the error quotes what it wrote**, such as
+  the name of a library the system lacks. Only "Target page, context or
+  browser has been closed" was passed on.
 - **The documents match the program.** They named commands, options, settings
   and step types that do not exist, an example scenario that did not load, and
   a container recipe that could not work. A test now compares them with the

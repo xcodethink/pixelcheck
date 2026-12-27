@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 
 import { CallCancelledError, callSignal } from "../call-scope.js";
 import { getLogger } from "../logger.js";
+import { processMarks } from "../process-identity.js";
 
 const log = getLogger("browser.cancel");
 const execFileAsync = promisify(execFile);
@@ -152,7 +153,7 @@ export async function closeNow(
 
 /**
  * The pid of the browser launched with `marker`: the process whose command
- * line carries it and that leads its process group. A renderer or any other
+ * line, or its marks, carry it and that leads its process group. A renderer or any other
  * process that merely mentions the marker leads none, so it is never taken
  * for the browser. Null when there is none, and on Windows. Never throws.
  */
@@ -167,13 +168,18 @@ export async function launchedPid(marker: string): Promise<number | null> {
     log.warn({ err: err instanceof Error ? err.message : String(err) }, "could not list processes");
     return null;
   }
+  const leaders: number[] = [];
   for (const line of stdout.split("\n")) {
     const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
     if (!m) continue;
     const pid = Number(m[1]);
     const pgid = Number(m[2]);
-    if (pid === pgid && pgid > 1 && m[3]!.split(/\s+/).includes(marker)) return pid;
+    if (pid !== pgid || pgid <= 1) continue;
+    if (m[3]!.split(/\s+/).includes(marker)) return pid;
+    leaders.push(pid);
   }
+  if (process.platform !== "linux") return null;
+  for (const pid of leaders) if ((await processMarks(pid)).split(" ").includes(marker)) return pid;
   return null;
 }
 

@@ -11,7 +11,8 @@
  * `describeError` returns:
  *   - line 1: that summary, at most {@link ERROR_LINE_MAX} characters;
  *   - line 2, when the error was recognised: `Detail:` and Playwright's own
- *     first line, so nothing it said is lost;
+ *     first line, so nothing it said is lost, and what a browser that did not
+ *     start wrote itself;
  *   - for an unrecognised error: its own lines, with the call log, the
  *     install banner and the colour codes removed.
  */
@@ -69,6 +70,13 @@ function callLog(message: string): string {
   const plain = message.replace(ANSI_PATTERN, "");
   const at = plain.search(/^\s*Call log:\s*$/m);
   return at === -1 ? "" : plain.slice(at);
+}
+
+/** What a browser that did not start wrote before it ended, such as a library it lacks. */
+function browserWords(message: string): string {
+  if (!/^browserType\.launch/.test(message)) return "";
+  const said = [...message.matchAll(/^\[pid=\d+\]\[err\] (.*\S)/gm)].map((m) => m[1]!);
+  return [...new Set(said)].slice(0, 2).join(" ");
 }
 
 /** The `error_code` of a step that did not happen because something lies over its element. */
@@ -355,7 +363,8 @@ export function describeError(err: unknown, ctx: ErrorContext = {}): string {
       : (modelErrorSummary(err, raw) ??
         summarize(raw.replace(ANSI_PATTERN, ""), callLog(raw), ctx, sentBeforeTimeout(err)));
   if (summary) {
-    const detail = firstLine(cleaned);
+    const said = browserWords(cleaned);
+    const detail = `${firstLine(cleaned)}${said && `. The browser said: ${said}`}`;
     const head = clipText(summary, ERROR_LINE_MAX);
     return detail ? `${head}\nDetail: ${clipText(detail, 300)}` : head;
   }

@@ -383,6 +383,22 @@ describe("describeError: a browser that did not start", () => {
     );
     expect(text.split("\n")[1]).toBe(`Detail: ${message.split("\n")[0]}`);
   });
+
+  it("quotes what the browser wrote before it ended, which is the only place that says why", () => {
+    const text = describeError(
+      new Error(
+        "browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\n<launching> /b/webkit-2413/pw_run.sh --headless\n<launched> pid=42\n" +
+          "[pid=42][err] error while loading shared libraries: libwoff2dec.so.1.0.2\n[pid=42][err] error while loading shared libraries: libwoff2dec.so.1.0.2\n" +
+          "Call log:\n  - [pid=42][err] error while loading shared libraries: libwoff2dec.so.1.0.2",
+      ),
+    );
+    expect(text.split("\n")).toEqual([
+      "The browser could not start. Call the doctor tool to find out why, then retry.",
+      "Detail: browserType.launch: Target page, context or browser has been closed. The browser said: error while loading shared libraries: libwoff2dec.so.1.0.2",
+    ]);
+    // A page's error that quotes such a line is not a browser that did not start.
+    expect(describeError(new Error("page.goto: net::ERR_FAILED at http://a.test/\n[pid=1][err] made up"))).not.toContain("made up");
+  });
 });
 
 /** The error the Anthropic SDK throws for an API reply with this status and body. */
