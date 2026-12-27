@@ -57,6 +57,9 @@ const DELETING_PREFIX = "pixelcheck-deleting-";
 /** The same retries as every other deletion of a browser profile. */
 const REMOVE_OPTIONS: fs.RmOptions = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 };
 
+const RENAME_TRIES = 3;
+const RENAME_AGAIN_MS = 50;
+
 /** How long after a sweep a folder that was still in use is looked at again. */
 const LOOK_AGAIN_MS = 3_000;
 
@@ -169,8 +172,14 @@ async function remove(dir: string): Promise<boolean> {
     const name = path.basename(dir);
     if (!name.startsWith(DELETING_PREFIX)) {
       const renamed = path.join(path.dirname(dir), DELETING_PREFIX + name);
-      // Windows refuses while a file in it is open; then it is deleted under its own name.
-      await fs.promises.rename(dir, renamed).then(() => (target = renamed), () => {});
+      // Windows refuses while a file in it is open, which mostly is for a
+      // moment. When it stays so, the folder is deleted under its own name.
+      for (let tries = RENAME_TRIES; tries > 0 && target === dir; tries--) {
+        await fs.promises.rename(dir, renamed).then(
+          () => (target = renamed),
+          () => new Promise((resolve) => setTimeout(resolve, RENAME_AGAIN_MS)),
+        );
+      }
     }
     await fs.promises.rm(target, REMOVE_OPTIONS);
     return true;

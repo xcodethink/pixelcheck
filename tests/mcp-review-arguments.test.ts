@@ -29,6 +29,7 @@ vi.mock("../src/agent/dom-summary.js", async (original) => ({ ...(await original
 vi.mock("../src/core/llm.js", async (original) => ({ ...(await original<object>()), callVision: vi.fn() }));
 
 import { callVision } from "../src/core/llm.js";
+import { _resetCacheForTests } from "../src/core/result-cache.js";
 import type { JudgementRequest } from "../src/core/result-schema.js";
 import type { ToolContent } from "../src/mcp/result.js";
 import { ALL_TOOLS, makeCallToolHandler } from "../src/mcp/server.js";
@@ -89,6 +90,8 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  // Windows does not delete a database that is open.
+  _resetCacheForTests();
   fs.rmSync(home, { recursive: true, force: true });
 });
 
