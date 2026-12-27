@@ -16,6 +16,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { filesIn, findSecret, PASSWORD } from "../helpers/find-secret.js";
 import { startRealServer, waitUntil, type RealServer, type Reply } from "../helpers/real-server.js";
 
+/** Those that end a process and all it started with one signal, or read its command line with ps. */
 const POSIX = process.platform !== "win32";
 
 let site: http.Server;
@@ -106,8 +107,8 @@ async function signedInBy(server: RealServer): Promise<{ cookie: boolean; token:
 const browserOf = (server: RealServer): number => server.records()[0]!.browser!.pid;
 const notice = (reply: Reply, code: string): string | undefined => reply.texts.slice(1).find((t) => t.startsWith(`${code}: `));
 
-describe.skipIf(!POSIX)("a sign-in kept in a profile", () => {
-  it("is still there 35 seconds later, when the server is killed and another one opens the profile", async () => {
+describe("a sign-in kept in a profile", () => {
+  it.skipIf(!POSIX)("is still there 35 seconds later, when the server is killed and another one opens the profile", async () => {
     const first = await start();
     const reply = await signIn(first);
     expect(reply.json).toMatchObject({ status: "ok", url_final: `${origin}/home?signed-in` });
@@ -117,7 +118,7 @@ describe.skipIf(!POSIX)("a sign-in kept in a profile", () => {
     expect(cookie).toBe(true);
   }, 120_000);
 
-  it("is there after the browser is killed once a reply has said that it is saved, and is not before", async () => {
+  it.skipIf(!POSIX)("is there after the browser is killed once a reply has said that it is saved, and is not before", async () => {
     const server = await start();
     // Long after the page's first write, which is due at 5 seconds and can be late on a busy machine.
     const reply = await signIn(server, { afterMs: 10_000 });
@@ -166,7 +167,7 @@ describe.skipIf(!POSIX)("a sign-in kept in a profile", () => {
     expect(await signedInBy(next)).toMatchObject({ cookie: false, token: false });
   }, 120_000);
 
-  it("opens the same browser to a site each time, and lets no other program take it over", async () => {
+  it.skipIf(!POSIX)("opens the same browser to a site each time, and lets no other program take it over", async () => {
     const seen: string[] = [];
     for (let time = 0; time < 3; time++) {
       const server = await start();
