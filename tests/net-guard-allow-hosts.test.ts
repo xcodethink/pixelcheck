@@ -18,7 +18,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { _setResolverForTests, judgeHost } from "../src/core/net-guard/judge.js";
 import type { NetGuardPolicy } from "../src/core/net-guard/policy.js";
 import { startGuardProxy, type GuardProxy } from "../src/core/net-guard/proxy.js";
-import { assertSafeUrl, classifyHost, UnsafeUrlError } from "../src/core/url-guard.js";
+import { classifyHost } from "../src/core/net-guard/host-class.js";
+import { assertSafeUrl, UnsafeUrlError } from "../src/core/url-guard.js";
 
 const policy = (over: Partial<NetGuardPolicy> = {}): NetGuardPolicy => ({
   allowPrivate: false,

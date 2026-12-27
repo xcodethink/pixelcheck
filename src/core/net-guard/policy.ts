@@ -28,7 +28,7 @@
  *
  * Cloud metadata endpoints stay blocked under every setting.
  */
-import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine } from "../url-guard.js";
+import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine } from "./host-class.js";
 import { isOwnAddress } from "./own-addresses.js";
 
 export interface HostRule {

@@ -15,7 +15,7 @@
 import type { BrowserContext, Page, Request } from "playwright";
 
 import { BrowserArgumentError, browserNameOf } from "../browser/browser-name.js";
-import { isExplicitLoopback, isLocalhostName } from "../url-guard.js";
+import { isExplicitLoopback, isLocalhostName } from "./host-class.js";
 import { followPage } from "./navigation.js";
 import { PageSites } from "./page-sites.js";
 import { hostAllowed, type HostRule, type NetGuardPolicy } from "./policy.js";
