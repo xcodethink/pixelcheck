@@ -481,6 +481,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `list_capabilities` no longer says that `act` needs an API key, which only
   its `act` and `note` steps do, or that audits and `list_personas` need a
   `personas` folder.
+- **`dom.summary` names a field by its label**: `<input type="text"
+  label="Town">`, as `refs` does. It showed a field labelled by a `<label>` or
+  `aria-labelledby` without a name.
 - **A reply is about one page.** A sign-in form that goes on to the account a
   moment after the click was read while the page changed: the reply of `act`
   could have the address and title of the form and the text of the account.

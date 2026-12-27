@@ -121,8 +121,11 @@ could not be measured.
 ### The page summary: controls and images
 
 `dom.summary` lists the page's headings and controls. A control's line has
-its element and id, its type, role, label and address, its state (`[checked]`,
-`[expanded]`, `[editable]`, ...), its text, and its value. A `<select>` is
+its element and id, its type, role, name and address, its state (`[checked]`,
+`[expanded]`, `[editable]`, ...), its text, and its value. The name of a
+field is what labels it: `label` is its `<label>` or what `aria-labelledby`
+names, at most 80 characters and the same name `refs` lists. What another
+field in the label holds is `…` there. A `<select>` is
 named by the option it shows and ends with `options: N`, the number of
 options it has; a `<select multiple>` lists the selected values instead
 (`selected=["a", "b"]`).

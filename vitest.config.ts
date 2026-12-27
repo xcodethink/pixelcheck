@@ -136,6 +136,7 @@ export default defineConfig({
       "tests/integration/fill-secret.test.ts",
       "tests/integration/tool-screenshot-masking.test.ts",
       "tests/integration/dom-summary-shown.test.ts",
+      "tests/integration/dom-summary-names.test.ts",
       "tests/integration/scripted-without-agent.test.ts",
       "tests/integration/act-step-once.test.ts",
       "tests/integration/test-runner.test.ts",

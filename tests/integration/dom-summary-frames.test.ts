@@ -93,8 +93,8 @@ describe("open shadow roots", () => {
       '<a> "One"',
       '<button> "Buy now"',
       "<button>",
-      '<input type="text"> value="[redacted]"',
-      '<input type="text"> value="Riga"',
+      '<input type="text" label="Password"> value="[redacted]"',
+      '<input type="text" label="Town"> value="Riga"',
       '<a> "Two"',
     ]);
     expect(s.elements).not.toContain("hunter2-value");

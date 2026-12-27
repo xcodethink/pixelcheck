@@ -15,6 +15,7 @@
 import type { ElementHandle, Frame, Page } from "playwright";
 import { ERROR_DOCUMENT } from "../core/browser/browser-name.js";
 import { withinReadLimit } from "../core/page-read-limit.js";
+import { shownName } from "../core/refs/mask.js";
 import { redactUrl } from "../core/url-redaction.js";
 
 export interface DomSummary {
@@ -131,6 +132,8 @@ interface RawControl {
   type: string;
   role: string;
   ariaLabel: string;
+  /** What names a field besides those two: its `<label>`, or what `aria-labelledby` names. "…" stands for what another field in it holds. */
+  label?: string;
   placeholder: string;
   /** The `href` attribute as written, for links. */
   href: string;
@@ -223,6 +226,8 @@ export const FIELD_TERMS = {
   secretMarker: SECRET_FIELD_MARKER,
   labelled: `select, textarea, input:not(${["file", "checkbox", "radio", "submit", "button", "reset", "image", "hidden", "range", "color"].map((type) => `[type="${type}"]`).join(", ")})`,
   notWords: "select, textarea, datalist, script, style, noscript, template",
+  /** Fields that add no value to the name of a label they are in. */
+  wordless: ["checkbox", "radio", "submit", "button", "reset", "image", "hidden"].map((type) => `input[type="${type}"]`).join(", "),
   labelMax: 200,
 };
 
@@ -1008,12 +1013,34 @@ export async function readDomSummary(
             return names.join(" ").replace(/\s+/g, " ");
           },
         ];
+        // What a label says, by the rules of an accessible name, which
+        // `refs` has from Playwright: hidden parts say nothing, and a field
+        // in it is "…" when it holds something, never what it holds. `own`
+        // is the field the label is of.
+        const [spoken]: [(node: Node, own: Element, first?: boolean) => string] = [
+          (node, own, first = false) => {
+            if (node.nodeType === Node.TEXT_NODE) return node.nodeValue ?? "";
+            if (!(node instanceof Element) || node === own) return "";
+            if (node.matches("input, textarea, select, [contenteditable], [role='textbox']")) {
+              if (node.matches(fieldTerms.wordless)) return "";
+              const held = node.matches("input, textarea, select") ? (node as HTMLInputElement).value : node.textContent;
+              return held?.trim() ? " … " : "";
+            }
+            if (node.matches(fieldTerms.notWords)) return "";
+            const check = (node as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+            if (!first && (node.getAttribute("aria-hidden") === "true" || (check && !check.call(node, { checkVisibilityCSS: true })))) return "";
+            const given = (node.getAttribute("aria-label") ?? "").trim() || (node.matches("img") ? (node.getAttribute("alt") ?? "") : "");
+            const said = given || Array.from(node.childNodes, (child) => spoken(child, own)).join("");
+            return first || getComputedStyle(node).display.startsWith("inline") ? said : ` ${said} `;
+          },
+        ];
         const interactive: Array<{
           tag: string;
           id: string;
           type: string;
           role: string;
           ariaLabel: string;
+          label: string;
           placeholder: string;
           href: string;
           absHref: string;
@@ -1066,16 +1093,18 @@ export async function readDomSummary(
           // See SAFE_FIELD_WORDS and FIELD_TERMS. Loops, not helper
           // functions: see the note on `__name` in src/core/recorder.ts.
           let label = "";
-          if (el.matches(fieldTerms.labelled)) {
-            if (!labelsOf) {
-              labelsOf = new Map();
-              for (const tree of new Set([(scope?.getRootNode() ?? document) as ParentNode, ...shadows])) {
-                for (const one of Array.from(tree.querySelectorAll("label"))) {
-                  if (one.control) labelsOf.set(one.control, [...(labelsOf.get(one.control) ?? []), one]);
-                }
+          if (!labelsOf) {
+            labelsOf = new Map();
+            for (const tree of new Set([(scope?.getRootNode() ?? document) as ParentNode, ...shadows])) {
+              for (const one of Array.from(tree.querySelectorAll("label"))) {
+                if (one.control) labelsOf.set(one.control, [...(labelsOf.get(one.control) ?? []), one]);
               }
             }
-            for (const by of [...(labelsOf.get(el) ?? []), ...(el.ariaLabelledByElements ?? [])]) {
+          }
+          const labels = labelsOf.get(el) ?? [];
+          const namedBy = el.ariaLabelledByElements ?? [];
+          if (el.matches(fieldTerms.labelled)) {
+            for (const by of [...labels, ...namedBy]) {
               const end = label.length + fieldTerms.labelMax;
               const texts = document.createTreeWalker(by, NodeFilter.SHOW_TEXT);
               while (label.length < end && texts.nextNode()) {
@@ -1084,6 +1113,8 @@ export async function readDomSummary(
               label += " ";
             }
           }
+          let spokenLabel = namedBy.map((by) => (by === el ? ariaLabel : spoken(by, el, true))).join(" ").trim();
+          if (!spokenLabel && !ariaLabel.trim()) spokenLabel = labels.map((by) => spoken(by, el, true)).join(" ").trim();
           let namedSensitive = false;
           for (const raw of [
             el.getAttribute("name") ?? "",
@@ -1190,6 +1221,8 @@ export async function readDomSummary(
             type,
             role: el.getAttribute("role") ?? "",
             ariaLabel,
+            // What has a text of its own is known by that.
+            label: fullText && !el.matches(`input, select, textarea, ${EDITABLE}`) ? "" : head(spokenLabel.replace(/\s+/g, " "), fieldTerms.labelMax),
             placeholder,
             href,
             absHref,
@@ -1803,12 +1836,15 @@ function displayHref(raw: string, abs: string, pageUrl: string): string {
 }
 
 function formatControl(c: RawControl, pageUrl: string): string {
+  const named = shownName(c.label ?? "");
+  const label = [c.text, c.ariaLabel, c.placeholder].some((said) => shownName(said) === named) ? "" : named;
   const id = c.id ? (/^[A-Za-z][\w-]*$/.test(c.id) ? `#${c.id}` : `#${quote(c.id)}`) : "";
   const href = c.href ? displayHref(c.href, c.absHref, pageUrl) : "";
   return [
     `<${c.tag}${id}`,
     c.type && c.type !== "submit" ? ` type=${quote(c.type)}` : "",
     c.role ? ` role=${quote(c.role)}` : "",
+    label ? ` label=${quote(label)}` : "",
     c.ariaLabel ? ` aria-label=${quote(c.ariaLabel)}` : "",
     c.placeholder ? ` placeholder=${quote(c.placeholder)}` : "",
     href ? ` href=${quote(href)}` : "",
