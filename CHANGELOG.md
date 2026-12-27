@@ -534,6 +534,15 @@ lists what changes, first of all that steps in words need
   of range, as "so 200 was used". Now only the first, which is true.
 - An `act` step without a key fails before a browser is opened, and when the
   optional component is missing too, one message names both.
+- **A wait that ends without its element says why.** For a selector that
+  matches nothing it advised the `wait_for` step that had just failed, and an
+  element that is on the page but hidden was not told from one that is
+  missing.
+- **The step commands advise in terms of a shell**: the environment or the
+  project's `.env` file, `pixelcheck install`, `--timeout`. They said to
+  restart the MCP client, call the `doctor` tool or raise `timeout_ms`.
+- `pixelcheck tools` lists the whole first sentence of each tool. Eight ended
+  at a colon.
 - **A reply is about one page.** A sign-in form that goes on to the account a
   moment after the click was read while the page changed: the reply of `act`
   could have the address and title of the form and the text of the account.

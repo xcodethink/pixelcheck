@@ -70,6 +70,7 @@ no use to that reader or is in the reply already:
 | `steps[].cost_usd` | `act` | when the call's `cost_usd` is 0 |
 | `schema_used`, `instruction_used`, `selector_used` | `extract` | always: the call gave them |
 | `diagnostics.visual` | `judge`, and `judge` in each side of a comparison | always: it holds the scores and findings of the result in a second form. `diagnostics` goes too when nothing else is in it |
+| the entries of `criteria` | `judge`, `compare` | when you judged, since the first reply listed them, and when the call failed: the list is `[]`. After a call to a model it is whole |
 | `findings_by_dimension` | `diagnose` | always: each finding names its `dimension` |
 | `url_input`, `url_final`, `title`, `screenshot`, `page_problem`, `may_still_be_loading`, `rubrics`, `criteria`, `model` | `judge` in each side of a comparison | when the side, or the comparison, says the same |
 
@@ -494,8 +495,8 @@ When no model is to judge (no `ANTHROPIC_API_KEY`, `judge_by: "caller"`, or
 
 The second call, with `judgement_id` and `answer`, replies with the tool's
 own result: `model` is `"caller"` (`engine` for `extract`) and `cost_usd` is
-0. It leaves out the page's text and measurements, which the first reply had
-and the result's file keeps. An answer that cannot be used is an MCP error
+0. It leaves out the criteria and the page's text and measurements, which the
+first reply had and the result's file keeps. An answer that cannot be used is an MCP error
 that names each problem; a second answer to the same judgement gets the first
 result again.
 
