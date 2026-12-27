@@ -9,7 +9,7 @@
  * the rules that no shortening may lose.
  */
 import { CONSOLE_ERRORS_KEPT } from "../core/console-errors.js";
-import { DEFAULT_MODELS } from "../core/models.js";
+import { DEFAULT_MODELS, DEFAULT_STAGEHAND_MODEL } from "../core/models.js";
 import { NETWORK_PROFILE_PARAM } from "./helpers.js";
 
 type Schema = Record<string, unknown>;
@@ -75,7 +75,7 @@ export function undescribedArgs<T extends Schema>(args: T): { [K in keyof T]: Sc
 export const HEADLESS_ARG = { type: "boolean", description: "false needs `pixelcheck install --headed`." } as const;
 
 /** The model that judges. */
-export const MODEL_ARG = { type: "string", description: `One whose price PixelCheck knows. Default ${DEFAULT_MODELS.critic}.` } as const;
+export const MODEL_ARG = { type: "string", description: `One whose price PixelCheck knows. Default ${DEFAULT_MODELS.critic}; \`extract\`: ${DEFAULT_STAGEHAND_MODEL}.` } as const;
 
 /** A page that is not opened again, for `judge` and each side of `compare`. */
 export const CAPTURE_ARG = {

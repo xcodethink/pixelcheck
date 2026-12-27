@@ -573,7 +573,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
           });
           costUsd += noteResult.costUsd;
           if (noteResult.text.length === 0) {
-            throw new Error("the vision model returned an empty answer");
+            throw new Error(noteResult.noAnswer ?? "the vision model returned an empty answer");
           }
           note = noteResult.text;
         } catch (err) {
@@ -761,7 +761,7 @@ async function synthesizeNote(args: {
   goal: string;
   model: string;
   callVisionImpl: typeof callVision;
-}): Promise<{ text: string; costUsd: number }> {
+}): Promise<{ text: string; noAnswer?: string; costUsd: number }> {
   const compressed = await compressForVisionMulti(args.buf);
   const multiImage = compressed.length > 1;
   const resp: VisionResponse = await args.callVisionImpl({
@@ -775,7 +775,7 @@ async function synthesizeNote(args: {
     })),
     maxTokens: 512,
   });
-  return { text: resp.text.trim(), costUsd: resp.costUsd };
+  return { text: resp.text.trim(), noAnswer: resp.noAnswer, costUsd: resp.costUsd };
 }
 
 /**

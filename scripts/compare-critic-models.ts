@@ -37,8 +37,8 @@ import { runCalibration } from "../src/calibration/runner.js";
 import type { CalibrationReport } from "../src/calibration/types.js";
 import { DEFAULT_MODELS } from "../src/core/models.js";
 
-/** The default critic, and the model to compare it with. */
-const MODELS_TO_COMPARE = [DEFAULT_MODELS.critic, "claude-sonnet-5"];
+/** The default critic, and the one before it, which the calibration baseline was recorded with. */
+const MODELS_TO_COMPARE = [DEFAULT_MODELS.critic, "claude-sonnet-4-6"];
 const DEFAULT_TRIALS = 3;
 
 interface Cell {

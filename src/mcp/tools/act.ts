@@ -25,6 +25,7 @@ import { checkTargets, type DragEnd, type ElementTarget, type FindBy, type Possi
 import type { OptionChoice } from "../../core/page-operations.js";
 import type { WaitFor } from "../../core/primitives/see.js";
 import { checkSaveTest, savedTestText, type SaveTest } from "../../core/codegen/save-test.js";
+import { DEFAULT_MODELS } from "../../core/models.js";
 import { checkUploads, MAX_UPLOAD_FILES } from "../../core/upload-guard.js";
 import { ActResultSchema } from "../../core/result-schema.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
@@ -462,6 +463,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
       args.engine === "playwright" || args.engine === "stagehand"
         ? args.engine
         : undefined,
+    criticModel: DEFAULT_MODELS.critic,
   };
 
   const { result, notices } = await runInPlace("act", args, url, (place) => act({ ...opts, ...simulated, ...place }));

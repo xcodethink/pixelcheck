@@ -25,6 +25,7 @@ import { callVision, type VisionRequest, type VisionResponse } from "./llm.js";
 import { getAnthropicClient } from "./llm.js";
 import { chargedCall } from "./charged-call.js";
 import { BudgetExceededError } from "./cost-guard.js";
+import { answerText } from "./model-request.js";
 import { DEFAULT_MODELS } from "./models.js";
 import { getLogger } from "./logger.js";
 import { CallCancelledError, callScopedFetch, throwIfCallCancelled } from "./call-scope.js";
@@ -133,10 +134,7 @@ export class AnthropicProvider implements LLMProvider {
       (request) => client.messages.create(request),
     );
 
-    const text = response.content
-      .filter((b) => b.type === "text")
-      .map((b) => (b as { type: "text"; text: string }).text)
-      .join("\n");
+    const text = answerText(response);
 
     return {
       text,

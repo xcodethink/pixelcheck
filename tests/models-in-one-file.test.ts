@@ -5,12 +5,16 @@
  * help texts included, so moving to a newer model meant finding all of them,
  * and a missed one kept calling, or naming, the old model.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { DEFAULT_MODELS, DEFAULT_STAGEHAND_MODEL, MODEL_PRICES, modelLabel } from "../src/core/models.js";
 import { ProjectConfigSchema } from "../src/core/types.js";
+
+vi.mock("../src/core/primitives/act.js", () => ({ act: vi.fn(async () => ({ ok: true })) }));
+import { act } from "../src/core/primitives/act.js";
+import { actTool } from "../src/mcp/tools/act.js";
 
 const REPO = path.resolve(__dirname, "..");
 const HOME = "src/core/models.ts";
@@ -80,6 +84,11 @@ describe("model names", () => {
     // The same when the section is there and names only one of them.
     const partly = ProjectConfigSchema.parse({ project_name: "p", base_url: "https://example.com", models: { critic: "mine" } }).models;
     expect(partly).toEqual({ ...DEFAULT_MODELS, critic: "mine" });
+  });
+
+  it("reach a question in an act call, whatever the primitive's own default is", async () => {
+    await actTool.handler({ url: "https://example.com/", steps: [{ type: "note", goal: "Is it open?" }] });
+    expect(vi.mocked(act).mock.lastCall![0].criticModel).toBe(DEFAULT_MODELS.critic);
   });
 
   it("read as a name with a version", () => {

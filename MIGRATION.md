@@ -48,6 +48,25 @@ breaking changes only land in major version bumps.
   project.** A folder elsewhere is refused unless `PIXELCHECK_SCENARIO_DIRS`
   names it in the MCP server's environment. `list_scenarios` and
   `list_personas` count the files that do not load instead of naming them.
+- **New default models.** They are used only with an API key and only where you
+  name no model. To keep those of 4.x, write them in `config.yaml`:
+
+  ```yaml
+  models:
+    critic: claude-sonnet-4-6
+    computer_use: claude-opus-4-6
+    planner: claude-opus-4-6
+    navigator: claude-sonnet-4-6
+    replan: claude-sonnet-4-6
+    navigator_economy: claude-haiku-4-5-20251001
+  ```
+
+  In an MCP call, pass `model: "claude-sonnet-4-6"` to `judge`, `compare` or
+  `diagnose`; for `pixelcheck calibrate`, `--model`. Scores of two models are
+  not the same scale: compare a page's score only with scores the same model
+  gave, and record a calibration baseline again after the change. A
+  conversation passed to the library's `chat` can no longer end with an
+  `assistant` message, which the new models refuse.
 - **Natural-language steps need one more command.** Stagehand, which carries
   them out, is no longer installed with PixelCheck. If you use any of these,
   run `pixelcheck install agent` once per machine, and once per CI job before

@@ -16,12 +16,17 @@ import { callSignal } from "./call-scope.js";
 import { BudgetExceededError, getCostGuard, type PlannedCall } from "./cost-guard.js";
 import { reportSpent } from "./jobs/progress.js";
 import { estimateCost } from "./llm.js";
+import { shapedForModel } from "./model-request.js";
 import { asTokenCount } from "./token-count.js";
 
 /** The largest number of tokens the API counts for one image, on any model (checked 2026-12-26). */
 const IMAGE_TOKENS = 4_784;
-/** What the API adds to a request with tools, beyond their definitions. */
-const TOOL_USE_TOKENS = 1_500;
+/**
+ * What the API adds to a request with tools, beyond the definitions in it.
+ * The computer toolset is one short entry that stands for 17 definitions of
+ * about 4,600 tokens (checked 2026-12-27).
+ */
+const TOOL_USE_TOKENS = 6_000;
 
 /** At most this many tokens in `text`: two characters of ASCII a token, two tokens for any other. */
 function textTokens(text: string): number {
@@ -112,18 +117,20 @@ function usageOf(response: { usage?: Partial<TokenUsage> | null }, planned: Plan
 }
 
 /**
- * Send `request` with `send` under the cost guard, and charge what the
- * response says it used. `onUsage` gets that before it is recorded, for a
- * caller whose own total must hold the call whatever happens next.
+ * Send `request`, shaped for its model, with `send` under the cost guard, and
+ * charge what the response says it used. `onUsage` gets that before it is
+ * recorded, for a caller whose own total must hold the call whatever happens
+ * next.
  */
 export async function chargedCall<Q extends CostedRequest, R extends { usage: TokenUsage }>(
   request: Q,
   send: (request: Q) => Promise<R>,
   onUsage?: (usage: TokenUsage) => void,
 ): Promise<{ response: R; usage: TokenUsage; costUsd: number }> {
-  const planned = mostItCanUse(request);
+  const shaped = shapedForModel(request);
+  const planned = mostItCanUse(shaped);
   return withBudgetHeld(planned, async () => {
-    const response = await send(request);
+    const response = await send(shaped);
     const usage = usageOf(response, planned);
     onUsage?.(usage);
     const costUsd = chargeCompleted(request.model, usage.input_tokens, usage.output_tokens);

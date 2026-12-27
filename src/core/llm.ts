@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { callScopedFetch } from "./call-scope.js";
 import { chargedCall } from "./charged-call.js";
 import { getLogger } from "./logger.js";
+import { answerText, whyNoAnswer } from "./model-request.js";
 import { MODEL_PRICES } from "./models.js";
 import { asTokenCount } from "./token-count.js";
 
@@ -73,7 +74,10 @@ export interface VisionRequest {
 }
 
 export interface VisionResponse {
+  /** The model's answer; empty when `noAnswer` is set. */
   text: string;
+  /** Why there is no answer, as a sentence: the model declined, or ran out of room. */
+  noAnswer?: string;
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
@@ -129,13 +133,10 @@ export async function callVision(req: VisionRequest): Promise<VisionResponse> {
     (request) => c.messages.create(request),
   );
 
-  const text = response.content
-    .filter((b): b is Anthropic.Messages.TextBlock => b.type === "text")
-    .map((b) => b.text)
-    .join("\n");
-
+  const noAnswer = whyNoAnswer(response);
   return {
-    text,
+    text: noAnswer ? "" : answerText(response),
+    ...(noAnswer ? { noAnswer } : {}),
     inputTokens: usage.input_tokens,
     outputTokens: usage.output_tokens,
     costUsd,

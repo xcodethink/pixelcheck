@@ -741,6 +741,8 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
     });
     costUsd += resp.costUsd;
 
+    if (resp.noAnswer) throw new Error(`The vision model gave no diagnosis. ${resp.noAnswer}`);
+
     // A reply that cannot be read, or that has no list of findings, says
     // nothing about the page: the diagnosis failed. Scoring it would rate
     // every dimension "passes" and the page 100.

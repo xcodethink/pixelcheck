@@ -567,6 +567,19 @@ describe("judge — schema field plumbing via _see + _callVision", () => {
     expect(r.model).toBe("claude-haiku-4-5-20251001");
   });
 
+  it("fails with the reason and the cost when the model gives no answer", async () => {
+    const r = await judge({
+      url: "https://example.com",
+      artifactsRoot: workspace,
+      _see: fakeSee({ screenshot_path: path.join(workspace, "ss.png") }),
+      _callVision: async () => ({ ...(await visionStub("", 0.003)()), noAnswer: "The model declined this request." }),
+    });
+    expect(r).toMatchObject({ status: "error", verdicts: [], findings: [] });
+    expect(r.error).toMatch(/gave no judgment\. The model declined/);
+    expect(r.error).not.toMatch(/judge prompt/);
+    expect(r.cost_usd).toBeGreaterThanOrEqual(0.003);
+  });
+
   it("vision returns malformed JSON → status error, no verdicts, no finding about the page", async () => {
     const screenshotPath = path.join(workspace, "ss.png");
     const r = await judge({

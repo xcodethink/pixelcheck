@@ -249,6 +249,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The default models are of the current generation.** With an API key, and
+  no model named by you, `claude-sonnet-5-6` now judges, scores, compares,
+  diagnoses and chooses the next action, `claude-opus-5-6` plans and does
+  computer use on critical steps, and `claude-haiku-5-5` does the economy
+  tier. They think before they answer, so a request gives them room for it,
+  and PixelCheck asks them for low effort. Natural-language steps and
+  `extract` stay on `claude-sonnet-4-6`, because the installed Stagehand does
+  not list `claude-sonnet-5-6`. A model you name in `config.yaml`, on the
+  command line or in a call is used as before. See
+  [MIGRATION.md](MIGRATION.md) for how to keep the old ones.
 - **`audit_url`, `explore_url` and `diagnose` with an API key can reply before
   they are done**, after 45 seconds, with `status: "running"` and a `job_id`.
   A script that calls them must ask `job_status` for the result, or pass
@@ -402,6 +412,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A model that declines a request is reported as that.** The reason and its
+  category are now in the error. Before, a computer-use step passed without
+  having done its task, `compare` called the two pages a tie, and other
+  tools said that the reply broke the format. The same goes for a reply cut
+  off before its first word. The cost of the call is counted as before.
+- **Computer use works with the models that need the computer toolset** (Opus,
+  Sonnet and Haiku 5.5 and later, Fable and Mythos 5.2). They refused the
+  tool PixelCheck sent. With every model, a drag now ends where the model
+  says, a click with two modifier keys holds both, and keys such as `alt+Tab`
+  and `BackSpace` are known.
 - A key that closes the tab it was sent to counts as done, as a click did.
   The step failed with "The browser closed during the call".
 - **PDF reports no longer claim an accuracy that was not measured.** The

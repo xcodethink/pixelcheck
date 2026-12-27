@@ -330,6 +330,20 @@ describe("see — note synthesis", () => {
     expect(r.cost_usd).toBeCloseTo(0.0042, 6);
   });
 
+  it("says why when the model gives no answer to the goal, and keeps the cost", async () => {
+    const r = await see({
+      url: "https://x/",
+      goal: "Is there a Sign Up button visible?",
+      artifactsRoot: workspace,
+      _open: fakeOpen({}),
+      _callVision: async () => ({ text: "", noAnswer: "The model declined this request.", inputTokens: 9, outputTokens: 0, costUsd: 0.0042 }),
+    });
+    expect(r.status).toBe("error");
+    expect(r.note).toBeNull();
+    expect(r.error).toMatch(/The model declined this request/);
+    expect(r.cost_usd).toBeCloseTo(0.0042, 6);
+  });
+
   it("keeps only the visual state and key elements the result contract allows", async () => {
     const link = (n: number) => ({ label: `Link ${n}`, type: "link", region: "bottom-center", obscured: false });
     const r = await see({

@@ -29,7 +29,7 @@ on:
       model:
         description: "Model id to measure"
         required: false
-        default: "claude-sonnet-4-6"
+        default: "claude-sonnet-5-6"
       trials:
         description: "Trials per case (1 is a coin flip, not a rate)"
         required: false
@@ -68,7 +68,7 @@ jobs:
       - name: Measure
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          MODEL: ${{ inputs.model || 'claude-sonnet-4-6' }}
+          MODEL: ${{ inputs.model || 'claude-sonnet-5-6' }}
           TRIALS: ${{ inputs.trials || '3' }}
         run: |
           # Both are typed in by hand. They reach the shell as variables,

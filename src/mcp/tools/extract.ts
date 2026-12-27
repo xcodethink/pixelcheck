@@ -71,8 +71,8 @@ const inputSchema = {
         'JSON Schema of the data, root type "object". Read: type, properties, required, items, enum, description, nullable; oneOf, anyOf, allOf, not, $ref and const are refused. Without it `data` is {extraction: string}, by `instruction`.',
       additionalProperties: true,
     },
-    instruction: { type: "string", description: "What to find, in words. Default: made from the schema's top-level fields." },
-    selector: { type: "string", description: "Read only this part of the page, e.g. `main`." },
+    instruction: { type: "string", description: "What to find, in words. Default: from the schema's top-level fields." },
+    selector: { type: "string", description: "Read only this part, e.g. `main`." },
     ...undescribedArgs({ ...JUDGEMENT_ARGS, model: MODEL_ARG }),
     ...undescribedArgs({ ...VIEWER_ARGS, ...LOADING_ARGS, ...CONTENT_ARGS, ...CACHE_ARGS }),
     headless: HEADLESS_ARG,
@@ -161,7 +161,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
 export const extractTool: ToolDefinition<ToolContent> = {
   name: "extract",
   description:
-    "Pull data from a page into the shape of a JSON Schema you give. No API key: you find the data. The reply (status awaiting_judgement) has the page's visible text with its links, and an answer_format; use the text directly, or call again with judgement_id and answer to have the data checked against your schema and saved. With ANTHROPIC_API_KEY, and `pixelcheck install agent`, a model does it, and the reply holds `data`." +
+    "Pull data from a page into the shape of a JSON Schema you give. No API key: you find the data. The reply (status awaiting_judgement) has the page's visible text with its links, and an answer_format; use the text directly, or call again with judgement_id and answer to have it checked against your schema and saved. With ANTHROPIC_API_KEY, and `pixelcheck install agent`, a model does it, and the reply holds `data`." +
     DESCRIBED_IN("see", "judge"),
   kind: "primitive",
   resultSchema: "ExtractResult",
