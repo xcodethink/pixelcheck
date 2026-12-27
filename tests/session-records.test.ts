@@ -32,8 +32,17 @@ beforeEach(() => {
   records = new SessionRecords(dir, () => clock);
 });
 
-afterEach(() => {
-  for (const child of started.splice(0)) child.kill("SIGKILL");
+afterEach(async () => {
+  for (const child of started.splice(0)) {
+    // Its whole group: the helper in it outlives a stand-in that was ended alone.
+    if (POSIX) {
+      try {
+        process.kill(-child.pid!, "SIGKILL");
+      } catch {
+        // No process of the group is left.
+      }
+    } else if (child.exitCode === null && child.signalCode === null) await killTree(child.pid!);
+  }
   fs.rmSync(path.dirname(dir), { recursive: true, force: true });
 });
 
