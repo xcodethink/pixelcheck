@@ -388,7 +388,7 @@ function jsonSchemaToZodInner(
   for (const key of Object.keys(schema)) {
     if (UNSUPPORTED_KEYWORDS.has(key)) {
       throw new Error(
-        `extract: unsupported JSON Schema keyword "${key}" at ${path || "<root>"} — extract supports a subset (type / properties / required / items / enum / description / nullable). Replace or remove it.`,
+        `extract: unsupported JSON Schema keyword "${key}" at ${path || "<root>"}. Replace or remove it.\nextract supports a subset: type, properties, required, items, enum, description, nullable.`,
       );
     }
   }

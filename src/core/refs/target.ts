@@ -301,7 +301,7 @@ function refuseOutside(innermost: Frame | null | undefined, shown: string, mayWo
     if (url === "" || mayWorkIn(url)) continue;
     const site = URL.canParse(url) ? new URL(url).host : url;
     throw new TargetError(
-      `${shown} is in a frame of ${clipText(site, 60)}, which is not one of the session's \`sites\`: it can be looked at, not used. Nothing was done. To use it, open a session with that site in \`sites\`.`,
+      `${shown} is in a frame of ${clipText(site, 60)}, which is not one of the session's \`sites\`: it can be looked at, not used.\nNothing was done. To use it, open a session with that site in \`sites\`.`,
     );
   }
 }

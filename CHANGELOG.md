@@ -476,6 +476,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "were not evaluated" and exited 1. They are now judged by their steps. A run
   that should have a score and got none still exits 1, and `--min-score` is
   not met by a run that gives no score (exit code 3).
+- **PixelCheck's own error messages arrive whole.** The first line of an error
+  is kept to 200 characters, and eight messages were longer and lost their
+  end, which said what to do: for a folder that is not read, the setting that
+  allows it.
 - **A `custom` step finds its file.** A relative `handler` was looked up in
   PixelCheck's own folder, so the example in the guide could not work. It is
   now seen from the folder of the scenario file. An absolute path works on

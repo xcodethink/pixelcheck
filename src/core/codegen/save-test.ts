@@ -42,7 +42,7 @@ const NAME_MAX_CHARS = 200;
 export function checkSaveTest(save: SaveTest, steps: readonly ActStep[]): void {
   if (save.beginsWithStep && steps[0]?.type !== "goto") {
     throw new TestFileError(
-      "This call goes on with a page that is open already, and a test begins in an empty browser, so it could not get there. Nothing was run. " +
+      "This call goes on with a page that is open already, and a test begins in an empty browser, so it could not get there. Nothing was run.\n" +
         "Go through the whole flow again in one call: pass `url`, or begin with a goto step, and `save_test`.",
     );
   }

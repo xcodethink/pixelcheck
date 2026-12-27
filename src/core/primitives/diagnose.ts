@@ -765,7 +765,7 @@ async function computeDiagnose(opts: DiagnoseOptions): Promise<DiagnoseResult> {
     const { findings, dropped, executiveSummary } = parseDiagnoseRawJson(parsed, subject.diagnostics);
     if (listed.length > 0 && findings.length === 0) {
       throw new Error(
-        `None of the ${listed.length} findings in the vision model's reply could be used. A finding is dropped when it lacks a valid severity, dimension, title or description, when a finding above low severity cites no evidence the page's diagnostics contain, or when it names a dimension that was not checked. Re-run with cache_bust=true.`,
+        `None of the ${listed.length} findings in the vision model's reply could be used. Re-run with cache_bust=true.\nA finding is dropped when it lacks a valid severity, dimension, title or description, when a finding above low severity cites no evidence the page's diagnostics contain, or when it names a dimension that was not checked.`,
       );
     }
     judged = {

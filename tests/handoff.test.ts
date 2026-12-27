@@ -519,7 +519,7 @@ describe("a session without a window", () => {
     });
     await r.run({ name: "shop", tool: "act", options: SAVED }, visit);
     await expect(r.handOver("shop")).rejects.toThrow(
-      "Session shop could not be opened again with a window, and is closed now. Its sign-ins are kept in the profile work: a call with a url opens it again without a window.\nDetail: no window here",
+      "Session shop could not be opened again with a window, and is closed now.\nIts sign-ins are kept in the profile work: a call with a url opens it again without a window.\nDetail: no window here",
     );
     const next = await r.run({ name: "shop", tool: "see" }, nothing);
     expect(next.settings).toMatchObject({ headless: true, ...SAVED });

@@ -110,7 +110,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
   const zoom = parseZoom(args.zoom);
   if (args.refs === true && args.session === undefined) {
     throw new Error(
-      "Invalid arguments: `refs` needs a `session`. A call without one closes its browser, and the numbers would stand for nothing. Fix the call; sending it again unchanged fails the same way.",
+      "Invalid arguments: `refs` needs a `session`. A call without one closes its browser, and the numbers would stand for nothing.\nFix the call; sending it again unchanged fails the same way.",
     );
   }
 
