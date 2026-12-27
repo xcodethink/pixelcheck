@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const CLI = path.resolve(import.meta.dirname, "../dist/bin.js");
@@ -23,9 +23,14 @@ afterAll(() => {
 });
 
 function pixelcheck(...args: string[]): { status: number | null; stdout: string; stderr: string } {
+  return pixelcheckGiven("", ...args);
+}
+
+/** The same, with `input` on its standard input. */
+function pixelcheckGiven(input: string, ...args: string[]): { status: number | null; stdout: string; stderr: string } {
   const env = { ...process.env, PIXELCHECK_HOME: path.join(dir, "home"), NO_COLOR: "1", FORCE_COLOR: "0" } as NodeJS.ProcessEnv;
   delete env.ANTHROPIC_API_KEY;
-  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env, encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
+  const { status, stdout, stderr } = spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env, encoding: "utf8", timeout: SPAWN_TIMEOUT_MS, input });
   return { status, stdout, stderr };
 }
 
@@ -134,5 +139,33 @@ describe("`explain` without a report named", { timeout: SPAWN_TIMEOUT_MS }, () =
     expect(status).toBe(0);
     const explored = save("mcp-explore/2026-01-03_120000_caller", 3);
     expect(JSON.parse(pixelcheck("explain", "localization", "--json").stdout)).toMatchObject({ report: explored, run_id: "2026-01-03_120000_caller" });
+  });
+});
+
+describe("the wizard with answers through a pipe", { timeout: SPAWN_TIMEOUT_MS }, () => {
+  const read = (...file: string[]) => fs.readFileSync(path.join(dir, ...file), "utf8");
+
+  it("takes one line for each question, in order, and the default for an empty one", () => {
+    // The last line has no line break, as with `printf`.
+    const { status, stdout } = pixelcheckGiven("piped\nMy shop\nhttps://shop.example\nn\nn", "init");
+    expect(status, stdout).toBe(0);
+    expect(parse(read("piped", "config.yaml"))).toMatchObject({ project_name: "My shop", base_url: "https://shop.example" });
+    expect(fs.readdirSync(path.join(dir, "piped", "scenarios"))).toEqual(["00-smoke.yaml"]);
+    expect(stdout).toContain("Project name [piped]: My shop\n");
+
+    expect(pixelcheckGiven("piped-too\r\n\r\n\r\ny\r\nn\r\n", "init").status).toBe(0);
+    expect(parse(read("piped-too", "config.yaml"))).toMatchObject({ project_name: "piped-too", base_url: "http://localhost:3000" });
+    expect(fs.readdirSync(path.join(dir, "piped-too", "scenarios"))).toEqual(["00-smoke.yaml", "homepage-smoke.yaml"]);
+  });
+
+  it("writes nothing when they end too early, and says which one is missing", () => {
+    for (const [input, missing] of [["", "Project directory"], ["half\nHalf\n", "Base URL"]] as const) {
+      const { status, stderr } = pixelcheckGiven(input, "init");
+      expect(stderr).toMatch(new RegExp(`^No answer to "${missing}[^"]*", so nothing was written\\. `));
+      expect(stderr).toContain("pixelcheck init <dir> --name <name> --url <url>");
+      expect(status).toBe(1);
+    }
+    expect(fs.existsSync(path.join(dir, "half"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, "config.yaml"))).toBe(false);
   });
 });

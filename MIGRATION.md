@@ -100,6 +100,9 @@ do but update and restart the client. What follows matters if you
   had started, even if the units that ran passed. A job that relied on 0
   there has to raise `--budget` (or `budget_usd`), or choose fewer units with
   `--scenario` or `--persona`.
+- **`pixelcheck init` without a folder exits with 1 when its input ends before
+  the last question.** It wrote nothing before either, but exited with 0. In a
+  script, give the folder: `pixelcheck init <dir> --name <name> --url <url>`.
 - **`pixelcheck doctor` exits with 0 without an API key.** A missing key was a
   failure before. A script that used the exit code to look for the key has to
   look at the variable itself.

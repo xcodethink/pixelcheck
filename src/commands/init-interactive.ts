@@ -18,6 +18,8 @@
  *   4. Offers a second scenario (homepage-smoke.yaml)
  *   5. Optionally runs the quick checks of `pixelcheck doctor` at the end
  *
+ * The answers may also come through a pipe, one line for each question.
+ *
  * The wizard delegates to the same scaffolding logic the non-interactive
  * `init <dir>` already uses — see `scaffoldProject()`.
  */
@@ -46,19 +48,37 @@ export interface InitInteractiveOptions {
 }
 
 /**
- * Default prompt using readline. Returns the trimmed answer; falls back
- * to the supplied default if the user just hits enter.
+ * A prompt that returns the trimmed answer, or the default for an empty one.
+ * Lines that arrive before their question (piped or pasted) are kept for it,
+ * which `rl.question` does not do. When the input ends, or on Ctrl+C, the
+ * open question throws.
  */
-async function readlinePrompt(
+function readlinePrompt(
   rl: readline.Interface,
-  question: string,
-  defaultAnswer?: string,
-): Promise<string> {
-  const suffix = defaultAnswer !== undefined ? ` [${defaultAnswer}]` : "";
-  const raw = await rl.question(`${question}${suffix}: `);
-  const trimmed = raw.trim();
-  if (trimmed === "" && defaultAnswer !== undefined) return defaultAnswer;
-  return trimmed;
+): NonNullable<InitInteractiveOptions["promptFn"]> {
+  const lines = rl[Symbol.asyncIterator]();
+  let closed = false;
+  rl.once("close", () => (closed = true));
+  return async (question, defaultAnswer) => {
+    const text = `${question}${defaultAnswer !== undefined ? ` [${defaultAnswer}]` : ""}: `;
+    if (closed) {
+      output.write(text);
+    } else {
+      rl.setPrompt(text);
+      rl.prompt();
+    }
+    const line = await lines.next();
+    if (line.done) {
+      output.write("\n");
+      throw new Error(
+        `No answer to "${question}", so nothing was written. ` +
+          "To set up a project without questions: pixelcheck init <dir> --name <name> --url <url>",
+      );
+    }
+    // A terminal shows what is typed; a pipe does not.
+    if (!input.isTTY) output.write(`${line.value}\n`);
+    return line.value.trim() || (defaultAnswer ?? "");
+  };
 }
 
 /**
@@ -81,8 +101,8 @@ export async function runInitInteractive(
   if (opts.promptFn) {
     promptOnce = opts.promptFn;
   } else {
-    rl = readline.createInterface({ input, output });
-    promptOnce = (q, d) => readlinePrompt(rl!, q, d);
+    rl = readline.createInterface({ input, output, terminal: Boolean(input.isTTY && output.isTTY) });
+    promptOnce = readlinePrompt(rl);
   }
 
   try {

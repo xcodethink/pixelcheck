@@ -525,6 +525,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   needs no such folder, as before.
 - **An unknown command is called that.** `pixelcheck doktor` reported "too many
   arguments for 'run'"; it now asks whether you meant `doctor`.
+- **The `pixelcheck init` wizard uses every answer piped into it.** It took the
+  first line, lost the others, wrote nothing and exited 0. It now takes one
+  line for each question; an empty line means the default. When the input ends
+  before the last question, and on Ctrl+C, it says which answer is missing,
+  writes nothing and exits 1.
 - **`pixelcheck init` and `doctor` say what they did.** The wizard names both
   scenario files it writes. Its closing check starts no browser, says so, and
   no longer calls the MCP tools ready. In the folder above a project,
