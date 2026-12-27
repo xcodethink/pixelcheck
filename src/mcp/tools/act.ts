@@ -21,6 +21,7 @@ import {
   type ActStep,
 } from "../../core/primitives/act.js";
 import type { DialogAnswer } from "../../core/dialogs.js";
+import { checkTargets, type DragEnd, type ElementTarget, type FindBy, type PossibleTarget } from "../../core/refs/target.js";
 import type { OptionChoice } from "../../core/page-operations.js";
 import type { WaitFor } from "../../core/primitives/see.js";
 import { checkSaveTest, savedTestText, type SaveTest } from "../../core/codegen/save-test.js";
@@ -83,6 +84,17 @@ export const stepShape = {
       description:
         "[click/fill/fill_secret/hover/select/upload/wait_for/scroll] CSS selector. [press] Optional — if absent, key is sent to the page-level keyboard.",
     },
+    find: {
+      type: "object",
+      properties: { role: { type: "string" }, name: { type: "string" } },
+      required: ["role"],
+      description:
+        "[click/fill/fill_secret/press/hover/select/upload/scroll] Instead of selector: the element's role and name, e.g. {role: 'button', name: 'Save'}. Fails with a list when several fit.",
+    },
+    ref: {
+      type: "string",
+      description: "[click/fill/fill_secret/press/hover/select/upload/scroll] Instead of selector, in a `session`: its number in see's last refs.list, e.g. 'e8'.",
+    },
     value: {
       ...ONE_OR_SEVERAL("string"),
       description: "[fill] Value to type into the input. [select] The option's value attribute.",
@@ -121,8 +133,8 @@ export const stepShape = {
       maxItems: MAX_UPLOAD_FILES,
       description: "[upload] Paths of files in the project folder.",
     },
-    from: { type: "string", description: "[drag] Selector of what to drag." },
-    to: { type: "string", description: "[drag] Selector of where to drop it." },
+    from: { type: ["string", "object"], description: "[drag] What to drag: a selector, {ref} or {find}." },
+    to: { type: ["string", "object"], description: "[drag] Where to drop it." },
     do: {
       type: "string",
       enum: ["list", "switch", "close"],
@@ -320,7 +332,30 @@ function tabNumber(s: Record<string, unknown>, i: number): number | undefined {
   throw new Error(`steps[${i}].index must be the number of a tab, from 0`);
 }
 
+/** How a step, or one end of a drag, names its element. That it does so in one way is checked with the whole list ({@link checkTargets}). */
+function target(s: Record<string, unknown>, at: string): PossibleTarget {
+  // Some callers fill in every field: an empty one says nothing.
+  const given = (value: unknown): boolean => value !== undefined && value !== null && value !== "";
+  return {
+    ...(given(s.selector) ? { selector: requireString(s.selector, `${at}.selector`) } : {}),
+    ...(given(s.ref) ? { ref: requireString(s.ref, `${at}.ref`) } : {}),
+    ...(given(s.find) ? { find: findBy(s.find, `${at}.find`) } : {}),
+  };
+}
+
+function findBy(value: unknown, at: string): FindBy {
+  const find = asObject(value);
+  if (!find) throw new Error(`${at} must be an object such as {"role": "button", "name": "Save"}`);
+  return { role: requireString(find.role, `${at}.role`), ...(find.name !== undefined && find.name !== null ? { name: requireString(find.name, `${at}.name`) } : {}) };
+}
+
+function dragEnd(value: unknown, at: string): DragEnd {
+  const end = asObject(value);
+  return end ? (target(end, at) as Exclude<DragEnd, string>) : requireString(value, at);
+}
+
 function coerceStep(s: Record<string, unknown>, i: number): ActStep {
+  const on = (): ElementTarget => target(s, `steps[${i}]`) as ElementTarget;
   const t = s.type as string;
   switch (t) {
     case "goto":
@@ -333,13 +368,13 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
     case "click":
       return {
         type: "click",
-        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...on(),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "fill":
       return {
         type: "fill",
-        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...on(),
         value: requireString(s.value, `steps[${i}].value`),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
@@ -347,7 +382,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
       if (s.field !== undefined && s.field !== "password" && s.field !== "username") throw new Error(`steps[${i}].field must be "password" or "username"`);
       return {
         type: "fill_secret",
-        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...on(),
         secret: requireString(s.secret, `steps[${i}].secret`),
         field: s.field ?? "password",
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
@@ -356,19 +391,19 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
       return {
         type: "press",
         key: requireString(s.key, `steps[${i}].key`),
-        selector: typeof s.selector === "string" ? s.selector : undefined,
+        ...target(s, `steps[${i}]`),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "hover":
       return {
         type: "hover",
-        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...on(),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "select":
       return {
         type: "select",
-        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...on(),
         ...optionChoice(s, i),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
@@ -379,7 +414,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
       }
       return {
         type: "upload",
-        selector: requireString(s.selector, `steps[${i}].selector`),
+        ...on(),
         files,
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
@@ -387,8 +422,8 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
     case "drag":
       return {
         type: "drag",
-        from: requireString(s.from, `steps[${i}].from`),
-        to: requireString(s.to, `steps[${i}].to`),
+        from: dragEnd(s.from, `steps[${i}].from`),
+        to: dragEnd(s.to, `steps[${i}].to`),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "tab":
@@ -418,7 +453,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
     case "scroll":
       return {
         type: "scroll",
-        selector: typeof s.selector === "string" ? s.selector : undefined,
+        ...target(s, `steps[${i}]`),
         delta_y: typeof s.delta_y === "number" ? s.delta_y : undefined,
         to_bottom: typeof s.to_bottom === "boolean" ? s.to_bottom : undefined,
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
@@ -459,6 +494,7 @@ function saveTestArg(args: Record<string, unknown>, url: string | undefined): Sa
 async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolContent>> {
   const url = await urlArg(args);
   const steps = coerceSteps(args.steps);
+  checkTargets(steps, { inSession: sessionArg(args) !== undefined });
   const simulated = simulationArgs(args);
   // What a step may not open or send is refused before anything has run.
   const { assertSafeUrlResolved } = await import("../../core/url-guard.js");

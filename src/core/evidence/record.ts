@@ -165,6 +165,7 @@ function endOf(page: string, opened: EvidenceStep["opened"]): string {
 /** Go through the steps of a call from page to page: what was done where, and which picture is of what. */
 function walk(
   steps: readonly unknown[],
+  worksOn: RecordedCall["worksOn"],
   results: NonNullable<EvidenceResult["steps"]>,
   start: string | undefined,
 ): Pick<EvidenceStep, "operated" | "passed" | "led"> & { pictures: Picture[] } {
@@ -183,15 +184,15 @@ function walk(
     if (type === "goto" || type === "back" || type === "tab") open = [];
     if (ok && here !== undefined && OPERATIONS.has(type)) {
       const last = open.at(-1);
-      if (last?.page === here) last.did.push(described(steps[i]));
+      if (last?.page === here) last.did.push(described(steps[i], worksOn?.get(i)));
       else {
-        const done: Operated = { page: here, did: [described(steps[i])] };
+        const done: Operated = { page: here, did: [described(steps[i], worksOn?.get(i))] };
         operated.push(done);
         open.push(done);
       }
     }
     if (ok && type === "wait_for") {
-      for (const done of open) done.confirmed_by = described(steps[i]);
+      for (const done of open) done.confirmed_by = described(steps[i], worksOn?.get(i));
       open = [];
     }
     if (type === "tab" && ok) here = currentTab(result.output);
@@ -286,7 +287,7 @@ export class SessionEvidence {
     const page = result.screenshot || result.dom ? pageAddress(result.url_final) : undefined;
     const steps = result.steps ?? [];
     const start = this.startOf(address, steps, opened, page);
-    const { operated, passed, led, pictures } = walk(given, steps, start);
+    const { operated, passed, led, pictures } = walk(given, call.worksOn, steps, start);
     if (address !== undefined && start !== undefined && start !== address) led.unshift({ from: address, to: start });
     const shot = result.screenshot ? { file: result.screenshot.path, sha256: result.screenshot.sha256, ...(page !== undefined ? { page } : {}) } : undefined;
     const closeUp = result.zoom !== undefined && result.zoom !== null;

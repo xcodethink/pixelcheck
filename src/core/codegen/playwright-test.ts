@@ -14,8 +14,9 @@ import * as path from "node:path";
 
 import { contentTypeOf, type MockRule } from "../mocks.js";
 import type { SeenDialog } from "../dialogs.js";
-import type { ActStep } from "../primitives/act.js";
+import type { SelectorStep } from "../primitives/act.js";
 import type { WaitFor } from "../primitives/see.js";
+import { inWords, type FoundElement } from "../refs/target.js";
 import { REDACTED, redactUrl } from "../url-redaction.js";
 import { isSecretField, isSecretName, nameInSelector, quoted, TestSecrets, type CodeText, type FieldFacts, type TestVariable } from "./redact-values.js";
 import { objectCode, patternOf, stringCode } from "./source-text.js";
@@ -26,6 +27,10 @@ export { NotWritableError } from "./redact-values.js";
 export interface StepFacts {
   /** How many elements each of its selectors matched; left out when that is not known. */
   matched?: Array<number | undefined>;
+  /** Its elements that were named by number or by role and name, in the same order. */
+  found?: ReadonlyArray<FoundElement | undefined>;
+  /** Set when a click on a checkbox went to its label: the page hides the box itself. */
+  onLabel?: boolean;
   /** The field a `fill` or `press` typed into; left out when it could not be looked at. */
   field?: FieldFacts;
   /** What a `fill_secret` typed: the step itself does not say it. */
@@ -62,7 +67,7 @@ export interface RecordedRun {
   waitFor?: WaitFor;
   /** Taken offline once the page had loaded. */
   offline?: boolean;
-  steps: readonly ActStep[];
+  steps: readonly SelectorStep[];
   /** One for each step. */
   facts: readonly StepFacts[];
   rules: readonly MockRule[];
@@ -132,8 +137,8 @@ class TestWriter {
     steps.forEach((step, i) => {
       const what = `steps[${i}]`;
       if (step.type === "goto") this.secrets.addFrom(step.url, addressOf(what));
-      if (step.type === "fill" && isSecretField(facts[i]!.field)) this.secrets.add(step.value, nameInSelector(step.selector), typedBy(what, step.selector));
-      if (step.type === "fill_secret") this.secrets.add(facts[i]!.typed ?? "", nameInSelector(step.selector), typedBy(what, step.selector));
+      if (step.type === "fill" && isSecretField(facts[i]!.field)) this.secrets.add(step.value, calledIn(step.selector, facts[i]!), typedBy(what, step.selector, facts[i]!));
+      if (step.type === "fill_secret") this.secrets.add(facts[i]!.typed ?? "", calledIn(step.selector, facts[i]!), typedBy(what, step.selector, facts[i]!));
       if (step.prompt_text !== undefined && this.promptIsSecret(facts[i]!)) this.secrets.add(step.prompt_text, "prompt", promptOf(what));
     });
   }
@@ -282,7 +287,7 @@ class TestWriter {
     this.lines.push(`await ${this.context()}.setOffline(${offline});`);
   }
 
-  private step(step: ActStep, facts: StepFacts, what: string): void {
+  private step(step: SelectorStep, facts: StepFacts, what: string): void {
     const page = this.tab(facts.tab, what);
     const [opened, ...more] = facts.opened;
     const opening = opened === undefined || more.length > 0 ? undefined : `opening${++this.made}`;
@@ -317,7 +322,7 @@ class TestWriter {
   }
 
   /** Answer the dialogs of a step as it says. Returns the line that ends that, when there is one. */
-  private dialogs(step: ActStep, facts: StepFacts, page: string, what: string): string | undefined {
+  private dialogs(step: SelectorStep, facts: StepFacts, page: string, what: string): string | undefined {
     // Without a word about them, Playwright answers dialogs as the run did.
     if (step.on_dialog === undefined) return undefined;
     const { dialogs = [] } = facts;
@@ -340,7 +345,7 @@ class TestWriter {
     return `${target}.off("dialog", ${name});`;
   }
 
-  private promptText(step: ActStep, facts: StepFacts, what: string): string {
+  private promptText(step: SelectorStep, facts: StepFacts, what: string): string {
     const { prompt_text: text } = step;
     // Accepting without a text would leave it empty.
     if (text === undefined) return "dialog.defaultValue()";
@@ -352,6 +357,8 @@ class TestWriter {
 
   /** The element a step works on: the first one when there may be several. */
   private element(page: string, selector: string, facts: StepFacts, what: string, nth = 0): string {
+    const found = facts.found?.[nth];
+    if (found) return this.foundElement(page, found, what);
     const matched = facts.matched?.[nth];
     if (matched !== undefined && matched > 1) {
       this.comment(`${quoted(selector)} matched ${matched} elements; the first one is used, as in the run this test was made from.`);
@@ -359,7 +366,19 @@ class TestWriter {
     return `${page}.locator(${this.text(`the selector of ${what}`, selector, true)})${matched === 1 ? "" : ".first()"}`;
   }
 
-  private action(step: ActStep, facts: StepFacts, page: string, what: string): void {
+  /** One that was named by its number, or by role and name: as it can be found again. */
+  private foundElement(page: string, found: FoundElement, what: string): string {
+    // What a page calls an element can hold a secret, too.
+    if (typeof found.code === "string" && !this.secrets.isIn(found.code, true)) {
+      this.texts.push({ what: `the element of ${what}`, text: found.code, place: true });
+      return `${page}.${found.code}`;
+    }
+    const role = stringCode(found.role);
+    this.fixme.push(`${what} worked on a ${/^[a-z]+$/.test(found.role) ? found.role : role} that no code could be written for: name it.`);
+    return `${page}.locator("TODO")`;
+  }
+
+  private action(step: SelectorStep, facts: StepFacts, page: string, what: string): void {
     const timeout = "timeout_ms" in step ? step.timeout_ms : undefined;
     const element = (selector: string, nth?: number): string => this.element(page, selector, facts, what, nth);
     const call = (target: string, method: string, args: string[] = [], options: Entries = []): void => {
@@ -370,24 +389,26 @@ class TestWriter {
       case "goto":
         return this.open(page, step.url, step.wait_for, timeout, addressOf(what));
       case "click":
-        return call(element(step.selector), "click");
+        if (!facts.onLabel) return call(element(step.selector), "click");
+        this.comment("The page hides the box itself. The space key does what a click on its label does.");
+        return call(element(step.selector), "press", ['"Space"']);
       case "hover":
         return call(element(step.selector), "hover");
       case "fill": {
         const field = element(step.selector);
-        return call(field, "fill", [this.typed(step.value, step.selector, facts, page, field, typedBy(what, step.selector))]);
+        return call(field, "fill", [this.typed(step.value, step.selector, facts, page, field, typedBy(what, step.selector, facts))]);
       }
       case "fill_secret": {
         // Neither the value nor the name it has in the user's store.
         const field = element(step.selector);
         this.secretFields.push({ page, code: field });
-        return call(field, "fill", [this.secrets.variable(facts.typed ?? "", nameInSelector(step.selector), typedBy(what, step.selector))]);
+        return call(field, "fill", [this.secrets.variable(facts.typed ?? "", calledIn(step.selector, facts), typedBy(what, step.selector, facts))]);
       }
       case "press": {
         // One character is typed; a named key, or one with a modifier, is not a value.
         const typed = [...step.key].length === 1 && facts.field !== undefined && isSecretField(facts.field);
         const say = `the key ${what} presses`;
-        const key = typed ? this.secrets.variable(step.key, step.selector === undefined ? "key" : nameInSelector(step.selector), say) : this.text(say, step.key);
+        const key = typed ? this.secrets.variable(step.key, step.selector === undefined ? "key" : calledIn(step.selector, facts), say) : this.text(say, step.key);
         if (step.selector !== undefined) return call(element(step.selector), "press", [key]);
         this.lines.push(`await ${page}.keyboard.press(${key});`);
         return;
@@ -444,10 +465,10 @@ class TestWriter {
     const secret = isSecretField(facts.field) || this.secrets.isIn(value);
     if (!secret) return this.text(what, value);
     this.secretFields.push({ page, code: field });
-    return this.secrets.variable(value, nameInSelector(selector), what);
+    return this.secrets.variable(value, calledIn(selector, facts), what);
   }
 
-  private screenshot(step: ActStep & { type: "screenshot" }, page: string, what: string): void {
+  private screenshot(step: SelectorStep & { type: "screenshot" }, page: string, what: string): void {
     const mask = [...new Set(this.secretFields.filter((f) => f.page === page).map((f) => f.code))];
     const options = objectCode([
       ...((step.full_page ?? true) ? [["fullPage", "true"] as const] : []),
@@ -505,7 +526,9 @@ class TestWriter {
 /** Where a secret was, in words. */
 const START = "the address the test opens";
 const addressOf = (step: string): string => `the address ${step} opens`;
-const typedBy = (step: string, selector: string): string => `what ${step} types into ${quoted(selector)}`;
+const typedBy = (step: string, selector: string, { found }: StepFacts): string => `what ${step} types into ${found?.[0] ? inWords(found[0]) : quoted(selector)}`;
+/** What the element of a step is called. */
+const calledIn = (selector: string, { found }: StepFacts): string => (found?.[0] ? found[0].name || found[0].role : nameInSelector(selector));
 const promptOf = (step: string): string => `what ${step} enters in a prompt`;
 
 /** What the caller gave to go to or to type: a number in it is no made-up one. */

@@ -17,8 +17,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { BrowserContext } from "playwright";
 
-import type { SiteScope } from "../session/site-scope.js";
 import { loopbackBlocked, NAME_FOLLOWS_DNS, reachesThisMachine } from "../url-guard.js";
+import type { PageSites } from "./page-sites.js";
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
 import {
   CLASS_TEXT,
@@ -54,8 +54,8 @@ export interface NetGuardScope {
   localNames: Set<string>;
   /** The call's name lookups, shared by the check of a tool's URL and every guard proxy (lookups.ts). */
   lookups: HostLookups;
-  /** The only sites its pages may go to: a browser session's `sites`. */
-  sites?: SiteScope;
+  /** The only sites its pages may go to: a browser session's `sites`, or those WebKit opens. */
+  sites?: PageSites;
   /** A person has the lasting scope's browser: of each tab only its last navigation counts (navigation.ts). */
   withPerson?: boolean;
   /** The call that is using a lasting scope's browser now: it gets every record too. */

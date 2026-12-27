@@ -12,12 +12,13 @@ const MAIN = { name: "main" };
 const CHILD = { name: "child" };
 
 /** A page whose goto stays open until `finish` or `end` is called. */
-function openingPage() {
+function openingPage(browser = "chromium") {
   const events = new EventEmitter();
   let finish: (r: unknown) => void = () => undefined;
   let end: (e: Error) => void = () => undefined;
   const page = Object.assign(events, {
     mainFrame: () => MAIN,
+    context: () => ({ browser: () => ({ browserType: () => ({ name: () => browser }) }) }),
     goto: vi.fn(
       () =>
         new Promise((resolve, reject) => {
@@ -58,11 +59,48 @@ describe("gotoUnlessDropped", () => {
     expect(events.listenerCount("requestfailed") + events.listenerCount("request")).toBe(0);
   });
 
+  it("says that it was in the middle of the page where the browser has the same words for both", async () => {
+    const { page, events, request } = openingPage();
+    const opening = gotoUnlessDropped(page, "http://site.example/half");
+    events.emit("requestfailed", request({ error: "The network connection was lost." }));
+    expect(await stateAfterASecond(opening)).toBe(
+      "page.goto: The network connection was lost in the middle of the page at http://site.example/half",
+    );
+  });
+
+  /** A console message, as Playwright has it. */
+  const said = (text: string, over: { type?: string; url?: string } = {}) => ({
+    text: () => text,
+    type: () => over.type ?? "error",
+    location: () => ({ url: over.url ?? "" }),
+  });
+  const REFUSED_PORT = "Not allowed to use restricted network port 1: http://127.0.0.1:1/";
+
+  it("fails when WebKit only says in the console that it does not open the port", async () => {
+    const { page, events } = openingPage("webkit");
+    const opening = gotoUnlessDropped(page, "http://127.0.0.1:1/");
+    events.emit("console", said(REFUSED_PORT));
+    expect(await stateAfterASecond(opening)).toBe("page.goto: Not allowed to use restricted network port 1: http://127.0.0.1:1/");
+    expect(events.listenerCount("console")).toBe(0);
+  });
+
+  it.each([
+    ["a script of the page writes the same", said(REFUSED_PORT, { url: "http://site.example/app.js" })],
+    ["the page asks for something on such a port", said("Not allowed to use restricted network port 9: http://127.0.0.1:9/x.png")],
+    ["the console has another message", said("Failed to load resource")],
+  ])("goes on waiting when %s", async (_what, message) => {
+    const { page, events } = openingPage("webkit");
+    const opening = gotoUnlessDropped(page, "http://127.0.0.1:1/");
+    events.emit("console", message);
+    expect(await stateAfterASecond(opening)).toBe("still opening");
+  });
+
   it.each([
     ["an image", { nav: false }],
     ["a frame's document", { frame: CHILD }],
     ["a request the page gave up", { error: "net::ERR_ABORTED" }],
     ["a request the page gave up in Firefox", { error: "NS_BINDING_ABORTED" }],
+    ["a request the page gave up in WebKit", { error: "cancelled" }],
   ])("goes on waiting when %s fails", async (_what, over) => {
     const { page, events, request } = openingPage();
     const opening = gotoUnlessDropped(page, "http://site.example/");

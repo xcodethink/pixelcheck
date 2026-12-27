@@ -187,6 +187,19 @@ describe("answers", () => {
     expect((await answer("GET", "http://h/gone")).fulfilled).toEqual({ status: 204, headers: {} });
   });
 
+  it("are refused where the browser cannot give them: a redirect in WebKit", async () => {
+    const webkit = { browser: () => ({ browserType: () => ({ name: () => "webkit" }) }) };
+    const { context, routed } = fakeContext();
+    Object.assign(context, webkit);
+    const rules = checkMocks([{ url: "**/a", status: 500 }, { url: "**/moved", status: 302, headers: { location: "/there" } }]);
+    await expect(setMocks(context, rules)).rejects.toThrow(
+      new MockRuleError("`mocks[1].status` cannot be 302 in WebKit, which takes no made-up redirect. Leave out `browser` to try it in Chromium."),
+    );
+    expect(routed()).toBe(false);
+    await setMocks(context, checkMocks([{ url: "**/a", status: 500 }]));
+    expect(routed()).toBe(true);
+  });
+
   it("fails the connection when the rule says so", async () => {
     const { answer } = await answering([{ url: "**/dead", fail: true }]);
     expect((await answer("GET", "http://h/dead")).aborted).toBe("connectionfailed");

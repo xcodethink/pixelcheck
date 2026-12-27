@@ -50,10 +50,10 @@ describe("installComponent", () => {
     for (const fn of Object.values({ ...installers, ...other })) expect(fn).not.toHaveBeenCalled();
   });
 
-  it("firefox installs that browser, and nothing else", async () => {
+  it.each(["firefox", "webkit"])("%s installs that browser, and nothing else", async (name) => {
     const onProgress = vi.fn();
-    expect(await installComponent("firefox", { onProgress })).toEqual({ ok: true, exitCode: 0, message: "installOtherBrowser done" });
-    expect(other.installOtherBrowser.mock.calls).toEqual([["firefox", { onProgress }]]);
+    expect(await installComponent(name, { onProgress })).toEqual({ ok: true, exitCode: 0, message: "installOtherBrowser done" });
+    expect(other.installOtherBrowser.mock.calls).toEqual([[name, { onProgress }]]);
     for (const fn of Object.values({ ...installers, ...agent })) expect(fn).not.toHaveBeenCalled();
   });
 
@@ -91,14 +91,14 @@ describe("installAll", () => {
     expect(installers.ensureHeadlessShell.mock.calls[0]![0]).toMatchObject({ repair: true });
     expect(installers.ensureFfmpeg).toHaveBeenCalledTimes(1);
     expect(installers.installFullChromium).toHaveBeenCalledTimes(1);
-    expect(other.installOtherBrowser.mock.calls.map(([name]) => name)).toEqual(["firefox"]);
+    expect(other.installOtherBrowser.mock.calls.map(([name]) => name)).toEqual(["firefox", "webkit"]);
     expect(agent.installAgentComponent).not.toHaveBeenCalled();
-    expect(results).toHaveLength(4);
+    expect(results).toHaveLength(5);
   });
 
   it("goes on after one that failed, and tells the caller of each", async () => {
     installers.ensureFfmpeg.mockResolvedValue({ status: "error", message: "no space" });
-    other.installOtherBrowser.mockReturnValue({ status: "unsupported", message: "no build" });
+    other.installOtherBrowser.mockReturnValueOnce({ status: "unsupported", message: "no build" });
     const results: Array<[boolean, string]> = [];
     await installAll({ onResult: (r) => results.push([r.ok, r.message]) });
     expect(results).toEqual([
@@ -106,6 +106,7 @@ describe("installAll", () => {
       [false, "no space"],
       [true, "installFullChromium done"],
       [false, "no build"],
+      [true, "installOtherBrowser done"],
     ]);
   });
 });

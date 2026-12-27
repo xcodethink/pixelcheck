@@ -30,13 +30,14 @@
  * the way: Chromium shows one for an address that failed to open, and while
  * that is still arriving the next navigation fails, whatever its address.
  *
- * A browser session can also have a list of the sites its pages may go to
- * (src/core/session/site-scope.ts). The browser cancels a navigation to any
- * other site, and the same two functions throw a {@link RefusedSiteError} for
- * it. The tab then still has the page it had, and keeps it. One way there is
- * not asked about: a page the browser had fetched ahead because the site told
- * it to (speculation rules). It is left as soon as it opens, and a new tab
- * with it is closed.
+ * The pages of a scope can also be held to some sites (page-sites.ts): a
+ * browser session's list, or the few that WebKit opens. A navigation to any
+ * other site is cancelled, and the same two functions throw a
+ * {@link RefusedSiteError} for it. The tab then still has the page it had, and
+ * keeps it. The browser is not asked about every way there: in Chromium not
+ * about a page it had fetched ahead because the site told it to (speculation
+ * rules), in WebKit not about a redirect. Such a page is left as soon as it
+ * opens, and a new tab with it is closed.
  *
  * Only the guard's own records count, matched to the page's own top-level
  * navigation: a site that sends the guard's headers itself changes nothing,
@@ -46,7 +47,7 @@
  */
 import type { Frame, Page, Request, Response } from "playwright";
 
-import { errorPageOf } from "../browser/browser-name.js";
+import { browserNameOf, errorPageOf } from "../browser/browser-name.js";
 import { DroppedPageError, gotoUnlessDropped } from "../goto-dropped.js";
 import {
   CLASS_TEXT,
@@ -65,10 +66,10 @@ import {
   guardRecordSince,
   type GuardRecordMark,
 } from "./records.js";
-import type { SiteScope } from "../session/site-scope.js";
+import type { PageSites } from "./page-sites.js";
 import { currentNetGuard, type NetGuardScope } from "./scope.js";
 
-/** How a refused or failed tunnel shows up in the browser: the guard answered 403 or 502, or closed it. */
+/** How a refused or failed tunnel shows up in Chromium and Firefox: the guard answered 403 or 502, or closed it. */
 const REFUSED_TUNNEL = new RegExp(
   [
     "net::ERR_(TUNNEL_CONNECTION_FAILED|EMPTY_RESPONSE|CONNECTION_CLOSED|CONNECTION_RESET|SSL_PROTOCOL_ERROR)\\b",
@@ -76,6 +77,16 @@ const REFUSED_TUNNEL = new RegExp(
     "\\bNS_ERROR_(PROXY_FORBIDDEN|PROXY_BAD_GATEWAY|NET_RESET)\\b",
   ].join("|"),
 );
+
+/**
+ * Whether `text`, the browser's word for a request that failed, can mean a
+ * tunnel the guard refused or could not open. WebKit has words of its own on
+ * each system, some of them for any failure, so there the guard's records
+ * decide alone.
+ */
+function mayBeTunnel(page: Partial<Pick<Page, "context">>, text: string): boolean {
+  return REFUSED_TUNNEL.test(text) || (browserNameOf(page) === "webkit" && !/Timeout \d+ms exceeded/.test(text));
+}
 
 const MAX_PLACE_CHARS = 60;
 const MAX_URL_CHARS = 80;
@@ -116,7 +127,7 @@ export class NoAnswerError extends Error {
   }
 }
 
-/** The page was to go to a site that is not on its session's list. */
+/** The page was to go to a site that its session, or WebKit, does not open. */
 export class RefusedSiteError extends Error {
   constructor(message: string) {
     super(message);
@@ -128,8 +139,8 @@ export class RefusedSiteError extends Error {
  * Whether `err` says the page went where the guard refused, or where the
  * upstream proxy, DNS or the site itself gave no answer: what was read of
  * the page after that may be the guard's own answer, not the page. Or that
- * it was to go to a site its session does not open: then what was read is
- * not the page the call was after.
+ * it was to go to a site that is not opened here: then what was read is not
+ * the page the call was after.
  */
 export function isGuardStop(err: unknown): boolean {
   return (
@@ -142,12 +153,12 @@ export function isGuardStop(err: unknown): boolean {
 }
 
 /** The page methods the watch uses; a Playwright `Page` has them all. */
-type WatchedPage = Pick<Page, "goto" | "on" | "mainFrame" | "close">;
+type WatchedPage = Pick<Page, "goto" | "on" | "mainFrame" | "close"> & Partial<Pick<Page, "context">>;
 
 /** What `gotoPastErrorPage` uses: a page that has only `goto` is opened as it is. */
 type OpenablePage = Pick<Page, "goto"> & Partial<Pick<Page, "on" | "off" | "mainFrame" | "waitForURL" | "url" | "evaluate" | "context">>;
 
-/** The page was to go to a site its session does not open. `left` is there when it did go: it settles once the tab has left it. */
+/** The page was to go to a site that is not opened here. `left` is there when it did go: it settles once the tab has left it. */
 interface SiteStop {
   kind: "site";
   url: string;
@@ -296,23 +307,32 @@ function unanswered(url: string, host: string, reason: string, detail: string): 
 
 /**
  * The page at `url` could not be opened, or, when it is not `opening`, was
- * there and tried to go on: to a site the session does not open.
+ * there and tried to go on: to a site that is not one of `sites`.
  */
-function refusedSite(scope: SiteScope | undefined, url: string, { url: to, left }: SiteStop, opening: boolean): RefusedSiteError {
-  scope?.tell(to);
+function refusedSite(sites: PageSites, url: string, { url: to, left }: SiteStop, opening: boolean): RefusedSiteError {
+  sites.tell(to);
   const place = placeOf(to);
-  const notOnList = "which is not one of this session's sites";
   const head =
     opening && !left
-      ? targetOf(to) === targetOf(url)
-        ? `Could not open ${clip(url, MAX_URL_CHARS)}: ${place} is not one of this session's sites.`
-        : `Could not open ${clip(url, MAX_URL_CHARS)}: it led to ${place}, ${notOnList}.`
-      : `The page ${left ? "went" : "tried to go"} to ${place}, ${notOnList}, and was ${left ? "closed" : "stopped"}.`;
+      ? `Could not open ${clip(url, MAX_URL_CHARS)}: ` +
+        (targetOf(to) === targetOf(url) ? sites.cannotOpen(place) : `it led to ${place}, which ${sites.refusal}.`)
+      : `The page ${left ? "went" : "tried to go"} to ${place}, which ${sites.refusal}, and was ${left ? "closed" : "stopped"}.`;
   const now = left ? "The tab is empty now. " : opening ? "" : "The tab still has the page it had. ";
-  return new RefusedSiteError(
-    `${head}\nDetail: ${now}The sites are ${scope?.sites.join(", ")}. If the task needs the other one too, such as for a sign-in, ` +
-      "close the session and open it again with that site in `sites`.",
-  );
+  return new RefusedSiteError(`${head}\nDetail: ${now}${sites.list} ${sites.advice(place)}`);
+}
+
+/** What `sites` refused that no error has said, as sentences for the reply, once. */
+export function untoldRefusals(sites: PageSites | undefined): string[] {
+  const refused = sites?.takeUntold() ?? [];
+  return [false, true].flatMap((opened) => {
+    // Named by their address without the path, which the page chose.
+    const places = refused
+      .filter((r) => (r.opened === true) === opened)
+      .map(({ url, newTab }) => `${placeOf(url)}${newTab ? ", in a new tab" : ""}`);
+    if (places.length === 0) return [];
+    const [went, was] = opened ? ["went", "closed again"] : ["tried to go", "stopped"];
+    return `A page ${went} to ${sites!.another}, and was ${was}: ${[...new Set(places)].join("; ")}. ${sites!.list}`;
+  });
 }
 
 /** The error for a stop; `detail` replaces the stop's own, as the browser's error line does. */
@@ -445,7 +465,7 @@ function isTopLevel(page: Pick<Page, "mainFrame">, req: Request): boolean {
   }
 }
 
-/** `url` is what the tab shows now. Leave it when its session does not open that site. */
+/** `url` is what the tab shows now. Leave it when that is not one of the sites its scope is held to. */
 function leaveOtherSite(page: WatchedPage, url: string): void {
   const landing = landings.get(page);
   const sites = landing?.scope.sites;
@@ -487,7 +507,7 @@ function watch(page: WatchedPage, scope: NetGuardScope): void {
     const landing = landings.get(page);
     if (!landing || landing.stop || !isTopLevel(page, req)) return;
     const text = req.failure()?.errorText ?? "";
-    if (!REFUSED_TUNNEL.test(text)) return;
+    if (!mayBeTunnel(page, text)) return;
     const r = route(landing, req.url(), req.redirectedFrom() !== null);
     landing.stop = tunnelStop(landing, req.url(), r, text) ?? pushedOutStop(landing, req.url(), r, text);
   });
@@ -627,7 +647,7 @@ export async function gotoChecked(
     response = await gotoPastErrorPage(page, url, options, () => landing.stop === undefined);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const tunnel = REFUSED_TUNNEL.test(message);
+    const tunnel = mayBeTunnel(page, message);
     // A refused top-level request explains the failure, whatever the browser
     // called it (a timeout, an interrupted navigation). For a refused tunnel,
     // only a hop of this navigation counts, never another request's refusal.
@@ -635,7 +655,7 @@ export async function gotoChecked(
     if (!stop) throw err;
     if (stop.kind === "site") {
       await stay(page, scope, stop);
-      throw refusedSite(scope.sites, url, stop, true);
+      throw refusedSite(scope.sites!, url, stop, true);
     }
     landings.delete(page);
     await leave(page);
@@ -659,7 +679,7 @@ export async function throwIfGuardRefused(page: Pick<Page, "goto"> & Partial<Pic
   const { scope, stop } = landing;
   if (stop.kind === "site") {
     await stay(page, scope, stop);
-    throw refusedSite(scope.sites, landing.url, stop, false);
+    throw refusedSite(scope.sites!, landing.url, stop, false);
   }
   landings.delete(page);
   await leave(page);

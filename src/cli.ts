@@ -1012,7 +1012,7 @@ program
     "--headed",
     "Also install full Chromium (only needed for `--headed` runs and `pixelcheck record`)",
   )
-  .option("--all", "Install every browser (both kinds of Chromium, and Firefox for `browser: \"firefox\"` in see and act) and ffmpeg")
+  .option("--all", "Install every browser (both kinds of Chromium, and Firefox and WebKit for `browser` in see and act) and ffmpeg")
   .action(async (component: string | undefined, installOpts: { headed?: boolean; all?: boolean }) => {
     const progress = (line: string) => console.log(chalk.gray(`  ${line}`));
     if (component !== undefined) {

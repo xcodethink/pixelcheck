@@ -122,7 +122,9 @@ export const elementFacts = (el: Element, arg: { plain: string; minOpacity: numb
   ];
   const embedded = namers
     .flatMap((n) => [n, ...Array.from(n.querySelectorAll(FIELD))])
-    .filter((f) => f.matches(FIELD) && !(f.tagName === "INPUT" && /^(submit|button|reset|image)$/.test((f as HTMLInputElement).type)))
+    // What a field holds is not in its own name, and the value of a checkbox,
+    // the word a form sends for it, "on" if none is given, is in none.
+    .filter((f) => f.matches(FIELD) && !(f === el && f.matches("input, textarea, select")) && !(f.tagName === "INPUT" && /^(submit|button|reset|image|checkbox|radio|hidden)$/.test((f as HTMLInputElement).type)))
     .flatMap((f) => {
       const select = f.tagName === "SELECT" ? Array.from((f as HTMLSelectElement).selectedOptions).map((o) => o.text) : [];
       return [valueOf(f), ...select, f.getAttribute("aria-valuetext") ?? ""];
@@ -147,11 +149,15 @@ export const FACTS_ARG = { plain: PLAIN_CONTROLS, minOpacity: MIN_OPACITY };
 
 /**
  * `name` without the values other fields put into it. Longest first, so a
- * value that holds another is taken out whole.
+ * value that holds another is taken out whole. One or two characters are
+ * only taken out where they stand alone: an "S" is in every other word.
  */
 export function withoutValues(name: string, values: readonly string[]): string {
   let out = name;
   const forms = values.map((v) => v.replace(/\s+/g, " ").trim()).filter(Boolean);
-  for (const value of [...new Set(forms)].sort((a, b) => b.length - a.length)) out = out.split(value).join("…");
+  for (const value of [...new Set(forms)].sort((a, b) => b.length - a.length)) {
+    if (value.length > 2) out = out.split(value).join("…");
+    else out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${value.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu"), "…");
+  }
   return out;
 }

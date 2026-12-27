@@ -26,6 +26,7 @@ import * as path from "node:path";
 import type { BrowserContext, CDPSession, Page, Request, Route } from "playwright";
 import { z } from "zod";
 
+import { browserNameOf } from "./browser/browser-name.js";
 import { clipText } from "./error-text.js";
 import { getLogger } from "./logger.js";
 import type { NetworkProfile } from "./network-profiles.js";
@@ -286,6 +287,13 @@ export function refuseMocks(context: BrowserContext): void {
 
 /** Use these rules in `context`, in every tab, in place of those it had. */
 export async function setMocks(context: BrowserContext, { rules }: CheckedMocks): Promise<void> {
+  const moved = browserNameOf({ context: () => context }) === "webkit" ? rules.findIndex((r) => Math.floor((r.response?.status ?? 0) / 100) === 3) : -1;
+  if (moved >= 0) {
+    // Playwright cannot give it one, and the page would wait for the answer for ever.
+    throw new MockRuleError(
+      `\`mocks[${moved}].status\` cannot be ${rules[moved]!.response!.status} in WebKit, which takes no made-up redirect. Leave out \`browser\` to try it in Chromium.`,
+    );
+  }
   const sim = simulationOf(context);
   if (rules.length > 0) {
     if (sim.refused) {

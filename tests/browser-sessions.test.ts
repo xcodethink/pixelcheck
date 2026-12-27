@@ -178,16 +178,16 @@ describe("a session", () => {
     expect(launched).toHaveLength(1);
   });
 
-  it.each([
+  describe.each(["firefox", "webkit"] as const)("in %s", (browser) => it.each([
     ["a list of sites", { sites: ["shop.example"] }, "`sites` works only in Chromium"],
     ["a saved profile", SAVED, "`profile` works only in Chromium"],
     ["a persona on a slow network", { persona: { id: "ana", networkProfile: "3g" } }, "network speed (3g)"],
-  ])("in Firefox is not opened with %s", async (_what, options, text) => {
+  ])("is not opened with %s", async (_what, options, text) => {
     const r = registry();
-    await expect(r.run({ name: "shop", tool: "see", options: { ...options, browser: "firefox" } }, async () => undefined)).rejects.toThrow(text);
+    await expect(r.run({ name: "shop", tool: "see", options: { ...options, browser } }, async () => undefined)).rejects.toThrow(text);
     expect(launched).toHaveLength(0);
     expect(r.list()).toEqual([]);
-  });
+  }));
 
   it("refuses a name that is not one", async () => {
     const r = registry();

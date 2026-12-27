@@ -43,6 +43,7 @@ import {
 } from "../core/call-scope.js";
 import { LLM_MAX_RETRIES, llmTimeoutMs } from "../core/llm.js";
 import { whoJudges } from "../core/judgement/request.js";
+import { FIND_WAIT_MS } from "../core/refs/target.js";
 import { TURN_WAIT_MS } from "../core/session/turns.js";
 import { stepTypesOf } from "./arg-check.js";
 import { boundedNumber, TIMEOUT_MS, WAIT_MS } from "./bounded-args.js";
@@ -148,10 +149,16 @@ function ifModelJudges(args: Record<string, unknown>, requests: number): number 
   return whoJudges(args.judge_by) === "model" ? requests : 0;
 }
 
+/** How many elements a step looks for by role and name before it begins. */
+function finds(step: { find?: unknown; from?: unknown; to?: unknown }): number {
+  const by = (given: unknown): boolean => typeof given === "object" && given !== null && "find" in given && Boolean(given.find);
+  return [step, step.from, step.to].filter(by).length;
+}
+
 /** What one `act` step may wait for, and the model requests it can make. */
 function actStepParts(step: unknown, callWait: number): CallParts {
   if (step === null || typeof step !== "object") return { pageWaitMs: callWait, modelRequests: 0 };
-  const s = step as { type?: unknown; ms?: unknown; timeout_ms?: unknown; wait_for?: unknown };
+  const s = step as { type?: unknown; ms?: unknown; timeout_ms?: unknown; wait_for?: unknown; find?: unknown; from?: unknown; to?: unknown };
   // A step's own timeout_ms counts only where it is used. On any other step
   // it is dropped, and what the step waits for has the call's timeout_ms.
   const ownTimeout = OWN_TIMEOUT_STEPS === null || (typeof s.type === "string" && OWN_TIMEOUT_STEPS.has(s.type));
@@ -169,7 +176,7 @@ function actStepParts(step: unknown, callWait: number): CallParts {
     case "note":
       return { pageWaitMs: wait, modelRequests: 1 };
     default:
-      return { pageWaitMs: wait, modelRequests: 0 };
+      return { pageWaitMs: wait + finds(s) * (typeof s.timeout_ms === "number" ? wait : Math.min(wait, FIND_WAIT_MS)), modelRequests: 0 };
   }
 }
 

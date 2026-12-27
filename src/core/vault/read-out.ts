@@ -3,11 +3,16 @@
  * selector. The code of many pages writes what is typed into the `value`
  * attribute, and `[value^="a"]` then matches or does not. One such question
  * for each character tells the password.
+ *
+ * The accessible name of an element can hold it too, when the field is a part
+ * of what names it: a table row, or a checkbox with the field in its label.
  */
 import type { Page } from "playwright";
 
 import { SECRET_FIELD_MARKER } from "../../agent/dom-summary.js";
+import { withoutKnownSecrets } from "../known-secrets.js";
 import { PageNotAnsweringError, withinReadLimit } from "../page-read-limit.js";
+import { readNodes } from "../refs/snapshot.js";
 import { VaultError } from "./errors.js";
 
 /** The characters a CSS selector can write as a backslash and their number, as they are. */
@@ -27,6 +32,15 @@ export function asksForValue(selector: string): boolean {
   return /(?:^|>>)\s*_(?:react|vue)=/i.test(selector);
 }
 
+/** Whether what `selector` matches depends on an accessible name: `role=row[name*="a"]`. */
+export const asksForName = (selector: string): boolean => /\brole=[\w-]*\s*(?:\[[^\]]*\]\s*)*\[\s*name\b/i.test(selector);
+
+/** Whether an element's name in `page` has a password in it. When the page does not say, it may. */
+async function namedBySecret(page: Page): Promise<boolean> {
+  const nodes = await withinReadLimit(readNodes(page), "reading the names of its elements").catch(() => undefined);
+  return nodes?.some(({ name }) => withoutKnownSecrets(name) !== name) ?? true;
+}
+
 /** Whether a field in `page` was filled from the password store, and is still there. */
 export async function holdsSecret(page: Page): Promise<boolean> {
   if (typeof page.frames !== "function") return false;
@@ -36,6 +50,9 @@ export async function holdsSecret(page: Page): Promise<boolean> {
 
 /** Refuse `selectors` when one of them asks what is in a field while `page` holds a password. */
 export async function refuseReadingOut(page: Page, selectors: ReadonlyArray<string | undefined>): Promise<void> {
-  if (!selectors.some((s) => s !== undefined && asksForValue(s)) || !(await holdsSecret(page))) return;
+  const given = selectors.filter((s) => s !== undefined);
+  const byValue = given.some(asksForValue);
+  if (!(byValue || given.some(asksForName)) || !(await holdsSecret(page))) return;
+  if (!byValue && !(await namedBySecret(page))) return;
   throw new VaultError("A selector cannot ask for the value of a field while a password is filled in on the page.\nName the element another way, or go on to the next page first.");
 }

@@ -25,7 +25,8 @@ const FORM = `<title>Pay</title><h1>Pay</h1>
 <label><input type=checkbox> Remind me in <input value="${SECRETS[5]}"> days</label>
 <fieldset><div contenteditable>${SECRETS[4]}</div><textarea>${SECRETS[3]}</textarea><select><option>${SECRETS[5]}</select><div role=textbox tabindex=0>${SECRETS[4]}</div>
 <button>Ask</button><button>Ask</button><input value="${SECRETS[5]}"></fieldset>
-<input aria-label=Email>`;
+<input aria-label=Email>
+<label><input type=checkbox checked> Subscription on</label><label>Sizes <select><option value=s>S</select></label>`;
 
 const CONTROLS = `<title>Controls</title><button data-testid=save>Save</button><button disabled>Off</button>
 <a href="/x">Link <div onclick="1"><p>bold</p><p>text</p></div></a><a>not a link</a><details><summary>More</summary>inside</details>
@@ -115,6 +116,9 @@ describe("see with refs", () => {
       '[] button "Ask" near "Ask Ask"',
       '[] textbox (no name) (filled) near "Ask Ask"',
       '[] textbox "Email" (empty)',
+      // What a checkbox sends is "on", and one letter is in many a name.
+      '[] checkbox "Subscription on" (checked)',
+      '[] combobox "Sizes" (filled)',
     ]);
     // What the page shows as its own text is not a field's: only the editors'.
     const kept = fs.readdirSync(dir).filter((f) => !/\.(png|jpg)$/.test(f)).map((f) => fs.readFileSync(path.join(dir, f), "utf8"));

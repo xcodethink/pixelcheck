@@ -111,7 +111,7 @@ function lookOrFill(el: Element, arg: InPage): { refused: Refusal } | { names: s
 
 const WHY: Record<Exclude<Refusal, "origin">, string> = {
   gone: "the field is no longer on the page.",
-  not_a_field: "the selector does not match an input field.\nWhen the field is in a closed part of a component, no selector reaches it: have your user sign in with the tool handoff.",
+  not_a_field: "the element is not an input field.\nWhen the field is in a closed part of a component, no step reaches it: have your user sign in with the tool handoff.",
   not_a_password_field: "a password goes only into a password field or a field for a code, and this field shows what is typed into it.",
   not_a_user_name_field: "a user name goes only into a field for one (a user name, an email address, a phone number), and this is none.",
   locked: "the field is disabled or read-only.",
@@ -129,7 +129,7 @@ function refusal(message: string): VaultError {
 function whyNotHere(context: BrowserContext, scope: SiteScope, site: string): string | undefined {
   if (!shouldRedactInputs(undefined)) return "AUDIT_REDACT_INPUTS=0 is set, so a screenshot would show what is in a field. Your user can remove it and restart the server.";
   if (/(?:^|[\s,])(?:\*|pw:)/.test(process.env.DEBUG ?? "")) return "DEBUG is set to write down everything the browser is told. Your user can remove it and restart the server.";
-  if (!scope.allows(site)) return `the secret is bound to ${site}, which this session may not open.\nIts \`sites\` are: ${scope.sites.join(", ")}. Use another session, with that site in \`sites\`.`;
+  if (!scope.allows(site)) return `the secret is bound to ${site}, which this session may not open.\nIts \`sites\` are: ${scope.names.join(", ")}. Use another session, with that site in \`sites\`.`;
   if (hadMocks(context)) return "this session has or had `mocks`, so a page in it may not be the site's own.\nUse another session without them.";
   return undefined;
 }

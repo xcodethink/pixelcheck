@@ -48,7 +48,7 @@ import { actOnFirstMatch, severalMatched } from "../first-match.js";
 import { gotoChecked, isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
 import { endsWithCall, isCallCancelled, orCancelled, throwIfCallCancelled } from "../call-scope.js";
-import { clipFirstLine, describeError } from "../error-text.js";
+import { clipFirstLine, COVERED, coveredBy, describeError } from "../error-text.js";
 import { checkSaveTest, saveTest, type SavedTest, type SaveTest } from "../codegen/save-test.js";
 import type { FieldFacts } from "../codegen/redact-values.js";
 import { givenTexts, type RecordedRun, type StepFacts } from "../codegen/playwright-test.js";
@@ -77,6 +77,19 @@ import {
   type OptionChoice,
 } from "../page-operations.js";
 import { PAGE_READ_LIMIT_MS, PageNotAnsweringError, readTitle, withinReadLimit } from "../page-read-limit.js";
+import {
+  checkTargets,
+  FIND_WAIT_MS,
+  inWords,
+  keepKeyToSites,
+  labelToClick,
+  locate,
+  TargetError,
+  type DragEnd,
+  type ElementTarget,
+  type Located,
+  type PossibleTarget,
+} from "../refs/target.js";
 import { callVision, type VisionResponse } from "../llm.js";
 import { compressForVisionMulti, MULTI_IMAGE_PROMPT_NOTE } from "../image.js";
 import { RESULT_SCHEMA_VERSION } from "../result-schema.js";
@@ -109,24 +122,31 @@ const log = getLogger("primitive.act");
 // Public types
 // ─────────────────────────────────────────────────────────────
 
-/** One action. Any of them can say how to answer the dialogs that open during it. */
-export type ActStep = DialogAnswer & ActStepAction;
+/**
+ * One action. Any of them can say how to answer the dialogs that open during
+ * it. One that works on an element names it by a `selector`, by its role and
+ * name (`find`) or, in a browser session, by the number `see` gave it (`ref`).
+ */
+export type ActStep = DialogAnswer & ActStepAction<ElementTarget, PossibleTarget, DragEnd>;
 
-type ActStepAction =
+/** A step whose elements have been looked up: each has a selector. */
+export type SelectorStep = DialogAnswer & ActStepAction<{ selector: string }, { selector?: string }, string>;
+
+type ActStepAction<On, PerhapsOn, End> =
   | { type: "goto"; url: string; wait_for?: WaitFor; timeout_ms?: number }
-  | { type: "click"; selector: string; timeout_ms?: number }
-  | { type: "fill"; selector: string; value: string; timeout_ms?: number }
+  | ({ type: "click"; timeout_ms?: number } & On)
+  | ({ type: "fill"; value: string; timeout_ms?: number } & On)
   /** Type a password, or the user name with it, that the caller knows only by its name. */
-  | { type: "fill_secret"; selector: string; secret: string; field: SecretField; timeout_ms?: number }
-  | { type: "press"; key: string; selector?: string; timeout_ms?: number }
+  | ({ type: "fill_secret"; secret: string; field: SecretField; timeout_ms?: number } & On)
+  | ({ type: "press"; key: string; timeout_ms?: number } & PerhapsOn)
   /** Put the pointer over an element, and give what that opens a moment. */
-  | { type: "hover"; selector: string; timeout_ms?: number }
+  | ({ type: "hover"; timeout_ms?: number } & On)
   /** Choose in a `<select>`: by one of `label`, `value` and `index`, an array for several. */
-  | ({ type: "select"; selector: string; timeout_ms?: number } & OptionChoice)
+  | ({ type: "select"; timeout_ms?: number } & OptionChoice & On)
   /** Give a file field, or the button that opens one, files of the project folder. */
-  | { type: "upload"; selector: string; files: string[]; timeout_ms?: number }
-  /** Drag the element `from` matches onto the one `to` matches. */
-  | { type: "drag"; from: string; to: string; timeout_ms?: number }
+  | ({ type: "upload"; files: string[]; timeout_ms?: number } & On)
+  /** Drag the element `from` names onto the one `to` names. */
+  | { type: "drag"; from: End; to: End; timeout_ms?: number }
   /** List the open tabs, or go on in another, or close one (the current one by default). */
   | { type: "tab"; do: "list" | "switch" | "close"; index?: number; timeout_ms?: number }
   /** Go back one page in the tab. */
@@ -140,7 +160,7 @@ type ActStepAction =
       state?: "visible" | "attached" | "hidden";
       timeout_ms?: number;
     }
-  | { type: "scroll"; selector?: string; delta_y?: number; to_bottom?: boolean; timeout_ms?: number }
+  | ({ type: "scroll"; delta_y?: number; to_bottom?: boolean; timeout_ms?: number } & PerhapsOn)
   | { type: "screenshot"; label?: string; full_page?: boolean }
   | { type: "act"; instruction: string }
   | { type: "note"; goal: string };
@@ -213,6 +233,10 @@ export interface ActOptions {
   _typed?: (value: string, field: FieldFacts | undefined) => void;
   /** Carries out a `fill_secret` step. Only a browser session with a saved profile has it, and without it such a step is refused. */
   _fillSecret?: FillSecret;
+  /** Set in a browser session, whose pages keep the numbers `see` gave. `mayWorkIn` says in frames of which addresses a step may do something. */
+  _session?: { mayWorkIn?: (url: string) => boolean };
+  /** Told which elements a step works on, in words, when it named them by number or by role and name. */
+  _worksOn?: (step: number, elements: readonly string[]) => void;
   // ── Test seams (same pattern as see / cost-guard) ────────────
   /** Replace the Stagehand open path. */
   _openStagehand?: StagehandOpenFn;
@@ -230,7 +254,12 @@ export interface ActStepResult {
   status: "ok" | "error" | "skipped";
   duration_ms: number;
   error?: string;
-  /** `timeout_maybe_applied`: the time ran out after the action was sent to the page, so it may have taken effect. */
+  /**
+   * `timeout_maybe_applied`: the time ran out after the action was sent to
+   * the page, so it may have taken effect. `covered`: something lies over the
+   * element, as `error` says. `ref_stale`: its number is not of this page any
+   * more. After the last two nothing was done.
+   */
   error_code?: string;
   screenshot?: { path: string; sha256: string; bytes?: number; width?: number; height?: number };
   note?: string;
@@ -241,8 +270,9 @@ export interface ActStepResult {
    * What the step has to tell besides its status. Any step can have
    * `warning`, `dialogs` (what the page's dialogs said and how they were
    * answered), `opened_tabs` and `downloads`; a `tab` step has `tabs`, a
-   * `select` step `selected` or, when it failed, `options`, and an `upload`
-   * step `uploaded`.
+   * `select` step `selected` or, when it failed, `options`, an `upload` step
+   * `uploaded`, and one whose `find` fits several elements or none has
+   * `controls`, those it may have meant.
    */
   output?: unknown;
   cost_usd: number;
@@ -427,12 +457,15 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         "Pass a new `session` name with both. The sign-in is then saved, and the password is needed only once.",
     );
   }
+  checkTargets(opts.steps, { inSession: opts._session !== undefined });
 
   const artifactsRoot = opts.artifactsRoot ?? defaultArtifactsRoot();
   fs.mkdirSync(artifactsRoot, { recursive: true, mode: 0o700 });
   const runDir = makeRunDir(artifactsRoot);
 
   const stepResults: ActStepResult[] = [];
+  /** The steps that ran, their elements by selector, for the test they are saved as. */
+  const ran: SelectorStep[] = [];
   let urlFinal = opts.url;
   let title = "";
   let dom: ActResult["dom"] = null;
@@ -520,26 +553,37 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         const page = tabs.page;
         if (step.type === "goto") given.push(step.url);
         watch.answerFor(step);
-        const facts = await trace?.before(step, page);
-        let result = await runStep({
-          step,
-          facts,
-          index: i,
-          page,
-          tabs,
-          given,
-          opened,
-          runDir,
-          defaultTimeoutMs: timeoutMs,
-          criticModel: opts.criticModel ?? DEFAULT_CRITIC_MODEL,
-          callVisionImpl: opts._callVision ?? callVision,
-          engine,
-          onGuardStop: () => {
-            refused = true;
-          },
-          typed: opts._typed,
-          fillSecret: opts._fillSecret,
-        });
+        const began = Date.now();
+        const looked = await lookUp(step, i, page, { defaultTimeoutMs: timeoutMs, session: opts._session, forTest: trace !== undefined });
+        let facts: StepFacts | undefined;
+        if ("step" in looked) {
+          ran.push(looked.step);
+          const found = looked.elements.map((e) => e.found);
+          if (found.some(Boolean)) opts._worksOn?.(i, looked.elements.map((e) => (e.found ? inWords(e.found) : e.selector)));
+          facts = await trace?.before(looked.step, page, found);
+        }
+        let result = !("step" in looked)
+          ? looked
+          : await runStep({
+              ...looked,
+              began,
+              facts,
+              index: i,
+              page,
+              tabs,
+              given,
+              opened,
+              runDir,
+              defaultTimeoutMs: timeoutMs,
+              criticModel: opts.criticModel ?? DEFAULT_CRITIC_MODEL,
+              callVisionImpl: opts._callVision ?? callVision,
+              engine,
+              onGuardStop: () => {
+                refused = true;
+              },
+              typed: opts._typed,
+              fillSecret: opts._fillSecret,
+            });
         if (result.status === "ok") {
           const settled = tabs.requests && changesPage(step) && isCapturedNext(opts.steps, i)
             ? await settleAfterStep(tabs.page, tabs.requests)
@@ -581,7 +625,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         result = withDialogs(result, during);
         if (step.on_dialog && !during && result.status === "ok") result = withNews(result, { warning: NO_DIALOG_WARNING });
         if (!refused) result = withTabNews(result, news);
-        if (facts) await trace!.after(step, facts, tabs.page, during);
+        if (facts) await trace!.after(ran.at(-1)!, facts, tabs.page, during);
         stepResults.push(result);
         costUsd += result.cost_usd;
         if ((result.status === "error" && stopOnError) || refused) {
@@ -738,7 +782,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
       if (trace && status === "ok" && !refused) {
         const headings = dom?.headings ?? (await withinReadLimit(readDomSummary(page), "summarizing its content").then((s) => s.headings ?? [], () => []));
         size = page.viewportSize() ?? viewport;
-        end = { url: urlFinal, headings: await headingsToCheck(page, headings, givenTexts(opts)) };
+        end = { url: urlFinal, headings: await headingsToCheck(page, headings, givenTexts({ url: opts.url, steps: ran })) };
       }
 
       // What happened after the last step that ran, while the page was being
@@ -764,7 +808,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     // A page that stopped answering in the middle of an action fails the
     // reads after it too. That the action may have taken effect is what the
     // caller must know, not which read failed first.
-    const unsure = stepResults.find((s) => s.error_code !== undefined);
+    const unsure = stepResults.find((s) => s.error_code === TIMEOUT_MAYBE_APPLIED);
     errorMsg = unsure && !isGuardStop(err) ? stepFailure(unsure) : describeError(err, { url: opts.url });
     errorCode = unsure?.error_code;
     if (isGuardStop(err)) refused = true;
@@ -792,7 +836,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           url: opts.url,
           waitFor: opts.waitFor,
           offline: opts.offline,
-          steps: opts.steps,
+          steps: ran,
           facts: trace?.facts ?? [],
           rules: context ? rulesOf(context) : [],
           settings: {
@@ -845,8 +889,85 @@ export async function act(opts: ActOptions): Promise<ActResult> {
 // Step execution
 // ─────────────────────────────────────────────────────────────
 
+/** A step whose elements were looked up: each by a selector, in the order the step names them. */
+interface LookedUp {
+  step: SelectorStep;
+  elements: Located[];
+}
+
+interface LookUpOptions {
+  defaultTimeoutMs: number;
+  session: ActOptions["_session"];
+  forTest: boolean;
+}
+
+/** Look up the elements of a step before it begins. One that has none to work on is failed here. */
+async function lookUp(step: ActStep, index: number, page: Page, { defaultTimeoutMs, session, forTest }: LookUpOptions): Promise<LookedUp | ActStepResult> {
+  const began = Date.now();
+  const mayWorkIn = session?.mayWorkIn;
+  const own = "timeout_ms" in step ? step.timeout_ms : undefined;
+  const options = { limitMs: own ?? defaultTimeoutMs, findMs: own ?? Math.min(defaultTimeoutMs, FIND_WAIT_MS), mayWorkIn, forTest, inSession: session !== undefined };
+  const asOne = async (given: DragEnd | ElementTarget): Promise<Located> => locate(page, typeof given === "string" ? { selector: given } : given, options);
+  try {
+    // Looking for what a selector matches is an answer already.
+    await refuseReadingOut(page, selectorsOf(step));
+    if (step.type === "drag") {
+      if (typeof step.from !== "string" || typeof step.to !== "string" || mayWorkIn) await maskingSettled(page);
+      const from = await asOne(step.from);
+      const to = await asOne(step.to);
+      return { step: { ...step, from: from.selector, to: to.selector }, elements: [from, to] };
+    }
+    const target = targetOf(step);
+    if (!target) {
+      if (step.type === "press" && mayWorkIn) await keepKeyToSites(page, mayWorkIn);
+      return { step: step as SelectorStep, elements: [] };
+    }
+    // Masking a screenshot changes the fields for a moment.
+    if (target.selector === undefined || mayWorkIn) await maskingSettled(page);
+    const element = await asOne(target);
+    return { step: { ...step, selector: element.selector } as unknown as SelectorStep, elements: [element] };
+  } catch (err) {
+    return failedStep(err, step, { index, began });
+  }
+}
+
+/** The element a step names to work on. What `wait_for` waits for is none: it may not be there. */
+function targetOf(step: ActStep): ElementTarget | undefined {
+  if (step.type === "wait_for" || (step.type === "scroll" && step.to_bottom)) return undefined;
+  const { selector, ref, find } = step as PossibleTarget;
+  return selector === undefined && ref === undefined && find === undefined ? undefined : ({ selector, ref, find } as ElementTarget);
+}
+
+/** A step that failed with `caught`. `elements` are those it worked on, which are called by how the caller named them. */
+function failedStep(
+  caught: unknown,
+  step: Pick<ActStep, "type">,
+  { index, began, elements = [], costUsd = 0 }: { index: number; began: number; elements?: readonly Located[]; costUsd?: number },
+): ActStepResult {
+  const about = caught instanceof SelectorError ? caught : undefined;
+  const err = about ? about.reason : caught;
+  // `aria-ref=e1` is not to be found in `aria-ref=e12`.
+  const said = (text: string): string => elements.reduce((t, { selector, shown, found }) => (found ? t.replace(new RegExp(`${selector}(?!\\d)`, "g"), () => shown) : t), text);
+  const selector = about?.selector ?? (step as { selector?: string }).selector;
+  const code = sentBeforeTimeout(err) ? TIMEOUT_MAYBE_APPLIED : err instanceof TargetError ? err.code : coveredBy(err) !== undefined ? COVERED : undefined;
+  return {
+    index,
+    type: step.type,
+    status: "error",
+    duration_ms: Date.now() - began,
+    cost_usd: costUsd,
+    error: said(describeError(err, { action: step.type, selector: selector === undefined ? undefined : said(selector) })),
+    ...(code !== undefined ? { error_code: code } : {}),
+    ...(err instanceof OperationError && err.output ? { output: err.output } : {}),
+  };
+}
+
 interface RunStepCtx {
-  step: ActStep;
+  step: SelectorStep;
+  /** The elements it works on, in the order it names them. */
+  elements: readonly Located[];
+  /** When the step began: finding its elements is part of it. */
+  began: number;
   /** Set when the call is saved as a test: what the step found, for its code. */
   facts?: StepFacts;
   index: number;
@@ -1086,15 +1207,15 @@ function answerLimitMs(step: { timeout_ms?: number }): number {
   return Math.min(step.timeout_ms ?? PAGE_READ_LIMIT_MS, PAGE_READ_LIMIT_MS);
 }
 
-/** Every selector a step gives. */
+/** Every selector the caller gives with a step. */
 function selectorsOf(step: ActStep): Array<string | undefined> {
-  if (step.type === "drag") return [step.from, step.to];
+  if (step.type === "drag") return [step.from, step.to].map((end) => (typeof end === "string" ? end : (end as PossibleTarget).selector));
   if (step.type === "goto") return [typeof step.wait_for === "object" ? step.wait_for.selector : undefined];
   return ["selector" in step ? step.selector : undefined];
 }
 
 async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
-  const t0 = Date.now();
+  const t0 = ctx.began;
   const base = {
     index: ctx.index,
     type: ctx.step.type,
@@ -1114,7 +1235,6 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
     // A screenshot whose masking ran past the limit may still mask and put
     // back the page's fields: nothing types, clicks or submits until it has.
     await maskingSettled(ctx.page);
-    await refuseReadingOut(ctx.page, selectorsOf(ctx.step));
     switch (ctx.step.type) {
       case "goto": {
         const wait = navigationWaitUntil(ctx.step.wait_for);
@@ -1145,10 +1265,12 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
       case "click": {
         const { selector } = ctx.step;
         const page = ctx.page;
-        const matched = await actOnFirstMatch(ctx.step.timeout_ms ?? ctx.defaultTimeoutMs, (opts) =>
-          page.click(selector, opts),
-        );
-        if (ctx.facts) ctx.facts.matched = [matched];
+        const limit = ctx.step.timeout_ms ?? ctx.defaultTimeoutMs;
+        const onLabel = /^(checkbox|radio|switch)$/.test(ctx.elements[0]?.found?.role ?? "") ? await labelToClick(page, selector) : undefined;
+        let matched = 1;
+        if (onLabel) await onLabel.label.click({ position: onLabel.position, timeout: limit, ...endsWithCall() }).finally(() => onLabel.label.dispose().catch(() => undefined));
+        else matched = await actOnFirstMatch(limit, (opts) => page.click(selector, opts));
+        if (ctx.facts) Object.assign(ctx.facts, { matched: [matched], ...(onLabel ? { onLabel: true } : {}) });
         return {
           ...base,
           duration_ms: Date.now() - t0,
@@ -1364,20 +1486,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
     if (isGuardStop(caught)) ctx.onGuardStop();
     // The action closed the tab it was in, which is then told with the tabs.
     if (sentBeforeClosing(caught) && isClosed(ctx.page) && ctx.page.context().pages().length > 0) return done();
-    const about = caught instanceof SelectorError ? caught : undefined;
-    const err = about ? about.reason : caught;
-    return {
-      ...base,
-      status: "error",
-      duration_ms: Date.now() - t0,
-      cost_usd: spentUsd,
-      error: describeError(err, {
-        action: ctx.step.type,
-        selector: about?.selector ?? (ctx.step as { selector?: string }).selector,
-      }),
-      ...(sentBeforeTimeout(err) ? { error_code: TIMEOUT_MAYBE_APPLIED } : {}),
-      ...(err instanceof OperationError && err.output ? { output: err.output } : {}),
-    };
+    return failedStep(caught, ctx.step, { index: ctx.index, began: t0, elements: ctx.elements, costUsd: spentUsd });
   }
 }
 

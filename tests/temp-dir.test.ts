@@ -117,6 +117,7 @@ describe("sweepAbandonedTempDirs", () => {
   it.skipIf(!POSIX).each([
     "pixelcheck-profile-",
     "playwright_firefoxdev_profile-",
+    "playwright_webkitdev_profile-",
     "pixelcheck-home-",
   ])("leaves a browser's own folder that a running process still names, and says so: %s", async (prefix) => {
     // A browser outlives its killed owner for a moment, and would write its

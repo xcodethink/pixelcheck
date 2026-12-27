@@ -2,7 +2,8 @@
 import type { Page } from "playwright";
 import { describe, expect, it } from "vitest";
 
-import { asksForValue, refuseReadingOut } from "../src/core/vault/read-out.js";
+import { _forgetKnownSecretsForTests, neverShow } from "../src/core/known-secrets.js";
+import { asksForName, asksForValue, refuseReadingOut } from "../src/core/vault/read-out.js";
 
 describe("a selector that can ask what is in a field", () => {
   it.each([
@@ -37,6 +38,16 @@ describe("a selector that can ask what is in a field", () => {
   );
 });
 
+describe("a selector that can ask for a name", () => {
+  it.each(['role=row[name*="a"]', "role=checkbox[checked][name=/^a/]", 'internal:role=button[name="a"i]', '#form >> role=row [ name^="a" ]', 'div >> internal:has="role=row[name*=\\"a\\"]"'])("%s", (selector) => {
+    expect(asksForName(selector)).toBe(true);
+  });
+
+  it.each(["role=button", "role=checkbox[checked]", '[role=button][name="go"]', '[name="role"]', "text=role"])("not %s", (selector) => {
+    expect(asksForName(selector)).toBe(false);
+  });
+});
+
 describe("refuseReadingOut", () => {
   const page = (...marked: Array<number | Error>): Page =>
     ({ frames: () => marked.map((n) => ({ locator: () => ({ count: async () => (n instanceof Error ? Promise.reject(n) : n) }) })) }) as unknown as Page;
@@ -49,5 +60,18 @@ describe("refuseReadingOut", () => {
   it("lets it through when there is none, and any other selector always", async () => {
     await expect(refuseReadingOut(page(0, new Error("gone")), ['[value^="a"]'])).resolves.toBeUndefined();
     await expect(refuseReadingOut(page(1), ["#pw", undefined])).resolves.toBeUndefined();
+  });
+
+  it("refuses to go by a name only when a password is in one, or when the page does not say", async () => {
+    const named = (snapshot: () => Promise<string>): Page => Object.assign(page(1), { ariaSnapshot: snapshot });
+    neverShow("river-stone-9");
+    try {
+      const row = (text: string) => named(async () => `- row "${text}" [ref=e1]`);
+      await expect(refuseReadingOut(row("Password river-stone-9"), ['role=button[name="Save"]'])).rejects.toThrow(/cannot ask/);
+      await expect(refuseReadingOut(named(() => Promise.reject(new Error("gone"))), ['role=button[name="Save"]'])).rejects.toThrow(/cannot ask/);
+      await expect(refuseReadingOut(row("Password"), ['role=button[name="Save"]'])).resolves.toBeUndefined();
+    } finally {
+      _forgetKnownSecretsForTests();
+    }
   });
 });

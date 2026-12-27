@@ -66,12 +66,17 @@ const page = (title: string, body: string): string => `<!doctype html><meta char
   tell("shown", document.title);
 </script>`;
 const FORM = `<form method="post" action="/login"><input id="user" name="user"><input id="pw" name="pw" type="password"><button id="go">Sign in</button></form>`;
+/** The same in a table, with a checkbox whose label has the password field in it: the names of both hold what is typed. */
+const NAMED = `<form method="post" action="/login"><table><tr><td><label for="user">Email</label></td><td><input id="user" name="user"></td></tr>
+  <tr><td><label><input type="checkbox" id="keep"> Keep <input id="pw" name="pw" type="password" aria-label="Password"> for me</label></td></tr></table><button>Sign in</button></form>`;
 const WAITS = `<script>fetch("/wait").then((r) => r.text()).then((to) => { location.href = to; });</script>`;
 const FRAME = "iframe >> internal:control=enter-frame >> ";
 
 function pageAt(pathname: string): string | undefined {
   const pages: Record<string, string> = {
     "/login": page("Sign in", FORM),
+    "/named": page("Sign in", NAMED),
+    "/holds-named": page("Holds a frame", '<iframe src="/named"></iframe>'),
     "/meta": `<!doctype html><meta http-equiv="refresh" content="0;url=${other}/login"><title>Moved</title>`,
     "/script": `<!doctype html><title>Moved</title><script>location.replace("${other}/login")</script>`,
     "/late": page("One moment", `<script>setTimeout(() => { location.href = "${other}/login"; }, 1500)</script>`),
@@ -301,12 +306,76 @@ describe("a field in a frame", () => {
   }, 60_000);
 });
 
+describe("a field named by its number, or by its role and name", () => {
+  const email = { find: { role: "textbox", name: "Email" } };
+  const password = { find: { role: "textbox", name: "Password" } };
+  const fillIn = (target: object, more: object = {}): object => ({ type: "fill_secret", ...target, secret: NAME, timeout_ms: 10_000, ...more });
+
+  const signIn = [fillIn(password), { type: "click", find: { role: "button", name: "Sign in" } }, { type: "wait_for", selector: "#hello a" }];
+  const sent = (): Array<string | undefined> => got.filter((g) => g.path === "/login").map((g) => g.body);
+  const form = new URLSearchParams({ user: USER, pw: PASSWORD }).toString();
+
+  it("is filled, and a saved test finds it that way too", async () => {
+    await inShop(`${shop}/named`, [{ type: "wait", ms: 1 }]);
+    const { json } = await call("see", { session: "shop", refs: true });
+    const ref = /\[(\w+)\] textbox "Email"/.exec(json.refs.list)![1];
+    const byNumber = await inShop(undefined, [fillIn({ ref }, { field: "username" }), ...signIn]);
+    expect(byNumber.isError, byNumber.text).toBe(false);
+    expect(sent()).toEqual([form]);
+
+    const saved = await inShop(`${shop}/named`, [fillIn(email, { field: "username" }), ...signIn], { save_test: { file: "tests/named.spec.ts" } });
+    expect(saved.isError, saved.text).toBe(false);
+    expect(sent()).toEqual([form, form]);
+    const code = fs.readFileSync(path.join(project, "tests/named.spec.ts"), "utf8");
+    expect(code).toMatch(/getByRole\("textbox", \{ name: "Email" \}\)\.fill\(process\.env\.\w+ \?\? "",.*\n.*getByRole\("textbox", \{ name: "Password" \}\)\.fill\(process\.env\.\w+ \?\? "",/);
+    // Named for what the fields are called, and not for the number that found them.
+    expect(saved.json.saved_test.env).toEqual([
+      { name: "TEST_EMAIL", value: 'what steps[0] types into textbox "Email"' },
+      { name: "TEST_PASSWORD", value: 'what steps[1] types into textbox "Password"' },
+    ]);
+    for (const secret of [PASSWORD, USER, NAME]) expect(findSecret(secret, { code }, project)).toEqual([]);
+    for (const secret of [PASSWORD, USER]) expect(findSecret(secret, replies, project)).toEqual([]);
+  }, 60_000);
+
+  it("is filled in a frame of the site it is for, and on no other site", async () => {
+    const inFrame = await inShop(`${shop}/holds-named`, [fillIn(password)]);
+    expect(inFrame.isError, inFrame.text).toBe(false);
+    await until("it was typed", () => typed(shop).includes(PASSWORD));
+    got = [];
+    const elsewhere = await inShop(`${other}/named`, [fillIn(password)]);
+    expect(elsewhere.json.steps[0].error).toContain(`Nothing was typed: ${NAME} is bound to ${shop}, and the field is on ${other}.`);
+    expect(typed()).toEqual([]);
+  }, 60_000);
+
+  it("does not tell by other names what is in it", async () => {
+    const [start, wrong] = [PASSWORD.slice(0, 3), "Wx7"];
+    const hover = (target: object): object => ({ type: "hover", timeout_ms: 400, ...target });
+    const named = (role: string, name: string): object => hover({ find: { role, name } });
+    const pairs = [
+      (guess: string) => named("checkbox", guess),
+      (guess: string) => named("row", guess),
+      (guess: string) => hover({ selector: `role=checkbox[name*="${guess}"]` }),
+      (guess: string) => hover({ selector: `#pw[value^="${guess}"]` }),
+      (guess: string) => ({ type: "drag", from: `#pw[value^="${guess}"]`, to: password, timeout_ms: 400 }),
+    ];
+    const reply = await inShop(`${shop}/named`, [fillIn(password), ...pairs.flatMap((ask) => [ask(start), ask(wrong)]), named("checkbox", "Keep")], { stop_on_error: false });
+    const [first, ...asked] = reply.json.steps as Array<{ status: string; error: string }>;
+    expect(first!.status).toBe("ok");
+    // The box is still found by the words of its label.
+    expect(asked.pop()!.status).toBe("ok");
+    for (let i = 0; i < asked.length; i += 2) {
+      expect(asked[i]!.error).toBe(asked[i + 1]!.error.replace(wrong, start));
+      expect(asked[i]!.error).toMatch(/^(No \w+ "Wd7" came up on the page|A selector cannot ask for the value of a field)/);
+    }
+  }, 60_000);
+});
+
 describe("what a password goes into", () => {
   it.each([
     ["#search", "a password goes only into a password field or a field for a code"],
     ["#secret-word", "a password goes only into a password field or a field for a code"],
-    ["#note", "the selector does not match an input field."],
-    ["#box", "the selector does not match an input field."],
+    ["#note", "the element is not an input field."],
+    ["#box", "the element is not an input field."],
     ["#closed", "in a closed part of a component"],
     ["#off", "the field is disabled or read-only."],
   ])("is not %s", async (selector, why) => {

@@ -21,6 +21,9 @@ import { BROWSER_NAMES, checkBrowser, type BrowserName } from "../core/browser/b
 import { recordStep, type RecordedCall, type RecordedResult } from "../core/caller-audit/recorder.js";
 import { auditForStep, auditIdOf, CallerAuditError, type CallerAudit } from "../core/caller-audit/store.js";
 import { isCallCancelled } from "../core/call-scope.js";
+import { refuseNotLocal } from "../core/net-guard/local-pages.js";
+import { untoldRefusals } from "../core/net-guard/navigation.js";
+import { currentNetGuard } from "../core/net-guard/scope.js";
 import { openPageInSession, type OpenedPage, type OpenPageConfig } from "../core/browser/open-page.js";
 import type { ActOptions } from "../core/primitives/act.js";
 import type { SeePersonaHints } from "../core/primitives/see.js";
@@ -120,6 +123,8 @@ export interface CallPlace {
   _settings?: ActOptions["_settings"];
   _typed?: ActOptions["_typed"];
   _fillSecret?: ActOptions["_fillSecret"];
+  _session?: ActOptions["_session"];
+  _worksOn?: ActOptions["_worksOn"];
 }
 
 /** The parts of a `see` or `act` result that a session can change, or an audit records. */
@@ -129,7 +134,7 @@ interface CallResult extends EvidenceResult {
 
 export interface PlacedCall<R> {
   result: R;
-  /** What the reply has to say about the session. */
+  /** What the reply has to say about the browser it worked in. */
   notices: string[];
 }
 
@@ -201,6 +206,7 @@ export async function runInPlace<R extends CallResult>(
 ): Promise<PlacedCall<R>> {
   const session = sessionArg(args);
   const browser = checkBrowser(args.browser);
+  if (browser === "webkit" && url !== undefined) refuseNotLocal(url);
   const headless = typeof args.headless === "boolean" ? args.headless : undefined;
   const viewport = viewportArg(args);
   const locale = stringArg(args.locale);
@@ -222,7 +228,7 @@ export async function runInPlace<R extends CallResult>(
   if (session === undefined) {
     const persona = hints || Object.keys(own).length > 0 ? { ...hints, ...own } : undefined;
     const result = await run({ url: requireString(url, "url"), persona, headless, browser, ...(viewport ? { viewport } : {}) });
-    return { result, notices: [] };
+    return { result, notices: untoldRefusals(currentNetGuard()?.sites).map((text) => noticeText({ code: "site_refused", text })) };
   }
 
   // The persona is fixed for as long as the session is open, so a session
@@ -285,7 +291,8 @@ async function runInSession<R extends CallResult>(call: SessionCall<R>): Promise
     // Read when the call has its turn: the calls before it have added their steps.
     const audit = auditId === undefined ? undefined : auditForStep(auditId);
     const { steps, zoom, mocks, offline } = args;
-    const done: RecordedCall = { tool, url, steps, zoom, mocks, offline };
+    const worksOn = new Map<number, readonly string[]>();
+    const done: RecordedCall = { tool, url, steps, worksOn, zoom, mocks, offline };
     // Those of the steps are looked at one by one, when their page is there.
     await refuseReadingOut(lease.page, [stringArg(args.wait_for), stringArg((zoom as { selector?: unknown } | undefined)?.selector)]);
     const evidence = recordEvidence(lease, done);
@@ -295,7 +302,7 @@ async function runInSession<R extends CallResult>(call: SessionCall<R>): Promise
     };
     let result: R;
     try {
-      const place = { ...placeIn(lease, url, fullSpeed), _typed: evidence._typed, _fillSecret: secretsIn(lease.settings), ...(audit ? { includeConsole: true as const } : {}) };
+      const place = { ...placeIn(lease, url, fullSpeed), _typed: evidence._typed, _worksOn: (step: number, on: readonly string[]) => worksOn.set(step, on), _fillSecret: secretsIn(lease.settings), ...(audit ? { includeConsole: true as const } : {}) };
       // What the page made of a password that was typed goes into no record of the call either.
       result = withoutKnownSecretsDeep(await run(place));
     } catch (err) {
@@ -333,7 +340,8 @@ function sessionPersona(hints: SeePersonaHints): NonNullable<SessionOptions["per
 }
 
 function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolean): CallPlace {
-  const { browser, persona, networkProfile, locale, timezone, userAgent } = lease.settings;
+  const { browser, persona, networkProfile, locale, timezone, userAgent, sites } = lease.settings;
+  const scope = sites && new SiteScope(sites);
   const stay = url === undefined;
   return {
     // The page chose the address it is at; credentials in it are the user's.
@@ -345,6 +353,7 @@ function placeIn(lease: SessionLease, url: string | undefined, fullSpeed: boolea
     },
     _open: (cfg) => openPageInSession(lease, cfg, stay),
     _settings: { locale, timezone, userAgent },
+    _session: scope ? { mayWorkIn: (address) => scope.allows(address) } : {},
   };
 }
 

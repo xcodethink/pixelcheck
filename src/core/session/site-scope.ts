@@ -16,13 +16,12 @@
 import { isIP } from "node:net";
 import type { BrowserContext, CDPSession } from "playwright";
 
+import { PageSites } from "../net-guard/page-sites.js";
 import { parseHostRule, type HostRule } from "../net-guard/policy.js";
 import { SessionArgumentError } from "./errors.js";
 
 /** The most sites one session can have. */
 export const MAX_SITES = 20;
-/** How many refused places are kept for a reply. */
-const MAX_REFUSED = 10;
 
 interface SiteRule extends HostRule {
   /** Written `*.host`: the names under it too. */
@@ -58,39 +57,35 @@ export function checkSites(given: unknown): string[] {
   return [...new Set(sites)];
 }
 
-/** A navigation that was stopped, for the reply. */
-export interface RefusedSite {
-  url: string;
-  /** It was the first address of a tab the page opened. */
-  newTab: boolean;
-  /** It did open, and was left. */
-  opened?: boolean;
-}
+const REOPEN = "close the session and open it again with that site in `sites`";
 
 /** The list of one session, and what was refused by it that no reply has said yet. */
-export class SiteScope {
+export class SiteScope extends PageSites {
+  readonly list: string;
+  readonly another = "a site that is not one of this session's";
+  readonly refusal = "is not one of this session's sites";
+  readonly missedByPerson: string;
   private readonly rules: SiteRule[];
-  private readonly untold = new Map<string, RefusedSite>();
-  private readonly told = new Set<string>();
 
-  /** `sites` as {@link checkSites} returns them. */
-  constructor(readonly sites: readonly string[]) {
-    this.rules = sites.map((s) => parseSite(s)!);
+  /** `names` as {@link checkSites} returns them. */
+  constructor(readonly names: readonly string[]) {
+    super();
+    this.rules = names.map((s) => parseSite(s)!);
+    this.list = `The sites are ${names.join(", ")}.`;
+    this.missedByPerson =
+      `Meanwhile the window was kept from ${this.another} (${names.join(", ")}). ` +
+      `If the person needed it, such as for a sign-in, ${REOPEN}; ask them which one.`;
   }
 
-  /** Whether a tab may show `url`. An empty tab, and what a page writes into one, belong to no site. */
-  allows(url: string): boolean {
-    let u: URL;
-    try {
-      u = new URL(url);
-    } catch {
-      return false;
-    }
-    // Made by the page at the address inside it.
-    if (u.protocol === "blob:") return u.pathname.startsWith("null/") || this.allows(u.pathname);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return true;
-    const host = u.hostname.replace(/\.+$/, "");
-    const port = u.port ? Number(u.port) : u.protocol === "https:" ? 443 : 80;
+  cannotOpen(place: string): string {
+    return `${place} ${this.refusal}.`;
+  }
+
+  advice(): string {
+    return `If the task needs the other one too, such as for a sign-in, ${REOPEN}.`;
+  }
+
+  protected allowsHost(host: string, port: number): boolean {
     return this.rules.some((r) => (r.port === undefined || r.port === port) && (r.host === host || (r.subdomains && host.endsWith(`.${r.host}`))));
   }
 
@@ -98,31 +93,6 @@ export class SiteScope {
   getsCookiesOf(domain: string): boolean {
     const d = domain.replace(/^\./, "").toLowerCase();
     return this.rules.some((r) => r.host === d || r.host.endsWith(`.${d}`) || (r.subdomains && d.endsWith(`.${r.host}`)));
-  }
-
-  /** A navigation was stopped, or the page it had opened was left. */
-  refuse(refused: RefusedSite): void {
-    const { url, opened } = refused;
-    // That a tab is empty now is told even after the attempt was.
-    if (opened || (!this.told.has(url) && this.untold.size < MAX_REFUSED)) this.untold.set(url, refused);
-  }
-
-  /** The call's error says that `url` was refused, so that no notice has to. */
-  tell(url: string): void {
-    this.untold.delete(url);
-    this.told.add(url);
-  }
-
-  /** A new call begins: what the last one was told is new again. */
-  beginCall(): void {
-    this.told.clear();
-  }
-
-  /** What was refused and not told, once. */
-  takeUntold(): RefusedSite[] {
-    const refused = [...this.untold.values()];
-    this.untold.clear();
-    return refused;
   }
 }
 
