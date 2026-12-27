@@ -63,8 +63,12 @@ describe("cftPlatformToken", () => {
     expect(cftPlatformToken("win32", "ia32")).toBe("win32");
   });
 
+  it("maps Linux arm64, which has a build of its own", () => {
+    expect(cftPlatformToken("linux", "arm64")).toBe("linux-arm64");
+  });
+
   it("returns null for combos with no published CfT headless-shell build", () => {
-    expect(cftPlatformToken("linux", "arm64")).toBeNull();
+    expect(cftPlatformToken("linux", "ppc64")).toBeNull();
     expect(cftPlatformToken("darwin", "ppc")).toBeNull();
     expect(cftPlatformToken("freebsd" as NodeJS.Platform, "x64")).toBeNull();
   });

@@ -70,7 +70,7 @@ export interface HeadlessShellInfo {
 /**
  * Map the running platform/arch to a Chrome-for-Testing platform token.
  * Returns `null` for platform/arch combinations CfT does not publish a
- * headless-shell build for (e.g. linux-arm64), so callers can degrade to
+ * headless-shell build for (e.g. linux-ppc64), so callers can degrade to
  * "[WARN] run `npx playwright install`" instead of guessing a bad URL.
  */
 export function cftPlatformToken(
@@ -84,6 +84,7 @@ export function cftPlatformToken(
   }
   if (platform === "linux") {
     if (arch === "x64") return "linux64";
+    if (arch === "arm64") return "linux-arm64";
     return null;
   }
   if (platform === "win32") {
