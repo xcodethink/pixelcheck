@@ -20,7 +20,7 @@ const PAGES: Record<string, string> = {
   "/": `<!doctype html><title>Shop</title><h1>Shop</h1><a href="/plans">Plans</a>`,
   "/plans": `<!doctype html><title>Plans</title><h1>Plans</h1><p id="lang"></p><form><input id="mail"><button type="button" onclick="document.querySelector('h1').textContent='Thank you'">Buy</button></form>
 <script>document.querySelector("#lang").textContent = navigator.language + " " + Intl.DateTimeFormat().resolvedOptions().timeZone;</script>`,
-  "/broken": `<!doctype html><title>Broken</title><h1>Broken</h1><script>throw new Error("cart is not ready")</script>`,
+  "/broken": `<!doctype html><title>Broken</title><body style="margin:0"><h1>Broken</h1><div style="width:924px">A wide table</div><script>throw new Error("cart is not ready")</script>`,
 };
 
 interface Block { type: string; text?: string }
@@ -109,13 +109,13 @@ describe("an audit without a key", () => {
     });
     // The session is the persona, though no call says who it is.
     expect(plans.dom.text_excerpt).toContain("ja-JP Asia/Tokyo");
-    await step("s3", "see", { session, url: `${base}/broken` });
+    await step("s3", "see", { session, url: `${base}/broken`, viewport_width: 390, viewport_height: 844 });
 
     // Asked again, the brief says where the walk stands.
     expect((json(await call("audit_url", { audit_id })).steps as Json[]).map((s) => s.did)).toEqual([
       [`open ${base}/`],
       ["click a", "fill #mail"],
-      [`open ${base}/broken`],
+      [`open ${base}/broken`, "window of 390x844", "page 924 px wide in a window of 390 px"],
     ]);
 
     const issues = [

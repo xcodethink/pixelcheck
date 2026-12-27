@@ -503,7 +503,7 @@ const minimalAuditBrief = {
   },
   sites: ["*.example.com"],
   dimensions: [{ id: "completion", what_to_look_for: "Can the task be done?", "0": "No.", "10": "Yes." }],
-  criteria: [{ id: "page_loads", description: "Page loads without errors", decided_by: "pixelcheck" }],
+  criteria: [{ id: "page_loads", description: "Page loads without script errors", decided_by: "pixelcheck" }],
   verdict_format: { type: "object" },
   limits: { min_steps: 2, max_steps: 40, expires_at: "2026-01-02T00:00:00.000Z" },
   cost_usd: 0,

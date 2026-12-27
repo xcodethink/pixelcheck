@@ -133,7 +133,7 @@ describe("the brief", () => {
   });
 
   it("leaves script errors to PixelCheck and an explorer's criteria to the AI", () => {
-    expect(start().criteria).toEqual([{ id: "page_loads", description: "Page loads without errors", decided_by: "pixelcheck" }]);
+    expect(start().criteria).toEqual([{ id: "page_loads", description: "Page loads without script errors", decided_by: "pixelcheck" }]);
     expect(start({ tool: "explore_url", goal: "find the price" }).criteria).toEqual([{ id: "goal_met", description: "find the price", decided_by: "you" }]);
     expect(start({ tool: "explore_url", goal: "g", success_criteria: ["a", "b"] }).criteria.map((c) => c.id)).toEqual(["c0", "c1"]);
   });
@@ -264,6 +264,16 @@ describe("a recorded step", () => {
       "with answers replaced by mocks",
     ]);
     expect(JSON.stringify(readAudit(auditIdOf(sessionOf(fs.readdirSync(path.join(home, "audits"))[0]!))!))).not.toMatch(/hunter2|private note/);
+  });
+
+  it("says how wide the window was, and when the page in it is wider", async () => {
+    const audit = start();
+    const phone = { ...SEE, viewport: { width: 390, height: 844 } };
+    const layout = { viewport_width: 390, scroll_width: 924, horizontal_overflow: true };
+    expect((await recordStep(audit, phone, result({ layout })))!.did).toEqual(["open https://shop.example/", "window of 390x844", "page 924 px wide in a window of 390 px"]);
+    // A later call in the same window gives no size, and the page is still too wide for it.
+    expect((await recordStep(audit, { tool: "see" }, result({ layout })))!.did).toEqual(["page 924 px wide in a window of 390 px"]);
+    expect((await recordStep(audit, SEE, result({ layout: { viewport_width: 390, scroll_width: 390, horizontal_overflow: false } })))!.did).toEqual(["open https://shop.example/"]);
   });
 
   it("is not added once the verdict was taken", async () => {

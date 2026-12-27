@@ -538,6 +538,13 @@ lists what changes, first of all that steps in words need
   the persona's network speed.
 - A call that was refused no longer says in the next line that it ran and
   ignored the argument it was refused for.
+- **A step of an audit says how wide the window was**, when the call gave a
+  size, and when the page is wider than its window. Its picture shows the whole
+  width, so a report could say that a button is off a phone's screen next to a
+  picture that shows the button.
+- A step of `act` whose `selector` is an element's number, such as `e5`, is
+  refused at once and says to give it as `ref`. It was looked for as a tag for
+  30 seconds.
 - One side of a viewport alone was reported as not applied and, when it was out
   of range, as "so 200 was used". Now only the first, which is true.
 - An `act` step without a key fails before a browser is opened, and when the

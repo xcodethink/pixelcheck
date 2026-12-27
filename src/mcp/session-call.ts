@@ -293,7 +293,7 @@ async function runInSession<R extends CallResult>(call: SessionCall<R>): Promise
     const audit = auditId === undefined ? undefined : auditForStep(auditId);
     const { steps, zoom, mocks, offline } = args;
     const worksOn = new Map<number, readonly string[]>();
-    const done: RecordedCall = { tool, url, steps, worksOn, zoom, mocks, offline };
+    const done: RecordedCall = { tool, url, steps, worksOn, zoom, mocks, offline, viewport };
     // Those of the steps are looked at one by one, when their page is there.
     await refuseReadingOut(lease.page, [stringArg(args.wait_for), stringArg((zoom as { selector?: unknown } | undefined)?.selector)]);
     const evidence = recordEvidence(lease, done);

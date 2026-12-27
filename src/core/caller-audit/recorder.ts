@@ -30,6 +30,7 @@ export interface RecordedResult {
   console: { errors: ConsoleError[] } | null;
   screenshot: { path: string; sha256: string } | null;
   page_problem?: PageProblem;
+  layout?: { viewport_width: number; scroll_width: number; horizontal_overflow: boolean };
   diagnostics?: {
     network?: { requests: ReadonlyArray<{ status: number | null }>; failure_count: number };
   };
@@ -45,6 +46,8 @@ export interface RecordedCall {
   zoom?: unknown;
   mocks?: unknown;
   offline?: unknown;
+  /** The size the call gave the window. */
+  viewport?: { width: number; height: number };
 }
 
 const text = (value: unknown): string => (typeof value === "string" ? clipText(value, TEXT_MAX) : "");
@@ -86,7 +89,7 @@ export function inOwnWords(did: string): string {
   return did.replace(/ \S+(?: "(?:[^"\\]|\\.)*")? (?=\[(?:f\d+)?e\d+\])/g, " ");
 }
 
-function whatWasDone(call: RecordedCall): string[] {
+function whatWasDone(call: RecordedCall, layout: RecordedResult["layout"]): string[] {
   const opened = typeof call.url === "string" ? [`open ${clipText(redactUrl(call.url), TEXT_MAX)}`] : [];
   const actions = Array.isArray(call.steps) ? call.steps.map((step, i) => described(step, call.worksOn?.get(i))).filter(Boolean) : [];
   return [
@@ -95,6 +98,9 @@ function whatWasDone(call: RecordedCall): string[] {
     ...(call.zoom !== undefined && call.zoom !== null ? ["close-up"] : []),
     ...(Array.isArray(call.mocks) && call.mocks.length > 0 ? ["with answers replaced by mocks"] : []),
     ...(call.offline === true ? ["offline"] : []),
+    ...(call.viewport ? [`window of ${call.viewport.width}x${call.viewport.height}`] : []),
+    // The picture shows the whole width, and with it what a visitor does not see.
+    ...(layout?.horizontal_overflow ? [`page ${layout.scroll_width} px wide in a window of ${layout.viewport_width} px`] : []),
   ];
 }
 
@@ -109,7 +115,7 @@ export function stepOf(call: RecordedCall, result: RecordedResult, now: Date): O
   const errors = result.console?.errors ?? [];
   return {
     tool: call.tool,
-    did: whatWasDone(call),
+    did: whatWasDone(call, result.layout),
     status: result.status,
     ...(result.error !== undefined ? { error: result.error } : {}),
     url: redactUrl(result.url_final),
