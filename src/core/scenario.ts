@@ -2,10 +2,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { isSecretCredential } from "./persona.js";
+import { getLogger } from "./logger.js";
 import { refusePrivateEnv } from "./private-env.js";
+import { scenarioProblems } from "./scenario-checks.js";
 import { ScenarioSchema, type Scenario } from "./types.js";
 
-export function loadScenarios(dir: string): Map<string, Scenario> {
+/** Takes one sentence about something in a scenario file that is ignored; without it the sentence goes to the log. */
+export type OnScenarioWarning = (text: string) => void;
+
+const logWarning: OnScenarioWarning = (text) => getLogger("scenario").warn(text);
+
+export function loadScenarios(dir: string, onWarning: OnScenarioWarning = logWarning): Map<string, Scenario> {
   if (!fs.existsSync(dir)) {
     throw new Error(`Scenarios directory not found: ${dir}`);
   }
@@ -18,7 +25,7 @@ export function loadScenarios(dir: string): Map<string, Scenario> {
   const map = new Map<string, Scenario>();
   for (const file of files) {
     const fullPath = path.join(dir, file);
-    const scenario = loadScenarioFile(fullPath);
+    const scenario = loadScenarioFile(fullPath, onWarning);
     if (map.has(scenario.id)) {
       throw new Error(`Duplicate scenario id "${scenario.id}" in ${file}`);
     }
@@ -27,19 +34,18 @@ export function loadScenarios(dir: string): Map<string, Scenario> {
   return map;
 }
 
-export function loadScenarioFile(filePath: string): Scenario {
+export function loadScenarioFile(filePath: string, onWarning: OnScenarioWarning = logWarning): Scenario {
   const raw = fs.readFileSync(filePath, "utf-8");
   const parsed = parseYaml(raw) as unknown;
   refuseSimulationIn(parsed, filePath);
   const result = ScenarioSchema.safeParse(parsed);
-  if (!result.success) {
-    throw new Error(
-      `Invalid scenario ${path.basename(filePath)}:\n${result.error.issues
-        .map((e) => `  - ${e.path.join(".")}: ${e.message}`)
-        .join("\n")}`,
-    );
+  const { errors, warnings } = scenarioProblems(parsed);
+  if (!result.success || errors.length > 0) {
+    const schemaErrors = result.error?.issues.map((e) => `${e.path.join(".")}: ${e.message}`) ?? [];
+    throw new Error(`Invalid scenario ${path.basename(filePath)}:\n${[...schemaErrors, ...errors].map((e) => `  - ${e}`).join("\n")}`);
   }
   refusePrivateEnvIn(result.data, filePath);
+  for (const text of warnings) onWarning(`${path.basename(filePath)}: ${text}`);
   placeHandlers(result.data, path.dirname(path.resolve(filePath)));
   return result.data;
 }

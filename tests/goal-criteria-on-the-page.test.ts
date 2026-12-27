@@ -55,6 +55,7 @@ describe("a criterion about an element", () => {
     ["it has the text but is hidden", { visible: true, text_contains: "Thank you" }, { visible: false, text: "Thank you" }, false],
     ["the page is gone", undefined, { gone: true }, false],
     ["the page is gone and the element had to be visible", { visible: true }, { gone: true }, false],
+    ["the element had to be gone, and the page could not be asked", { visible: false }, { gone: true }, false],
   ])("%s", async (_name, expected, element, met) => {
     expect(await checkDomCriterion(dom(expected), page(element))).toBe(met);
   });

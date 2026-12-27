@@ -27,6 +27,9 @@ export interface VisualDiffOptions {
   thresholdPixels?: number;
 }
 
+/** The reason given when there was no baseline yet, and the screenshot became it. */
+export const BASELINE_CREATED = "Baseline created (first run)";
+
 /**
  * Compute a visual diff between a current screenshot and a baseline.
  *
@@ -71,7 +74,7 @@ export async function diffAgainstBaseline(
     return {
       computed: false,
       regression: false,
-      reason: "Baseline created (first run)",
+      reason: BASELINE_CREATED,
     };
   }
 

@@ -449,6 +449,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next to the ledger, whose format is unchanged. When a process is killed
   during a call, the next process books the most that call can have cost
   as spent.
+- **Breaking: a check that checks nothing no longer passes.** `assert_dom`
+  with only a `selector` now asks whether the element is on the page; it used
+  to pass whatever the page showed. A field that an `assert_…` or
+  `check_email` step or a success criterion does not have, such as `expect`
+  for `expected`, used to be dropped without a word; the file now does not
+  load, and the error names the step, the field and the fields there are. The
+  same goes for a criterion that is always met, and for `success_criteria`
+  without `mode: autonomous`. A misplaced or misspelled field elsewhere is a
+  warning. See
+  [MIGRATION.md](MIGRATION.md#scenarios-and-personas).
 - **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
   letters, digits, `-`, `_` and `.`, and does not start with `.`. A persona
   or scenario file with another id does not load; the error names the file.
@@ -487,6 +497,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is kept to 200 characters, and eight messages were longer and lost their
   end, which said what to do: for a folder that is not read, the setting that
   allows it.
+- **More checks that could not check say so.** `assert_dom` with
+  `visible: false` passed for a selector the browser cannot read,
+  `assert_visual` for a reply without a score or an issue, and a `custom` step
+  for a status that does not exist. They no longer pass. A screenshot that
+  could not be compared with its baseline is a warning of the run. The
+  `error` a `custom` step returns is in the report.
 - **A `custom` step finds its file.** A relative `handler` was looked up in
   PixelCheck's own folder, so the example in the guide could not work. It is
   now seen from the folder of the scenario file. An absolute path works on

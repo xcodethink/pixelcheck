@@ -1718,7 +1718,9 @@ async function runCommand(opts: RunOpts): Promise<void> {
 
   // Load personas + scenarios
   const personas = loadPersonas(resolvePersonasPath(opts.personas));
-  const scenarios = loadScenarios(path.resolve(opts.scenarios));
+  const loadWarnings: string[] = [];
+  const scenarios = loadScenarios(path.resolve(opts.scenarios), (text) => loadWarnings.push(text));
+  for (const w of loadWarnings) console.warn(chalk.yellow(`[WARNING] ${w}`));
 
   // Filter
   let scenarioList = Array.from(scenarios.values());
@@ -1826,7 +1828,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
       ? undefined
       : path.resolve(typeof opts.baseline === "string" ? opts.baseline : "baselines");
 
-  const { audit, warnings } = await runAudit({
+  const { audit, warnings: runWarnings } = await runAudit({
     config,
     personas,
     scenarios: scenarioList,
@@ -1843,6 +1845,8 @@ async function runCommand(opts: RunOpts): Promise<void> {
     netGuard,
     allowCustomHandlers: opts.allowCustomHandlers,
   });
+
+  const warnings = [...loadWarnings, ...runWarnings];
 
   // Persist reports
   const reportsDir = path.resolve(opts.out);
@@ -1892,7 +1896,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
   const spaPath = tryWrite("audit-explorer.html", () =>
     writeSpaReport(audit, runDir, { warnings }),
   );
-  for (const w of warnings) console.warn(chalk.yellow(`[WARNING] ${w}`));
+  for (const w of runWarnings) console.warn(chalk.yellow(`[WARNING] ${w}`));
 
   // Resolve locale: --locale CLI arg overrides config.default_locale,
   // which itself defaults to 'en'. Unknown codes fall back to 'en' via

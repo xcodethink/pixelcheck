@@ -164,6 +164,19 @@ export function closestName(name: string, candidates: string[]): string | undefi
   return best;
 }
 
+/** `candidates`, the ones `name` was most likely meant as first: `expect` → `expected`, `contains` → `text_contains`. */
+export function nearestFirst(name: string, candidates: string[]): string[] {
+  const guess = closestName(name, candidates);
+  const wrong = name.toLowerCase();
+  const holds = (long: string, short: string) => short.length > 2 && long.includes(short);
+  const distance = (candidate: string): number => {
+    const c = candidate.toLowerCase();
+    if (candidate === guess) return 0;
+    return holds(c, wrong) || holds(wrong, c) ? 1 : 1 + editDistance(wrong, c);
+  };
+  return [...candidates].sort((a, b) => distance(a) - distance(b));
+}
+
 function editDistance(a: string, b: string): number {
   const row = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {

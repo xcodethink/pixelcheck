@@ -132,6 +132,7 @@ import { checkedTag } from "../src/core/run-dir.js";
 import { pendingAtExit } from "../src/core/delete-at-exit.js";
 import { saveAuditToHistory, loadHistory } from "../src/core/history.js";
 import { createStagehandWrapper } from "../src/core/stagehand-wrapper.js";
+import { BASELINE_CREATED } from "../src/core/visual-diff.js";
 import {
   CallCancelledError,
   callSignal,
@@ -537,6 +538,25 @@ describe("runAudit — run warnings", () => {
       outputRoot: tmp,
     });
     expect(warnings).toEqual([]);
+  });
+
+  it("says when screenshots were not compared with their baseline, but not for the first picture", async () => {
+    const shot = (step_type: StepResult["step_type"], reason: string) =>
+      makeStepResult({ step_type, output: { diff: { computed: false, regression: false, reason } } });
+    mockStepHandler.mockReset()
+      .mockResolvedValueOnce(shot("screenshot", BASELINE_CREATED))
+      .mockResolvedValueOnce(shot("assert_visual", "odiff-bin not installed"))
+      .mockResolvedValueOnce(shot("screenshot", "odiff-bin not installed"));
+    const persona = mkPersona();
+    const scenario = mkScenario({ steps: ["a", "b", "c"].map((id) => ({ id, type: "screenshot" })) as Scenario["steps"] });
+    const { warnings } = await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [scenario],
+      matrix: [{ scenario, personaId: persona.id }],
+      outputRoot: tmp,
+    });
+    expect(warnings).toEqual(["Screenshots were not compared with their baseline: odiff-bin not installed"]);
   });
 
   it("collects each session warning once, however many units report it", async () => {

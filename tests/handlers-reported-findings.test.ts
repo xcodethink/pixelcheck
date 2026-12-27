@@ -49,11 +49,56 @@ describe("a visual check whose reply cannot be read", () => {
   });
 });
 
+describe("a visual check whose reply judges nothing", () => {
+  const reply = (verdict: Record<string, unknown>) => ({ verdict, scores: [], issues: [], costUsd: 0.01, raw: {} });
+  it.each([[{}], [{ passed: false }]])("does not pass, and what it cost still counts: %j", async (verdict) => {
+    critic.mockResolvedValue(reply(verdict));
+    const ctx = context();
+    const result = await executeStep(step({ type: "assert_visual", instruction: "Is it clear?" }), ctx);
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("no score and no issue");
+    expect(ctx.cost.value).toBeCloseTo(0.01, 10);
+    expect(ctx.criticResults).toEqual([]);
+  });
+
+  it("passes when the reply says that it passed", async () => {
+    critic.mockResolvedValue(reply({ passed: true }));
+    expect((await executeStep(step({ type: "assert_visual", instruction: "Is it clear?" }), context())).status).toBe("pass");
+  });
+});
+
 describe("an element check", () => {
   const rows = (count: number, text: string | null = "Total: 3") => {
-    const locator = { first: () => locator, isVisible: async () => true, textContent: async () => text, count: async () => count };
+    const locator = { first: () => locator, isVisible: async () => count > 0, textContent: async () => text, count: async () => count };
     return page({ locator: () => locator });
   };
+  const check = (count: number, expected?: Record<string, unknown>, text: string | null = null) =>
+    executeStep(step({ type: "assert_dom", selector: ".price", ...(expected ? { expected } : {}) }), context({ page: rows(count, text) }));
+
+  it("with only a selector asks whether the element is on the page", async () => {
+    expect((await check(2)).status).toBe("pass");
+    const missing = await check(0);
+    expect(missing.status).not.toBe("pass");
+    expect(missing.error).toBe('assert_dom failed: nothing on the page matches ".price"');
+  });
+
+  it("without the element meets only an expectation that it is absent", async () => {
+    for (const expected of [{}, { visible: true }, { text_contains: "" }]) {
+      expect((await check(0, expected)).error).toContain('nothing on the page matches ".price"');
+    }
+    for (const expected of [{ visible: false }, { count: 0 }]) expect((await check(0, expected)).status).toBe("pass");
+    expect((await check(0, { count: 2 })).error).toContain("expected count 2, got 0");
+  });
+
+  it("does not take a selector the browser cannot read for an element that is not visible", async () => {
+    const unreadable = async () => {
+      throw new Error("Unexpected token in selector");
+    };
+    const locator = { first: () => locator, isVisible: unreadable, textContent: unreadable, count: unreadable };
+    const result = await executeStep(step({ type: "assert_dom", selector: "h1[", expected: { visible: false } }), context({ page: page({ locator: () => locator }) }));
+    expect(result.status).not.toBe("pass");
+    expect(result.error).toContain("Unexpected token");
+  });
 
   it("names every expectation that was not met, with what was there", async () => {
     const check = step({ type: "assert_dom", selector: "tr", expected: { visible: false, text_contains: "Total: 4", count: 4 } });
@@ -125,6 +170,8 @@ describe("a step with code of its own", () => {
   it.each([
     ["exports no function", "export const run = () => {};", "has no default export"],
     ["throws something that is no error", 'export default async () => { throw "out of stock"; };', "failed: out of stock"],
+    ["returns nothing", "export default async () => {};", "returned nothing"],
+    ["returns a status there is not", 'export default async () => ({ status: "failed" });', 'returned the status "failed"'],
   ])("says which file it was when the file %s", async (_name, code, message) => {
     const file = path.join(dir, "own.mjs");
     fs.writeFileSync(file, code);
@@ -132,5 +179,12 @@ describe("a step with code of its own", () => {
     const result = await executeStep(step({ type: "custom", handler, critical: true }), context({ allowCustomHandlers: true }));
     expect(result).toMatchObject({ status: "fail", error: expect.stringContaining(handler) });
     expect(result.error).toContain(message);
+  });
+
+  it("reports the reason it gives for a step that did not pass", async () => {
+    const file = path.join(dir, "own.mjs");
+    fs.writeFileSync(file, 'export default async () => ({ status: "warn", error: "2 items are out of stock" });');
+    const result = await executeStep(step({ type: "custom", handler: pathToFileURL(file).href }), context({ allowCustomHandlers: true }));
+    expect(result).toMatchObject({ status: "warn", error: "2 items are out of stock" });
   });
 });
