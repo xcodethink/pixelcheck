@@ -550,6 +550,8 @@ lists what changes, first of all that steps in words need
 - **`junit.xml` is always valid XML.** Terminal colours and control
   characters in an error message or a page's text got into it, and a CI
   server then refuses the whole report.
+- In a Linux container without the `ps` command, a browser that does not
+  close is still ended. It was left running.
 - On Linux ARM64, `pixelcheck install`, `doctor` with `fix` and the first
   launch download the browser. They said that there is no build for it.
 - An `act` step that finds no element because the page is busy with a script

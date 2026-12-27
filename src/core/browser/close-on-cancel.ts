@@ -10,16 +10,13 @@
  * alone is relied on.
  */
 
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { promisify } from "node:util";
 
 import { CallCancelledError, callSignal } from "../call-scope.js";
 import { getLogger } from "../logger.js";
-import { processMarks } from "../process-identity.js";
+import { groupLeaders } from "../process-identity.js";
 
 const log = getLogger("browser.cancel");
-const execFileAsync = promisify(execFile);
 
 /** How long a cancelled browser gets to close before its process group is killed. */
 export const CLOSE_GRACE_MS = 500;
@@ -159,28 +156,13 @@ export async function closeNow(
  */
 export async function launchedPid(marker: string): Promise<number | null> {
   if (process.platform === "win32") return null;
-  let stdout: string;
   try {
-    ({ stdout } = await execFileAsync("ps", ["-A", "-o", "pid=,pgid=,args="], {
-      maxBuffer: 32 * 1024 * 1024,
-    }));
+    // Process 1 leads the group of everything in a container.
+    return (await groupLeaders()).find(({ pid, words }) => pid > 1 && words.includes(marker))?.pid ?? null;
   } catch (err) {
     log.warn({ err: err instanceof Error ? err.message : String(err) }, "could not list processes");
     return null;
   }
-  const leaders: number[] = [];
-  for (const line of stdout.split("\n")) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    if (!m) continue;
-    const pid = Number(m[1]);
-    const pgid = Number(m[2]);
-    if (pid !== pgid || pgid <= 1) continue;
-    if (m[3]!.split(/\s+/).includes(marker)) return pid;
-    leaders.push(pid);
-  }
-  if (process.platform !== "linux") return null;
-  for (const pid of leaders) if ((await processMarks(pid)).split(" ").includes(marker)) return pid;
-  return null;
 }
 
 /**

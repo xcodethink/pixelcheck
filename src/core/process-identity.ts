@@ -208,6 +208,29 @@ export async function processMarks(pid: number | string): Promise<string> {
   return own?.slice(PROCESS_MARKS.length + 1) ?? "";
 }
 
+/**
+ * The processes that lead a process group, with the words of their command
+ * lines and their marks. Not for Windows, which has no groups.
+ */
+export async function groupLeaders(): Promise<Array<{ pid: number; words: string[] }>> {
+  if (process.platform !== "linux") {
+    const { stdout } = await execFileAsync("ps", ["-A", "-o", "pid=,pgid=,args="], { maxBuffer: 32 * 1024 * 1024 });
+    const rows = [...stdout.matchAll(/^\s*(\d+)\s+(\d+)\s+(.*)$/gm)];
+    return rows.filter(([, pid, group]) => pid === group).map(([, pid, , args]) => ({ pid: Number(pid), words: args!.split(/\s+/) }));
+  }
+  // Read from /proc: a slim container has no `ps`.
+  const leaders: Array<{ pid: number; words: string[] }> = [];
+  for (const name of await fs.promises.readdir("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    const read = (file: string): Promise<string> => fs.promises.readFile(`/proc/${name}/${file}`, "utf-8").catch(() => "");
+    const stat = await read("stat");
+    // The command, in brackets, may hold spaces; the state, the parent and the group follow it.
+    if (stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2] !== name) continue;
+    leaders.push({ pid: Number(name), words: `${await read("cmdline")} ${await processMarks(name)}`.split(/[\0\s]+/) });
+  }
+  return leaders;
+}
+
 /** The command lines of all running processes with their marks, or null where they cannot be listed. */
 export async function commandLines(): Promise<string[] | null> {
   if (process.platform === "win32") return null;

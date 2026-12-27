@@ -151,6 +151,20 @@ describe("on Linux", () => {
     expect(system.ran).toEqual([]);
   });
 
+  it("a browser is found by its mark without `ps`, which a slim container does not have", async () => {
+    await on("linux");
+    const { launchedPid } = await import("../src/core/browser/close-on-cancel.js");
+    linuxProcess(1, 1, { group: 1, line: "sh\0--mark=a" });
+    linuxProcess(40, 5, { command: "chrome (deleted) 7", group: 40, line: "/b/chrome\0--headless\0--mark=a\0" });
+    linuxProcess(41, 6, { command: "chrome", parent: 40, group: 40, line: "/b/chrome --type=renderer --mark=a" });
+    linuxProcess(50, 7, { command: "MiniBrowser", group: 50, line: "/w/MiniBrowser" });
+    system.proc.set("/proc/50/environ", "HOME=/root\0PIXELCHECK_PROCESS_MARKS=--mark=b --home=x\0");
+    expect(await launchedPid("--mark=a")).toBe(40);
+    expect(await launchedPid("--mark=b")).toBe(50);
+    expect(await launchedPid("--mark=c")).toBeNull();
+    expect(system.ran).toEqual([]);
+  });
+
   it("a process that leads a group is ended with it", async () => {
     const { killTree } = await on("linux");
     running.add(41);
