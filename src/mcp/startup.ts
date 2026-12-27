@@ -17,6 +17,7 @@
 import * as fs from "node:fs";
 import { replySettingProblem } from "./reply-shape.js";
 import type { TextContent, ToolContent, ToolResult } from "./result.js";
+import { TOOL_GROUPS, toolsSettingProblem } from "./tool-groups.js";
 
 const SETUP_URL = "https://github.com/xcodethink/pixelcheck#mcp-server";
 
@@ -33,7 +34,18 @@ export function startupLines(version: string, stdinIsTTY: boolean): string[] {
 
 /** The settings in the server's environment that cannot be used as they are, a sentence or two each. The server starts all the same. */
 export function settingProblems(): string[] {
-  return [replySettingProblem()].filter((problem) => problem !== null);
+  return [toolsSettingProblem(), replySettingProblem()].filter((problem) => problem !== null);
+}
+
+/** `text` in the help's second column, on lines that fit a terminal. */
+function wrapped(text: string): string {
+  const lines = [""];
+  for (const word of text.split(" ")) {
+    const last = lines[lines.length - 1]!;
+    if (last.length + word.length > 48) lines.push(`  ${word}`);
+    else lines[lines.length - 1] = last === "" ? word : `${last} ${word}`;
+  }
+  return lines.map((line) => " ".repeat(31) + line).join("\n");
 }
 
 /** `pixelcheck-mcp --help`. */
@@ -49,6 +61,8 @@ Options:
   --help      print this help and exit
 
 Environment:
+  PIXELCHECK_TOOLS             groups of tools to offer, such as core,test (default all):
+${Object.entries(TOOL_GROUPS).map(([group, tools]) => wrapped(`${group}: ${tools.join(", ")}`)).join("\n")}
   ANTHROPIC_API_KEY            a model then does the audits and reviews, not your AI
   PIXELCHECK_JUDGE_BY=caller   has the client's AI do them even with a key
   PIXELCHECK_ALLOW_PRIVATE=1   lets it open private network addresses

@@ -64,6 +64,8 @@ export interface RunTestsOptions {
   updateBaselines?: boolean;
   /** Stops the run; `runTests` then throws `CallCancelledError`. */
   signal?: AbortSignal;
+  /** What to do when the project's tests are already running, for the refusal. Default: wait for it to end, then retry. */
+  whenRunning?: string;
   /** `terminal`: Playwright prints there as it runs. `file`: into `output.log` in the run's folder. */
   output: "terminal" | "file";
   /** Called while the tests run, each time more of them have finished. */
@@ -412,7 +414,7 @@ export async function runTests(opts: RunTestsOptions): Promise<TestRun> {
   } catch (err) {
     if (err instanceof CannotRun) return refused(err.status, err.message);
     if (err instanceof FileLockTimeout) {
-      return refused("error", "The tests of this project are already running, and only one run at a time is allowed. Wait for it to end, then retry.");
+      return refused("error", `The tests of this project are already running, and only one run at a time is allowed. ${opts.whenRunning ?? "Wait for it to end, then retry."}`);
     }
     throw err;
   }

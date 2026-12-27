@@ -242,7 +242,7 @@ export function scoreReport(
 ): GateResult {
   // Only apply overrides that are actually numeric — a naive spread would
   // overwrite defaults with `undefined` from CLI options that weren't supplied,
-  // silently disabling the gate. (Caught in Phase 2 live smoke v0.3.0-rc.1.)
+  // silently disabling the gate. (Found when v0.3.0-rc.1 was tried against a live model.)
   const t = { ...DEFAULT_GATE };
   if (typeof thresholds.min_mean_agreement === "number") t.min_mean_agreement = thresholds.min_mean_agreement;
   if (typeof thresholds.max_mean_max_distance === "number") t.max_mean_max_distance = thresholds.max_mean_max_distance;

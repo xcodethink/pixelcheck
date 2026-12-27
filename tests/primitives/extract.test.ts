@@ -1,5 +1,5 @@
 /**
- * Tests for the `extract` primitive (N-4).
+ * Tests for the `extract` primitive.
  *
  * Three layers (mirrors see.test.ts / act.test.ts):
  *   1. Unit tests for the JSON Schema → Zod converter — pure function, fast.

@@ -27,7 +27,7 @@
  *
  * Usage:
  *   ANTHROPIC_API_KEY=… npm run compare:critics
- *   ANTHROPIC_API_KEY=… npm run compare:critics -- --trials 5 claude-sonnet-4-6 claude-sonnet-5
+ *   ANTHROPIC_API_KEY=… npm run compare:critics -- --trials 5 <model id> <model id>
  *
  * This spends money: one vision call per fixture per model per trial.
  */
@@ -35,8 +35,10 @@
 import * as path from "node:path";
 import { runCalibration } from "../src/calibration/runner.js";
 import type { CalibrationReport } from "../src/calibration/types.js";
+import { DEFAULT_MODELS } from "../src/core/models.js";
 
-const DEFAULT_MODELS = ["claude-sonnet-4-6", "claude-sonnet-5"];
+/** The default critic, and the model to compare it with. */
+const MODELS_TO_COMPARE = [DEFAULT_MODELS.critic, "claude-sonnet-5"];
 const DEFAULT_TRIALS = 3;
 
 interface Cell {
@@ -86,7 +88,7 @@ async function main(): Promise<void> {
       ? Math.max(1, Math.floor(Number(argv[trialsAt + 1])))
       : DEFAULT_TRIALS;
   const named = argv.filter((a, i) => !a.startsWith("--") && i !== trialsAt + 1);
-  const targets = named.length > 0 ? named : DEFAULT_MODELS;
+  const targets = named.length > 0 ? named : MODELS_TO_COMPARE;
 
   const fixturesDir = path.resolve("./tests/fixtures/critic-calibration");
   const perModel: Array<{

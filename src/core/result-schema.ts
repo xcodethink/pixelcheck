@@ -58,32 +58,32 @@ import { getLogger } from "./logger.js";
  *   1.3.0 — added optional `diagnostics` envelope to See / Act / Extract
  *           / Compare result schemas. Carries multi-dimensional audit
  *           data (popups, network, cookies, storage, performance,
- *           visual). PR-A landed scaffolding with placeholder sub-schemas;
- *           PR-B then concretized the four white-box sub-schemas
+ *           visual). It began with placeholder sub-schemas; the
+ *           four white-box ones then got their fields
  *           (PopupSnapshot / NetworkLog / Cookie / StorageSnapshot)
  *           without bumping the version — sub-schema field shape changes
  *           DURING a minor cycle still count as additive minor as long
  *           as no required-field has been removed (the v1.2.0 placeholder
  *           shapes were `passthrough()` so they never required any
- *           field). PR-C concretized PerformanceMetrics +
+ *           field). So did PerformanceMetrics +
  *           PerformanceResourceCounts (Core Web Vitals: LCP / CLS / INP /
  *           FCP / TTFB plus supporting page-load + resource-type metrics)
- *           and wired the existing `PerformanceSignalCollector`
- *           (src/agent/signals/performance.ts) into the see / act /
- *           extract default-open paths. PR-E added the `diagnose`
- *           primitive with `DiagnoseResultSchema` (commercial-grade
+ *           which `PerformanceSignalCollector`
+ *           (src/agent/signals/performance.ts) fills for see / act /
+ *           extract. The `diagnose`
+ *           primitive came with `DiagnoseResultSchema` (commercial-grade
  *           findings: confidence + standards_mapping + evidence_refs +
  *           overall_health_score + dimension_scores + executive_summary)
- *           — net additive, no version bump. PR-D concretized VisualScoring
+ *           — net additive, no version bump. VisualScoring got its fields
  *           (verdicts / findings / overall_score / summary, mirroring
- *           a normalized subset of JudgeResult) and wired a new
- *           VisualCollector that reuses the existing rubric-based
+ *           a normalized subset of JudgeResult) and a new
+ *           VisualCollector, which reuses the existing rubric-based
  *           callVision path (AESTHETIC_CRITERIA / DARK_PATTERN_CRITERIA);
  *           gated by `cfg.visualScoring: 'off' | 'auto' | 'eager'` with
  *           default `'off'` because the call has real LLM cost (other
  *           diagnostics are passive observers). Additive minor per
  *           ADR-007 — pre-1.3.0 consumers see the field as unknown and
- *           ignore it. (Phase 0 / ADR-034)
+ *           ignore it. (ADR-034)
  *   1.4.0 — added optional `summary.planned` on AuditRun.
  *   2.0.0 — major. Two loosened fields: `DiagnoseResult.overall_health_score`
  *           may be `null` (no score could be computed, as opposed to a
@@ -147,19 +147,16 @@ export const ResultCacheMetaSchema = z.object({
 });
 
 // ─────────────────────────────────────────────────────────────
-// Diagnostics envelope (ADR-034 — Phase 0 multi-dimensional audit)
+// Diagnostics envelope (ADR-034: the multi-dimensional audit)
 // ─────────────────────────────────────────────────────────────
 //
 // Optional sub-object on every primitive result (See / Act / Extract /
 // Compare). Carries audit data that does not fit the existing root-
 // level fields (`url_input`, `console`, `dom`, `screenshot`, ...).
 //
-// PR-A (this release, v1.3.0) ships placeholder sub-schemas. The fields
-// are intentionally permissive (`passthrough()` + minimal required
-// keys) so PR-B / PR-C / PR-D can fill in concrete shapes without
-// another major schema bump. A consumer reading a v1.3.0 payload can
-// already parse the envelope; the data inside each sub-field will
-// solidify in subsequent minor releases.
+// 1.3.0 began with placeholder sub-schemas, permissive on purpose
+// (`passthrough()` + minimal required keys), so that each could get its
+// fields in a later minor release without a major schema bump.
 //
 // Default `collected_at` is `'always'` — per ADR-034 a professional
 // audit never short-circuits. The `'on_failure'` value is reserved for
@@ -314,8 +311,8 @@ export const LcpBreakdownSchema = z.object({
 
 /** Core Web Vitals + supporting page-load metrics. Mirrors the
  *  `PerformanceSignal` interface in `src/agent/signals/performance.ts`,
- *  which is the existing PerformanceObserver-based collector reused by
- *  PR-C. Each Web Vital may be `null` when the browser couldn't measure
+ *  which is the existing PerformanceObserver-based collector reused
+ *  here. Each Web Vital may be `null` when the browser couldn't measure
  *  it (e.g. very fast pages where INP never fires, or pages closed
  *  before LCP settled). */
 export const PerformanceMetricsSchema = z.object({
@@ -380,7 +377,7 @@ export const NotScoredSchema = z.object({
   reason: z.string(),
 });
 
-/** Visual scoring. Concretized in PR-D: rubric-based AI scoring of the
+/** Visual scoring: rubric-based AI scoring of the
  *  primitive's final screenshot. Fields mirror a normalized subset of
  *  `JudgeResult` so any downstream consumer that already understands judge
  *  output can read this verbatim.
@@ -418,7 +415,7 @@ export const VisualScoringSchema = z.object({
   overall_score: z.number().min(0).max(10).nullable(),
   /** Free-form summary (≤ 2 sentences) of the dominant issue. Null on skip. */
   summary: z.string().nullable(),
-  /** Vision model identifier used for the scoring call (e.g. "claude-sonnet-4-5"). */
+  /** Vision model identifier used for the scoring call. */
   model: z.string().optional(),
   /** Cost of the vision call in USD. 0 when skipped. */
   cost_usd: z.number().nonnegative().default(0),
@@ -945,7 +942,7 @@ export const CalibrateCriticResultSchema = z.object({
 });
 
 // ─────────────────────────────────────────────────────────────
-// `see` primitive (N-1)
+// `see` primitive
 // ─────────────────────────────────────────────────────────────
 
 export const SeeDomSchema = z.object({
@@ -1149,14 +1146,14 @@ export const SeeResultSchema = z.object({
   duration_ms: z.number().nonnegative(),
   /** Result-cache annotation. Absent when caching is not applicable. */
   cache: ResultCacheMetaSchema.optional(),
-  /** Multi-dimensional audit diagnostics (ADR-034 / Phase 0). Optional in
-   *  v1.3.0; sub-fields populated by PR-B (whitebox) / PR-C (performance)
-   *  / PR-D (visual). Absent when no collector ran (e.g. v1.2.x payload). */
+  /** Multi-dimensional audit diagnostics (ADR-034). Optional since
+   *  1.3.0; filled by the whitebox, performance and visual collectors.
+   *  Absent when no collector ran (e.g. v1.2.x payload). */
   diagnostics: DiagnosticsSchema.optional(),
 });
 
 // ─────────────────────────────────────────────────────────────
-// `act` primitive (N-2)
+// `act` primitive
 // ─────────────────────────────────────────────────────────────
 
 const WaitForLiteralSchema = z.enum(["load", "domcontentloaded", "networkidle"]);
@@ -1352,12 +1349,12 @@ export const ActResultSchema = z.object({
    * is included for envelope uniformity across primitives.
    */
   cache: ResultCacheMetaSchema.optional(),
-  /** Multi-dimensional audit diagnostics (ADR-034 / Phase 0). See SeeResult. */
+  /** Multi-dimensional audit diagnostics (ADR-034). See SeeResult. */
   diagnostics: DiagnosticsSchema.optional(),
 });
 
 // ─────────────────────────────────────────────────────────────
-// `extract` primitive (N-4)
+// `extract` primitive
 //
 // `data` is `z.unknown()` because the shape is caller-defined: the user
 // hands us a JSON Schema describing what they want, the primitive converts
@@ -1399,12 +1396,12 @@ export const ExtractResultSchema = z.object({
   duration_ms: z.number().nonnegative(),
   /** Result-cache annotation. Absent when caching is not applicable. */
   cache: ResultCacheMetaSchema.optional(),
-  /** Multi-dimensional audit diagnostics (ADR-034 / Phase 0). See SeeResult. */
+  /** Multi-dimensional audit diagnostics (ADR-034). See SeeResult. */
   diagnostics: DiagnosticsSchema.optional(),
 });
 
 // ─────────────────────────────────────────────────────────────
-// `judge` primitive (N-8)
+// `judge` primitive
 //
 // Single-page rubric-driven critic. Captures (or accepts) a page snapshot,
 // runs one vision call against the chosen rubric(s), and returns a
@@ -1482,7 +1479,7 @@ export const JudgeResultSchema = z.object({
   duration_ms: z.number().nonnegative(),
   /** Result-cache annotation. Absent when caching is not applicable. */
   cache: ResultCacheMetaSchema.optional(),
-  /** ADR-034 Phase 0 — multi-dimensional audit envelope. The `judge`
+  /** ADR-034 — multi-dimensional audit envelope. The `judge`
    *  primitive's whole purpose IS visual scoring, so it always emits
    *  `diagnostics.visual` as a normalized mirror of its own verdicts /
    *  findings / overall_score / summary. Other diagnostics dimensions
@@ -1557,7 +1554,7 @@ export const JudgementRequestSchema = z.object({
 });
 
 // ─────────────────────────────────────────────────────────────
-// `compare` primitive (N-3)
+// `compare` primitive
 //
 // A/B comparison primitive. Default behaviour is the **double-blind +
 // synthesis** mode (3 vision calls): judge each side independently with
@@ -1633,21 +1630,21 @@ export const CompareResultSchema = z.object({
    * each side's `judge` already carries its own `cache` field.
    */
   cache: ResultCacheMetaSchema.optional(),
-  /** Multi-dimensional audit diagnostics (ADR-034 / Phase 0).
+  /** Multi-dimensional audit diagnostics (ADR-034).
    *  For compare, diagnostics describe the aggregate run; per-side
    *  diagnostics live on each side's underlying judge / see result. */
   diagnostics: DiagnosticsSchema.optional(),
 });
 
 // ─────────────────────────────────────────────────────────────
-// `diagnose` primitive (PR-E / ADR-034)
+// `diagnose` primitive (ADR-034)
 //
 // Holistic page-health diagnosis. Where `judge` answers "score this page
 // against a rubric" and `compare` answers "which of A vs B is better",
 // `diagnose` answers "what is wrong with this page, why, and how should
 // it be fixed". The primitive captures the page (`see` with eager
-// `visualScoring`), reads every diagnostics dimension produced by PR-B
-// (whitebox), PR-C (performance), PR-D (visual), serialises them into a
+// `visualScoring`), reads every diagnostics dimension (whitebox,
+// performance, visual), serialises them into a
 // vision-call prompt, and returns a structured commercial-grade report.
 //
 // Commercial-grade fields (informed by Lighthouse, Sentry, Datadog
@@ -2099,7 +2096,9 @@ export const ListCapabilitiesResultSchema = z.object({
   result_schema_version: z.string(),
   /** Added in 3.0.0. Settings in the server's environment that it cannot use as they are. */
   warnings: z.array(z.string()).optional(),
-  /** Stable insertion-ordered list of every shipped tool. */
+  /** Added in 3.0.0. The tool groups `PIXELCHECK_TOOLS` leaves out, each with the setting that turns it on. Absent when there are none. */
+  groups_off: z.array(z.object({ group: z.string(), tools: z.array(z.string()), turn_on: z.string() })).optional(),
+  /** Stable insertion-ordered list of every tool this server offers. */
   tools: z.array(ToolCapabilitySchema),
   /** Public env vars that influence behaviour. Secrets named, never valued. */
   env: z.array(EnvVarDocSchema),

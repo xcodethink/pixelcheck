@@ -1,5 +1,5 @@
 /**
- * Dark-pattern rubric (N-8) — built-in criteria for known deceptive UX
+ * Dark-pattern rubric — built-in criteria for known deceptive UX
  * patterns.
  *
  * Twelve criteria cover the canonical dark-pattern categories from

@@ -3,7 +3,7 @@
  *
  * The collector itself wraps `runJudgeVision` from judge.ts, which is
  * already covered by tests/primitives/judge.test.ts. These tests focus
- * on the new envelope-shaping logic introduced in PR-D:
+ * on the new envelope-shaping logic:
  *   - shouldScore() decision matrix (off / auto+goal / auto-no-goal / eager)
  *   - skip() returns a properly-shaped VisualScoring envelope
  *   - score() round-trips a successful vision response into VisualScoring

@@ -37,7 +37,7 @@ const inputSchema = {
   properties: {
     reports_root: {
       type: "string",
-      description: "Path to reports root. Defaults to './reports'.",
+      description: "Default ./reports.",
     },
   },
 };
@@ -55,7 +55,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 export const getLastReportTool: ToolDefinition = {
   name: "get_last_report",
   description:
-    "Read the most recent audit's summary JSON from the reports history DB.",
+    "The summary of the project's last audit.",
   kind: "meta",
   resultSchema: "HistoryEntry",
   cacheable: false,

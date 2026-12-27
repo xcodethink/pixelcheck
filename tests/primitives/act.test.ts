@@ -1,5 +1,5 @@
 /**
- * Tests for the `act` primitive (N-2).
+ * Tests for the `act` primitive.
  *
  * Three layers (mirrors see.test.ts):
  *   1. Unit tests with the `_open` / `_openStagehand` test seams. Fast, no
@@ -439,7 +439,7 @@ describe("act — per-step dispatch (deterministic kinds)", () => {
     expect(state.calls.evaluate).toBeGreaterThan(0);
   });
 
-  it("press with selector forwards the per-step timeout (E9)", async () => {
+  it("press with selector forwards the per-step timeout", async () => {
     const { open, state } = fakeOpen({});
     const r = await act({
       url: "https://x/",
@@ -453,7 +453,7 @@ describe("act — per-step dispatch (deterministic kinds)", () => {
     ]);
   });
 
-  it("scroll with no target fails instead of silently passing (E9)", async () => {
+  it("scroll with no target fails instead of silently passing", async () => {
     const { open } = fakeOpen({});
     const r = await act({
       url: "https://x/",

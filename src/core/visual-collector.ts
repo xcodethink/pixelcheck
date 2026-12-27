@@ -1,5 +1,5 @@
 /**
- * VisualCollector — PR-D / ADR-034.
+ * VisualCollector — ADR-034.
  *
  * Wraps the rubric-based vision call (already implemented inside the
  * `judge` primitive) so that the see / act / extract primitives can

@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { getDashboardHtml } from "../src/observer/dashboard.js";
 import { getGridHtml } from "../src/observer/grid-dashboard.js";
 
-// Emoji / pictographic ranges banned by the project no-emoji standard (H8).
+// Emoji / pictographic ranges banned by the project no-emoji standard.
 // Typographic glyphs like ▸ × … are NOT emoji and are allowed.
 const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}️]/u;
 
@@ -38,7 +38,7 @@ describe("observer dashboards", () => {
       expect(html).toContain("&lt;");
     });
 
-    it("contains no emoji (no-emoji standard, H8)", () => {
+    it("contains no emoji (no-emoji standard)", () => {
       expect(EMOJI.test(html)).toBe(false);
     });
   });
@@ -57,7 +57,7 @@ describe("observer dashboards", () => {
       expect(html).toContain("/api/grid");
     });
 
-    it("contains no emoji (no-emoji standard, H8)", () => {
+    it("contains no emoji (no-emoji standard)", () => {
       expect(EMOJI.test(html)).toBe(false);
     });
   });

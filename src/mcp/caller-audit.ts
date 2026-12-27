@@ -42,10 +42,17 @@ export const AUDIT_ARGS = {
   judge_by: {
     type: "string",
     enum: ["auto", "caller", "model"],
-    description: "`caller`: you walk the site and judge. `model`: a paid model does, with ANTHROPIC_API_KEY. Default auto: the model if the key is set, else you.",
+    description: "caller: you, even with a key. model: needs the key.",
   },
-  audit_id: { type: "string", description: "From a reply with status awaiting_walkthrough. Alone: that reply again, with the steps so far." },
-  verdict: { type: "object", description: "With audit_id: your verdict, in that reply's verdict_format." },
+  audit_id: { type: "string", description: "From an awaiting_walkthrough reply. Alone: that reply again, with the steps so far." },
+  verdict: { type: "object", description: "In that reply's verdict_format." },
+} as const;
+
+/** What an audit by a model may spend. */
+export const BUDGET_ARG = {
+  type: "number",
+  description:
+    "USD a model may spend; the step under way can go past it. The hard limit is AUDIT_COST_MAX_RUN_USD. Default 2.",
 } as const;
 
 /** The reports folder of each tool, the same as for an audit by a model. */

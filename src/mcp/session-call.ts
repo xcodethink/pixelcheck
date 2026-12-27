@@ -56,7 +56,7 @@ export const SESSION_ARGS = {
   session: {
     type: "string",
     description:
-      "Name (a-z, 0-9, - and _) of a browser that stays open between calls, with its page, cookies and sign-ins. The first call opens it and fixes browser, profile, sites, persona, locale, timezone and headless. Closed after 30 minutes unused.",
+      "Name (a-z, 0-9, - and _) of a browser that stays open: the first call opens it, later ones find its page, cookies and sign-ins as left. The first call's browser, profile, sites, persona, locale, timezone and headless stay. Closed after 30 minutes unused.",
   },
   browser: {
     type: "string",
@@ -66,22 +66,22 @@ export const SESSION_ARGS = {
   profile: {
     type: "string",
     description:
-      "With `session` and `sites`: save its cookies and localStorage under this name, so a later session with it is still signed in. Test accounts only.",
+      "With `session` and `sites`: save its sign-ins under this name, for later sessions that give it. Test accounts only.",
   },
   sites: {
     type: "array",
     items: { type: "string" },
     maxItems: MAX_SITES,
     description:
-      "With `session`: the only sites its pages may go to, such as localhost:3000 or *.example.com (subdomains too), with the one it signs in on. Images and scripts from others still load.",
+      "With `session`: the only sites its pages may go to, e.g. localhost:3000 or *.example.com (subdomains too), with the one it signs in on. Images and scripts load from any.",
   },
   locale: {
     type: "string",
-    description: "Such as vi-VN. Overrides the persona's.",
+    description: "E.g. vi-VN.",
   },
   timezone: {
     type: "string",
-    description: "Such as Asia/Tokyo. Overrides the persona's.",
+    description: "E.g. Asia/Tokyo.",
   },
 } as const;
 

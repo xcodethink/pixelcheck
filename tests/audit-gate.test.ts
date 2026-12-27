@@ -1,19 +1,19 @@
 import { describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   evaluate,
   EXCEPTIONS,
   INSTALLED_TREE_EXCEPTIONS,
-  isEntryPoint,
   parseArgs,
   treesToAudit,
   type AuditException,
 } from "../scripts/check-audit.js";
+import { isEntryPoint } from "../src/core/entry-point.js";
 import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 
@@ -188,8 +188,11 @@ describe("running the gate as a script", () => {
       // auditing. With no lockfile there, a gate that runs must fail.
       const dir = mkdtempSync(join(tmpdir(), "audit gate "));
       try {
-        const script = join(dir, "check-audit.ts");
-        copyFileSync(resolve("scripts/check-audit.ts"), script);
+        for (const file of ["scripts/check-audit.ts", "src/core/entry-point.ts"]) {
+          mkdirSync(dirname(join(dir, file)), { recursive: true });
+          copyFileSync(resolve(file), join(dir, file));
+        }
+        const script = join(dir, "scripts", "check-audit.ts");
         const tsxCli = createRequire(import.meta.url).resolve("tsx/cli");
         const r = spawnSync(process.execPath, [tsxCli, script], {
           cwd: dir,

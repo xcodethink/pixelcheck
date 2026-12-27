@@ -31,7 +31,7 @@ export class Recorder {
     private readonly artifactsDir: string,
   ) {
     // mode 0o700 — artifacts contain screenshots that may include sensitive
-    // content from the audited page. T22.
+    // content from the audited page.
     fs.mkdirSync(artifactsDir, { recursive: true, mode: 0o700 });
     this.attachListeners();
   }

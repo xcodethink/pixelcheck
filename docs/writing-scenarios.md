@@ -266,7 +266,7 @@ The point is that Stagehand looks at the accessibility tree and figures out the 
 
 ### 2. Use `critical_review` sparingly
 
-Each `critical_review: true` step potentially adds an Opus 4.6 + Computer Use call (~$0.30-1.00). Use it for the 1-2 most important moments per scenario, not every screenshot.
+Each `critical_review: true` step potentially adds an Opus + Computer Use call (~$0.30-1.00). Use it for the 1-2 most important moments per scenario, not every screenshot.
 
 ### 3. Use `wait_for` instead of fixed sleeps
 

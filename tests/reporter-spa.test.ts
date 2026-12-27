@@ -81,14 +81,14 @@ describe("writeSpaReport", () => {
     expect(html).toContain("demo-project");
   });
 
-  it("associates each filter label with its control via for= (H6 a11y)", () => {
+  it("associates each filter label with its control via for=", () => {
     const html = fs.readFileSync(writeSpaReport(mkAudit(), tmp), "utf8");
     for (const id of ["fPersona", "fScenario", "fStatus", "fDimMax", "fSeverity"]) {
       expect(html).toContain(`for="${id}"`);
     }
   });
 
-  it("uses the AA-contrast fail-badge background, not the 3.86:1 one (H6)", () => {
+  it("uses the AA-contrast fail-badge background, not the 3.86:1 one", () => {
     const html = fs.readFileSync(writeSpaReport(mkAudit(), tmp), "utf8");
     expect(html).toContain(".status-fail { background: #3a1000;");
     expect(html).not.toContain("#5a1e02");

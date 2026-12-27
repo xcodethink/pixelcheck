@@ -1,5 +1,5 @@
 /**
- * `extract` primitive (N-4) — schema-bound structured extraction.
+ * `extract` primitive — schema-bound structured extraction.
  *
  * Intent: an AI agent (Claude Code etc.) wants a typed payload back from a
  * URL — pricing tiers, feature lists, FAQ entries, plan comparisons —
@@ -64,6 +64,7 @@ import { z } from "zod";
 
 import { requireAgentComponent } from "../agent-component.js";
 import { getLogger } from "../logger.js";
+import { DEFAULT_STAGEHAND_MODEL } from "../models.js";
 import { findPageProblem, type PageProblem } from "../block-page.js";
 import { describeError } from "../error-text.js";
 import { isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
@@ -161,11 +162,11 @@ export interface ExtractOptions {
   headless?: boolean;
   /** Where to write per-call artifacts. Default `$AUDIT_EXTRACTS_DIR` or `~/.pixelcheck/extracts/`. */
   artifactsRoot?: string;
-  /** LLM model id (must be a key in PRICING). Default `"claude-sonnet-4-6"`. */
+  /** LLM model id (must be a key in MODEL_PRICES). Default `DEFAULT_MODEL`. */
   model?: string;
 
   /**
-   * Rubric-based visual scoring (PR-D / ADR-034). See `SeeOptions.visualScoring`
+   * Rubric-based visual scoring (ADR-034). See `SeeOptions.visualScoring`
    * for the full mode semantics. `'auto'` mode invokes whenever the host
    * primitive runs (since extract always makes an LLM call for the data
    * extraction itself, bundling visual scoring is the same cost shape).
@@ -179,7 +180,7 @@ export interface ExtractOptions {
   /** Vision model used for visual scoring. Default `DEFAULT_JUDGE_MODEL`. */
   visualModel?: string;
   /**
-   * Test seam: replace the vision call used by visual scoring (PR-D).
+   * Test seam: replace the vision call used by visual scoring.
    * Production callers never set this.
    */
   _callVision?: typeof import("../llm.js").callVision;
@@ -245,7 +246,7 @@ export interface ExtractResult {
   duration_ms: number;
   /** Result-cache annotation. Absent when caching not applicable. */
   cache?: ResultCacheMeta;
-  /** Multi-dimensional audit diagnostics (ADR-034 / Phase 0). Populated
+  /** Multi-dimensional audit diagnostics (ADR-034). Populated
    *  by WhiteboxCollector when default open path is used. */
   diagnostics?: {
     collected_at: "always" | "on_failure";
@@ -253,9 +254,9 @@ export interface ExtractResult {
     network?: import("../whitebox-collector.js").NetworkLog;
     cookies?: import("../whitebox-collector.js").CookieData[];
     storage?: import("../whitebox-collector.js").StorageSnapshot;
-    /** Core Web Vitals + page-load + resource metrics (PR-C / ADR-034). */
+    /** Core Web Vitals + page-load + resource metrics (ADR-034). */
     performance?: import("../../agent/signals/performance.js").PerformanceSignal;
-    /** Rubric-based vision scoring (PR-D / ADR-034). Only populated
+    /** Rubric-based vision scoring (ADR-034). Only populated
      *  when `cfg.visualScoring` opts in (default `'off'`). */
     visual?: import("../result-schema.js").VisualScoring;
   };
@@ -277,10 +278,10 @@ export interface OpenedExtractor {
    * async (returns `Promise<StagehandMetrics>`), so this is async too. */
   readMetrics: () => Promise<StagehandMetricsSnapshot>;
   /** Optional WhiteboxCollector attached on default open. Test seams
-   *  may omit it; extract then skips diagnostics. (PR-B / ADR-034) */
+   *  may omit it; extract then skips diagnostics. (ADR-034) */
   whitebox?: import("../whitebox-collector.js").WhiteboxCollector;
   /** Optional PerformanceSignalCollector attached on default open path.
-   *  Test seams may omit it. (PR-C / ADR-034) */
+   *  Test seams may omit it. (ADR-034) */
   performance?: import("../../agent/signals/performance.js").PerformanceSignalCollector;
   close: () => Promise<void>;
 }
@@ -321,7 +322,7 @@ export interface OpenConfig {
 // ─────────────────────────────────────────────────────────────
 
 export const DEFAULT_PERSONA_ID = "extract-default-desktop";
-export const DEFAULT_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_MODEL: string = DEFAULT_STAGEHAND_MODEL;
 
 /** Resolve the artifacts root with env override. */
 export function defaultArtifactsRoot(): string {
@@ -549,7 +550,7 @@ function extractCacheKeyInputs(opts: ExtractOptions): unknown {
     network_profile: persona.network_profile,
     persona_id: persona.id,
     model: opts.model ?? DEFAULT_MODEL,
-    // PR-D / ADR-034: visual scoring inputs alter the result envelope
+    // ADR-034: visual scoring inputs alter the result envelope
     // (diagnostics.visual changes verdicts/findings) so they must be
     // part of the cache key.
     visual_scoring: opts.visualScoring ?? "off",
@@ -620,7 +621,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
   let costUsd = 0;
   let status: ExtractResult["status"] = "ok";
   let errorMsg: string | undefined;
-  /** ADR-034 Phase 0 — populated from WhiteboxCollector when default
+  /** ADR-034 — populated from WhiteboxCollector when default
    *  open path is used. */
   let diagnostics: ExtractResult["diagnostics"] = undefined;
 
@@ -738,7 +739,7 @@ async function computeExtract(opts: ExtractOptions): Promise<ExtractResult> {
         /* best effort */
       }
 
-      // ADR-034 Phase 0: collect diagnostics before context.close().
+      // ADR-034: collect diagnostics before context.close().
       const visualMode = opts.visualScoring ?? "off";
       // extract always makes an LLM call for the data extraction, so
       // `'auto'` runs unconditionally (the bundled visual scoring is

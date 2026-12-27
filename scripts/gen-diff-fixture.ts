@@ -1,6 +1,6 @@
 /**
- * Generate fixture PR diff Markdown + JSON for T7c (GitHub PR diff manual
- * verification). Committed to docs/integration/fixture-diff.md and
+ * Generate fixture PR diff Markdown + JSON for the manual check of how
+ * GitHub renders it. Committed to docs/integration/fixture-diff.md and
  * docs/integration/fixture-diff.json so a v1.0-rc1 reviewer can paste
  * the markdown into a real GitHub PR comment to manually verify
  * GFM rendering.

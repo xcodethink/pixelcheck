@@ -20,7 +20,7 @@ async function loadHandler(): Promise<CustomHandler> {
   return mod.default;
 }
 
-describe("shipped custom-handler example (F5)", () => {
+describe("shipped custom-handler example", () => {
   it("ships as runnable .js, not raw .ts", () => {
     expect(fs.existsSync(HANDLER_JS)).toBe(true);
     expect(fs.existsSync(path.join(REPO_ROOT, "scenarios/handlers/install-extension.ts"))).toBe(

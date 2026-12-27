@@ -27,7 +27,7 @@ export const jobStatusTool: ToolDefinition<ToolContent> = {
   ...shared,
   name: "job_status",
   description:
-    "How far a call is that replied with a job_id (run_tests; audit_url, explore_url, diagnose with a model), and its reply once it is done. " +
+    "How far a call is that replied with a job_id, and its reply once it is done. " +
     "status interrupted: its server ended first; you get what it had found.",
   inputSchema: {
     type: "object",

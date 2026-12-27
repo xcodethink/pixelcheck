@@ -31,11 +31,11 @@ export const JUDGEMENT_ARGS = {
   judge_by: {
     type: "string",
     enum: ["auto", "caller", "model"],
-    description: "`caller`: you judge. `model`: a paid model does, with ANTHROPIC_API_KEY. Default auto: the model if the key is set, else you.",
+    description: "caller: you, even with a key. model: needs the key.",
   },
-  judgement_id: { type: "string", description: "From a reply with status awaiting_judgement; the page is not opened again." },
-  answer: { type: "object", description: "With judgement_id: your judgment, in that reply's answer_format." },
-  image_part: { type: "number", description: "With judgement_id: show this image." },
+  judgement_id: { type: "string", description: "From an awaiting_judgement reply; opens no page." },
+  answer: { type: "object", description: "In that reply's answer_format." },
+  image_part: { type: "number", description: "Show this image." },
 } as const;
 
 const JUDGED_TOOLS: ReadonlySet<string> = new Set<JudgementKind>(["judge", "compare", "diagnose", "extract"]);

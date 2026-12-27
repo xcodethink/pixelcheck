@@ -257,6 +257,10 @@ jobs:
             echo "::error::Source maps in the tarball; package.json files should exclude them."
             exit 1
           fi
+          if grep -rl '^//# sourceMappingURL=' .pack-inspect/package --include='*.js' --include='*.mjs'; then
+            echo "::error::Files in the tarball point to source maps that are not in it."
+            exit 1
+          fi
           echo "none found"
 
           rm -rf .pack-inspect

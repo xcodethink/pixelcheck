@@ -15,7 +15,7 @@ import { stampedTextResult, type ToolResult } from "../result.js";
 
 const inputSchema = {
   type: "object",
-  properties: { session: { type: "string", description: "The session's name." } },
+  properties: { session: { type: "string" } },
   required: ["session"],
 };
 

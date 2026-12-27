@@ -2,7 +2,7 @@
 /**
  * Fail if internal source files reintroduce console.{log,error,warn,info,debug}.
  *
- * Ported from the old `scripts/check-no-console.sh` (F7): that version hardcoded
+ * Ported from the old `scripts/check-no-console.sh`: that version hardcoded
  * `bash` + `grep -rEn`, so `npm test` (and `prepublishOnly` -> `npm test`) broke
  * on no-bash environments — Windows without Git-Bash, minimal publish CI, etc.
  * This pure-Node port runs anywhere Node runs (which is guaranteed: the whole
@@ -24,7 +24,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isEntryPoint } from "./lib/is-entry-point.js";
+import { isEntryPoint } from "../src/core/entry-point.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(__filename), "..");

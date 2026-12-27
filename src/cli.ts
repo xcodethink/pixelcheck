@@ -61,6 +61,7 @@ import {
 } from "./core/reporter-diff.js";
 import { normaliseLocale, type Locale } from "./core/i18n.js";
 import { registerSecret } from "./core/logger.js";
+import { DEFAULT_MODELS } from "./core/models.js";
 import { runDoctor, renderDoctorReport } from "./commands/doctor.js";
 import { exitCodeFor } from "./commands/doctor-sections.js";
 import {
@@ -750,9 +751,9 @@ function scaffoldProject(args: {
         "default_timeout_ms: 30000",
         "",
         "models:",
-        "  default: claude-sonnet-4-6",
-        "  critic: claude-sonnet-4-6",
-        "  computer_use: claude-opus-4-6",
+        `  default: ${DEFAULT_MODELS.default}`,
+        `  critic: ${DEFAULT_MODELS.critic}`,
+        `  computer_use: ${DEFAULT_MODELS.computer_use}`,
         "",
         "budget_usd: 3.0",
         "",
@@ -1471,7 +1472,7 @@ program
     "Calibration fixtures directory",
     "tests/fixtures/critic-calibration",
   )
-  .option("--model <id>", "Critic model override (default: claude-sonnet-4-6)", "claude-sonnet-4-6")
+  .option("--model <id>", `Critic model override (default: ${DEFAULT_MODELS.critic})`, DEFAULT_MODELS.critic)
   .option("--tag <tag>", "Run label", "calibrate")
   .option("--out <dir>", "Output directory", "reports/calibration")
   .option("--min-agreement <n>", "Minimum mean agreement (0..1)", parseFloatOpt)

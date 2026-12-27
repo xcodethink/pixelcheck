@@ -564,7 +564,7 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
 ### Version history
 
 - **1.0.0** — initial release. 19 schemas covering audit / critic / gate / benchmark / mutation / MCP envelopes / history.
-- **1.1.0** (additive minor) — added optional `cache?: ResultCacheMeta` field on the five primitive result envelopes (`SeeResult`, `ActResult`, `ExtractResult`, `JudgeResult`, `CompareResult`) so the result cache can annotate hits/misses without breaking 1.0.0 consumers. Schema count 19 → 25 (cumulative incl. primitive envelopes added in N-1/2/3/4/8 plus the new `ResultCacheMeta`). See [ADR-015](../decisions/ADR-015-result-cache.md).
+- **1.1.0** (additive minor) — added optional `cache?: ResultCacheMeta` field on the five primitive result envelopes (`SeeResult`, `ActResult`, `ExtractResult`, `JudgeResult`, `CompareResult`) so the result cache can annotate hits/misses without breaking 1.0.0 consumers. Schema count 19 → 25 (cumulative incl. envelopes of the primitives plus the new `ResultCacheMeta`). See [ADR-015](../decisions/ADR-015-result-cache.md).
 - **1.2.0** (additive minor) — added the self-describe envelope and its building blocks: `ListCapabilitiesResult` + `ToolCapability` + `EnvVarDoc` + `CostEstimate` + `CacheInfo`. The new `list_capabilities` MCP tool is the proper exit for fields kept off the spec-level `tools/list` (kind, cacheable, cost band, side-effects, dependencies). No existing envelope changed shape. Schema count 25 → 30. See [ADR-016](../decisions/ADR-016-mcp-self-describe.md).
 - **2.0.0** (major) — two existing fields loosened, everything else additive.
   It ships with pixelcheck 3.0.0, which also moves the exported zod schemas
@@ -638,7 +638,8 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   criteria. The library's results have `diagnostics` as in 2.x.
   MCP replies leave out the fields listed in "What an MCP reply leaves out"
   above, which are optional in the schemas now, and `list_capabilities` can
-  have `warnings`.
+  have `warnings` and `groups_off` (the tool groups that `PIXELCHECK_TOOLS`
+  leaves out: `group`, its `tools`, and the setting that turns it on).
   **Migration**: a consumer that reads those four fields from
   an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
   in the server's environment, or reads them from the JSON at
@@ -658,7 +659,7 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   means unknown, not zero — a consumer computing a shortfall should say
   unknown rather than report a complete run.
 
-- **1.3.0** (additive minor) — added optional `diagnostics?: DiagnosticsSchema` field on four primitive result envelopes (`SeeResult`, `ActResult`, `ExtractResult`, `CompareResult`). Carries multi-dimensional audit data: `popups`, `network`, `cookies`, `storage` (PR-B fills), `performance` (PR-C), `visual` (PR-D). Sub-schemas in this release are intentionally permissive placeholders (`passthrough()`); subsequent PRs in Phase 0 fill concrete fields without further version bumps. No existing envelope or field changed shape. See [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md).
+- **1.3.0** (additive minor) — added optional `diagnostics?: DiagnosticsSchema` field on four primitive result envelopes (`SeeResult`, `ActResult`, `ExtractResult`, `CompareResult`). Carries multi-dimensional audit data: `popups`, `network`, `cookies`, `storage`, `performance`, `visual`. Sub-schemas in this release are intentionally permissive placeholders (`passthrough()`); later releases filled in concrete fields without further version bumps. No existing envelope or field changed shape. See [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md).
 
 
 Stamped at the top of every result object that is written to a file, and of MCP replies with `PIXELCHECK_REPLY=v4`, via `attachSchemaVersion(...)` and validated against the corresponding Zod schema by `validateResult(...)`. The constant is the **single source of truth** — every emitted artefact (audit.json, benchmark/calibration JSON, generated JSON Schemas, the SQLite `audit_runs.schema_version` column) reflects this value.

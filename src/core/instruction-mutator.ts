@@ -21,6 +21,7 @@
 import type { Page } from "playwright";
 import { getAnthropicClient } from "./llm.js";
 import { chargedCall } from "./charged-call.js";
+import { DEFAULT_MODELS } from "./models.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 
 /**
@@ -245,7 +246,7 @@ async function llmRewrite(
     const client = getAnthropicClient();
     const { response, costUsd } = await chargedCall(
       {
-        model: "claude-haiku-4-5-20251001",
+        model: DEFAULT_MODELS.navigator_economy,
         max_tokens: 256,
         system:
           "You are a browser automation expert. A Stagehand semantic action failed. " +

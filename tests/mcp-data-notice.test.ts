@@ -2,7 +2,7 @@
  * What the tools say about their limits, and the one-time note on where
  * page content goes when a tool uses a model.
  *
- * - The `see` and `act` descriptions say each call without a session is a new browser; the
+ * - The `see` and `act` descriptions say what a call without a session keeps; the
  *   model-backed tools say they need ANTHROPIC_API_KEY; every `headless`
  *   option says `false` needs `pixelcheck install --headed`. No tool
  *   mentions a local model, which none of them uses.
@@ -39,10 +39,10 @@ describe("tool descriptions state the limits", () => {
     return t;
   };
 
-  it("see and act say a call opens a new browser unless it names a session", () => {
+  it("see and act say a call keeps nothing unless it names a session", () => {
     for (const name of ["see", "act"]) {
       expect(tool(name).description).toContain(
-        "Each call opens a new browser, so cookies, logins and page state are not kept between calls, unless it names a `session`.",
+        "A call keeps no cookies, logins or page state, unless it names a `session`.",
       );
     }
   });
@@ -50,11 +50,11 @@ describe("tool descriptions state the limits", () => {
   it("say which calls need ANTHROPIC_API_KEY", () => {
     expect(tool("see").description).toContain("No API key needed.");
     expect(tool("act").description).toContain(
-      "The `act` and `note` steps need ANTHROPIC_API_KEY; the other steps need no key.",
+      "Fixed steps need no API key. Two need ANTHROPIC_API_KEY: `act`",
     );
     // Without a key the AI that calls these does the judging.
     for (const name of ["extract", "judge", "compare", "diagnose"]) {
-      expect(tool(name).description, name).toMatch(/\bWithout an API key you\b/);
+      expect(tool(name).description, name).toMatch(/\bNo API key: you (?:are the judge|find the data)\b/);
       expect(tool(name).requires, name).toMatchObject({ apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"] });
     }
     for (const name of ["audit_url", "explore_url"]) {

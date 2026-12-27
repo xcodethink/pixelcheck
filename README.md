@@ -825,6 +825,19 @@ When it connects, the server sends the client a short set of instructions (what 
 | `get_last_report` | meta | Read the most recent audit's summary JSON from the local history DB. |
 | `doctor` | meta | You want to know whether PixelCheck is ready: Node, the browser (a real launch), the MCP page tools, the API key. `fix: true` downloads a missing browser. |
 
+#### Fewer tools
+
+`PIXELCHECK_TOOLS` in the server's environment names the groups of tools to offer. All are on by default. A client that shows its model every tool at the start of a conversation spends about 28,600 characters on them, and about 14,200 on `core` alone.
+
+| Group | Tools |
+|---|---|
+| `core` | `see`, `act`, `session`, `handoff`, `wait_for_human`, `job_status`, `job_cancel`, `doctor`, `list_capabilities` |
+| `review` | `judge`, `compare`, `diagnose`, `extract` |
+| `test` | `run_tests` |
+| `audit` | `audit_url`, `explore_url`, `get_last_report`, `list_personas`, `list_scenarios`, `calibrate_critic` |
+
+`PIXELCHECK_TOOLS=core,test` offers two groups. `core` is always there, because the others work with its tools. Restart the server after a change. `list_capabilities` lists the groups that are off, and a call of a tool that is off says how to turn it on. A name that is no group is reported and skipped; when none of the names is a group, all tools are offered.
+
 A page tool's `status` says whether the call worked, not what the site answered: a URL that answers 404 or 500 still opens, and the reply describes the error page the site sent. When the page answered with a status of 400 or above, the reply of `see`, `act`, `extract` and `diagnose` ends with a line that names it, for example `The page answered HTTP 404 (Not Found).` The status comes from the reply's network log, which does not say which frame a document belongs to, so the line is given only when every answer for the page's address agrees (redirects aside). There is no line from `judge`, which keeps no log; none when those answers disagree, one has no status yet, or one failed; none when the log was cut at its 500-request limit, since the page's own answer may be among the requests left out; and none for a page that changed its address with `history.pushState` after it loaded. When `PIXELCHECK_UPSTREAM_RESOLVES=1` had the proxy set by `HTTP_PROXY` or `ALL_PROXY` in the server's environment fetch a plain-http page itself, a 502, 503 or 504 may be that proxy's own answer, and the line says so.
 
 #### Reviews without an API key
@@ -1418,7 +1431,7 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
   ],
   "env": [
     { "name": "ANTHROPIC_API_KEY", "description": "...", "scope": "auth" }
-    /* …37 more across auth / network / browser / artifacts / cache / cost_guard / reports / memory / logging */
+    /* …38 more across auth / network / browser / artifacts / cache / cost_guard / reports / memory / logging */
   ],
   "cache": { "enabled": true, "ttl_ms_default": 86400000, "path": "~/.pixelcheck/result-cache.db" }
 }
@@ -1428,7 +1441,7 @@ Returns a `ListCapabilitiesResult` (see [docs/schemas/list-capabilities-result.s
 
 Replies leave out what an AI has no use for or has been told already, such as the folder of the call or an address that did not change; [What an MCP reply leaves out](./docs/contracts/RESULT_SCHEMA.md#what-an-mcp-reply-leaves-out) lists every field, and `PIXELCHECK_REPLY=v4` brings them back. Two parallel tool calls in one server process see independent run-USD cost caps (per [ADR-009](./docs/decisions/ADR-009-concurrency-safety.md)) but share the persistent daily ledger.
 
-Adding a new tool: drop a file under `src/mcp/tools/<name>.ts` exporting a `ToolDefinition`, then push it into `ALL_TOOLS` in `src/mcp/server.ts`. See [ADR-010](./docs/decisions/ADR-010-mcp-tool-registry.md) for the registry rationale.
+Adding a new tool: drop a file under `src/mcp/tools/<name>.ts` exporting a `ToolDefinition`, then push it into `ALL_TOOLS` in `src/mcp/server.ts` and its name into a group in `src/mcp/tool-groups.ts`. See [ADR-010](./docs/decisions/ADR-010-mcp-tool-registry.md) for the registry rationale.
 
 ## Multi-Project Support
 
@@ -1473,6 +1486,7 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 | `PIXELCHECK_JUDGE_BY` | unset | Who does those five: `caller`, the AI that calls the tool, at no cost, or `model`. Unset, it is a model when `ANTHROPIC_API_KEY` is set and the caller when it is not. A call's `judge_by` argument wins over it. |
 | `PIXELCHECK_HOME` | `~/.pixelcheck` | Folder for PixelCheck's own files: caches, the cost ledger, per-call artifacts and notices. |
 | `PIXELCHECK_DIAGNOSTICS` | `summary` | `full` puts all page diagnostics in the replies of `see` and `act`, in place of a one-line summary and the path of a file. A call's `diagnostics` argument wins over it. |
+| `PIXELCHECK_TOOLS` | `all` | The groups of tools the MCP server offers, such as `core,test`. See [Fewer tools](#fewer-tools). |
 | `PIXELCHECK_REPLY` | unset | `v4` makes MCP replies have every field they had in 4.0, page diagnostics included, for scripts that read them. It goes away in 6.0. |
 | `PIXELCHECK_INLINE_IMAGE` | unset | `1` puts the screenshot in the replies of `see` and `act` as an image. A call's `inline_image` argument wins over it. |
 | `PIXELCHECK_MAX_SESSIONS` | `3` | How many browser sessions one MCP server keeps open at once. All servers on the machine together keep at most 6, or this number when it is higher. |
@@ -1721,7 +1735,7 @@ expected to land in:
 | Metric | v1.0 target | Notes |
 |---|---|---|
 | Wall-clock time | ~2–5 minutes | Varies by site complexity, persona count, model. v1.0-rc1 calibration will set a hard SLA. |
-| API cost | ~$0.10–$0.30 | Claude Sonnet 4.6 vision; Computer Use spikes can push to $0.50+ |
+| API cost | ~$0.10–$0.30 | Claude Sonnet vision; Computer Use spikes can push to $0.50+ |
 | Memory peak | < 1 GB RSS | Chromium ~500 MB + Node heap ~300 MB |
 
 **Render hot-paths** (already tracked via `npm run bench:check` regression gate):

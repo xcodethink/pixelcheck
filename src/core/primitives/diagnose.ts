@@ -1,5 +1,5 @@
 /**
- * `diagnose` primitive (PR-E / ADR-034) — holistic page-health diagnosis.
+ * `diagnose` primitive (ADR-034) — holistic page-health diagnosis.
  *
  * Where `judge` answers "score this page against a rubric" and `compare`
  * answers "which of A vs B is better", `diagnose` answers
@@ -48,6 +48,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 
 import { getLogger } from "../logger.js";
+import { DEFAULT_MODELS } from "../models.js";
 import type { PageProblem } from "../block-page.js";
 import type { PerformanceSignal } from "../../agent/signals/performance.js";
 import { fenceUntrusted, UNTRUSTED_CONTENT_RULES } from "../../agent/untrusted-content.js";
@@ -136,7 +137,7 @@ export interface DiagnoseOptions {
   /** Where to write per-call artifacts. Default `$AUDIT_DIAGNOSE_DIR`
    *  or `~/.pixelcheck/diagnoses/`. */
   artifactsRoot?: string;
-  /** Diagnosis vision model id. Default `"claude-sonnet-4-6"`. */
+  /** Diagnosis vision model id. Default `DEFAULT_DIAGNOSE_MODEL`. */
   model?: string;
   /** Visual rubrics for the upstream visualScoring='eager' call. */
   visualRubrics?: JudgeRubricKind[];
@@ -165,7 +166,7 @@ export type DiagnoseResult = DiagnoseResultShape;
 // ─────────────────────────────────────────────────────────────
 
 export const DEFAULT_DIAGNOSE_PERSONA_ID = "diagnose-default-desktop";
-export const DEFAULT_DIAGNOSE_MODEL = "claude-sonnet-4-6";
+export const DEFAULT_DIAGNOSE_MODEL: string = DEFAULT_MODELS.critic;
 const DEFAULT_LOADS = 3;
 const MAX_LOADS = 5;
 /** The loads after the first may take this long together; a tool call that waits longer may time out at its client. */
@@ -275,7 +276,7 @@ export function serializeDiagnosticsForPrompt(
     lines.push("");
   }
 
-  // Visual (PR-D)
+  // Visual
   const visual = diagnostics.visual;
   if (visual) {
     lines.push("# visual (rubric-based scoring)");
