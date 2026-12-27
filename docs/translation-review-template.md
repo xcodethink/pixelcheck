@@ -1,6 +1,6 @@
 # Translation review template
 
-> **Purpose**: Collect native-speaker feedback on the 90 user-facing strings
+> **Purpose**: Collect native-speaker feedback on the user-facing strings
 > shipped in `src/core/i18n.ts` for each non-English locale. We ship v1.0
 > with machine-assisted translations + native review pass; this template is
 > what reviewers fill in.

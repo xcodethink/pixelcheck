@@ -9,10 +9,10 @@ admin_url: https://your-app.example.com/admin
 default_concurrency: 3
 default_timeout_ms: 30000
 
-models:
-  default: claude-sonnet-4-6
-  critic: claude-sonnet-4-6
-  computer_use: claude-opus-4-6
+# Models, used only with an API key: the defaults of the installed version,
+# unless you name others here.
+# models:
+#   critic: claude-sonnet-5-6
 
 # Hard cap on a single audit run. Stops new units once exceeded.
 budget_usd: 3.0
@@ -24,6 +24,5 @@ redact_patterns:
   - pk_test_
   - pk_live_
 
-notifications:
-  slack_webhook_env: SLACK_WEBHOOK
-  telegram_chat_id_env: TELEGRAM_CHAT_ID
+# A message to Slack or Telegram after each run: set SLACK_WEBHOOK, or
+# TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, in the environment or in .env.

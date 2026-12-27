@@ -123,7 +123,9 @@ do but update and restart the client. What follows matters if you
 ### Models and scores
 
 - **New default models.** They are used only with an API key and only where you
-  name no model. To keep those of 4.x, write them in `config.yaml`:
+  name no model. The `config.yaml` that `pixelcheck init` of 4.x wrote names
+  three: take out its `models:` part to use the new ones. To keep all those of
+  4.x, write them in `config.yaml`:
 
   ```yaml
   models:

@@ -130,6 +130,8 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   }
   .unit-hdr { display: flex; align-items: center; gap: 10px; cursor: pointer; }
   .unit-hdr h3 { margin: 0; font-size: 14px; flex: 1; }
+  .unit-hdr h3 button { all: unset; cursor: pointer; }
+  .unit-hdr h3 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   .status-badge {
     padding: 2px 9px; border-radius: 10px; font-size: 10px; font-weight: 600;
     text-transform: uppercase;
@@ -372,7 +374,7 @@ function renderUnits() {
 
   container.innerHTML = results.map(r => renderUnit(r, globalMax)).join('');
   for (const hdr of container.querySelectorAll('.unit-hdr')) {
-    hdr.onclick = () => hdr.parentElement.classList.toggle('expanded');
+    hdr.onclick = () => show(hdr.parentElement, !hdr.parentElement.classList.contains('expanded'));
   }
   // Nothing to choose from: show it.
   if (audit.results.length === 1) expandAll();
@@ -417,7 +419,7 @@ function renderUnit(r, globalMax) {
 
   return '<div class="unit">' +
     '<div class="unit-hdr">' +
-      '<h3>' + esc(r.scenario_name) + ' × ' + esc(r.persona_display_name) + '</h3>' +
+      '<h3><button type="button" aria-expanded="false">' + esc(r.scenario_name) + ' × ' + esc(r.persona_display_name) + '</button></h3>' +
       '<span class="score-pill">' + ((r.scores || []).length > 0 ? r.overall_score.toFixed(1) + '/10' : esc(t('not_scored'))) + ' · $' + r.cost_usd.toFixed(3) + ' · ' + (r.duration_ms/1000).toFixed(1) + 's</span>' +
       '<span class="status-badge status-' + esc(status) + '">' + esc(word(status)) + '</span>' +
     '</div>' +
@@ -438,8 +440,12 @@ function renderUnit(r, globalMax) {
 ${ESCAPE_HTML_BROWSER_SOURCE}
 const esc = escapeHtml;
 
-function expandAll() { for (const u of document.querySelectorAll('.unit')) u.classList.add('expanded'); }
-function collapseAll() { for (const u of document.querySelectorAll('.unit')) u.classList.remove('expanded'); }
+function show(unit, open) {
+  unit.classList.toggle('expanded', open);
+  unit.querySelector('.unit-hdr button').setAttribute('aria-expanded', String(open));
+}
+function expandAll() { for (const u of document.querySelectorAll('.unit')) show(u, true); }
+function collapseAll() { for (const u of document.querySelectorAll('.unit')) show(u, false); }
 
 // Re-render on any filter change
 for (const id of ['fPersona','fScenario','fStatus','fDimMax','fSeverity']) {
