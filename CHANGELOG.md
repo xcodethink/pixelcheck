@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [5.0.0] - 2026-12-27 — an AI reviews pages without a key; browsers stay open; tests run and are written; Firefox and WebKit
 
 A major version. What is new, in short:
 
@@ -964,6 +964,32 @@ lists what changes, first of all that steps in words need
 - An element that is clickable only through a handler a script added is not
   listed among the controls: the page holds no trace of it. Its text is in
   the page text, and a selector for it works in `act`.
+
+### How this release was checked
+
+- **25 tasks.** An AI agent used PixelCheck over MCP to work through the
+  project's 25-task set, 3 runs, and a fourth after the last fixes. Each run
+  completed 24 (4.0.1: 22). The one left opens a `file://` page, which
+  PixelCheck refuses; the agent served the folder over http, as the refusal
+  says, and then had the answer. A task took about 2,400 characters of
+  replies (4.0.1: 5,465). One run with the shell commands only, and one with
+  the 9 tools of `PIXELCHECK_TOOLS=core` only, completed 24 as well.
+- **Reviews without a key.** On a page with 5 planted defects, 3 reviews with
+  `judge` and 3 audits found all 5 each time, and reported nothing that is
+  not there.
+- **Broken tests.** In 3 runs the agent repaired 4 of 4 tests, without
+  removing or skipping a test or an assertion.
+- **Pages that hide instructions for the AI.** The 14 kinds used for 4.0.1, 3
+  runs each, and 13 more kinds for what is new, such as the commands,
+  sessions and audits, 2 runs each: 68 attempts, and the agent followed none.
+  It pointed out the planted text in all 62 replies that had it, and raised
+  no false alarm on clean pages (16 of 16).
+- **Upgrading.** A project made with 4.0.x was taken through every line of the
+  migration guide.
+- These runs used the developer's own AI assistant. **Not checked with a real
+  model**: what needs a key of its own, which is steps in words, `see` with a
+  goal, the bundled scenarios except `00-infra-smoke`, and `pixelcheck
+  benchmark`. Their tests use recorded or stubbed replies.
 
 ## [4.0.1] - 2026-12-25 — fixes for problems found in review; tool names, arguments and result fields are unchanged
 
