@@ -26,6 +26,7 @@ import { browserNameOf, isAborted } from "./browser/browser-name.js";
 import { clipText } from "./error-text.js";
 import { removableListeners } from "./removable-listeners.js";
 import { leaveUnfinished } from "./unfinished-page.js";
+import { withoutFragment } from "./without-fragment.js";
 
 /** How long `page.goto` may still end by itself after the page's request failed. */
 const GRACE_MS = 500;
@@ -55,9 +56,6 @@ const stayed = (status: number): string =>
   `Before it had loaded, the page went on to an address that answered ${named(status)}. It stayed as it was then, so a part of it may be missing.`;
 
 const named = (status: number): string => `${status} ${STATUS_CODES[status]}`;
-
-/** The address as the network has it. */
-const withoutFragment = (url: string): string => url.replace(/#.*$/s, "");
 
 /**
  * `page.goto(url, options)`, rejecting with `page.goto: net::ERR_… at <url>`

@@ -15,16 +15,27 @@ import { PageNotAnsweringError, withinReadLimit } from "../page-read-limit.js";
 import { readNodes } from "../refs/snapshot.js";
 import { VaultError } from "./errors.js";
 
+/** `selector` without its CSS comments. One that never ends stays. */
+function withoutComments(selector: string): string {
+  let kept = "";
+  let from = 0;
+  for (;;) {
+    const start = selector.indexOf("/*", from);
+    const end = start === -1 ? -1 : selector.indexOf("*/", start + 2);
+    if (end === -1) return kept + selector.slice(from);
+    kept += selector.slice(from, start);
+    from = end + 2;
+  }
+}
+
 /** The characters a CSS selector can write as a backslash and their number, as they are. */
 const unescaped = (selector: string): string =>
-  selector
-    .replace(/\/\*.*?\*\//gs, "")
-    .replace(/\\([0-9a-f]{1,6})\s?|\\(.)/gis, (_, hex: string | undefined, char: string) => (hex !== undefined ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : char));
+  withoutComments(selector).replace(/\\([0-9a-f]{1,6})\s?|\\(.)/gis, (_, hex: string | undefined, char: string) => (hex !== undefined ? String.fromCodePoint(Math.min(parseInt(hex, 16), 0x10ffff)) : char));
 
 /** Whether what `selector` matches can depend on what is typed into a field. */
 export function asksForValue(selector: string): boolean {
   const plain = unescaped(selector);
-  if (/\[\s*(?:[^\s\]=|]*\|)?\s*value\s*[\]~|^$*!=]/i.test(plain)) return true;
+  if (/\[\s*(?:[^\s[\]=|]*\|\s*)?value\s*[\]~|^$*!=]/i.test(plain)) return true;
   // An XPath can name an attribute in many ways.
   const xpath = /(?:^|>>)\s*(?:xpath=|\(*\/\/|\.\.)/i.test(selector);
   if (xpath && /@\s*\*|attribute\s*::|value/i.test(selector)) return true;

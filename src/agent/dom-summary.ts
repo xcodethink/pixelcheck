@@ -17,6 +17,7 @@ import { ERROR_DOCUMENT } from "../core/browser/browser-name.js";
 import { withinReadLimit } from "../core/page-read-limit.js";
 import { shownName } from "../core/refs/mask.js";
 import { redactUrl } from "../core/url-redaction.js";
+import { withoutFragment } from "../core/without-fragment.js";
 
 export interface DomSummary {
   /** Current page URL */
@@ -1808,11 +1809,6 @@ function collapse(s: string): string {
  */
 function quote(s: string): string {
   return JSON.stringify(collapse(s));
-}
-
-function withoutFragment(u: string): string {
-  const hash = u.indexOf("#");
-  return hash === -1 ? u : u.slice(0, hash);
 }
 
 /**

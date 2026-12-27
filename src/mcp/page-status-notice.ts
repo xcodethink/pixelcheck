@@ -32,6 +32,7 @@ import { explainProblem, type PageProblem } from "../core/block-page.js";
 import { bypassesUpstream, upstreamFromEnv } from "../core/net-guard/policy.js";
 import { classifyHost, isLocalhostName, reachesThisMachine } from "../core/net-guard/host-class.js";
 import { redactUrl } from "../core/url-redaction.js";
+import { withoutFragment } from "../core/without-fragment.js";
 
 /** The parts of a page tool's result this reads; every page tool's result has them. */
 interface PageReply {
@@ -45,11 +46,6 @@ interface PageReply {
       truncated_count?: number;
     };
   };
-}
-
-function withoutFragment(url: string): string {
-  const hash = url.indexOf("#");
-  return hash === -1 ? url : url.slice(0, hash);
 }
 
 /**

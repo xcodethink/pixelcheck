@@ -14,6 +14,8 @@ describe("a selector that can ask what is in a field", () => {
     "[*|value*=ab]",
     "[|value~=ab]",
     '[val/* a comment */ue^="a"]',
+    '[/* one */val/**/ue/* two */^="a"]',
+    "[ *| value = 'a' ]",
     '[\\76 alue^="a"]',
     '[v\\61lue^="a"]',
     '[v\\00061 lue|="a"]',
@@ -36,6 +38,23 @@ describe("a selector that can ask what is in a field", () => {
       expect(asksForValue(selector)).toBe(false);
     },
   );
+});
+
+describe("a comment in a selector", () => {
+  it("that never ends is a part of it", () => {
+    expect(asksForValue('a/*[value^="a"]')).toBe(true);
+    expect(asksForValue('a/*/[value^="a"]')).toBe(true);
+    expect(asksForValue('a/*[value^="a"]*/')).toBe(false);
+  });
+
+  // Looking for the end of each from its start takes the square of their number: 10 s and more here.
+  it.each([
+    ["starts of comments", "/* "],
+    ["brackets", "["],
+    ["spaces after a bracket", " ", "["],
+  ])("is looked for once in very many %s", (_, part, before = "") => {
+    expect(asksForValue(before + part.repeat(200_000))).toBe(false);
+  });
 });
 
 describe("a selector that can ask for a name", () => {

@@ -30,7 +30,8 @@ beforeAll(async () => {
   server = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const after = url.searchParams.get("after") ?? "0";
-    const answer = Number(url.searchParams.get("answer") ?? "0");
+    // The page after the sign-in can be slow to answer.
+    const answer = url.searchParams.get("answer") === "1000" ? 1_000 : 0;
     const send = (title: string, body: string, wait = 0): void => {
       setTimeout(() => {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });

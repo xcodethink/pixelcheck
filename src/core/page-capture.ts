@@ -19,6 +19,7 @@ import { readPngSize } from "./image.js";
 import { PageNotAnsweringError, readTitle, withinReadLimit } from "./page-read-limit.js";
 import { trackRequests, type RequestTracker } from "./page-settle.js";
 import { screenshotMasked } from "./masked-screenshot.js";
+import { withoutFragment } from "./without-fragment.js";
 
 export interface CaptureInfo {
   path: string;
@@ -248,8 +249,6 @@ async function countChanges(page: Page): Promise<CaptureStart["changes"]> {
  */
 export type CaptureChange = "none" | "content" | "page";
 
-const withoutHash = (url: string): string => url.replace(/#.*$/, "");
-
 /**
  * What became of the page since {@link startCapture}. The count stops here.
  * A page that does not answer within the read limit is not taken as
@@ -259,7 +258,7 @@ export async function changeSinceCapture(page: Page, start: CaptureStart): Promi
   let moved: CaptureChange = "none";
   try {
     const now = addressOf(page);
-    if (now !== start.url) moved = withoutHash(now) === withoutHash(start.url) ? "content" : "page";
+    if (now !== start.url) moved = withoutFragment(now) === withoutFragment(start.url) ? "content" : "page";
   } catch {
     // No address to compare; the count below still runs.
   }

@@ -54,6 +54,7 @@ import {
   SOCKS5_NOT_ALLOWED,
 } from "./socks5.js";
 import { systemRoute, systemUpstream, SYSTEM_PROXY_SCHEME, type SystemRoute } from "./system-proxy.js";
+import { withoutFragment } from "../without-fragment.js";
 
 export interface BlockedRequest {
   /**
@@ -1232,7 +1233,7 @@ export async function startGuardProxy(opts: GuardProxyOptions): Promise<GuardPro
     proxy: { server: `http://127.0.0.1:${port}`, username, password, bypass: "<-loopback>" },
     beginChain,
     resetWhenCut: () => void (cuts ??= new Set()),
-    wasCut: (address) => cuts?.delete(address.replace(/#.*$/s, "")) === true,
+    wasCut: (address) => cuts?.delete(withoutFragment(address)) === true,
     ...(seen ? { seen } : {}),
     blocked,
     failed,

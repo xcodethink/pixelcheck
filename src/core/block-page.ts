@@ -20,6 +20,7 @@ import { failedLoadOf } from "./failed-load.js";
 import { getLogger } from "./logger.js";
 import { withinReadLimit } from "./page-read-limit.js";
 import type { ConsoleError } from "./types.js";
+import { withoutFragment } from "./without-fragment.js";
 
 const log = getLogger("block-page");
 
@@ -150,10 +151,10 @@ function probe(textMax: number): PageSigns {
 async function statusInWebKit(page: Page): Promise<number> {
   if (browserNameOf(page) !== "webkit") return 0;
   const requests = await withinReadLimit(page.requests(), "looking for a block page", PROBE_LIMIT_MS);
-  const shown = page.url().replace(/#.*$/, "");
+  const shown = withoutFragment(page.url());
   const own = (request: Request): boolean => {
     try {
-      return request.isNavigationRequest() && request.frame() === page.mainFrame() && request.url().replace(/#.*$/, "") === shown;
+      return request.isNavigationRequest() && request.frame() === page.mainFrame() && withoutFragment(request.url()) === shown;
     } catch {
       return false; // A service worker's request has no frame.
     }

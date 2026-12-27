@@ -29,6 +29,7 @@ import { isAboutIcon, ownMessage, readArguments, ReportedFailures, statusMessage
 import { removableListeners } from "./removable-listeners.js";
 import type { ConsoleError } from "./types.js";
 import { StoppedRequests } from "./webkit-console.js";
+import { withoutFragment } from "./without-fragment.js";
 
 /** How many distinct errors are kept. */
 export const CONSOLE_ERRORS_KEPT = 50;
@@ -436,8 +437,7 @@ class FailureReports {
 
 /** An address as the reports name it: without a fragment, and cut as kept entries are. */
 function addressKey(url: string): string {
-  const hash = url.indexOf("#");
-  return (hash < 0 ? url : url.slice(0, hash)).slice(0, CONSOLE_ERROR_MAX_CHARS * 4);
+  return withoutFragment(url).slice(0, CONSOLE_ERROR_MAX_CHARS * 4);
 }
 
 /** How many navigations of one frame are kept to tell which requests they left behind. */

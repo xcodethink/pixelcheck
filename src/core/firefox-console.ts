@@ -10,6 +10,7 @@
  * For what Chromium does, see console-errors.ts.
  */
 import type { ConsoleMessage, JSHandle, Response } from "playwright";
+import { withoutFragment } from "./without-fragment.js";
 
 /** The words Chromium has for a request that answered an error status. */
 export function statusMessage(response: Response): string {
@@ -43,8 +44,7 @@ const EXPLAINS = /^Cross-Origin Request Blocked: .*\(Reason: (?!CORS request did
 
 /** The form of an address in which the reports of one failure agree: a message can have a full stop after it. */
 function keyOf(url: string): string {
-  const hash = url.indexOf("#");
-  return (hash < 0 ? url : url.slice(0, hash)).replace(/\.+$/, "").slice(0, 4_000);
+  return withoutFragment(url).slice(0, 4_000).replace(/\.+$/, "");
 }
 
 interface Address {
