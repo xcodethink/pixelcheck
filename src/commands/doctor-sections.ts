@@ -20,6 +20,9 @@ export const SECTION_TITLES: Record<DoctorSection, string> = {
   audit: "Audits and reviews by a model (the command line's run and explore, calibrate_critic, act/note steps)",
 };
 
+/** The npm package does not have docs/, so this is the whole address. */
+export const INSTALL_GUIDE = "https://github.com/xcodethink/pixelcheck/blob/main/docs/INSTALLATION.md";
+
 interface CheckLike {
   name: string;
   status: "ok" | "warn" | "fail" | "skip";
@@ -34,6 +37,11 @@ export function sectionFailures(checks: readonly CheckLike[], section: DoctorSec
 /** True when no API key is set: not a failure, but no model can be called. */
 export function keyMissing(checks: readonly CheckLike[]): boolean {
   return checks.some((c) => c.name === "ANTHROPIC_API_KEY" && c.status === "skip");
+}
+
+/** True when a browser was started for this report. Without that, "ready" would be a guess. */
+export function browserStarted(checks: readonly CheckLike[]): boolean {
+  return checks.some((c) => c.name === "Browser launch" && c.status === "ok");
 }
 
 /** True when nothing stops an audit by a model, or a model call. */

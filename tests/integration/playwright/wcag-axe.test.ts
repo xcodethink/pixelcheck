@@ -193,6 +193,7 @@ function makeWcagIssue(
 ): Issue {
   return {
     severity: level === "A" ? "high" : "medium",
+    step_id: "assert-a11y-1", // as assert_a11y records it
     description,
     recommendation: `Fix ${axeRule}: ${description}`,
     dimension: "accessibility",

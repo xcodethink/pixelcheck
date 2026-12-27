@@ -68,6 +68,26 @@ export function resolvePersonasDir(userPath?: string): string {
   return path.resolve(userPath ?? "personas");
 }
 
+/** The personas that came with the package. */
+const bundled = new WeakSet<Persona>();
+
+/**
+ * The personas of a project: the bundled ones, with those in `dir` added,
+ * and in place of a bundled one with the same id. There may be no `dir`.
+ */
+export function loadProjectPersonas(dir: string): Map<string, Persona> {
+  const packaged = resolveBundledPersonasDir();
+  if (!packaged) return loadPersonas(dir);
+  return new Map([...loadPersonas(packaged), ...(fs.existsSync(dir) ? loadPersonas(dir) : [])]);
+}
+
+/** How many personas there are and from where: `20 (1 from ./personas, 19 built in)`. */
+export function personaCount(personas: Map<string, Persona>, dir: string): string {
+  const builtIn = [...personas.values()].filter((p) => bundled.has(p)).length;
+  const own = personas.size - builtIn;
+  return own === 0 ? `${builtIn} built in` : `${personas.size} (${own} from ${dir}, ${builtIn} built in)`;
+}
+
 /**
  * Load all persona YAML files from a directory.
  */
@@ -96,6 +116,7 @@ export function loadPersonas(dir: string): Map<string, Persona> {
     map.set(persona.id, persona);
     fileOf.set(persona.id, file);
   }
+  if (path.resolve(dir) === resolveBundledPersonasDir()) for (const persona of map.values()) bundled.add(persona);
   return map;
 }
 
@@ -104,10 +125,12 @@ export function loadPersonas(dir: string): Map<string, Persona> {
  * a US desktop, else an English desktop, else any desktop, else the first id
  * in sort order. Chosen by these rules, not by load order, so every machine
  * picks the same one. The bundled set has no US desktop, so it is
- * `uk-english-power-desktop`.
+ * `uk-english-power-desktop`. A project's own personas come first: a bundled
+ * one is used without being named only when there are no others.
  */
 export function defaultPersona(personas: Map<string, Persona>): Persona {
-  const all = [...personas.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const own = [...personas.values()].filter((p) => !bundled.has(p));
+  const all = (own.length > 0 ? own : [...personas.values()]).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const desktop = all.filter((p) => p.device_class === "desktop");
   const pick =
     desktop.find((p) => p.country === "US") ??

@@ -609,3 +609,23 @@ describe("runExplain — edge cases", () => {
     expect(result.matched_issues[0]!.description).toBe("Generic issue without dimension");
   });
 });
+
+describe("explain without a query", () => {
+  it("lists every issue with the index that explains it, and the way to do so", () => {
+    const result = runExplain(undefined, makeAuditFixture());
+    expect(result.query).toBeNull();
+    expect(result.matched_issues).toHaveLength(result.total_issues_in_report);
+    const text = renderExplainText(result).join("\n");
+    expect(text).not.toContain("Query:");
+    for (const issue of result.matched_issues) expect(text).toContain(`[#${issue.index}] [${issue.severity.toUpperCase()}] ${issue.description}`);
+    expect(text).not.toContain("Why it matters");
+    expect(text).toContain("`pixelcheck explain 0`");
+    expect(text).toContain(`\`pixelcheck explain ${result.matched_issues[0]!.dimension}\``);
+  });
+
+  it("says so when there is no issue", () => {
+    const text = renderExplainText(runExplain(undefined, makeEmptyAuditFixture())).join("\n");
+    expect(text).toContain("No issues found");
+    expect(text).not.toContain("pixelcheck explain");
+  });
+});

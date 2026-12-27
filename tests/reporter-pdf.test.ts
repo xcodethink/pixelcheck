@@ -490,6 +490,17 @@ describe("renderPdfHtml — methodology section", () => {
     expect(byCaller).not.toContain("Claude model then scored");
   });
 
+  it("says that no AI did when the run used none", () => {
+    const summary = { ...makeAudit().summary, total_cost_usd: 0 };
+    const byRules = [{ dimension: "accessibility", score: 9, justification: "axe-core" }];
+    for (const scores of [[], byRules]) {
+      const html = renderPdfHtml(makeAudit({ summary, results: [makeScenario({ scores })] }));
+      expect(html).toContain("No AI scored the pages");
+      expect(html).not.toContain("Claude model then scored");
+      expect(html).not.toContain("what an AI made of the pages");
+    }
+  });
+
   it("claims no accuracy that was not measured", () => {
     for (const locale of ["en", "zh-CN", "ja", "es", "de"] as const) {
       expect(renderPdfHtml(makeAudit(), { locale })).not.toMatch(/±\s*1/);

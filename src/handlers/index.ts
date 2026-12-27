@@ -119,7 +119,7 @@ export async function executeStep(
     result = await withRetry(
       runOnce,
       { maxRetries, backoffMs: 1000, ...(noRerun ? { maxRetriesCeiling: 0 } : {}) },
-      step.type,
+      `${step.type} step "${step.id}"`,
       {
         onRetry: (_err, retryNumber) => {
           retriesUsed = retryNumber;
@@ -155,6 +155,7 @@ export async function executeStep(
     step_type: step.type,
     status: result.status ?? "pass",
     duration_ms: Date.now() - startedAt,
+    ...(result.error === undefined ? {} : { error: result.error }),
     output: result.output,
     screenshot: result.screenshot,
     screenshot_sha256: result.screenshot_sha256,
@@ -715,8 +716,11 @@ async function handleAssertVisual(
     if (err instanceof CriticReplyError) ctx.cost.value += err.costUsd;
     throw err;
   }
-  ctx.criticResults.push(critic);
   ctx.cost.value += critic.costUsd;
+  if (critic.scores.length === 0 && critic.issues.length === 0 && critic.verdict?.passed !== true) {
+    throw new Error("The model's reply holds no score and no issue, so it did not judge the page. Run the step again.");
+  }
+  ctx.criticResults.push(critic);
 
   // If critical_review is set and the critic has any high/critical issues
   // OR any score < 8, escalate to Computer Use second pass.
@@ -770,23 +774,19 @@ async function handleAssertDom(
   const expected = step.expected ?? {};
   const failures: string[] = [];
 
-  if (expected.visible !== undefined) {
-    const isVisible = await locator.first().isVisible().catch(() => false);
-    if (isVisible !== expected.visible) {
-      failures.push(`expected visible=${expected.visible}, got ${isVisible}`);
+  // textContent() waits for an element that is not there yet. The two others
+  // do not, and throw for a selector the browser cannot read.
+  const isVisible = expected.visible === undefined ? undefined : await locator.first().isVisible();
+  const text = expected.text_contains === undefined ? undefined : await locator.first().textContent().catch(() => null);
+  const count = await locator.count();
+  if (count === 0 && expected.count === undefined && expected.visible !== false) {
+    failures.push(`nothing on the page matches ${JSON.stringify(step.selector)}`);
+  } else {
+    if (isVisible !== expected.visible) failures.push(`expected visible=${expected.visible}, got ${isVisible}`);
+    if (expected.text_contains !== undefined && !(text ?? "").includes(expected.text_contains)) {
+      failures.push(`expected text to contain "${expected.text_contains}", got "${(text ?? "").slice(0, 80)}"`);
     }
-  }
-  if (expected.text_contains !== undefined) {
-    const text = (await locator.first().textContent().catch(() => null)) ?? "";
-    if (!text.includes(expected.text_contains)) {
-      failures.push(`expected text to contain "${expected.text_contains}", got "${text.slice(0, 80)}"`);
-    }
-  }
-  if (expected.count !== undefined) {
-    const count = await locator.count();
-    if (count !== expected.count) {
-      failures.push(`expected count ${expected.count}, got ${count}`);
-    }
+    if (expected.count !== undefined && count !== expected.count) failures.push(`expected count ${expected.count}, got ${count}`);
   }
 
   if (failures.length > 0) {
@@ -1161,7 +1161,13 @@ async function handleCustom(
     if (!mod.default) {
       throw new Error(`Custom handler ${handlerPath} has no default export`);
     }
-    return await mod.default(step, ctx);
+    const result = await mod.default(step, ctx);
+    // `{}` is a pass, as before. Nothing at all, or a status there is not, says nothing about the page.
+    if (typeof result !== "object" || result === null) throw new Error('it returned nothing. Return an object such as { status: "pass" }');
+    if (!["pass", "warn", "fail", "skip"].includes(result.status ?? "pass")) {
+      throw new Error(`it returned the status ${JSON.stringify(result.status)}. Return pass, warn, fail or skip`);
+    }
+    return result;
   } catch (err) {
     throw new Error(
       `Custom handler ${handlerPath} failed: ${

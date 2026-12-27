@@ -203,7 +203,7 @@ export async function checkDomCriterion(
     const expected = criterion.expected ?? {};
 
     if (expected.visible !== undefined) {
-      const isVisible = await locator.first().isVisible().catch(() => false);
+      const isVisible = await locator.first().isVisible();
       if (isVisible !== expected.visible) return false;
     }
 

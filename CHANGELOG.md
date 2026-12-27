@@ -468,6 +468,21 @@ lists what changes, first of all that steps in words need
   next to the ledger, whose format is unchanged. When a process is killed
   during a call, the next process books the most that call can have cost
   as spent.
+- **Breaking: a check that checks nothing no longer passes.** `assert_dom`
+  with only a `selector` now asks whether the element is on the page; it used
+  to pass whatever the page showed. A field that an `assert_…` or
+  `check_email` step or a success criterion does not have, such as `expect`
+  for `expected`, used to be dropped without a word; the file now does not
+  load, and the error names the step, the field and the fields there are. The
+  same goes for a criterion that is always met, and for `success_criteria`
+  without `mode: autonomous`. A misplaced or misspelled field elsewhere is a
+  warning. See
+  [MIGRATION.md](MIGRATION.md#scenarios-and-personas).
+- **A project's `personas/` folder adds to the bundled personas**, and replaces
+  those with the same id. It used to hide all of them, so the starter scenario
+  of `pixelcheck init` ran as nobody once the folder existed. A bundled
+  persona is used only where a scenario or `--persona` names it. The run says
+  how many personas come from where.
 - **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
   letters, digits, `-`, `_` and `.`, and does not start with `.`. A persona
   or scenario file with another id does not load; the error names the file.
@@ -506,6 +521,37 @@ lists what changes, first of all that steps in words need
   is kept to 200 characters, and eight messages were longer and lost their
   end, which said what to do: for a folder that is not read, the setting that
   allows it.
+- **Every report says which step failed, and why.** When a unit failed or
+  passed with issues because of a step, only the HTML report gave the reason;
+  `junit.xml` said "Audit failed", and the PDF and `pixelcheck explain` "No
+  issues found". The step and its error are now also in those, in
+  `summary.md`, `audit.sarif`, the GitHub annotations, the interactive
+  report, the log and the summary on the terminal.
+- **A run with nothing to run says why.** Instead of "Empty execution matrix"
+  it names the persona or scenario id that does not exist and the one that was
+  probably meant, or the personas each scenario applies to, a command that
+  works and the line to add. Such an id next to others that do exist is a
+  warning. A run in which no unit ran no longer exits 0.
+- **An unknown command is called that.** `pixelcheck doktor` reported "too many
+  arguments for 'run'"; it now asks whether you meant `doctor`.
+- **`pixelcheck init` and `doctor` say what they did.** The wizard names both
+  scenario files it writes. Its closing check starts no browser, says so, and
+  no longer calls the MCP tools ready. In the folder above a project,
+  `doctor` finds the project and gives the command that runs it, instead of
+  advising `pixelcheck init` again. The installation guide is named by its
+  full address.
+- **A run that no AI scored no longer says a model did.** `judged_by` in the
+  `trends` export is empty (`null` in JSON) for it, and the PDF report says
+  that its checks follow fixed rules.
+- **`pixelcheck explain` reads the newest audit and says which.** It passed
+  over the audits an AI made over MCP. Without an argument it lists the
+  issues with their numbers. `--json` has the file in `report`.
+- **More checks that could not check say so.** `assert_dom` with
+  `visible: false` passed for a selector the browser cannot read,
+  `assert_visual` for a reply without a score or an issue, and a `custom` step
+  for a status that does not exist. They no longer pass. A screenshot that
+  could not be compared with its baseline is a warning of the run. The
+  `error` a `custom` step returns is in the report.
 - **A `custom` step finds its file.** A relative `handler` was looked up in
   PixelCheck's own folder, so the example in the guide could not work. It is
   now seen from the folder of the scenario file. An absolute path works on

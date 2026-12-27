@@ -1,6 +1,6 @@
 # Writing personas
 
-A persona is a YAML file in `personas/` describing a synthetic user identity. The auditor uses it to:
+A persona is a YAML file in `personas/` describing a synthetic user identity. Your project's files are added to the bundled personas; one with the id of a bundled persona replaces it. A scenario runs as the personas its `applies_to` names. The auditor uses a persona to:
 
 1. Pick a device profile (UA, pixel ratio, touch); its stealth patches (WebGL etc) apply only when `PIXELCHECK_STEALTH=1`
 2. Configure browser locale, timezone, viewport, language, proxy

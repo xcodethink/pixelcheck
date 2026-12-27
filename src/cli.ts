@@ -4,13 +4,13 @@
    keeps no-console as an error and routes through the logger. */
 import * as path from "node:path";
 import * as fs from "node:fs";
-import { fileURLToPath } from "node:url";
 import { Command, InvalidArgumentError } from "commander";
 import chalk from "chalk";
 import { loadProjectConfig, validateEnv } from "./core/config.js";
 import { ScenarioSchema, type NetworkGuardSummary } from "./core/types.js";
-import { loadPersonas } from "./core/persona.js";
-import { loadScenarios, buildExecutionMatrix, fillMatrixStartUrls } from "./core/scenario.js";
+import { loadProjectPersonas, personaCount, resolveBundledPersonasDir } from "./core/persona.js";
+import { loadScenarios, fillMatrixStartUrls } from "./core/scenario.js";
+import { selectUnits } from "./core/run-selection.js";
 import { runAudit } from "./core/runner.js";
 import { checkedTag } from "./core/run-dir.js";
 import {
@@ -34,7 +34,8 @@ import { preflightUrls } from "./core/url-preflight.js";
 import { networkGuardLines, RunGuard, type NetGuardMode } from "./core/net-guard/run-guard.js";
 import { writtenUrls } from "./core/written-urls.js";
 import { resolvePersonaSecrets } from "./core/persona.js";
-import { buildRedactPatterns, getStripeSecrets, redact } from "./core/secrets.js";
+import { buildRedactPatterns, getStripeSecrets, redact, redactDeep } from "./core/secrets.js";
+import { failedStepLines } from "./core/step-problems.js";
 import {
   saveAuditToHistory,
   loadHistory,
@@ -61,10 +62,11 @@ import {
   type DiffReportFormat,
 } from "./core/reporter-diff.js";
 import { normaliseLocale, type Locale } from "./core/i18n.js";
+import { closestName } from "./core/schema-problems.js";
 import { registerSecret } from "./core/logger.js";
 import { DEFAULT_MODELS } from "./core/models.js";
 import { runDoctor, renderDoctorReport } from "./commands/doctor.js";
-import { exitCodeFor } from "./commands/doctor-sections.js";
+import { exitCodeFor, INSTALL_GUIDE } from "./commands/doctor-sections.js";
 import {
   ensureFfmpeg,
   ensureHeadlessShell,
@@ -133,29 +135,6 @@ function safeError(...args: unknown[]): void {
 }
 
 /**
- * Resolve the path to the personas/ directory bundled with the npm package.
- *
- * When running from a globally-installed `pixelcheck`, `import.meta.url`
- * resolves to `<...>/node_modules/pixelcheck/dist/cli.js`. The bundled
- * personas live one level up at `<...>/node_modules/pixelcheck/personas/`.
- *
- * Returns null if the bundled directory cannot be found (e.g., a build
- * artefact running before `personas/` was added to `files: [...]` in
- * package.json — would have been the v1.0.0 shipping bug, fixed in v1.0.1).
- */
-function resolveBundledPersonas(): string | null {
-  try {
-    const candidate = fileURLToPath(new URL("../personas", import.meta.url));
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
-      return candidate;
-    }
-  } catch {
-    // import.meta.url may not be a file URL in some bundling scenarios
-  }
-  return null;
-}
-
-/**
  * Count YAML files in a directory. Returns 0 if dir is missing.
  * Used by `pixelcheck init` to surface the actual number of bundled
  * personas in its post-scaffold message; the count used to be hardcoded.
@@ -169,24 +148,6 @@ function countYamlFiles(dir: string | null): number {
   } catch {
     return 0;
   }
-}
-
-/**
- * Resolve a personas directory: prefer the user-supplied path, fall back to
- * the bundled personas/ shipped with the npm package. Returns the resolved
- * absolute path; if neither exists, returns the resolved user path so the
- * downstream loadPersonas() throws its standard "directory not found" error.
- *
- * Since v1.0.1, every loadPersonas() call site goes through this so a
- * fresh `npm install pixelcheck` user without a project-local personas/ dir
- * still gets the 18 bundled personas instead of [FATAL] crashing.
- */
-function resolvePersonasPath(userPath: string): string {
-  const resolved = path.resolve(userPath);
-  if (fs.existsSync(resolved)) return resolved;
-  const bundled = resolveBundledPersonas();
-  if (bundled) return bundled;
-  return resolved; // will throw friendly "Personas directory not found"
 }
 
 const GUARD_HELP =
@@ -801,10 +762,10 @@ function scaffoldProject(args: {
     console.log(chalk.gray(`  config.yaml — edit base_url, project_name, budget`));
     console.log(chalk.gray(`  scenarios/00-smoke.yaml — starter smoke test`));
     console.log(chalk.gray(`\nRun: pixelcheck run --project ${projectDir}`));
-    const bundledCount = countYamlFiles(resolveBundledPersonas());
+    const bundledCount = countYamlFiles(resolveBundledPersonasDir());
     if (bundledCount > 0) {
-      console.log(chalk.gray(`Built-in personas (${bundledCount}) will be used automatically.`));
-      console.log(chalk.gray(`To customize personas, create a personas/ dir inside the project.`));
+      console.log(chalk.gray(`A scenario runs as the personas its applies_to names. ${bundledCount} are built in;`));
+      console.log(chalk.gray(`a personas/ folder inside the project adds your own.`));
     } else {
       console.log(chalk.yellow(`No bundled personas found. Create a personas/ dir inside the project.`));
     }
@@ -1091,7 +1052,7 @@ function finishInstall(failed: boolean): void {
     console.log(
       chalk.yellow(
         "Some installs failed. Re-run `pixelcheck install`, or see " +
-          "docs/INSTALLATION.md for offline / proxy setups.",
+          `${INSTALL_GUIDE} for offline / proxy setups.`,
       ),
     );
     process.exit(1);
@@ -1102,16 +1063,16 @@ function finishInstall(failed: boolean): void {
 // ── explain command: explain audit issues ───────────────────────────
 
 program
-  .command("explain <query>")
+  .command("explain [query]")
   .description(
-    "Explain an audit issue. <query> is an issue index (0-based) or a dimension name (e.g. localization, accessibility).",
+    "Explain an issue of the newest audit. [query] is an issue index (0-based) or a dimension name (e.g. localization, accessibility); without it, the issues are listed.",
   )
   .option("--json", "Output machine-readable JSON")
   .option("--locale <locale>", "Report language (en, zh-CN, ja, es, de)")
   .option("--report <path>", "Path to a specific audit.json file")
   .action(
     (
-      query: string,
+      query: string | undefined,
       explainOpts: {
         json?: boolean;
         locale?: string;
@@ -1154,10 +1115,13 @@ program
       }
 
       const result = runExplain(query, audit);
+      const inside = path.relative(process.cwd(), reportPath);
+      const shown = inside.startsWith("..") ? reportPath : inside;
 
       if (explainOpts.json) {
-        console.log(renderExplainJson(result));
+        console.log(renderExplainJson(result, shown));
       } else {
+        console.log(`Report: ${shown}${explainOpts.report ? "" : " (the newest; --report <path> reads another)"}`);
         for (const line of renderExplainText(result, locale)) {
           console.log(line);
         }
@@ -1214,7 +1178,7 @@ program
         persistent_storage: false,
       };
 
-      const personas = loadPersonas(resolvePersonasPath("personas"));
+      const personas = loadProjectPersonas("personas");
       // Parse through the schema so defaulted fields (cost_mode, navigator_economy…)
       // are populated. This future-proofs the `explore` command against new fields.
       const { ProjectConfigSchema } = await import("./core/types.js");
@@ -1226,8 +1190,6 @@ program
         budget_usd: exploreOpts.budget ?? 2.0,
       });
 
-      validateEnv(["ANTHROPIC_API_KEY"]);
-
       // Validate the in-memory scenario through Zod
       const validated = ScenarioSchema.safeParse(scenario);
       if (!validated.success) {
@@ -1236,12 +1198,21 @@ program
         );
       }
       const validScenario = validated.data;
+      const { matrix } = selectUnits({
+        scenarios: new Map([[validScenario.id, validScenario]]),
+        personas,
+        scenarioIds: [],
+        personaIds: [exploreOpts.persona],
+        scenariosDir: "",
+        commandFor: commandWithPersona,
+      });
+      validateEnv(["ANTHROPIC_API_KEY"]);
 
       const { audit, warnings } = await runAudit({
         config,
         personas,
         scenarios: [validScenario],
-        matrix: [{ scenario: validScenario, personaId: exploreOpts.persona }],
+        matrix,
         outputRoot: path.resolve(exploreOpts.out),
         headless: !exploreOpts.headed,
         tag: "explore",
@@ -1412,7 +1383,7 @@ program
       process.exit(1);
     }
 
-    const personas = await loadPersonas(resolvePersonasPath(opts.personas));
+    const personas = loadProjectPersonas(opts.personas);
     const config = ProjectConfigSchema.parse({
       project_name: "benchmark",
       base_url: tasks[0]!.start_url,
@@ -1638,6 +1609,15 @@ try {
   // ignore
 }
 
+// `run` is what an unnamed command means, so without this a misspelled
+// command is reported as one word too many for `run`.
+const word = process.argv[2];
+const commandNames = [...program.commands.flatMap((c) => [c.name(), ...c.aliases()]), "help"];
+if (word && !word.startsWith("-") && !commandNames.includes(word)) {
+  const near = closestName(word, commandNames);
+  program.error(`error: unknown command '${word}'${near ? `. Did you mean '${near}'?` : ""}\nRun \`pixelcheck --help\` for the commands.`);
+}
+
 program.parse();
 
 interface RunOpts {
@@ -1698,50 +1678,26 @@ async function runCommand(opts: RunOpts): Promise<void> {
     }
     opts.config = projectConfig;
     opts.scenarios = path.join(projectDir, "scenarios");
-    // Use project personas if they exist, otherwise fall back to built-in
-    // shared personas bundled with the package (v1.0.0 shipped no
-    // personas at all and `pixelcheck run` would crash with "Personas
-    // directory not found" for every fresh install — see ADR-034).
-    const projectPersonas = path.join(projectDir, "personas");
-    if (fs.existsSync(projectPersonas)) {
-      opts.personas = projectPersonas;
-    } else {
-      const bundledPersonas = resolveBundledPersonas();
-      if (bundledPersonas) {
-        opts.personas = bundledPersonas;
-      }
-    }
+    opts.personas = path.join(projectDir, "personas");
   }
 
   // Load config + validate env
   const config = loadProjectConfig(path.resolve(opts.config));
 
   // Load personas + scenarios
-  const personas = loadPersonas(resolvePersonasPath(opts.personas));
-  const scenarios = loadScenarios(path.resolve(opts.scenarios));
-
-  // Filter
-  let scenarioList = Array.from(scenarios.values());
-  if (opts.scenario.length > 0) {
-    scenarioList = scenarioList.filter((s) => opts.scenario.includes(s.id));
-  }
-  if (opts.mode) {
-    scenarioList = scenarioList.filter((s) => (s.mode ?? "scripted") === opts.mode);
-  }
-  let allowedPersonaIds = new Set(personas.keys());
-  if (opts.persona.length > 0) {
-    allowedPersonaIds = new Set(opts.persona);
-  }
+  const personasDir = path.resolve(opts.personas);
+  const personas = loadProjectPersonas(personasDir);
+  const loadWarnings: string[] = [];
+  const scenariosDir = path.resolve(opts.scenarios);
+  const scenarios = loadScenarios(scenariosDir, (text) => loadWarnings.push(text));
+  const selected = selectUnits({ scenarios, personas, scenarioIds: opts.scenario, personaIds: opts.persona, mode: opts.mode, scenariosDir, commandFor: commandWithPersona });
+  const scenarioList = selected.scenarios;
+  loadWarnings.push(...selected.warnings);
+  for (const w of loadWarnings) console.warn(chalk.yellow(`[WARNING] ${w}`));
 
   // An autonomous scenario's start_url may use `${env.X}`, as a visit step
   // may; only the scenarios that will run need their variables set.
-  const matrix = fillMatrixStartUrls(buildExecutionMatrix(scenarioList, allowedPersonaIds));
-
-  if (matrix.length === 0) {
-    throw new Error(
-      "Empty execution matrix. Check --scenario / --persona filters and scenario applies_to lists.",
-    );
-  }
+  const matrix = fillMatrixStartUrls(selected.matrix);
 
   // A run whose steps need no model needs no key, sends no page anywhere, and
   // so has nothing to ask consent for. A dry run starts nothing at all.
@@ -1755,7 +1711,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
 
   console.log(chalk.cyan(`\n[pixelcheck] ${config.project_name}`));
   console.log(chalk.gray(`  Config: ${opts.config}`));
-  console.log(chalk.gray(`  Personas loaded: ${personas.size}`));
+  console.log(chalk.gray(`  Personas loaded: ${personaCount(personas, personasDir)}`));
   console.log(chalk.gray(`  Scenarios loaded: ${scenarios.size}`));
   console.log(chalk.gray(`  Matrix size: ${matrix.length}`));
   console.log(
@@ -1826,7 +1782,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
       ? undefined
       : path.resolve(typeof opts.baseline === "string" ? opts.baseline : "baselines");
 
-  const { audit, warnings } = await runAudit({
+  const { audit, warnings: runWarnings } = await runAudit({
     config,
     personas,
     scenarios: scenarioList,
@@ -1843,6 +1799,8 @@ async function runCommand(opts: RunOpts): Promise<void> {
     netGuard,
     allowCustomHandlers: opts.allowCustomHandlers,
   });
+
+  const warnings = [...loadWarnings, ...runWarnings];
 
   // Persist reports
   const reportsDir = path.resolve(opts.out);
@@ -1892,7 +1850,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
   const spaPath = tryWrite("audit-explorer.html", () =>
     writeSpaReport(audit, runDir, { warnings }),
   );
-  for (const w of warnings) console.warn(chalk.yellow(`[WARNING] ${w}`));
+  for (const w of runWarnings) console.warn(chalk.yellow(`[WARNING] ${w}`));
 
   // Resolve locale: --locale CLI arg overrides config.default_locale,
   // which itself defaults to 'en'. Unknown codes fall back to 'en' via
@@ -1945,8 +1903,8 @@ async function runCommand(opts: RunOpts): Promise<void> {
   // stderr so they attach inline to PR diffs without the user needing to
   // wire a separate workflow step. Other CI vendors don't have an
   // equivalent inline-annotation stdio convention.
-  if (detectCiEnvironment() === "github-actions" && audit.summary.total_issues > 0) {
-    for (const line of renderGithubAnnotations(audit)) {
+  if (detectCiEnvironment() === "github-actions") {
+    for (const line of renderGithubAnnotations(redactDeep(audit, buildRedactPatterns(audit.redact_patterns ?? [])))) {
       process.stderr.write(line + "\n");
     }
   }
@@ -1982,6 +1940,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
       `${chalk.red("FAIL")} ${audit.summary.fail}  ` +
       `(${audit.summary.critical_issues} critical issues)`,
   );
+  for (const line of failedStepLines(audit)) console.log(`    ${line}`);
   console.log(`  Cost: $${audit.summary.total_cost_usd.toFixed(3)}`);
   reportEnvironmentFailures(audit);
   printNetworkGuard(audit.network_guard);
@@ -2107,11 +2066,9 @@ async function runCommand(opts: RunOpts): Promise<void> {
   // which dominates warnings (2).
   // A run whose artefacts never reached disk must not report success, or CI
   // treats "nothing was written" as "everything passed".
-  // Nothing evaluated is not a pass. Without this the run exits 2 ("passed
+  // Nothing evaluated, or nothing run at all, is not a pass. Without this the run exits 2 ("passed
   // with warnings") and CI treats an outage as a green build.
-  if (unevaluated.length === audit.results.length && audit.results.length > 0) {
-    process.exit(1);
-  }
+  if (unevaluated.length === audit.results.length) process.exit(1);
   if (writeFailures.length > 0) process.exit(1);
   // What the guard refused is missing from the pages, so the verdict covers
   // less than it says.
@@ -2136,6 +2093,13 @@ async function runCommand(opts: RunOpts): Promise<void> {
 
   if (audit.summary.pass_with_issues > 0) process.exit(2);
   process.exit(0);
+}
+
+/** The command as it was given, with this persona instead of the ones it named. */
+function commandWithPersona(personaId: string): string {
+  const args = process.argv.slice(2);
+  const kept = args.filter((arg, i) => arg !== "--persona" && args[i - 1] !== "--persona" && !arg.startsWith("--persona="));
+  return ["pixelcheck", ...kept.map((arg) => (/^[\w@%+=:,./\\-]+$/.test(arg) ? arg : JSON.stringify(arg))), "--persona", personaId].join(" ");
 }
 
 /** What `--guard` and `--no-guard` ask for; without either, the guard is on wherever it can be used. */

@@ -37,7 +37,8 @@ import {
   buildRedactPatterns,
 } from "./secrets.js";
 import type { CriticResult } from "./critic.js";
-import type { DiffResult } from "./visual-diff.js";
+import { stepReason } from "./step-problems.js";
+import { BASELINE_CREATED, type DiffResult } from "./visual-diff.js";
 import { RESULT_SCHEMA_VERSION } from "./result-schema.js";
 import { getCostGuard, withCostRun } from "./cost-guard.js";
 import {
@@ -693,11 +694,14 @@ async function runOne(
             {
               scenarioId: opts.scenario.id,
               stepId: step.id,
-              error: result.error ?? null,
+              error: stepReason(result) ?? null,
             },
             `critical step failed — aborting unit`,
           );
           break;
+        }
+        if (result.status === "fail" || result.status === "warn") {
+          log.warn({ scenarioId: opts.scenario.id, stepId: step.id, stepType: step.type, status: result.status, error: stepReason(result) ?? null }, "step did not pass");
         }
 
         // A skipped CRITICAL step means the user could not complete the action
@@ -849,6 +853,15 @@ async function runOne(
         "Open the diff PNG next to the screenshot to inspect the regression. Update baseline if intentional.",
       screenshot: r.diffImagePath,
     });
+  }
+
+  // A comparison that could not be made is no regression, and no pass either.
+  for (const step of stepResults) {
+    if (step.step_type !== "screenshot" && step.step_type !== "assert_visual") continue;
+    const diff = (step.output as { diff?: DiffResult } | undefined)?.diff;
+    if (diff && !diff.computed && diff.reason !== BASELINE_CREATED) {
+      opts.warnings?.add(`Screenshots were not compared with their baseline: ${diff.reason ?? "no reason was given"}`);
+    }
   }
 
   // Determine final status

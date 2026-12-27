@@ -68,6 +68,21 @@ them stops before any browser opens. A `custom` step gets the component as
   fallback: computer_use            # what to do on terminal failure: computer_use | skip | fail
 ```
 
+### `assert_dom`
+
+```yaml
+- id: prices
+  type: assert_dom
+  selector: ".price"                # alone: at least one such element is on the page
+  expected:                         # optional; all that is given must hold
+    visible: true                   # or false: hidden, or not on the page
+    text_contains: USD              # in the first match
+    count: 3                        # exactly; 0 for none
+```
+
+A field that a check does not have is an error when the file is loaded, since
+the check would pass without it. Put notes in `description`.
+
 ### When an `act` step fails
 
 `act` steps also take a `selector_hint`, a CSS selector for the element:

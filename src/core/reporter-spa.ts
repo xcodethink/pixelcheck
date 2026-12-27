@@ -17,11 +17,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AuditRun } from "./types.js";
-import { redactDeep } from "./secrets.js";
+import { buildRedactPatterns, redactDeep } from "./secrets.js";
 import { escapeHtml, ESCAPE_HTML_BROWSER_SOURCE } from "./html-escape.js";
 import { renderRunWarnings } from "./reporter.js";
 import { networkGuardLines } from "./net-guard/run-guard.js";
 import { reportLink } from "./report-links.js";
+import { stepReason } from "./step-problems.js";
 import { t } from "./i18n.js";
 import {
   SPA_I18N,
@@ -36,8 +37,7 @@ export function writeSpaReport(
   opts: { warnings?: readonly string[] } = {},
 ): string {
   const filePath = path.join(runDir, "audit-explorer.html");
-  const patterns = audit.redact_patterns ?? [];
-  const safe = patterns.length > 0 ? redactDeep(audit, patterns) : audit;
+  const safe = redactDeep(audit, buildRedactPatterns(audit.redact_patterns ?? []));
   const html = renderSpa(withLinks(safe, runDir), opts.warnings ?? []);
   fs.writeFileSync(filePath, html);
   return filePath;
@@ -49,7 +49,7 @@ function withLinks(audit: AuditRun, runDir: string): AuditRun {
   return {
     ...audit,
     results: audit.results.map((r) => {
-      const steps = r.steps.map((s) => ({ ...s, screenshot: link(s.screenshot) }));
+      const steps = r.steps.map((s) => ({ ...s, screenshot: link(s.screenshot), why: stepReason(s) }));
       const issues = r.issues.map((i) => ({
         ...i,
         screenshot: link(i.screenshot) ?? steps.find((s) => s.step_id === i.step_id)?.screenshot,
@@ -396,7 +396,7 @@ function renderUnit(r, globalMax) {
     const out = s.output && Array.isArray(s.output.did) ? s.output : { did: [] };
     const did = out.did.concat(out.url && !out.did.includes('open ' + out.url) ? out.url : []);
     return '<tr><td>' + (s.screenshot ? '<a href="' + esc(s.screenshot) + '" target="_blank" rel="noopener">' + esc(s.step_id) + '</a>' : esc(s.step_id)) + '</td>' +
-      '<td>' + esc(s.step_type) + did.map(d => '<div class="did">' + esc(d) + '</div>').join('') + '</td>' +
+      '<td>' + esc(s.step_type) + did.concat(s.why || []).map(d => '<div class="did">' + esc(d) + '</div>').join('') + '</td>' +
       '<td class="status-' + esc(s.status) + '">' + esc(word(s.status)) + '</td>' +
       '<td>' + (s.duration_ms || 0) + 'ms</td>' +
       '<td class="bar-cell"><div class="bar"><div class="bar-fill ' + esc(cls) + '" style="width:' + width + '%"></div></div></td>' +

@@ -91,7 +91,8 @@ describe("two sections", () => {
     expect(auditAt).toBeGreaterThan(mcpAt);
     expect(lines.slice(mcpAt, auditAt)).toContain("  Ready.");
     expect(lines.slice(auditAt)).toContain("  Not ready: ANTHROPIC_API_KEY is not set.");
-    expect(lines.at(-1)).toMatch(/The MCP tools are ready, audits and reviews by your AI included; `pixelcheck run` needs ANTHROPIC_API_KEY for the steps a model does\.$/);
+    // No browser was started for this report, so it does not say "are ready".
+    expect(lines.at(-1)).toMatch(/The MCP tools need no key, audits and reviews by your AI included; `pixelcheck run` needs ANTHROPIC_API_KEY for the steps a model does\.$/);
   });
 
   it("counts the failures of a section that has any", async () => {
@@ -291,4 +292,64 @@ describe("the browser and the MCP server", () => {
     }
     expect(exitCodeFor(r.checks, "mcp")).toBe(1);
   });
+});
+
+describe("a report says only what was checked", () => {
+  const NOT_STARTED = "  Not checked: that the browser starts. `pixelcheck doctor` checks it.";
+
+  it("without a browser launch, that the browser starts is not known, and the MCP tools are not called ready", async () => {
+    const r = await runDoctor({ projectDir: tmpRoot, skipNetwork: true, probes: probes() });
+    const lines = renderDoctorReport({ ...r, checks: r.checks.map((c) => (c.section === "mcp" ? { ...c, status: "ok" as const } : c)) });
+    expect(lines).toContain(NOT_STARTED);
+    expect(lines.join("\n")).not.toContain("MCP tools are ready");
+    expect(lines.at(-1)).toContain("The MCP tools need no key");
+  });
+
+  it("after one, they are", () => {
+    const ok = (name: string, section: "mcp" | "audit") => ({ name, section, status: "ok" as const, message: "" });
+    const key = { name: "ANTHROPIC_API_KEY", section: "audit" as const, status: "skip" as const, message: "not set" };
+    const lines = renderDoctorReport({ exitCode: 0, checks: [ok("Browser launch", "mcp"), key] });
+    expect(lines).not.toContain(NOT_STARTED);
+    expect(lines.at(-1)).toContain("The MCP tools are ready, audits and reviews by your AI included");
+  });
+});
+
+describe("in the folder above a project", () => {
+  function addProject(folder: string, scenarios: number): void {
+    fs.mkdirSync(path.join(tmpRoot, folder, "scenarios"), { recursive: true });
+    fs.writeFileSync(path.join(tmpRoot, folder, "config.yaml"), "project_name: x\n");
+    for (let i = 0; i < scenarios; i++) fs.writeFileSync(path.join(tmpRoot, folder, "scenarios", `${i}.yaml`), "");
+  }
+  const report = () => runDoctor({ projectDir: tmpRoot, skipNetwork: true, skipBrowser: true });
+
+  it("the project is found, with the command that runs it, and `init` is not advised", async () => {
+    addProject("projects/my-app", 2);
+    const r = await report();
+    const folder = path.join("projects", "my-app");
+    expect(check(r, "config.yaml")).toMatchObject({ status: "ok", message: `found in ${folder}; run it with \`pixelcheck run --project ${folder}\`` });
+    expect(check(r, "scenarios/ directory")).toMatchObject({ status: "ok", message: "2 scenario file(s)" });
+    expect(renderDoctorReport(r).join("\n")).not.toContain("pixelcheck init");
+  });
+
+  it("several projects are all named", async () => {
+    addProject("shop", 1);
+    addProject("projects/my-app", 1);
+    fs.mkdirSync(path.join(tmpRoot, "node_modules/pkg/scenarios"), { recursive: true });
+    const r = await report();
+    expect(check(r, "config.yaml").message).toContain(`found in shop, ${path.join("projects", "my-app")}; run one with`);
+    expect(check(r, "scenarios/ directory").message).toBe("2 scenario file(s)");
+  });
+
+  it("a folder with a config.yaml and no scenarios is not a PixelCheck project", async () => {
+    fs.mkdirSync(path.join(tmpRoot, "server"));
+    fs.writeFileSync(path.join(tmpRoot, "server/config.yaml"), "port: 1\n");
+    expect(check(await report(), "config.yaml")).toMatchObject({ status: "warn", remedy: expect.stringContaining("pixelcheck init") });
+  });
+});
+
+it("where the installation guide is named, it is a full address: the npm package does not have the file", () => {
+  for (const file of ["../src/cli.ts", "../src/commands/doctor.ts", "../src/commands/doctor-sections.ts"]) {
+    const text = fs.readFileSync(path.join(import.meta.dirname, file), "utf8");
+    expect(text.match(/.{0,60}docs\/INSTALLATION\.md/g)?.filter((m) => !m.includes("https://")) ?? [], file).toEqual([]);
+  }
 });
