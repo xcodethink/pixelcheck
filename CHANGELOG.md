@@ -488,7 +488,7 @@ lists what changes, first of all that steps in words need
 - **A reply is about one page.** A sign-in form that goes on to the account a
   moment after the click was read while the page changed: the reply of `act`
   could have the address and title of the form and the text of the account.
-  `see` and `act` now read the page once more, whole, when another one took
+  `see` and `act` now read the page again, whole, when another one took
   its place meanwhile. The title is always the page's own: for a page on its
   way elsewhere it was `Loading` and an address.
 - `url_final` in a reply is masked like every other address: the values of

@@ -282,15 +282,18 @@ export async function changeSinceCapture(page: Page, start: CaptureStart): Promi
   }
 }
 
+/** How often one result reads its page at most: a sign-in may go through a page or two on its way. */
+const MAX_READINGS = 3;
+
 /**
  * Read a page for a result with `read`, which reads everything the result
  * reports of the page and says what became of it meanwhile. A page that was
  * replaced by another one while it was read (a sign-in form that goes on to
  * the account a moment after the click) gives parts of two pages, or of one
  * that has only begun to arrive: it is waited for with `settle`, which is
- * given the requests of the page since, and read once more, whole. Returns
- * whether the page had not settled or was still changing at the last
- * reading.
+ * given the requests of the page since, and read again, whole, up to
+ * {@link MAX_READINGS} times in all. Returns whether the page had not
+ * settled or was still changing at the last reading.
  */
 export async function readWhole(
   page: Page,
@@ -303,10 +306,12 @@ export async function readWhole(
     return requests.documents() > before ? "page" : change;
   };
   try {
-    const change = await read();
-    if (change !== "page") return { again: false, changing: change !== "none" };
-    const settled = await opts.settle(requests);
-    return { again: true, changing: (await read()) !== "none" || !settled };
+    let settled = true;
+    for (let n = 1; ; n++) {
+      const change = await read();
+      if (change !== "page" || n === MAX_READINGS) return { again: n > 1, changing: change !== "none" || !settled };
+      settled = await opts.settle(requests);
+    }
   } finally {
     requests.stop();
   }

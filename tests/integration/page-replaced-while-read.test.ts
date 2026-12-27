@@ -6,8 +6,8 @@
  * its address, title, screenshot and text are read one after the other. The
  * reply then had the address of the form and the text of the account, and
  * for a title what Playwright says of a page on its way: "Loading " and the
- * address, with the token in it. A page that is replaced is now read once
- * more, whole.
+ * address, with the token in it. A page that is replaced is now read again,
+ * whole.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as fs from "node:fs";
@@ -42,8 +42,8 @@ beforeAll(async () => {
     // Goes on by itself, as a page that says "signing you in" does.
     else if (url.pathname === "/interstitial") send("Interstitial", `<script>${goOn}</script>`);
     // Two pages in a row, the second one a moment after the first.
-    else if (url.pathname === "/hop") send("Hop", `<script>setTimeout(() => { location.href = "/account"; }, 350)</script>`);
-    else if (url.pathname === "/to-hop") send("To hop", `<button onclick="setTimeout(() => { location.href = '/hop'; }, 400)">Go</button>`);
+    else if (url.pathname === "/hop") send("Hop", `<script>setTimeout(() => { location.href = "/account"; }, ${Number(after)})</script>`);
+    else if (url.pathname === "/to-hop") send("To hop", `<button onclick="setTimeout(() => { location.href = '/hop?after=${Number(after)}'; }, 400)">Go</button>`);
     // Never stays: a new document at the same address every `after` ms.
     else if (url.pathname === "/restless") send("Restless", `<script>setTimeout(() => location.reload(), ${Number(after)})</script>`);
     // The answer to its form is at the address of the form.
@@ -100,8 +100,14 @@ describe("a page that is replaced a moment after the click", () => {
   }, 30_000);
 
   it("is read where a second redirect leads", async () => {
-    const r = await run("/to-hop");
+    const r = await run("/to-hop?after=350");
     expect(partsOf(r)).toEqual(["account", "account", "account"]);
+  }, 30_000);
+
+  // While the page is read for the second time, at one moment or another.
+  it.each([450, 550, 650, 750, 850, 1000])("and a second redirect after %i ms does not mix two pages either", async (after) => {
+    const [address, title, text] = partsOf(await run(`/to-hop?after=${after}`));
+    expect([title, text]).toEqual([address, address]);
   }, 30_000);
 
   it("is told apart at the same address: the answer to a form", async () => {

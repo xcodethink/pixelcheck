@@ -6,8 +6,8 @@
  *   began: nothing, a change to its title or content, or another page in its
  *   place; it never throws, and a page that does not answer is not taken as
  *   changed.
- * - `readWhole` reads a page once more when another one took its place while
- *   it was read, and only then, and only once.
+ * - `readWhole` reads a page again when another one took its place while it
+ *   was read, and only then, and three times at most.
  * - `captureLayout` adds the viewport capture when the full-page capture is
  *   wider than the viewport at the page's pixel ratio, even when the scroll
  *   width says the page fits.
@@ -172,13 +172,20 @@ describe("readWhole", () => {
     // The answer to a form comes at the address of the form, and may have only begun to arrive.
     expect(await reading(["none", "none"], true, [1])).toEqual({ again: true, changing: false, did: ["read", "settle", "read"] });
     expect(await reading(["content", "none"], true, [1])).toMatchObject({ again: true, changing: false });
-    expect(await reading(["none", "none"], true, [1, 2])).toMatchObject({ again: true, changing: true });
+  });
+
+  it("reads the third page when the second one was on its way to it", async () => {
+    // Read twice only, a reply had the address of the second page and the text of the third.
+    const did = ["read", "settle", "read", "settle", "read"];
+    expect(await reading(["page", "page", "none"])).toEqual({ again: true, changing: false, did });
+    expect(await reading(["none", "none", "none"], true, [1, 2])).toEqual({ again: true, changing: false, did });
   });
 
   it("says so when that one had not settled, or changed as well, and does not go on for ever", async () => {
     expect(await reading(["page", "none"], false)).toMatchObject({ again: true, changing: true });
     expect(await reading(["page", "content"])).toMatchObject({ again: true, changing: true });
-    expect(await reading(["page", "page", "none"])).toEqual({ again: true, changing: true, did: ["read", "settle", "read"] });
+    expect(await reading(["page", "page", "page", "none"])).toEqual({ again: true, changing: true, did: ["read", "settle", "read", "settle", "read"] });
+    expect(await reading(["none", "none", "none", "none"], true, [1, 2, 3])).toMatchObject({ again: true, changing: true });
   });
 });
 
