@@ -41,7 +41,12 @@ afterEach(async () => {
       } catch {
         // No process of the group is left.
       }
-    } else if (child.exitCode === null && child.signalCode === null) await killTree(child.pid!);
+    } else if (child.exitCode === null && child.signalCode === null) {
+      // One that a test ended may be gone before Node has heard of it.
+      await killTree(child.pid!).catch((err: NodeJS.ErrnoException) => {
+        if (alive(child.pid!)) throw err;
+      });
+    }
   }
   fs.rmSync(path.dirname(dir), { recursive: true, force: true });
 });
