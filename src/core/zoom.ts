@@ -68,6 +68,21 @@ const px = (box: { width: number; height: number }): string => `${Math.round(box
 const isWithin = (area: ZoomRegion, view: ZoomRegion): boolean =>
   area.x >= view.x && area.y >= view.y && area.x + area.width <= view.x + view.width && area.y + area.height <= view.y + view.height;
 
+const isSame = (a: ZoomRegion, b: ZoomRegion): boolean => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
+/** `area` without what is less than a pixel outside `view`: an element scrolled to the edge of the window ends up there. */
+function withoutRounding(area: ZoomRegion, view: ZoomRegion): ZoomRegion {
+  const cut = {
+    x: Math.max(area.x, Math.ceil(view.x)),
+    y: Math.max(area.y, Math.ceil(view.y)),
+    right: Math.min(area.x + area.width, Math.floor(view.x + view.width)),
+    bottom: Math.min(area.y + area.height, Math.floor(view.y + view.height)),
+  };
+  const inView = { x: cut.x, y: cut.y, width: cut.right - cut.x, height: cut.bottom - cut.y };
+  const lost = Math.max(cut.x - area.x, cut.y - area.y, area.x + area.width - cut.right, area.y + area.height - cut.bottom);
+  return lost <= 1 && inView.width > 0 && inView.height > 0 ? inView : area;
+}
+
 /** Whether what is further down the page has to be there first: not for an element, which is scrolled to, nor for an area in view. */
 export async function needsWholePage(page: Page, zoom: ZoomOptions): Promise<boolean> {
   return zoom.selector === undefined && !isWithin(zoom.region, (await measure(page)).viewport);
@@ -85,8 +100,19 @@ export async function captureZoom(page: Page, zoom: ZoomOptions): Promise<{ png:
 }
 
 async function capture(page: Page, zoom: ZoomOptions, element: Locator | undefined): Promise<{ png: Buffer; info: ZoomInfo }> {
-  const { wanted, area, viewport } = zoom.selector === undefined ? await regionArea(page, zoom.region) : await elementArea(page, zoom.selector, element!);
+  if (zoom.selector === undefined) return captureOf(page, zoom, await regionArea(page, zoom.region));
+  const place = await elementArea(page, zoom.selector, element!);
+  const taken = await captureOf(page, zoom, place);
+  if (isWithin(place.area, place.viewport)) return taken;
+  // For what does not fit the window the page was told of another size (see
+  // `captureArea`). One that laid itself out anew for it is not where it was
+  // measured, and stays that way: the second picture is right.
+  // One that took the element away is shown as it was.
+  const now = await elementPlace(page, zoom.selector, element!).catch(() => place);
+  return isSame(place.area, now.area) ? taken : captureOf(page, zoom, now);
+}
 
+async function captureOf(page: Page, zoom: ZoomOptions, { wanted, area, viewport }: Area): Promise<{ png: Buffer; info: ZoomInfo }> {
   const shown = { ...area, width: Math.min(area.width, ZOOM_MAX_EDGE), height: Math.min(area.height, ZOOM_MAX_EDGE) };
   const notes: string[] = [];
   // Less than a pixel is rounding.
@@ -176,15 +202,20 @@ async function regionArea(page: Page, region: ZoomRegion): Promise<Area> {
 async function elementArea(page: Page, selector: string, element: Locator): Promise<Area> {
   const before = await element.boundingBox({ timeout: FIND_LIMIT_MS });
   await element.scrollIntoViewIfNeeded({ timeout: FIND_LIMIT_MS });
-  let box = await element.boundingBox({ timeout: FIND_LIMIT_MS });
+  const box = await element.boundingBox({ timeout: FIND_LIMIT_MS });
   if (box?.x !== before?.x || box?.y !== before?.y) {
     await contentLoaded(page, element);
-    box = await element.boundingBox({ timeout: FIND_LIMIT_MS });
   }
+  return elementPlace(page, selector, element);
+}
+
+/** Where the element is now. */
+async function elementPlace(page: Page, selector: string, element: Locator): Promise<Area> {
+  const box = await element.boundingBox({ timeout: FIND_LIMIT_MS });
   const { size, viewport } = await measure(page);
   const area = box && onPage({ ...box, x: box.x + viewport.x, y: box.y + viewport.y }, size);
   if (!box || !area) throw notVisible(selector);
-  return { wanted: box, area, viewport };
+  return { wanted: box, area: withoutRounding(area, viewport), viewport };
 }
 
 /** Runs in the page: where it, and each box in it around `el`, is scrolled to. */

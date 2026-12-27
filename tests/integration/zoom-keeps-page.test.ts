@@ -182,7 +182,42 @@ describe.each(KINDS)("a close-up on %s", (_kind, options) => {
   });
 });
 
+/** The colours an image has in its first and last rows and columns, which are of something else when it is not just of the element. */
+async function edges(png: Buffer): Promise<Set<string>> {
+  const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const found = new Set<string>();
+  for (let y = 0; y < info.height; y++) {
+    for (let x = 0; x < info.width; x++) {
+      if (y > 0 && y < info.height - 1 && x > 0 && x < info.width - 1) continue;
+      const at = (y * info.width + x) * info.channels;
+      found.add([...data.subarray(at, at + 3)].join(","));
+    }
+  }
+  return found;
+}
+
 describe("a close-up", () => {
+  it("of an element that fits the window but for a part of a pixel is not noticed by the page either", async () => {
+    const page = await (await contextWith(WINDOW)).newPage();
+    // Scrolled to, it ends 0.19 pixels below the window.
+    await page.setContent(`<body style="margin:0;height:3000px"><div id="it" style="position:absolute;left:300px;top:372px;width:400px;height:549.1875px;background:#00f"></div>
+      <script>window.sizes = []; addEventListener("resize", () => sizes.push([innerWidth, innerHeight]));</script>`);
+    const { png, info } = await captureZoom(page, { selector: "#it", scale: 1 });
+    await told(page);
+    expect(await page.evaluate(() => (window as unknown as { sizes: unknown[] }).sizes)).toEqual([]);
+    expect(info).toEqual({ selector: "#it", x: 300, y: 372, width: 400, height: 549, scale: 1 });
+    expect(await edges(png)).toEqual(new Set(["0,0,255"]));
+  });
+
+  it("of an element larger than the window shows all of it when the page lays itself out anew for the picture", async () => {
+    const page = await (await contextWith(WINDOW)).newPage();
+    await page.setContent(`<body style="margin:0;height:3000px"><div id="it" style="position:absolute;left:370px;top:200px;width:400px;height:900px;background:#00f"></div>
+      <script>addEventListener("resize", () => Object.assign(document.getElementById("it").style, { left: "306px", width: "464px" }));</script>`);
+    const { png, info } = await captureZoom(page, { selector: "#it", scale: 1 });
+    expect(info).toEqual({ selector: "#it", x: 306, y: 200, width: 464, height: 900, scale: 1 });
+    expect(await edges(png)).toEqual(new Set(["0,0,255"]));
+  });
+
   it("scrolls back the boxes in a component around the element, and those around the component", async () => {
     const page = await watched(await contextWith(WINDOW));
     await page.evaluate(() => {
