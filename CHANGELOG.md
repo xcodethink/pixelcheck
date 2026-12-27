@@ -492,6 +492,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `not_loaded`. A page a rule answers for with an error or with nothing is
   called the rule's, and a page that took too long names the rule's delay or
   the persona's network speed.
+- A call that was refused no longer says in the next line that it ran and
+  ignored the argument it was refused for.
+- One side of a viewport alone was reported as not applied and, when it was out
+  of range, as "so 200 was used". Now only the first, which is true.
 - **A reply is about one page.** A sign-in form that goes on to the account a
   moment after the click was read while the page changed: the reply of `act`
   could have the address and title of the form and the text of the account.

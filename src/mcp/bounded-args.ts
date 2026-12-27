@@ -94,6 +94,9 @@ function bounded(schema: unknown, value: unknown, path: string, notes: string[])
     if (given === undefined) continue;
     const name = path ? `${path}.${key}` : key;
     const range = RANGES.has(key) ? (ownRange(sub) ?? RANGES.get(key)) : undefined;
+    // One side of a viewport is not used at all, which the argument check says.
+    const other = { viewport_width: "viewport_height", viewport_height: "viewport_width" }[key];
+    if (other !== undefined && value[other] === undefined) continue;
     const used = range && typeof given === "number" ? boundedNumber(given, range) : bounded(sub, given, name, notes);
     if (Object.is(used, given)) continue;
     if (out === value) out = { ...value };
