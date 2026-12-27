@@ -114,7 +114,11 @@ the check would pass without it. Put notes in `description`.
 
 ## Template substitution
 
-Strings inside any step value support these placeholders:
+These placeholders are filled in every text of a step that is used on the
+page, in the mailbox, by a model or by a custom handler: URLs, instructions,
+tasks, selectors, the text to wait for or expect, `exclude`, `dimensions`,
+`label` and `inputs`. Names (`id`, `store_as`, `handler`), `description` and
+the `schema` of `extract` are taken as written.
 
 | Placeholder | Resolves to |
 |---|---|
@@ -124,6 +128,8 @@ Strings inside any step value support these placeholders:
 | `${stripe.exp}` | Stripe test card expiration |
 | `${stripe.cvc}` | Stripe test card CVC |
 | `${stripe.pk_test}` | Stripe test publishable key |
+| `${store.temp_inbox_address}` | The address of the scenario's temp inbox (see `check_email`) |
+| `${store.name}` | A text that a custom handler kept in `ctx.store.name` |
 
 An unresolved placeholder is left in the string as written.
 
@@ -140,8 +146,10 @@ and its value is also removed from the run's HAR. A credential that says
 goes by that, whatever its name.
 The model sees the placeholder `%VAR_NAME%` (or
 `%persona.test_credentials.<name>%`); an `act` or `computer_use` step fills
-in the value on this machine as it types it into the page. A `visit` URL and
-a `check_email` match use the value itself.
+in the value on this machine as it types it into the page. A URL, a selector,
+a text to wait for or expect, and the `inputs` of a custom handler have the
+value itself, since no model reads them. In the step's error and output, and in
+the file name a `label` gives, the placeholder stands for it.
 
 The placeholder keeps the value out of the text a model reads, not out of
 what the page shows. A password field shows dots, but a field that shows

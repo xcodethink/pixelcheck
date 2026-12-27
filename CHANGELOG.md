@@ -540,6 +540,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scenario's `scoring_dimensions`; how scores are worked out is as before.
   `timeout` on a step that does not read it is a warning. See
   [MIGRATION.md](MIGRATION.md#scenarios-and-personas).
+- **Templates such as `${persona.locale}` are filled in every step.** In
+  `wait_for`, `assert_dom`, the `exclude` of `assert_a11y`, `selector_hint`,
+  the `label` of a screenshot and the `inputs` of a `custom` step they were
+  taken as written, so a check waited for the words `${persona.locale}`. The
+  value of a password or an environment variable is not repeated in a step's
+  error, output or log line; its name is there instead, as `%NAME%`.
 - **A `custom` step finds its file.** A relative `handler` was looked up in
   PixelCheck's own folder, so the example in the guide could not work. It is
   now seen from the folder of the scenario file. An absolute path works on

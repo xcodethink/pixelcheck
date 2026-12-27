@@ -56,6 +56,29 @@ describe("assert_a11y", () => {
   });
 });
 
+describe("templates", () => {
+  it("are filled in what a step looks for", async () => {
+    for (const step of [
+      { type: "wait_for", text: "Hello ${persona.display_name}" },
+      { type: "wait_for", selector: "p:text-is('Hello ${persona.display_name}')" },
+      { type: "assert_dom", selector: "p", expected: { text_contains: "Hello ${persona.display_name}" } },
+    ]) expect(await run(step)).toMatchObject({ status: "pass" });
+  });
+
+  it("leave no password in the error, however the browser writes it", async () => {
+    const text = "${persona.test_credentials.password}";
+    for (const step of [
+      { type: "wait_for", text, timeout: 200 },
+      { type: "wait_for", selector: `text=${text}`, timeout: 200 },
+      { type: "assert_dom", selector: "h1", expected: { text_contains: text } },
+    ]) {
+      const { error } = await run(step);
+      expect(error).toContain("%persona.test_credentials.password%");
+      expect(error).not.toMatch(/Kim|more/);
+    }
+  });
+});
+
 describe("assert_dom", () => {
   const total = { type: "assert_dom", selector: "#total", expected: { text_contains: "9 USD", visible: true } };
 
