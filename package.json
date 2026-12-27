@@ -150,7 +150,7 @@
   },
   "devDependencies": {
     "@browserbasehq/stagehand": "~3.7.4",
-    "@cyclonedx/cyclonedx-npm": "^6.0.0",
+    "@cyclonedx/cyclonedx-npm": "^7.0.1",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.59.1",
     "@types/better-sqlite3": "^7.6.13",
