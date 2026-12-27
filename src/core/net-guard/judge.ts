@@ -10,7 +10,7 @@
  */
 import { promises as dns } from "node:dns";
 
-import { classifyHost, reachesThisMachine, type HostClass } from "../url-guard.js";
+import { classifyHost, reachesThisMachine, type HostClass } from "./host-class.js";
 import { HostLookups } from "./lookups.js";
 import { hostAllowed, isWritten, type NetGuardPolicy } from "./policy.js";
 import { isOwnAddress } from "./own-addresses.js";

@@ -135,6 +135,31 @@ whose file did not load stands, or `[image not loaded]` when it has no alt
 text: at most 20, then a line with their total. Images that loaded, and ones
 still loading, add nothing.
 
+What an open shadow root shows is read as a part of the page. A frame that
+is shown has a section of its own in `dom.summary` and in `dom.text_excerpt`,
+after the page's own, which starts with `[Frame]`, or with
+`[Frame pay.example]` when it is another site's:
+
+```text
+[Interactive Elements] (1)
+<a href="https://shop.example/cart"> "Cart"
+
+[Frame pay.example]
+<input#pan type="text" aria-label="Card number">
+<button> "Pay"
+```
+
+- `dom.frames` lists the origins of the other sites whose frames hold a part
+  of the two. It is absent when there are none.
+- `dom.interactive_count` includes the controls in frames; `dom.headings` are
+  those of the page itself.
+- Frames share the limits of the page, with at least 10 controls and 200
+  characters for all of them. A line `(+3 more controls)` or
+  `(truncated: …)` says what was left out.
+- `[Not Read]` in `dom.summary` counts what is not in it: closed shadow
+  roots, frames after the tenth, and frames that did not load or did not
+  answer within 2 seconds, or 4 seconds for all of them.
+
 ### The default page wait and `may_still_be_loading`
 
 When a call gives no `wait_for`, `see`, `act` (its first navigation),
@@ -494,7 +519,8 @@ In the MCP replies of `see`, `act`, `extract`, `judge`, `compare`,
   of `diagnostics.failures`,
   storage keys, cookie names, and cookie paths other than short plain ones
   such as `/` or `/app` (letters, digits, `/`, `_` and `-`). The origin is
-  the page the text came from; a popup's is its own, and a console entry's
+  the page the text came from. `dom.summary` and `dom.text_excerpt` also name
+  the sites in `dom.frames`; a popup's is its own, and a console entry's
   is that of the address it names (the script or frame that logged it, the
   first script in an uncaught error's stack, the address that failed to
   load), or the page's when it names none.
@@ -538,7 +564,7 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
 ### Version history
 
 - **1.0.0** — initial release. 19 schemas covering audit / critic / gate / benchmark / mutation / MCP envelopes / history.
-- **1.1.0** (additive minor) — added optional `cache?: ResultCacheMeta` field on the five primitive result envelopes (`SeeResult`, `ActResult`, `ExtractResult`, `JudgeResult`, `CompareResult`) so the result cache can annotate hits/misses without breaking 1.0.0 consumers. Schema count 19 → 25 (cumulative incl. primitive envelopes added in N-1/2/3/4/8 plus the new `ResultCacheMeta`). See [ADR-015](../decisions/ADR-015-result-cache.md).
+- **1.1.0** (additive minor) — added optional `cache?: ResultCacheMeta` field on the five primitive result envelopes (`SeeResult`, `ActResult`, `ExtractResult`, `JudgeResult`, `CompareResult`) so the result cache can annotate hits/misses without breaking 1.0.0 consumers. Schema count 19 → 25 (cumulative incl. envelopes of the primitives plus the new `ResultCacheMeta`). See [ADR-015](../decisions/ADR-015-result-cache.md).
 - **1.2.0** (additive minor) — added the self-describe envelope and its building blocks: `ListCapabilitiesResult` + `ToolCapability` + `EnvVarDoc` + `CostEstimate` + `CacheInfo`. The new `list_capabilities` MCP tool is the proper exit for fields kept off the spec-level `tools/list` (kind, cacheable, cost band, side-effects, dependencies). No existing envelope changed shape. Schema count 25 → 30. See [ADR-016](../decisions/ADR-016-mcp-self-describe.md).
 - **2.0.0** (major) — two existing fields loosened, everything else additive.
   It ships with pixelcheck 3.0.0, which also moves the exported zod schemas
@@ -614,7 +640,8 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   criteria. The library's results have `diagnostics` as in 2.x.
   MCP replies leave out the fields listed in "What an MCP reply leaves out"
   above, which are optional in the schemas now, and `list_capabilities` can
-  have `warnings`.
+  have `warnings` and `groups_off` (the tool groups that `PIXELCHECK_TOOLS`
+  leaves out: `group`, its `tools`, and the setting that turns it on).
   **Migration**: a consumer that reads those four fields from
   an MCP reply passes `diagnostics: "full"`, sets `PIXELCHECK_DIAGNOSTICS=full`
   in the server's environment, or reads them from the JSON at
@@ -634,7 +661,7 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   means unknown, not zero — a consumer computing a shortfall should say
   unknown rather than report a complete run.
 
-- **1.3.0** (additive minor) — added optional `diagnostics?: DiagnosticsSchema` field on four primitive result envelopes (`SeeResult`, `ActResult`, `ExtractResult`, `CompareResult`). Carries multi-dimensional audit data: `popups`, `network`, `cookies`, `storage` (PR-B fills), `performance` (PR-C), `visual` (PR-D). Sub-schemas in this release are intentionally permissive placeholders (`passthrough()`); subsequent PRs in Phase 0 fill concrete fields without further version bumps. No existing envelope or field changed shape. See [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md).
+- **1.3.0** (additive minor) — added optional `diagnostics?: DiagnosticsSchema` field on four primitive result envelopes (`SeeResult`, `ActResult`, `ExtractResult`, `CompareResult`). Carries multi-dimensional audit data: `popups`, `network`, `cookies`, `storage`, `performance`, `visual`. Sub-schemas in this release are intentionally permissive placeholders (`passthrough()`); later releases filled in concrete fields without further version bumps. No existing envelope or field changed shape. See [ADR-034](../decisions/ADR-034-multidimensional-result-envelope.md).
 
 
 Stamped at the top of every result object that is written to a file, and of MCP replies with `PIXELCHECK_REPLY=v4`, via `attachSchemaVersion(...)` and validated against the corresponding Zod schema by `validateResult(...)`. The constant is the **single source of truth** — every emitted artefact (audit.json, benchmark/calibration JSON, generated JSON Schemas, the SQLite `audit_runs.schema_version` column) reflects this value.

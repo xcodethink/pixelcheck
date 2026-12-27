@@ -38,6 +38,32 @@
             "type": "string"
           }
         },
+        "groups_off": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "group": {
+                "type": "string"
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "turn_on": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "group",
+              "tools",
+              "turn_on"
+            ],
+            "additionalProperties": false
+          }
+        },
         "tools": {
           "type": "array",
           "items": {

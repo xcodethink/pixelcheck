@@ -19,7 +19,7 @@ const inputSchema = {
   properties: {
     scenarios_dir: {
       type: "string",
-      description: "Optional scenarios dir. Default: './scenarios'.",
+      description: "Default ./scenarios.",
     },
   },
 };
@@ -40,7 +40,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 
 export const listScenariosTool: ToolDefinition = {
   name: "list_scenarios",
-  description: "List all scenarios available in the project's scenarios/ directory.",
+  description: "The scenarios in the project's scenarios folder.",
   kind: "meta",
   resultSchema: "ListScenariosResult",
   cacheable: false,

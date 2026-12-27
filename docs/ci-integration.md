@@ -109,7 +109,7 @@ For preview deployments, you can run a smaller subset on every PR. Add a job tha
 
 Default `budget_usd: 3.0` covers a full 27-unit run with several Computer Use escalations. Override with `--budget` per run.
 
-To predict cost without running: each unit averages ~$0.08 (Sonnet 4.6 only) to ~$0.40 (with Opus 4.6 critical_review escalations). Multiply by matrix size.
+To predict cost without running: each unit averages ~$0.08 (Sonnet only) to ~$0.40 (with Opus critical_review escalations). Multiply by matrix size.
 
 ## Slack / Telegram notifications
 

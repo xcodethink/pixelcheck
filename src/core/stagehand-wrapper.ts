@@ -8,6 +8,7 @@ import type { DeviceFingerprint } from "../vendor/stealth-core/index.js";
 import { AGENT_INSTALL_COMMAND, findAgentComponent, requireAgentComponent } from "./agent-component.js";
 import { meterStagehandCall } from "./stagehand-spend.js";
 import { getLogger } from "./logger.js";
+import { DEFAULT_STAGEHAND_MODEL } from "./models.js";
 import { waitAtMost } from "./browser/close-on-cancel.js";
 import { reserveDebuggingPort, waitForCdpWsEndpoint } from "./browser/debugging-port.js";
 import { launchContext, type LaunchContextOptions } from "./browser/launch-context.js";
@@ -191,8 +192,7 @@ export type StagehandCtor = new (
   cfg: Record<string, unknown>,
 ) => StagehandV3Instance;
 
-/** The model Stagehand uses when the caller names none. */
-export const DEFAULT_STAGEHAND_MODEL = "claude-sonnet-4-6";
+export { DEFAULT_STAGEHAND_MODEL };
 
 /**
  * Build the Stagehand v3 constructor config for attaching to a browser we
@@ -208,8 +208,8 @@ export function buildStagehandConfig(
 ): Record<string, unknown> {
   // Stagehand v3 ModelConfiguration: nested object form. Unlike v2.5's
   // static modelToProviderMap, v3 routes through @ai-sdk/anthropic when
-  // we prefix with "anthropic/" — works for newer models like
-  // claude-sonnet-4-6 that the legacy map didn't list.
+  // we prefix with "anthropic/" — works for newer models that
+  // the legacy map didn't list.
   const baseModel = modelName ?? DEFAULT_STAGEHAND_MODEL;
   const stagehandModel = baseModel.includes("/")
     ? baseModel

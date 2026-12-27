@@ -50,6 +50,7 @@ export default defineConfig({
         "tests/integration/dom-summary-visibility.test.ts",
         "tests/integration/dom-summary-content.test.ts",
         "tests/integration/dom-summary-controls.test.ts",
+        "tests/integration/dom-summary-frames.test.ts",
         "tests/integration/dom-summary-unread.test.ts",
         "tests/integration/dom-summary-under-tsx.test.ts",
         "tests/integration/dom-summary-shown.test.ts",

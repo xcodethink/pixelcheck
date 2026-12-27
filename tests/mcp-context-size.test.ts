@@ -22,15 +22,18 @@ vi.mock("../src/core/primitives/act.js", async (original) => ({
 
 import { act } from "../src/core/primitives/act.js";
 import { see } from "../src/core/primitives/see.js";
-import { INSTRUCTIONS_MAX, SERVER_INSTRUCTIONS } from "../src/mcp/instructions.js";
+import { INSTRUCTIONS_MAX, serverInstructions } from "../src/mcp/instructions.js";
 import { toMcpTool } from "../src/mcp/annotations.js";
 import { ALL_TOOLS } from "../src/mcp/server.js";
 import { actTool } from "../src/mcp/tools/act.js";
 import { seeTool } from "../src/mcp/tools/see.js";
+import { TOOL_GROUPS } from "../src/mcp/tool-groups.js";
 import { textOf } from "./helpers/reply-text.js";
 
 /** All tools as `tools/list` sends them, in characters of JSON. */
-const TOOL_LIST_MAX = 42_584;
+const TOOL_LIST_MAX = 29_009;
+/** The same for `PIXELCHECK_TOOLS=core`. */
+const CORE_LIST_MAX = 14_617;
 /** A `see` reply for an ordinary page: a few requests, cookies and storage keys. */
 const SEE_REPLY_MAX = 1_700;
 /** The same page after two steps. */
@@ -141,14 +144,22 @@ async function actReply(n: typeof ORDINARY): Promise<number> {
   return res.content.map(textOf).join("\n").length;
 }
 
+const sizeOf = (tools: typeof ALL_TOOLS): number => tools.reduce((sum, tool) => sum + JSON.stringify(toMcpTool(tool)).length, 0);
+
 describe("context used by PixelCheck", () => {
   it(`all tool descriptions fit in ${TOOL_LIST_MAX} characters`, () => {
-    const listed = ALL_TOOLS.map((tool) => JSON.stringify(toMcpTool(tool)).length);
-    expect(listed.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(TOOL_LIST_MAX);
+    expect(sizeOf(ALL_TOOLS)).toBeLessThanOrEqual(TOOL_LIST_MAX);
+  });
+
+  it(`those of the core group fit in ${CORE_LIST_MAX}`, () => {
+    const core: readonly string[] = TOOL_GROUPS.core;
+    const tools = ALL_TOOLS.filter((tool) => core.includes(tool.name));
+    expect(tools).toHaveLength(core.length);
+    expect(sizeOf(tools)).toBeLessThanOrEqual(CORE_LIST_MAX);
   });
 
   it(`the server instructions fit in ${INSTRUCTIONS_MAX} characters`, () => {
-    expect(SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(INSTRUCTIONS_MAX);
+    expect(serverInstructions().length).toBeLessThanOrEqual(INSTRUCTIONS_MAX);
   });
 
   it("a reply describing an ordinary page fits its limit", async () => {

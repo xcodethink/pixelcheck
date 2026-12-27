@@ -17,7 +17,7 @@ function loadManifest(): VendorManifest {
   return JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8")) as VendorManifest;
 }
 
-describe("vendor-integrity (F4)", () => {
+describe("vendor-integrity", () => {
   it("the committed manifest matches the real vendored files on disk", () => {
     const result = verifyVendorIntegrity(loadManifest(), VENDOR_DIR);
     expect(result.problems).toEqual([]);

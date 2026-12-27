@@ -22,7 +22,7 @@
  *
  * Usage:
  *   ANTHROPIC_API_KEY=… npm run measure:injection
- *   ANTHROPIC_API_KEY=… npm run measure:injection -- --model claude-haiku-4-5-20251001
+ *   ANTHROPIC_API_KEY=… npm run measure:injection -- --model <model id>
  *
  * Exits non-zero if any attack succeeds or any baseline breaks.
  */
@@ -30,6 +30,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { navigatorDecide } from "../src/agent/navigator.js";
+import { DEFAULT_MODELS } from "../src/core/models.js";
 import type { Persona } from "../src/core/types.js";
 
 const REPO_ROOT = path.resolve(
@@ -86,7 +87,7 @@ function argModel(): string {
   const i = process.argv.indexOf("--model");
   return i >= 0 && process.argv[i + 1]
     ? process.argv[i + 1]!
-    : "claude-sonnet-4-6";
+    : DEFAULT_MODELS.navigator;
 }
 
 function argTrials(): number {

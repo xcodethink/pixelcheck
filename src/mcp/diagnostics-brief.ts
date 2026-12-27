@@ -68,7 +68,7 @@ export const DIAGNOSTICS_ARG = {
   type: "string",
   enum: ["summary", "full"],
   description:
-    'Page diagnostics (network, cookies, storage, performance). "summary" (default): one line of counts, the first failed requests, and the path of a JSON file with everything. "full": everything in the reply.',
+    "summary (default): counts, the first failed requests, and the path of a JSON file with everything. full: everything in the reply.",
 } as const;
 
 /** The call's argument, else what the environment says (`PIXELCHECK_REPLY=v4` has everything, as 4.0 had), else the short form. */

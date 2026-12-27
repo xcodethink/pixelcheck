@@ -257,6 +257,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by a PAC file is not supported, and the error says so. Without the switch,
   nothing changes. Not tried on a Windows machine with a proxy yet.
 
+- **`PIXELCHECK_TOOLS` chooses which groups of tools the MCP server offers**:
+  `core`, `review`, `test` and `audit`, for example `core,test`. All are on by
+  default, and `core` always is. `list_capabilities` lists the groups that are
+  off, a call of a tool that is off says how to turn it on, and the server's
+  instructions name only the tools that are on. A name that is no group is
+  reported and does not stop the server.
+
 ### Changed
 
 - **`audit_url`, `explore_url` and `diagnose` with an API key can reply before
@@ -347,6 +354,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PIXELCHECK_REPLY=v4` in the server's environment brings all of it back,
   with full page diagnostics; it goes away in 6.0. The library's results and
   report files are unchanged. [MIGRATION.md](MIGRATION.md) names every field.
+- **The descriptions of the MCP tools are shorter**: 28,600 characters for the
+  20 tools, where the 14 tools of 4.0.1 took 30,500; `core` alone takes 14,200.
+  Arguments that several tools take are described once, in `see`, `judge` or
+  `audit_url`; the other tools say which. The descriptions also say now that
+  steps in words, `audit_url` and `explore_url` with a model need
+  `pixelcheck install agent`.
+- **`run_tests`, called while the project's tests are running, names
+  `job_status`** as the way to know when they have ended.
 - **Replies are JSON without indentation**, for every tool.
 - **A cookie path such as `/` or `/app` is no longer fenced** as page text
   in a reply. Longer paths, and paths with other characters, still are.
@@ -451,6 +466,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and three or more placeholder blocks, so such a page was captured
   unfinished and not flagged. It is now waited for within the same 3
   seconds, and flagged `may_still_be_loading` when that is not enough.
+- **The page summary includes frames and open shadow roots.** A sign-in or
+  payment form in a frame, and what web components show, used to be counted
+  under `[Not Read]` only. Now shadow roots are read as a part of the page,
+  and each frame that is shown has a section of its own, with its controls and
+  text. Where another site's frame is among them, `dom.frames` lists its
+  origin, and so does the page-text fence. A frame that does not answer within
+  2 seconds is counted as not read, as closed shadow roots still are.
 - **A `<select>` in the page summary is named by the option it shows.** Its
   options' texts were run together ("Label OneLabel Two"), with nothing to
   say which was selected. The line now reads
@@ -560,6 +582,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   addresses in a page's text took time that grew with the square of its
   length: 300,000 letters without a space, in a console message for
   instance, kept a call busy for minutes. It now takes milliseconds.
+- The package's files no longer end with a comment that names a source map.
+  The maps were never in the package, so debuggers and error trackers looked
+  for 298 files that do not exist.
 
 ### Security
 

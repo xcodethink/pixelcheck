@@ -1,5 +1,10 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, it, expect } from "vitest";
-import { BANNED, EXEMPT_SELF_TEST } from "../scripts/check-no-internal-refs.js";
+import { BANNED, EXEMPT_SELF_TEST, LEFT_FOR_NOW } from "../scripts/check-no-internal-refs.js";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
  * The gate that keeps internal identifiers out of a public repository, tested
@@ -61,6 +66,22 @@ describe("identifiers the gate must catch", () => {
     ]) {
       expect(offenders(line), line).toContain("audit attribution");
     }
+  });
+
+  it.each([
+    ["a finding's number", "// Terminal: the page never advanced. (D2-C1)", "audit finding id"],
+    ["one of two", "// than risk a wrong value (D2-M5/D3-M1).", "audit finding id"],
+    ["a letter and digit in brackets", 'it("does not let a missing verdict inflate the score (E6)", () => {', "bracketed id"],
+    ["with words after it", " * Why this exists (F4 follow-up to ADR-032):", "bracketed id"],
+    ["with an explanation", " * Tests for home-dir.ts (E1 - deprecation cycle).", "bracketed id"],
+    ["a number for a tool", " * `see` primitive (N-1), one-shot navigation snapshot.", "tool number"],
+    ["a range of them", "the new N-1~N-4 primitives", "tool number"],
+    ["a task id with a letter", "fixture for T7d trends", "internal task id"],
+    ["a task id that ends a sentence", "// content from the audited page. T22.", "internal task id"],
+    ["a planned pull request", "/** Visual scoring (PR-D / ADR-034). */", "planned pull request"],
+    ["a planning phase", "diagnostics (ADR-034 / Phase 0)", "planning phase"],
+  ])("flags %s", (_label, line, label) => {
+    expect(offenders(line)).toContain(label);
   });
 
   it("still flags the shapes it already knew about", () => {
@@ -128,6 +149,15 @@ describe("things that only look like identifiers", () => {
       "decoded from B64",
       "running under X11",
       "screen_class: S24",
+      "a PDF page (A4, 12pt body)",
+      "linear sRGB to CIE XYZ (D65)",
+      "(ES5/6, no imports)",
+      "the v1.0.1 entry (P1 fix)",
+      "WCAG SC 1.4.3 and A01:2021",
+      "a branch named PR-1234",
+      "running on a t3.medium or a T3.medium",
+      "Phase 1: network idle",
+      "keep the last N - 1 results",
     ]) {
       expect(offenders(line), line).toEqual([]);
     }
@@ -157,6 +187,13 @@ describe("the repository itself", () => {
     // hence an exact path rather than a prefix, and this assertion on the
     // length. A second entry here needs its own reason.
     expect(EXEMPT_SELF_TEST).toEqual(["tests/internal-refs-gate.test.ts"]);
+    // Entries that were left because another change is working in the file go
+    // as soon as the file is clean.
+    for (const [file, labels] of Object.entries(LEFT_FOR_NOW)) {
+      const text = fs.readFileSync(path.join(REPO, file), "utf8").split("\n");
+      const found = new Set(text.flatMap((line) => offenders(line)));
+      expect([...found].sort(), file).toEqual([...labels].sort());
+    }
   });
 
   it("gives every rule a replacement to use instead", () => {

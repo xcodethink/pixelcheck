@@ -54,7 +54,7 @@ These need human eyes + a screenshot. We re-verify when:
    git add docs/integration/diff-pr-comment-verified.md
    git commit -m "chore: trigger PR for diff render verification"
    git push -u origin diff-render-verify
-   gh pr create --title "[draft] Diff render verification" --body "Test PR for T7c"
+   gh pr create --title "[draft] Diff render verification" --body "Test PR for the rendering of the diff comment"
    ```
 
 3. **Post the fixture as a PR comment**:
@@ -105,7 +105,7 @@ These need human eyes + a screenshot. We re-verify when:
    # Save the screenshot at:
    # docs/screenshots/diff-pr-comment.png
    git add docs/screenshots/diff-pr-comment.png
-   git commit -m "docs: PR diff render screenshot (T7c manual verification)"
+   git commit -m "docs: PR diff render screenshot (manual verification)"
    ```
 
 7. **Update this doc** with the verification date + reviewer + GitHub
@@ -128,7 +128,7 @@ These need human eyes + a screenshot. We re-verify when:
 
 | Date | Reviewer | Browser | Outcome | Notes |
 |---|---|---|---|---|
-| 2026-05-01 | (pending v1.0-rc1) | — | — | T7c SOP committed; awaits human reviewer |
+| 2026-05-01 | (pending v1.0-rc1) | — | — | Procedure committed; awaits human reviewer |
 
 When v1.0-rc1 ships, fill in the row. Subsequent rows are added on
 re-verification triggers (renderDiffMarkdown change / GitHub UI redesign).

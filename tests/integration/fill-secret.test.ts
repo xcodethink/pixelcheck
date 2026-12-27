@@ -338,9 +338,13 @@ describe("a field named by its number, or by its role and name", () => {
   }, 60_000);
 
   it("is filled in a frame of the site it is for, and on no other site", async () => {
-    const inFrame = await inShop(`${shop}/holds-named`, [fillIn(password)]);
+    const inFrame = await inShop(`${shop}/holds-named`, [fillIn(email, { field: "username" }), fillIn(password)]);
     expect(inFrame.isError, inFrame.text).toBe(false);
     await until("it was typed", () => typed(shop).includes(PASSWORD));
+    // The summary has what is in the frame, but for what is in these fields.
+    const seen = await call("see", { session: "shop" });
+    expect(seen.json.dom.summary).toMatch(/<input#user .*value="\[redacted\]"[^]*<input#pw .*value="\[redacted\]"/);
+    for (const secret of [PASSWORD, USER]) expect(findSecret(secret, { act: inFrame.text, see: seen.text }, project)).toEqual([]);
     got = [];
     const elsewhere = await inShop(`${other}/named`, [fillIn(password)]);
     expect(elsewhere.json.steps[0].error).toContain(`Nothing was typed: ${NAME} is bound to ${shop}, and the field is on ${other}.`);

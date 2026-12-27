@@ -37,7 +37,7 @@ import { CLASS_TEXT, type BlockedRequest } from "./proxy.js";
 import { guardRecordsLeftOut } from "./records.js";
 import { closeScope, currentNetGuard, failedNotice, newNetGuardScope, placeOf, runInNetGuardScope, type NetGuardScope } from "./scope.js";
 import { howToAllowInRun, wordedForRun } from "./settings-text.js";
-import { loopbackBlocked, reachesThisMachine } from "../url-guard.js";
+import { loopbackBlocked, reachesThisMachine } from "./host-class.js";
 import { systemProxy, systemRoute } from "./system-proxy.js";
 
 /**

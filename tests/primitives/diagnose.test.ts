@@ -1,5 +1,5 @@
 /**
- * Tests for the `diagnose` primitive (PR-E / ADR-034).
+ * Tests for the `diagnose` primitive (ADR-034).
  *
  * Layers:
  *   1. serializeDiagnosticsForPrompt — every dimension is rendered with
@@ -290,7 +290,7 @@ describe("parseDiagnoseRawJson", () => {
     expect(out.findings).toHaveLength(0);
   });
 
-  it("DROPS a finding whose only evidence_ref cites a fabricated path (E7)", () => {
+  it("DROPS a finding whose only evidence_ref cites a fabricated path", () => {
     const out = parseDiagnoseRawJson(
       {
         executive_summary: "x",
@@ -317,7 +317,7 @@ describe("parseDiagnoseRawJson", () => {
     expect(out.findings).toHaveLength(0);
   });
 
-  it("keeps a finding when at least one evidence_ref is grounded, dropping the fabricated one (E7)", () => {
+  it("keeps a finding when at least one evidence_ref is grounded, dropping the fabricated one", () => {
     const out = parseDiagnoseRawJson(
       {
         executive_summary: "x",

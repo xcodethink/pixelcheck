@@ -11,6 +11,7 @@ import type { SeePersonaHints } from "../core/primitives/see.js";
 import type { Persona } from "../core/types.js";
 import { stripAnsi, type TextContent, type ToolContent, type ToolResult } from "./result.js";
 import { withNotice } from "./startup.js";
+import { toolIsOn } from "./tool-groups.js";
 import type { ToolCallContext } from "./registry.js";
 
 /** How a wrong argument looks, for "must be a string, not …". */
@@ -55,7 +56,7 @@ function knownIdsSentence(personas: Map<string, Persona>, max = 20): string {
   if (ids.length === 0) return "No personas are available.";
   const shown = ids.slice(0, max).join(", ");
   const more = ids.length > max ? `, and ${ids.length - max} more` : "";
-  return `Known ids: ${shown}${more}. list_personas describes them.`;
+  return `Known ids: ${shown}${more}.${toolIsOn("list_personas") ? " list_personas describes them." : ""}`;
 }
 
 /**

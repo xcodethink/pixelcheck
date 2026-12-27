@@ -13,7 +13,7 @@
  *     schema name, and handler all live in one record per tool.
  *   - self-describe (`list_capabilities`) just iterates the registry.
  *   - Kind discrimination (`preset` vs `primitive`) lets clients show
- *     audit_url etc. as composed presets and the new N-1~N-4 primitives
+ *     audit_url etc. as composed presets and the primitives
  *     as building blocks.
  *
  * The registry deliberately does NOT wrap handlers in `withCostRun` or
@@ -30,7 +30,7 @@ import type { TextContent, ToolContent, ToolResult } from "./result.js";
  * `preset`: a curated combination of primitives shipped as one tool
  *           (e.g. `audit_url` runs the full audit pipeline).
  * `primitive`: a single capability building block (`see`, `act`,
- *           `extract`, `compare` — populated by N-1~N-4).
+ *           `extract`, `compare`).
  * `meta`: introspection / discovery (list_personas, list_scenarios,
  *         get_last_report, list_capabilities), and what looks after the
  *         server itself (session, doctor).

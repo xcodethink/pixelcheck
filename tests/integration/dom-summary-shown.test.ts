@@ -64,10 +64,10 @@ function lineFor(lines: string[], id: string): string | undefined {
 // ── The page cannot be read ─────────────────────────────────────────
 
 describe("a page whose content cannot be read", () => {
-  // The page breaks the call the summary starts with, so collecting it
-  // throws in the page, as it does when the page navigates away meanwhile.
+  // The page breaks a call the summary makes, so collecting it throws in the
+  // page, as it does when the page navigates away meanwhile.
   const UNREADABLE = `<!doctype html><html><head><title>Orders</title>
-    <script>document.createTreeWalker = () => { throw new Error("not today"); };</script>
+    <script>window.matchMedia = () => { throw new Error("not today"); };</script>
     </head><body><h1>Orders</h1><button>Refresh</button></body></html>`;
 
   let server: http.Server;

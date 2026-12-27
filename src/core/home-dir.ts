@@ -2,7 +2,7 @@
  * Resolve the PixelCheck data home directory with backward-compat
  * support for the v0.x `AUDIT_HOME` env var.
  *
- * Why this module exists (E1 — closes the deprecation-cycle gap left
+ * Why this module exists (it closes the deprecation-cycle gap left
  * by ADR-033):
  *
  * The PixelCheck rebrand promised that v0.x users with explicit

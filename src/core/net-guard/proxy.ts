@@ -36,7 +36,7 @@ import * as http from "node:http";
 import * as net from "node:net";
 import type { Duplex } from "node:stream";
 
-import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "../url-guard.js";
+import { classifyHost, isExplicitLoopback, isLocalhostName, reachesThisMachine, type HostClass } from "./host-class.js";
 import { PROXY_CHALLENGE } from "./challenge.js";
 import { hostOf, judgeHost, type Verdict } from "./judge.js";
 import { HostLookups } from "./lookups.js";

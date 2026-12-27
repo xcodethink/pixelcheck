@@ -42,6 +42,7 @@ import {
 import { RESULT_SCHEMA_VERSION } from "../../core/result-schema.js";
 import { getPackageVersion } from "../../core/version.js";
 import { settingProblems } from "../startup.js";
+import { groupsOff, toolIsOn } from "../tool-groups.js";
 import type { ToolDefinition } from "../registry.js";
 
 // Server identity — kept in sync with src/mcp/server.ts. The version is
@@ -181,6 +182,12 @@ function envTable(): Array<{
         "full: `see` and `act` reply with all page diagnostics. A call's `diagnostics` wins.",
       scope: "artifacts",
       default: "summary",
+    },
+    {
+      name: "PIXELCHECK_TOOLS",
+      description: "Tool groups to offer, comma-separated: core (always there), review, test, audit.",
+      scope: "artifacts",
+      default: "all",
     },
     {
       name: "PIXELCHECK_REPLY",
@@ -398,11 +405,13 @@ export function buildCapabilities(
   tools: readonly ToolDefinition<ToolContent>[],
 ): Record<string, unknown> {
   const warnings = settingProblems();
+  const off = groupsOff();
   return {
     server: { name: SERVER_NAME, version: getPackageVersion() },
     result_schema_version: RESULT_SCHEMA_VERSION,
     ...(warnings.length > 0 ? { warnings } : {}),
     tools: tools.map(describeTool),
+    ...(off.length > 0 ? { groups_off: off } : {}),
     env: envTable(),
     cache: snapshotCacheInfo(),
   };
@@ -413,7 +422,7 @@ async function handler(_args: Record<string, unknown>): Promise<ToolResult> {
   // a tool registered by server.ts. The registry itself does not own
   // ALL_TOOLS — it's owned by server.ts, the canonical catalog.
   const { ALL_TOOLS } = await import("../server.js");
-  const capabilities = buildCapabilities(ALL_TOOLS);
+  const capabilities = buildCapabilities(ALL_TOOLS.filter((tool) => toolIsOn(tool.name)));
   return stampedTextResult(
     "ListCapabilitiesResult",
     ListCapabilitiesResultSchema,
@@ -424,7 +433,7 @@ async function handler(_args: Record<string, unknown>): Promise<ToolResult> {
 export const listCapabilitiesTool: ToolDefinition = {
   name: "list_capabilities",
   description:
-    "Lists every tool with its kind, what it needs (API keys, a browser, project folders), its result schema and its cost band per call; the environment variables PixelCheck reads (restart the MCP server after changing one); and the result cache state. Compact JSON without each tool's description and arguments, which the tool list already has. No LLM, no browser, no secret values.",
+    "The tools that are on: kind, needs, result schema and cost per call of each; the tool groups that are off; the environment variables PixelCheck reads (restart the MCP server after changing one); the result cache. No secret values.",
   kind: "meta",
   resultSchema: "ListCapabilitiesResult",
   cacheable: false,

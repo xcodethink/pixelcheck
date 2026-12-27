@@ -1,5 +1,5 @@
 /**
- * Aesthetic rubric (N-8) — built-in criteria for general visual / UX
+ * Aesthetic rubric — built-in criteria for general visual / UX
  * polish judgements.
  *
  * Eight criteria cover the dimensions a senior product designer would

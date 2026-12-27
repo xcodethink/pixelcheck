@@ -84,6 +84,9 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
     // The first text is white on white; the dark box touches it.
     "/faint": `<title>Faint</title><div style="color: #fff">Not to be seen<span style="display: inline-block; width: 20px; height: 10px; background: #000"></span></div><p>Shown</p>`,
     "/denied": `<title>Access Denied</title><h1>Access Denied</h1>You don't have permission to access "http://shop.example/" on this server.<p>Reference #18.2c5f1ab8.1766.3f2a</p>`,
+    // The first frame cannot load: Firefox then has a page of its own in it.
+    "/frames": `<title>Frames</title><h1>Frames</h1>${['src="http://127.0.0.1:9/"', 'src="/report"', 'srcdoc="<p>Written here</p>"'].map((a) => `<iframe ${a} width="300" height="100"></iframe>`).join("")}
+      <x-price><b slot="sum">12</b></x-price><script>document.querySelector("x-price").attachShadow({ mode: "open" }).innerHTML = "<p>From <slot name='sum'></slot> a month</p><button>Buy</button>";</script>`,
     // Goes on while its picture still loads.
     "/leaves": `<title>Leaves</title><img src="/never" alt=""><script>fetch("/never").catch(() => {}); setTimeout(() => { location.href = "/report"; }, 300)</script>`,
     // Goes, once it is there, to an address that never answers.
@@ -131,6 +134,13 @@ describe.each(OTHER_BROWSERS)("what is reported of a page in %s", (browser) => {
     expect(ours.status).toBe("ok");
     expect(ours.browser).toBe(browser);
     expect(ours.screenshot!.height).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("has in it what Chromium reads in frames and shadow roots, and nothing the browser itself put there", async () => {
+    const [ours, chromium] = [await look("/frames", browser), await look("/frames", "chromium")];
+    expect(ours.dom).toEqual(chromium.dom);
+    expect(ours.dom!.text_excerpt).toBe("From 12 a month\n[Frame]\nTotal 42\n[Frame]\nWritten here");
+    expect(ours.dom!.summary).toContain("inside 1 frame are not in this summary");
   }, 120_000);
 
   // Chromium does not answer about such a page at all; the others still do.

@@ -1,5 +1,5 @@
 /**
- * Tests for the `see` primitive (N-1).
+ * Tests for the `see` primitive.
  *
  * Two layers:
  *   1. Unit tests with the `_open` test seam — fast, no real browser. Verify
@@ -600,10 +600,10 @@ describe("see — artifacts directory", () => {
 });
 
 // ─────────────────────────────────────────────────────────────
-// PR-D / ADR-034 — visualScoring wiring (no real LLM)
+// ADR-034 — visualScoring wiring (no real LLM)
 // ─────────────────────────────────────────────────────────────
 
-describe("see — visualScoring (PR-D)", () => {
+describe("see — visualScoring", () => {
   it("does not emit diagnostics.visual when visualScoring is omitted (default 'off')", async () => {
     const r = await see({
       url: "https://target.example/page",

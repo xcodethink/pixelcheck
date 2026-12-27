@@ -18,12 +18,8 @@
  * changes in between is not caught either.
  */
 
-import {
-  assertSafeUrlResolved,
-  classifyHost,
-  reachesThisMachine,
-  UnsafeUrlError,
-} from "../core/url-guard.js";
+import { classifyHost, reachesThisMachine } from "../core/net-guard/host-class.js";
+import { assertSafeUrlResolved, UnsafeUrlError } from "../core/url-guard.js";
 
 function onThisMachine(u: URL): boolean {
   const cls = classifyHost(u.hostname);

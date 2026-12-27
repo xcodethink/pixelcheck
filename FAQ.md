@@ -30,7 +30,7 @@ ai-audit doctor
 ### Q: How much does a typical audit cost?
 
 Provisional v1.0 estimate: **$0.10–$0.30 per 5-unit audit** (1 scenario × 5
-personas, full AI pipeline) on Claude Sonnet 4.6. Computer Use steps can
+personas, full AI pipeline) on Claude Sonnet. Computer Use steps can
 push this to $0.50+. Hard SLA pending v1.0-rc1 calibration — see the
 [Performance baseline section in README](README.md#performance-baseline-provisional-v10-rc1-calibration-pending).
 

@@ -11,7 +11,7 @@
  */
 import type { ElementHandle } from "playwright";
 
-import { isExplicitLoopback } from "../url-guard.js";
+import { isExplicitLoopback } from "../net-guard/host-class.js";
 import { redactUrl } from "../url-redaction.js";
 import { VaultError } from "./errors.js";
 

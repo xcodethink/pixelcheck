@@ -17,7 +17,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { BrowserContext } from "playwright";
 
-import { loopbackBlocked, NAME_FOLLOWS_DNS, reachesThisMachine } from "../url-guard.js";
+import { loopbackBlocked, NAME_FOLLOWS_DNS, reachesThisMachine } from "./host-class.js";
 import type { PageSites } from "./page-sites.js";
 import { ignoredHostsNote, type NetGuardPolicy } from "./policy.js";
 import {

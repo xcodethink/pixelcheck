@@ -30,7 +30,7 @@ import { STATUS_CODES } from "node:http";
 
 import { explainProblem, type PageProblem } from "../core/block-page.js";
 import { bypassesUpstream, upstreamFromEnv } from "../core/net-guard/policy.js";
-import { classifyHost, isLocalhostName, reachesThisMachine } from "../core/url-guard.js";
+import { classifyHost, isLocalhostName, reachesThisMachine } from "../core/net-guard/host-class.js";
 import { redactUrl } from "../core/url-redaction.js";
 
 /** The parts of a page tool's result this reads; every page tool's result has them. */

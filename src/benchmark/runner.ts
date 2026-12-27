@@ -13,6 +13,7 @@ import * as path from "node:path";
 import type { BenchmarkTask } from "./task.js";
 import { evaluateTask, type TaskEvalResult } from "./evaluator.js";
 import type { Persona, ProjectConfig } from "../core/types.js";
+import { DEFAULT_MODELS } from "../core/models.js";
 import { defaultPersona } from "../core/persona.js";
 import { RESULT_SCHEMA_VERSION } from "../core/result-schema.js";
 import { ensureReportsGitignore } from "../core/report-dir.js";
@@ -281,7 +282,7 @@ export function summarize(
       cost_mode: config.cost_mode ?? "balanced",
       planner: config.models.planner,
       navigator: config.models.navigator,
-      navigator_economy: config.models.navigator_economy ?? "claude-haiku-4-5-20251001",
+      navigator_economy: config.models.navigator_economy ?? DEFAULT_MODELS.navigator_economy,
     },
   };
 }

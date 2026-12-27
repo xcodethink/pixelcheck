@@ -12,7 +12,9 @@
  * (`src/core/url-redaction.ts`; code that runs in the page cannot import it).
  */
 
-import type { ElementHandle, Page } from "playwright";
+import type { ElementHandle, Frame, Page } from "playwright";
+import { ERROR_DOCUMENT } from "../core/browser/browser-name.js";
+import { withinReadLimit } from "../core/page-read-limit.js";
 import { redactUrl } from "../core/url-redaction.js";
 
 export interface DomSummary {
@@ -35,13 +37,17 @@ export interface DomSummary {
    * The headings listed under `[Headings]`, in page order: visible `h1`–`h6`
    * only, at most 20, each as `"<tag>: <text>"`. The `see`, `act` and
    * `extract` results return this as `dom.headings`, so the list always
-   * agrees with the summary. Always set by `extractDomSummary`; optional so
+   * agrees with the summary. The headings in a frame are in the frame's own
+   * section, not here. Always set by `extractDomSummary`; optional so
    * a summary built by hand (for `formatDomSummary`) need not carry it.
    */
   headings?: string[];
+  /** Origins of other sites, whose frames hold a part of the summary. */
+  frames?: string[];
   /**
-   * Visible, usable interactive elements on the page. The list shows the
-   * first `maxElements` of them and its header says when there are more.
+   * Visible, usable interactive elements on the page, those in its frames
+   * included. The list shows the first `maxElements` of them and says when
+   * there are more.
    */
   totalInteractive: number;
   /**
@@ -49,6 +55,30 @@ export interface DomSummary {
    * separated by ` | `). Ends with a `(truncated: …)` line when text was cut.
    */
   textContent: string;
+}
+
+/** The summary as the results of `see`, `act` and `extract` have it. */
+export interface DomResult {
+  /** Visible, usable controls, those in frames included. */
+  interactive_count: number;
+  /** Visible `h1`–`h6` headings of the page itself in page order, at most 20, each `"<tag>: <text>"`: the summary's `[Headings]` list. */
+  headings: string[];
+  /** Headings and controls (links as absolute addresses, credentials redacted), then those of each frame. */
+  summary: string;
+  /** Visible text, one block per line, then that of each frame; a "(truncated: …)" line says where it was cut. */
+  text_excerpt?: string;
+  /** Origins of other sites, whose frames hold a part of `summary` or `text_excerpt`. */
+  frames?: string[];
+}
+
+export function domResult(summary: DomSummary): DomResult {
+  return {
+    interactive_count: summary.totalInteractive,
+    headings: summary.headings ?? [],
+    summary: summary.outline,
+    text_excerpt: summary.textContent || undefined,
+    ...(summary.frames ? { frames: summary.frames } : {}),
+  };
 }
 
 /** Longest a single line of visible text may be before it is cut. */
@@ -201,16 +231,34 @@ interface RawSummary {
   /** Images shown on the page whose file did not load, listed or not. */
   brokenImages: number;
   /** Places whose content the summary does not read, counted when shown on the page. */
-  unread: {
-    frames: number;
-    openShadowRoots: number;
-    closedHosts: number;
-    /** Canvases: what is drawn on them is not text. */
-    canvases?: number;
-    /** Elements whose ::before or ::after shows letters or numbers. */
-    pseudoText?: number;
-  };
+  unread: Unread;
+  /** This is the browser's own page for one that did not load. */
+  errorPage?: boolean;
+  /** For each frame asked about, where among the page's elements it is; null when it is not shown. */
+  framePlaces?: Array<number | null>;
 }
+
+interface Unread {
+  frames: number;
+  closedHosts: number;
+  /** Canvases: what is drawn on them is not text. */
+  canvases?: number;
+  /** Elements whose ::before or ::after shows letters or numbers. */
+  pseudoText?: number;
+}
+
+/** Most frames read for one summary. */
+const FRAMES_MAX = 10;
+/** How long one frame may take to answer, and all of them together. */
+const FRAME_LIMIT_MS = 2_000;
+const FRAMES_LIMIT_MS = 4_000;
+/**
+ * What the frames may show together however full the page is: this many
+ * controls, and this many characters of text. They get what the page left of
+ * its limits when that is more.
+ */
+const FRAMES_CONTROLS_MIN = 10;
+const FRAMES_TEXT_MIN = 200;
 
 /**
  * Extract a compact DOM summary optimized for LLM context windows.
@@ -295,8 +343,8 @@ export async function readDomSummary(
   // (`const [a, b] = [(…) => …, (…) => …]`), which esbuild leaves alone.
   // tests/integration/dom-summary-under-tsx.test.ts loads this file through
   // tsx to check it.
-  const raw: RawSummary | null = await page
-    .evaluate(
+  const read = (of: Page | Frame, part: ReadPart): Promise<RawSummary | null> =>
+    of.evaluate(
       ({
         maxEl,
         maxText,
@@ -317,12 +365,70 @@ export async function readDomSummary(
         sensitiveHint,
         secretMarker,
         safeWords,
+        errorDocument,
         scope,
+        frames,
       }) => {
         const root = scope ?? document.body;
         const SKIP = "script,style,noscript,template,textarea,select,datalist,svg title,svg desc";
 
-        // ── 1. Text nodes, in document order ──────────────────────
+        // ── 0. The tree as it is rendered ─────────────────────────
+        // What an element with an open shadow root shows is the root's
+        // content, and what its own children show stands where the root has a
+        // <slot> for them. `up` and `kidsOf` go through both; without shadow
+        // roots they are the document's own parents and children.
+        const shadows: ShadowRoot[] = scope?.shadowRoot ? [scope.shadowRoot] : [];
+        const elements: Element[] = [];
+        const place = new Map<Element, number>();
+        const [up, kidsOf] = [
+          (n: Node): Element | null =>
+            (n as Element | Text).assignedSlot ?? n.parentElement ?? (n.parentNode as ShadowRoot | null)?.host ?? null,
+          (n: Node): ArrayLike<Node> => {
+            const shadow = (n as Element).shadowRoot;
+            if (shadow) return shadow.childNodes;
+            const given = n.nodeName === "SLOT" ? (n as HTMLSlotElement).assignedNodes() : [];
+            return given.length > 0 ? given : n.childNodes;
+          },
+        ];
+        const [closest, inside, every, textThrough] = [
+          (el: Element, selector: string): Element | null => {
+            if (shadows.length === 0) return el.closest(selector);
+            for (let a: Element | null = el; a; a = up(a)) if (a.matches(selector)) return a;
+            return null;
+          },
+          // In the order of the page.
+          (el: Element, selector: string): Element[] => {
+            if (shadows.length === 0) return Array.from(el.querySelectorAll(selector));
+            const found: Element[] = [];
+            const stack = Array.from(kidsOf(el)).reverse();
+            for (let n = stack.pop(); n; n = stack.pop()) {
+              if (n.nodeType !== Node.ELEMENT_NODE) continue;
+              if ((n as Element).matches(selector)) found.push(n as Element);
+              stack.push(...Array.from(kidsOf(n)).reverse());
+            }
+            return found;
+          },
+          (selector: string): Element[] => {
+            const found = [scope ?? document, ...shadows].flatMap((r) => Array.from(r.querySelectorAll(selector)));
+            return shadows.length === 0 ? found : found.sort((a, b) => (place.get(a) ?? 1e9) - (place.get(b) ?? 1e9));
+          },
+          // Null when what the element shows is all its own.
+          (el: Element): string | null => {
+            if (shadows.length === 0) return null;
+            if (![el, ...Array.from(el.querySelectorAll("*"))].some((e) => e.shadowRoot || e.tagName === "SLOT")) return null;
+            const words: string[] = [];
+            const stack: Node[] = [el];
+            for (let n = stack.pop(); n; n = stack.pop()) {
+              if (n.nodeType === Node.TEXT_NODE) words.push(n.nodeValue ?? "");
+              else if (n.nodeType === Node.ELEMENT_NODE && !(n as Element).matches("script, style, noscript, template")) {
+                stack.push(...Array.from(kidsOf(n)).reverse());
+              }
+            }
+            return words.join("");
+          },
+        ];
+
+        // ── 1. Text nodes, in the order of the page ───────────────
         // A null text is a separator (a <br> or whitespace between inline
         // elements): it adds a space to whatever line it falls in. An image
         // whose file did not load is noted at its place, to get a line there.
@@ -331,24 +437,29 @@ export async function readDomSummary(
         let textNodes = 0;
         let capped = false;
         if (root) {
-          const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-          for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const stack = Array.from(kidsOf(root)).reverse();
+          for (let n = stack.pop(); n; n = stack.pop()) {
+            const owner = up(n);
             if (n.nodeType === Node.ELEMENT_NODE) {
               const el = n as Element;
-              if (el.tagName === "BR" && el.parentElement) pieces.push({ owner: el.parentElement, text: null });
+              place.set(el, elements.length);
+              elements.push(el);
+              if (el.shadowRoot) shadows.push(el.shadowRoot);
+              const kids = kidsOf(el);
+              for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]!);
+              if (el.tagName === "BR" && owner) pieces.push({ owner, text: null });
               // Finished loading with nothing to draw. One that never had an
               // address (a lazy-loading script fills it in later) is also
               // "complete", but nothing failed.
-              if (el.tagName === "IMG" && el.parentElement) {
+              if (el.tagName === "IMG" && owner) {
                 const image = el as HTMLImageElement;
                 if (image.complete && image.naturalWidth === 0 && (image.currentSrc || image.hasAttribute("src"))) {
-                  pieces.push({ owner: el.parentElement, text: null, image });
+                  pieces.push({ owner, text: null, image });
                 }
               }
               continue;
             }
-            const owner = n.parentElement;
-            if (!owner || owner.closest(SKIP)) continue;
+            if (n.nodeType !== Node.TEXT_NODE || !owner || owner.closest(SKIP)) continue;
             const value = n.nodeValue ?? "";
             if (!value.trim()) {
               pieces.push({ owner, text: null });
@@ -379,7 +490,7 @@ export async function readDomSummary(
         // question above its answer, a paragraph being edited, a table row.
         const TEXT_CONTROL = `details > summary:first-of-type, ${EDITABLE}, [onclick]:not(html, body)`;
         const CONTROL = `${OWN_CONTROL}, ${TEXT_CONTROL}`;
-        const controls = Array.from((scope ?? document).querySelectorAll(CONTROL));
+        const controls = every(CONTROL);
 
         // ── 2. Visibility ─────────────────────────────────────────
         // Text has to be seen to count: a pre-rendered "Payment successful"
@@ -471,7 +582,7 @@ export async function readDomSummary(
             for (
               let a: Element | null = box;
               a && a !== document.body && a !== document.documentElement;
-              a = a.parentElement
+              a = up(a)
             ) {
               const s = getComputedStyle(a);
               const clipRect =
@@ -540,12 +651,43 @@ export async function readDomSummary(
           },
           (box: Element): boolean => {
             let alpha = 1;
-            for (let a: Element | null = box; a; a = a.parentElement) {
+            for (let a: Element | null = box; a; a = up(a)) {
               const s = getComputedStyle(a);
               // display:contents has no box for its opacity to apply to.
               if (s.display !== "contents") alpha *= parseFloat(s.opacity);
             }
             return alpha < minOpacity;
+          },
+        ];
+
+        // Where an element shows: its box. One with display:contents (a
+        // <slot> is one) has none, and is measured by what it holds.
+        const [extent] = [
+          (el: Element, depth: number): DOMRect | null => {
+            if (getComputedStyle(el).display !== "contents") {
+              const r = el.getBoundingClientRect();
+              return r.width === 0 && r.height === 0 ? null : r;
+            }
+            if (depth > 10) return null;
+            let left = Infinity;
+            let top = Infinity;
+            let right = -Infinity;
+            let bottom = -Infinity;
+            for (const child of Array.from(kidsOf(el))) {
+              let r: DOMRect | null = null;
+              if (child.nodeType === Node.ELEMENT_NODE) r = extent(child as Element, depth + 1);
+              else if (child.nodeType === Node.TEXT_NODE) {
+                const range = document.createRange();
+                range.selectNode(child);
+                r = range.getBoundingClientRect();
+              }
+              if (!r || (r.width === 0 && r.height === 0)) continue;
+              left = Math.min(left, r.left);
+              top = Math.min(top, r.top);
+              right = Math.max(right, r.right);
+              bottom = Math.max(bottom, r.bottom);
+            }
+            return right > left || bottom > top ? new DOMRect(left, top, right - left, bottom - top) : null;
           },
         ];
 
@@ -641,13 +783,13 @@ export async function readDomSummary(
         ] as const;
         for (const [target, strict] of jobs) {
           // Inert content cannot be focused or clicked.
-          if (!strict && target.closest("[inert]")) continue;
+          if (!strict && closest(target, "[inert]")) continue;
           const ownVisibility = getComputedStyle(target).visibility;
           if (ownVisibility === "hidden" || ownVisibility === "collapse") continue;
           // display:contents has no box of its own: judge it by the nearest
           // ancestor that has one, and measure its contents.
           let box: Element | null = target;
-          while (box && getComputedStyle(box).display === "contents") box = box.parentElement;
+          while (box && getComputedStyle(box).display === "contents") box = up(box);
           if (!box) continue;
           const check = (box as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
           if (check) {
@@ -676,15 +818,8 @@ export async function readDomSummary(
           }
           if (strict && faded(box)) continue;
 
-          let rect: DOMRect;
-          if (box === target) {
-            rect = target.getBoundingClientRect();
-          } else {
-            const range = document.createRange();
-            range.selectNodeContents(target);
-            rect = range.getBoundingClientRect();
-          }
-          if (rect.width === 0 && rect.height === 0) continue;
+          const rect = extent(target, 0);
+          if (!rect) continue;
 
           if (strict) {
             // The 1px box of the screen-reader-only recipe.
@@ -712,7 +847,7 @@ export async function readDomSummary(
               const layers: number[][] = [];
               let known = true;
               let opaque = false;
-              for (let a: Element | null = box; a; a = a.parentElement) {
+              for (let a: Element | null = box; a; a = up(a)) {
                 const s = getComputedStyle(a);
                 const backdrop = s.getPropertyValue("backdrop-filter");
                 const bg = toRgba(s.backgroundColor);
@@ -755,17 +890,17 @@ export async function readDomSummary(
                   // child beside the text does not rescue it.
                   if (underlays === null) {
                     underlays = [];
-                    const all = document.body ? document.body.getElementsByTagName("*") : [];
+                    const all = [document.body, ...shadows].flatMap((r) => Array.from(r ? r.querySelectorAll("*") : []));
                     if (all.length > painterCap) underlaysOverCap = true;
                     else {
-                      for (const el of Array.from(all)) {
+                      for (const el of all) {
                         const er = el.getBoundingClientRect();
                         if (er.width > 1 && er.height > 1) underlays.push([el, er]);
                       }
                     }
                   }
                   const letters: DOMRect[] = [];
-                  for (const child of Array.from(target.childNodes)) {
+                  for (const child of Array.from(kidsOf(target))) {
                     if (child.nodeType !== Node.TEXT_NODE || !(child.nodeValue ?? "").trim()) continue;
                     const range = document.createRange();
                     range.selectNodeContents(child);
@@ -773,11 +908,13 @@ export async function readDomSummary(
                       if (r.width > 0 && r.height > 0) letters.push(r);
                     }
                   }
+                  const around = new Set<Element>();
+                  for (let a: Element | null = box; a; a = up(a)) around.add(a);
                   let underlaid = underlaysOverCap;
                   for (const [el, er] of underlays) {
                     if (underlaid) break;
                     // The box and its ancestors are the layers already counted.
-                    if (el === box || el.contains(box)) continue;
+                    if (around.has(el)) continue;
                     // By a pixel at least: neighbours can overlap by the
                     // rounding of their boxes, as they do in WebKit.
                     let over = false;
@@ -818,7 +955,7 @@ export async function readDomSummary(
                       : getComputedStyle(el).visibility === "visible";
                     if (!elShown) continue;
                     let alpha = flat[3]!;
-                    for (let a: Element | null = el; a; a = a.parentElement) {
+                    for (let a: Element | null = el; a; a = up(a)) {
                       alpha *= parseFloat(getComputedStyle(a).opacity);
                     }
                     if (alpha <= 0) continue;
@@ -843,7 +980,7 @@ export async function readDomSummary(
         const [imageName] = [
           (el: Element): string => {
             const names: string[] = [];
-            for (const img of el.matches(IMAGE) ? [el] : Array.from(el.querySelectorAll(IMAGE))) {
+            for (const img of el.matches(IMAGE) ? [el] : inside(el, IMAGE)) {
               const imgCheck = (img as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
               if (imgCheck && !imgCheck.call(img, { checkVisibilityCSS: true, visibilityProperty: true })) continue;
               const r = img.getBoundingClientRect();
@@ -972,7 +1109,11 @@ export async function readDomSummary(
           // innerText keeps them apart. A <select> is named by the option it shows, not by all of
           // them run together; which one a sensitive field shows is its value.
           const ownControl = el.matches(OWN_CONTROL);
-          let fullText = (ownControl ? null : (el as HTMLElement).innerText) ?? shownPart?.textContent ?? "";
+          let fullText =
+            (shownPart && textThrough(shownPart)) ??
+            (ownControl ? null : (el as HTMLElement).innerText) ??
+            shownPart?.textContent ??
+            "";
           let options: number | null = null;
           if (tag === "select") {
             const select = el as HTMLSelectElement;
@@ -1093,7 +1234,7 @@ export async function readDomSummary(
           let block = blockOf.get(piece.owner);
           if (!block) {
             const path: Element[] = [];
-            for (let a: Element | null = piece.owner; a && a !== root; a = a.parentElement) {
+            for (let a: Element | null = piece.owner; a && a !== root; a = up(a)) {
               const known = blockOf.get(a);
               if (known) {
                 block = known;
@@ -1110,13 +1251,13 @@ export async function readDomSummary(
             for (const e of path) blockOf.set(e, block);
           }
 
-          const heading = block.closest("h1, h2, h3, h4, h5, h6");
+          const heading = closest(block, "h1, h2, h3, h4, h5, h6");
           // A heading drawn inline or inline-block is not a block, so its
           // block is the box around it, and its words are part of that line.
           // They stay there, where the page shows them, and the heading is
           // listed as well.
-          const inlineHeading = heading ? null : piece.owner.closest("h1, h2, h3, h4, h5, h6");
-          const cell = heading ? null : block.closest("td, th");
+          const inlineHeading = heading ? null : closest(piece.owner, "h1, h2, h3, h4, h5, h6");
+          const cell = heading ? null : closest(block, "td, th");
           const accKey = heading ?? cell ?? block;
 
           if (piece.text === null) {
@@ -1143,7 +1284,7 @@ export async function readDomSummary(
             lineSeen.add(lineKey);
             lineOrder.push({ key: lineKey, kind: heading ? "heading" : cell ? "row" : "text" });
           }
-          const control = piece.owner.closest(CONTROL);
+          const control = closest(piece.owner, CONTROL);
           if (!control || !listedInFull.has(control)) lineHasOwnText.add(lineKey);
           let entry = acc.get(accKey);
           if (!entry) {
@@ -1198,7 +1339,7 @@ export async function readDomSummary(
         // A heading with no text shown in it (a logo with alt text) is named
         // by its aria-label, its images or its title.
         const named = new Set(headingItems.map(([h]) => h));
-        for (const h of Array.from((scope ?? document).querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
+        for (const h of every("h1, h2, h3, h4, h5, h6")) {
           if (named.has(h)) continue;
           const hCheck = (h as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
           if (
@@ -1217,7 +1358,13 @@ export async function readDomSummary(
           if (/[\p{L}\p{N}]/u.test(hName)) headingItems.push([h, hName]);
         }
         if (headingItems.length > named.size) {
-          headingItems.sort(([a], [b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+          headingItems.sort(([a], [b]) =>
+            shadows.length > 0
+              ? (place.get(a) ?? 1e9) - (place.get(b) ?? 1e9)
+              : a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+                ? -1
+                : 1,
+          );
         }
         const headingsTotal = headingItems.length;
         const headings = headingItems
@@ -1253,9 +1400,10 @@ export async function readDomSummary(
         }
 
         // ── 6. What is not read ───────────────────────────────────
-        // The walk above stays in this document: it does not enter frames
-        // or shadow roots. They are counted, so the summary can say what it
-        // left out instead of reading as if they were not there. A closed
+        // The walk above stays in this document: a frame is read on its own,
+        // by the caller, which gives those it can read in `frames`. The others
+        // are counted, so the summary can say what it left out instead of
+        // reading as if they were not there. A closed
         // shadow root cannot be seen from the page; a custom element that
         // still takes up room with nothing inside it that renders (only
         // whitespace, comments, script, style, template, noscript, link or
@@ -1263,53 +1411,19 @@ export async function readDomSummary(
         // display:none, or left out by the shadow root, which Chromium
         // gives no computed display at all) is counted as one.
         //
-        // What a part renders is measured as for text: an element with
-        // display:contents has no box of its own, so it is measured by what
-        // it holds (its own content and, for an open shadow root, the
-        // root's content, entering display:contents children the same way)
-        // and judged by the nearest ancestor that has a box, clipping
-        // included. A frame's own size is its content box: a 0×0 frame
-        // keeps the browser's default border.
+        // A frame's own size is its content box: a 0×0 frame keeps the
+        // browser's default border.
         //
         // The walk also reads only text nodes: canvases on screen, and
         // elements on screen whose ::before or ::after shows text, are
         // counted the same way.
         const UNRENDERED = "script,style,template,noscript,link,meta";
-        const [extent, onScreen] = [
-          (el: Element, depth: number): DOMRect | null => {
-            if (getComputedStyle(el).display !== "contents") {
-              const r = el.getBoundingClientRect();
-              return r.width === 0 && r.height === 0 ? null : r;
-            }
-            if (depth > 3) return null;
-            let left = Infinity;
-            let top = Infinity;
-            let right = -Infinity;
-            let bottom = -Infinity;
-            const parts: Array<DOMRect | null> = [];
-            for (const holder of [el, el.shadowRoot]) {
-              if (!holder) continue;
-              const range = document.createRange();
-              range.selectNodeContents(holder);
-              parts.push(range.getBoundingClientRect());
-              for (const child of Array.from(holder.children)) {
-                if (getComputedStyle(child).display === "contents") parts.push(extent(child, depth + 1));
-              }
-            }
-            for (const p of parts) {
-              if (!p || (p.width === 0 && p.height === 0)) continue;
-              left = Math.min(left, p.left);
-              top = Math.min(top, p.top);
-              right = Math.max(right, p.right);
-              bottom = Math.max(bottom, p.bottom);
-            }
-            return right > left || bottom > top ? new DOMRect(left, top, right - left, bottom - top) : null;
-          },
+        const [onScreen] = [
           (el: Element): boolean => {
             const own = getComputedStyle(el).visibility;
             if (own === "hidden" || own === "collapse") return false;
             let box: Element | null = el;
-            while (box && getComputedStyle(box).display === "contents") box = box.parentElement;
+            while (box && getComputedStyle(box).display === "contents") box = up(box);
             if (!box) return false;
             const check = (box as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
             if (typeof check === "function" && !check.call(box, { checkOpacity: true, checkVisibilityCSS: true })) {
@@ -1324,16 +1438,15 @@ export async function readDomSummary(
             return !outOfSight(el, r);
           },
         ];
-        const unread = { frames: 0, openShadowRoots: 0, closedHosts: 0, canvases: 0, pseudoText: 0 };
-        const all = (scope ?? document).querySelectorAll("*");
+        const framePlaces = frames.map((f) => ((scope === null || place.has(f)) && onScreen(f) ? (place.get(f) ?? 1e9) : null));
+        const unread = { frames: 0, closedHosts: 0, canvases: 0, pseudoText: 0 };
+        const all = shadows.length > 0 ? elements : (scope ?? document).querySelectorAll("*");
         for (let i = 0; i < all.length && i < nodeCap; i++) {
           const el = all[i]!;
           const tag = el.tagName;
           if (tag === "IFRAME" || tag === "FRAME") {
-            if (onScreen(el)) unread.frames++;
-          } else if (el.shadowRoot) {
-            if (onScreen(el)) unread.openShadowRoots++;
-          } else if (tag.includes("-")) {
+            if (!frames.includes(el as HTMLElement) && onScreen(el)) unread.frames++;
+          } else if (tag.includes("-") && !el.shadowRoot) {
             let empty = true;
             for (const n of Array.from(el.childNodes)) {
               if (n.nodeType === Node.COMMENT_NODE) continue;
@@ -1381,11 +1494,13 @@ export async function readDomSummary(
           textCapped: capped,
           brokenImages,
           unread,
+          framePlaces,
+          errorPage: new RegExp(errorDocument).test(document.documentURI),
         };
       },
       {
-        maxEl: maxElements,
-        maxText: maxTextLength,
+        maxEl: part.maxElements,
+        maxText: part.maxText,
         lineMax,
         headingMax: HEADING_MAX,
         headingsMax: HEADINGS_MAX,
@@ -1398,80 +1513,85 @@ export async function readDomSummary(
         sensitiveHint: SENSITIVE_FIELD_HINT,
         secretMarker: SECRET_FIELD_MARKER,
         safeWords: SAFE_FIELD_WORDS,
+        errorDocument: ERROR_DOCUMENT.source,
         minFontPx: MIN_FONT_PX,
         minContrast: MIN_CONTRAST,
         minChromaGap: MIN_CHROMA_GAP,
         painterCap: PAINTER_SCAN_CAP,
         minOpacity: MIN_OPACITY,
-        scope: within,
+        scope: part.within,
+        frames: part.frames.map((f) => f.element),
       },
     );
-  if (!raw || typeof raw !== "object") throw new Error("the page's content could not be read");
+
+  const embedded = await framesIn(page);
+  let raw: RawSummary | null;
+  let inFramesRead: Awaited<ReturnType<typeof readFrames>>;
+  try {
+    raw = await read(page, { maxElements, maxText: maxTextLength, within, frames: embedded });
+    if (!raw || typeof raw !== "object") throw new Error("the page's content could not be read");
+    inFramesRead = await readFrames(embedded, raw, { maxElements, maxText: maxTextLength }, originOf(url), read);
+  } finally {
+    letGo(embedded);
+  }
+  const { parts, unread: unreadFrames } = inFramesRead;
 
   const headings = Array.isArray(raw.headings) ? raw.headings : [];
   const controls = Array.isArray(raw.interactive) ? raw.interactive : [];
-  const lines = Array.isArray(raw.lines) ? raw.lines : [];
-  const total = Number.isFinite(raw.totalInteractive) ? raw.totalInteractive : controls.length;
+  const total = countOf(raw);
+  const all = [raw, ...parts.map((p) => p.raw)];
+  const left = (what: keyof Unread): number => all.reduce((n, r) => n + (r.unread?.[what] ?? 0), 0);
 
-  const headingSection = headings.length
-    ? [
-        "[Headings]",
-        ...headings,
-        ...(raw.headingsTotal > headings.length
-          ? [`(+${raw.headingsTotal - headings.length} more headings)`]
-          : []),
-      ].join("\n")
-    : "";
-
-  const u = raw.unread ?? { frames: 0, openShadowRoots: 0, closedHosts: 0 };
   const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  const [frames, closedHosts, canvases, pseudoText] = [left("frames") + unreadFrames, left("closedHosts"), left("canvases"), left("pseudoText")];
   const unreadParts = [
-    u.frames > 0 ? plural(u.frames, "frame", "frames") : "",
-    u.openShadowRoots > 0 ? plural(u.openShadowRoots, "shadow root", "shadow roots") : "",
-    u.closedHosts > 0
-      ? plural(u.closedHosts, "custom element", "custom elements") + " whose content cannot be read (probably a closed shadow root)"
+    frames > 0 ? plural(frames, "frame", "frames") : "",
+    closedHosts > 0
+      ? plural(closedHosts, "custom element", "custom elements") + " whose content cannot be read (probably a closed shadow root)"
       : "",
   ].filter(Boolean);
   const notReadLines = [
     unreadParts.length ? `The headings, controls and text inside ${unreadParts.join(", ")} are not in this summary.` : "",
-    (u.canvases ?? 0) > 0
-      ? `What is drawn on ${plural(u.canvases ?? 0, "canvas", "canvases")} is not in this summary.`
-      : "",
-    (u.pseudoText ?? 0) > 0
-      ? `The ::before/::after text of ${plural(u.pseudoText ?? 0, "element", "elements")} is not in this summary.`
-      : "",
+    canvases > 0 ? `What is drawn on ${plural(canvases, "canvas", "canvases")} is not in this summary.` : "",
+    pseudoText > 0 ? `The ::before/::after text of ${plural(pseudoText, "element", "elements")} is not in this summary.` : "",
   ].filter(Boolean);
   const notRead = notReadLines.length ? `[Not Read]\n${notReadLines.join("\n")}` : "";
 
+  const inFrames = parts.reduce((n, p) => n + countOf(p.raw), 0);
   const countLabel =
     total === 0
-      ? unreadParts.length
-        ? "none outside the parts listed under [Not Read]"
+      ? unreadParts.length || inFrames > 0
+        ? `none outside ${[inFrames > 0 ? "the frames below" : "", unreadParts.length ? "the parts listed under [Not Read]" : ""].filter(Boolean).join(" and ")}`
         : "none"
       : controls.length < total
         ? `showing first ${controls.length} of ${total}`
         : String(total);
-  const interactiveSection = [
-    `[Interactive Elements] (${countLabel})`,
-    ...controls.map((c) => formatControl(c, url)),
+  const interactiveSection = [`[Interactive Elements] (${countLabel})`, ...controls.map((c) => formatControl(c, url))].join("\n");
+
+  const frameSections = parts.map(({ name, url: at, raw: r }) => {
+    const shown = withoutControls ? [] : r.interactive.map((c) => formatControl(c, at));
+    const more = withoutControls ? 0 : countOf(r) - shown.length;
+    const lines = [...headingLines(r), ...shown, ...(more > 0 ? [`(+${more} more controls)`] : [])];
+    return lines.length > 0 ? [name, ...lines].join("\n") : "";
+  });
+  const textContent = [
+    ...textLinesOf(raw),
+    ...parts.flatMap(({ name, raw: r }) => {
+      const lines = textLinesOf(r);
+      return lines.length > 0 ? [name, ...lines] : [];
+    }),
   ].join("\n");
 
-  const textLines = [...lines];
-  if (raw.brokenImages > BROKEN_IMAGES_MAX) {
-    textLines.push(
-      `(${raw.brokenImages.toLocaleString("en-US")} images did not load; the first ${BROKEN_IMAGES_MAX} are listed)`,
-    );
-  }
-  if (raw.textCapped || raw.textTotal > raw.textShown) {
-    const of = raw.textCapped
-      ? `more than ${raw.textTotal.toLocaleString("en-US")}`
-      : raw.textTotal.toLocaleString("en-US");
-    textLines.push(`(truncated: showing ${raw.textShown.toLocaleString("en-US")} of ${of} characters)`);
-  }
-  const textContent = textLines.join("\n");
-
-  const outline = [headingSection, withoutControls ? "" : interactiveSection, notRead].filter(Boolean).join("\n\n");
+  const outline = [
+    headings.length > 0 ? ["[Headings]", ...headingLines(raw)].join("\n") : "",
+    withoutControls ? "" : interactiveSection,
+    ...frameSections,
+    notRead,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   const elements = [outline, textContent && `[Visible Text]\n${textContent}`].filter(Boolean).join("\n\n");
+  const origins = [...new Set(parts.map((p) => p.origin).filter((o) => o !== originOf(url)))];
 
   return {
     url,
@@ -1479,9 +1599,128 @@ export async function readDomSummary(
     elements,
     outline,
     headings,
-    totalInteractive: total,
+    ...(origins.length > 0 ? { frames: origins } : {}),
+    totalInteractive: total + inFrames,
     textContent,
   };
+}
+
+const countOf = (raw: RawSummary): number => (Number.isFinite(raw.totalInteractive) ? raw.totalInteractive : (raw.interactive?.length ?? 0));
+
+const headingLines = ({ headings, headingsTotal }: RawSummary): string[] => [
+  ...headings,
+  ...(headingsTotal > headings.length ? [`(+${headingsTotal - headings.length} more headings)`] : []),
+];
+
+function textLinesOf(raw: RawSummary): string[] {
+  const lines = Array.isArray(raw.lines) ? [...raw.lines] : [];
+  if (raw.brokenImages > BROKEN_IMAGES_MAX) {
+    lines.push(`(${raw.brokenImages.toLocaleString("en-US")} images did not load; the first ${BROKEN_IMAGES_MAX} are listed)`);
+  }
+  if (raw.textCapped || raw.textTotal > raw.textShown) {
+    const of = raw.textCapped ? `more than ${raw.textTotal.toLocaleString("en-US")}` : raw.textTotal.toLocaleString("en-US");
+    lines.push(`(truncated: showing ${raw.textShown.toLocaleString("en-US")} of ${of} characters)`);
+  }
+  return lines;
+}
+
+// ── frames ──────────────────────────────────────────────────────────
+
+/** What of a document is read. */
+interface ReadPart {
+  maxElements: number;
+  maxText: number;
+  within: ElementHandle<Element> | null;
+  frames: readonly Embedded[];
+}
+
+/** A frame, and the element of the page it is in. */
+interface Embedded {
+  frame: Frame;
+  element: ElementHandle<Element>;
+}
+
+interface FramePart {
+  /** The first line of its section. */
+  name: string;
+  origin: string;
+  url: string;
+  raw: RawSummary;
+}
+
+/** The frames directly in a document that can be read. */
+async function framesIn(of: Page | Frame): Promise<Embedded[]> {
+  const frame = "mainFrame" in of ? of.mainFrame?.() : (of as Partial<Frame>);
+  const children = frame?.childFrames?.() ?? [];
+  const found = children.slice(0, FRAMES_MAX).map(async (child): Promise<Embedded | null> => {
+    const element = await withinReadLimit(child.frameElement(), "looking at a frame", FRAME_LIMIT_MS).catch(() => null);
+    return element && { frame: child, element: element as ElementHandle<Element> };
+  });
+  return (await Promise.all(found)).filter((f): f is Embedded => f !== null);
+}
+
+/** The elements are only asked where they are, once: a session's page would keep them. */
+function letGo(embedded: readonly Embedded[]): void {
+  for (const { element } of embedded) void element.dispose?.().catch(() => undefined);
+}
+
+/**
+ * Read the frames that are shown, and those in them, in the order of the
+ * page. One that does not answer in time is counted as not read: a page is
+ * summarized without its frames rather than not at all.
+ */
+async function readFrames(
+  embedded: readonly Embedded[],
+  page: RawSummary,
+  limits: { maxElements: number; maxText: number },
+  origin: string,
+  read: (of: Frame, part: ReadPart) => Promise<RawSummary | null>,
+): Promise<{ parts: FramePart[]; unread: number }> {
+  const parts: FramePart[] = [];
+  if (embedded.length === 0) return { parts, unread: 0 };
+  let unread = 0;
+  let maxElements = Math.max(limits.maxElements - page.interactive.length, Math.min(limits.maxElements, FRAMES_CONTROLS_MIN));
+  let maxText = Math.max(limits.maxText - page.textShown, Math.min(limits.maxText, FRAMES_TEXT_MIN));
+  const end = Date.now() + FRAMES_LIMIT_MS;
+  const shownOf = (found: readonly Embedded[], { framePlaces = [] }: RawSummary, inside: string): Array<{ at: Embedded; inside: string }> =>
+    found
+      .map((at, i) => ({ at, inside, place: framePlaces[i] ?? null }))
+      .filter((f): f is typeof f & { place: number } => f.place !== null)
+      .sort((a, b) => a.place - b.place);
+
+  const waiting = shownOf(embedded, page, origin);
+  for (let next = waiting.shift(); next; next = waiting.shift()) {
+    const { frame } = next.at;
+    const url = frame.url();
+    // A frame without an address of its own belongs to the page it is in.
+    const from = originOf(url) || next.inside;
+    const answer = async (): Promise<{ raw: RawSummary | null; found: Embedded[] }> => {
+      const found = await framesIn(frame);
+      try {
+        return { raw: await read(frame, { maxElements, maxText, within: null, frames: found }), found };
+      } finally {
+        letGo(found);
+      }
+    };
+    const left = Math.min(FRAME_LIMIT_MS, end - Date.now());
+    const got = left > 0 && parts.length < FRAMES_MAX ? await withinReadLimit(answer(), "reading a frame", left).catch(() => null) : null;
+    // What a frame shows that could not load its page is the browser's own words.
+    if (!got?.raw || got.raw.errorPage) {
+      unread++;
+      continue;
+    }
+    const { raw, found } = got;
+    maxElements = Math.max(0, maxElements - raw.interactive.length);
+    maxText = Math.max(0, maxText - raw.textShown);
+    parts.push({ name: from === origin ? "[Frame]" : `[Frame ${new URL(from).host}]`, origin: from, url, raw });
+    waiting.unshift(...shownOf(found, raw, from));
+  }
+  return { parts, unread };
+}
+
+/** "" for an address that has none, such as `about:blank`. */
+function originOf(url: string): string {
+  return /^https?:/.test(url) && URL.canParse(url) ? new URL(url).origin : "";
 }
 
 function collapse(s: string): string {

@@ -1,5 +1,5 @@
 /**
- * `see` — N-1 primitive: one-shot navigation snapshot.
+ * `see` primitive: one-shot navigation snapshot.
  *
  * MCP-side wrapper for `src/core/primitives/see.ts`. Translates the JSON
  * argument shape into `SeeOptions`, runs the primitive, and returns a
@@ -23,12 +23,14 @@ import {
 } from "../../core/primitives/see.js";
 import { whoJudges } from "../../core/judgement/request.js";
 import { SeeResultSchema } from "../../core/result-schema.js";
+import { DEFAULT_MODELS, modelLabel } from "../../core/models.js";
 import { stampedTextResult, type ToolContent, type ToolResult } from "../result.js";
 import { pageNotice } from "../page-status-notice.js";
 import { withNotice } from "../startup.js";
 import { INLINE_IMAGE_ARGS, inlineImage, wantedPart, withInlineImage } from "../inline-image.js";
 import { DIAGNOSTICS_ARG, diagnosticsMode, pageReply } from "../diagnostics-brief.js";
-import { NETWORK_PROFILE_PARAM, withPersonaNotice } from "../helpers.js";
+import { withPersonaNotice } from "../helpers.js";
+import { CACHE_ARGS, CONTENT_ARGS, LOADING_ARGS, VIEWER_ARGS } from "../page-args.js";
 import { runInPlace, SESSION_ARGS, urlArg, withNotices } from "../session-call.js";
 import { SIMULATION_ARGS, simulationArgs, simulationNotice } from "../simulation.js";
 import type { ToolDefinition } from "../registry.js";
@@ -38,44 +40,20 @@ import { ZOOM_MAX_SCALE, type ZoomOptions, type ZoomRegion } from "../../core/zo
 const inputSchema = {
   type: "object",
   properties: {
-    url: {
-      type: "string",
-      description: "The URL to load. Leave out in a `session` to look at the page it has open.",
-    },
+    url: { type: "string", description: "Leave out in a `session` to look at the page it has open." },
     ...SESSION_ARGS,
     goal: {
       type: "string",
       description:
-        "A question about the page. Without an API key it is for you: the reply has it in `goal_for_caller`, with the screenshot. With one, a vision call answers it in `note` and another reads `visual_state` and `key_elements`; about $0.015, more for a long page.",
+        "A question about the page. No API key: it is for you, in `goal_for_caller`. With a key a model answers in `note` and fills `visual_state` and `key_elements`; about $0.015, more for a long page.",
     },
-    persona: {
-      type: "string",
-      description:
-        "Persona id (list_personas shows them). Sets viewport / locale / timezone / network speed. Default: 1280x800 / en-US / UTC.",
-    },
-    wait_for: {
-      type: "string",
-      description:
-        "Page wait strategy: 'load' | 'domcontentloaded' | 'networkidle' | a CSS selector. Default: 'load', then up to 3 s for the page to settle; the result sets may_still_be_loading when it had not. An explicit value is used as is.",
-    },
-    network_profile: NETWORK_PROFILE_PARAM,
-    viewport_width: {
-      type: "number",
-      description: "Pixels; needs viewport_height. Overrides the persona's.",
-    },
-    viewport_height: {
-      type: "number",
-      description: "Pixels; needs viewport_width. Overrides the persona's.",
-    },
-    full_page: {
-      type: "boolean",
-      description:
-        "Full-page screenshot vs viewport-only. Default true. On a page wider than the viewport, `layout.horizontal_overflow` is true, `horizontal_scrollable` says whether a visitor can scroll to the rest, and `viewport_screenshot` shows just the viewport.",
-    },
+    ...VIEWER_ARGS,
+    ...LOADING_ARGS,
+    ...CONTENT_ARGS,
     zoom: {
       type: "object",
       description:
-        "A close-up, in the reply as an image, instead of the page: the element `selector`, or the area `region` in page pixels. Reads small text. At most 1568x1568 px.",
+        "A close-up instead of the page, as an image in the reply, to read small text: the element `selector`, or the area `region` in page pixels. At most 1568x1568 px.",
       properties: {
         selector: { type: "string" },
         region: {
@@ -85,46 +63,15 @@ const inputSchema = {
         scale: { type: "number", minimum: 1, maximum: ZOOM_MAX_SCALE, description: "Default 2." },
       },
     },
-    include_dom: {
-      type: "boolean",
-      description: "Include DOM summary in the result. Default true; false with zoom.",
-    },
     refs: {
       type: "boolean",
       description:
-        'In a `session`: number the visible controls, frames and shadow DOM included: `[e8] button "Pay"`. `*` marks those new since the last list. Numbers hold until the next list or page.',
-    },
-    include_console: {
-      type: "boolean",
-      description: `Include captured console errors: the first ${CONSOLE_ERRORS_KEPT} distinct ones, with errors_count counting all of them. Default true.`,
+        'In a `session`: number the visible controls, also in frames and shadow DOM: `[e8] button "Pay"`, `*` when new since the last list. Valid until the next list or page.',
     },
     ...INLINE_IMAGE_ARGS,
     diagnostics: DIAGNOSTICS_ARG,
     ...SIMULATION_ARGS,
-    timeout_ms: {
-      type: "number",
-      description: "Per-navigation timeout. Default 30000.",
-    },
-    headless: {
-      type: "boolean",
-      description:
-        "Default true. false needs the full browser: ask the user to run `pixelcheck install --headed` first.",
-    },
-    cache: {
-      type: "boolean",
-      description:
-        "Result cache. Only applied when `goal` is set (a goal-less see has no LLM cost and risks serving a stale snapshot). Default true, except for localhost and private network addresses, which are cached only when this is true. A cached reply starts with `cache` (`hit: true`, `age_ms`): it describes the page as it was then. Set false to bypass.",
-    },
-    cache_bust: {
-      type: "boolean",
-      description:
-        "Force a fresh compute, but still write the new result to the cache. Default false.",
-    },
-    cache_ttl_ms: {
-      type: "number",
-      description:
-        "Per-call cache TTL override (ms). Default: AUDIT_RESULT_CACHE_TTL_MS env or 24h.",
-    },
+    ...CACHE_ARGS,
   },
 };
 
@@ -211,7 +158,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
 export const seeTool: ToolDefinition<ToolContent> = {
   name: "see",
   description:
-    "Look at a URL once and return a DOM summary, a screenshot, console errors and a one-line summary of page diagnostics (network, cookies, storage, performance, pop-ups). No API key needed. Faster than audit_url / explore_url for one-shot inspection. Each call opens a new browser, so cookies, logins and page state are not kept between calls, unless it names a `session`.",
+    "Open a URL and look at it: the page summary (headings, controls, visible text), a screenshot file, console errors, layout, and a line on network, cookies, storage, performance and pop-ups. No API key needed. A call keeps no cookies, logins or page state, unless it names a `session`.",
   kind: "primitive",
   resultSchema: "SeeResult",
   cacheable: true,
@@ -221,7 +168,7 @@ export const seeTool: ToolDefinition<ToolContent> = {
     max: 0.06,
     unit: "per_call",
     notes:
-      "Free without `goal`, and without an API key. With both: 2 vision calls with Sonnet 4.6, one answering the goal and one reading the page state, about $0.015 for a page that fits one screenshot. A long page is sent to the goal call as up to 9 images, about $0.06 at most. `visual_scoring` adds its own calls. The result cache is engaged only when `goal` is set.",
+      `Free without \`goal\`, and without an API key. With both: 2 vision calls with ${modelLabel(DEFAULT_MODELS.critic)}, one answering the goal and one reading the page state, about $0.015 for a page that fits one screenshot. A long page is sent to the goal call as up to 9 images, about $0.06 at most. \`visual_scoring\` adds its own calls. The result cache is engaged only when \`goal\` is set.`,
   },
   sideEffects: ["navigation", "network_egress", "fs_writes_artifacts"],
   requires: { apiKeys: [], optionalApiKeys: ["ANTHROPIC_API_KEY"], browser: true },
