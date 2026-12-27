@@ -31,6 +31,7 @@ import type { Frame, Page, Request } from "playwright";
 import { LOADING_PLACEHOLDER_TEXTS } from "./i18n.js";
 import { waitForPageStable } from "./page-stability.js";
 import { withinReadLimit } from "./page-read-limit.js";
+import { isUnfinished } from "./unfinished-page.js";
 
 /** The page's own requests for data, counted while they are open. */
 export interface RequestTracker {
@@ -213,10 +214,13 @@ export async function settleAfterStep(page: Page, requests: RequestTracker): Pro
       const before = documents;
       const left = deadline - Date.now();
       if (left <= 0) return false;
-      const loaded = await page.waitForLoadState("load", { timeout: left }).then(
-        () => true,
-        () => false,
-      );
+      // One whose loading was given up is as far as it gets.
+      const loaded =
+        (await isUnfinished(page)) ||
+        (await page.waitForLoadState("load", { timeout: left }).then(
+          () => true,
+          () => false,
+        ));
       if (!loaded) return false;
       // The network phase is skipped: Playwright reports `networkidle` once
       // per document, so after a step it is already in the past, and on a

@@ -92,6 +92,14 @@ const OWN: Record<string, string> = {
   "/leaves": `<title>Leaves</title><img src="/never" alt=""><script>fetch("/never").catch(() => {}); setTimeout(() => { location.href = "/report"; }, 300)</script>`,
   // Goes, once it is there, to an address that never answers.
   "/moves-on": `<title>Moving on</title><h1>Moving on</h1><script>addEventListener("load", () => setTimeout(() => { location.href = "/never"; }, 650))</script>`,
+  // Goes for a file, or for nothing, while its picture still loads. The second pair is busy when it is given up, the third has nothing on it yet.
+  ...Object.fromEntries(
+    ["sales", "none"].flatMap((to) => [
+      [`/for-${to}`, `<title>Goes</title><h1>Goes</h1><img src="/never" alt=""><script>setTimeout(() => { location.href = "/${to}"; }, 200)</script><p>Shown</p>`],
+      [`/busy-for-${to}`, `<title>Goes</title><h1>Goes</h1><img src="/never" alt=""><script>setTimeout(() => { location.href = "/${to}"; setTimeout(() => { const end = performance.now() + 1700; while (performance.now() < end); }, 300); }, 200)</script><p>Shown</p>`],
+      [`/blank-for-${to}`, `<title>Goes</title><script>location.href = "/${to}"</script><h1>Goes</h1>`],
+    ]),
+  ),
   "/logs": `<title>Logs</title><script>const e = new TypeError("not saved"); console.error("saving failed:", e.message); console.error(e); console.error("state", { step: 2 });</script>`,
 };
 let pageServer: http.Server;
@@ -104,6 +112,8 @@ beforeAll(async () => {
     if (OWN[pathname]) return html(res, OWN[pathname]);
     if (pathname === "/never") return;
     if (pathname === "/export.csv") return void res.writeHead(200, { "content-type": "text/csv" }).end("a,b");
+    if (pathname === "/sales") return void res.writeHead(200, { "content-type": "text/csv", "content-disposition": "attachment; filename=sales.csv" }).end("a,b");
+    if (pathname === "/none") return void res.writeHead(204).end();
     const file = path.join(FIXTURES, pathname);
     if (PAGES.includes(pathname.slice(1))) return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(fs.readFileSync(file));
     res.writeHead(404).end();
@@ -136,6 +146,18 @@ afterAll(async () => {
     await homeCleared(browser);
   }
 });
+
+const handle = makeCallToolHandler(buildDefaultRegistry(), () => undefined, () => null, () => null);
+/** Calls a tool as an MCP client does: behind the network guard, and in the sessions of this process. */
+const callTool = async (name: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string }> => {
+  const reply = (await handle({ method: "tools/call", params: { name, arguments: args } }, {
+    signal: new AbortController().signal,
+    requestId: 1,
+    sendNotification: async () => {},
+    sendRequest: async () => ({}) as never,
+  } as never)) as { isError?: boolean; content: Array<{ text?: string }> };
+  return { isError: reply.isError === true, text: reply.content.map((c) => c.text ?? "").join("\n") };
+};
 
 const answers = new Map<string, Map<BrowserName, Promise<unknown>>>();
 /**
@@ -310,6 +332,8 @@ describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
       switch (req.url) {
         case "/go":
           return void res.writeHead(302, { location: `http://${s}/top` }).end();
+        case "/fetches":
+          return html(res, `<title>Fetches</title><h1>Fetches</h1><img src="/slow.png"><script>setTimeout(() => { location.href = "http://${s}/file.csv"; }, 200)</script>`);
         case "/hop.png":
           return void res.writeHead(302, { location: `http://${s}/hopped` }).end();
         case "/sw.js":
@@ -411,16 +435,7 @@ describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
     udpHits.length = 0;
   });
 
-  const handle = makeCallToolHandler(buildDefaultRegistry(), () => undefined, () => null, () => null);
-  const call = async (name: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string }> => {
-    const reply = (await handle({ method: "tools/call", params: { name, arguments: { browser, ...args } } }, {
-      signal: new AbortController().signal,
-      requestId: 1,
-      sendNotification: async () => {},
-      sendRequest: async () => ({}) as never,
-    } as never)) as { isError?: boolean; content: Array<{ text?: string }> };
-    return { isError: reply.isError === true, text: reply.content.map((c) => c.text ?? "").join("\n") };
-  };
+  const call = (name: string, args: Record<string, unknown>): ReturnType<typeof callTool> => callTool(name, { browser, ...args });
 
   it("lets nothing on a page reach a port of this machine", async () => {
     const r = await call("see", { url: `http://site.test:${SITE}/` });
@@ -456,6 +471,22 @@ describe.each(OTHER_BROWSERS)("the network guard in %s", (browser) => {
     const act = await call("act", { url: `http://site.test:${SITE}/rtc`, steps: [{ type: "goto", url: `http://site.test:${SITE}/go` }, { type: "wait", ms: 1_000 }] });
     expect(act.isError).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(secretHits).toEqual([]);
+  }, 90_000);
+
+  it("says that it refused the file a page went for before it had loaded, not that the page stayed", async () => {
+    const url = `http://site.test:${SITE}/fetches`;
+    const refused = `Could not open ${url}: PixelCheck's network guard refused http://127.0.0.1:${SECRET} (this machine (loopback)), so there is no page to read.`;
+    const [seen, opened, gone] = await Promise.all([
+      call("see", { url }),
+      call("act", { url, steps: [{ type: "wait", ms: 10 }] }),
+      call("act", { url: `http://site.test:${SITE}/asks`, steps: [{ type: "goto", url }] }),
+    ]);
+    for (const r of [seen, opened, gone]) {
+      expect(r.isError, r.text).toBe(true);
+      expect(r.text).toContain(refused);
+      expect(r.text).not.toMatch(/download|It stayed as it was/);
+    }
     expect(secretHits).toEqual([]);
   }, 90_000);
 
@@ -549,6 +580,79 @@ describe.each(OTHER_BROWSERS)("a page in %s whose network guard is not there any
   }, 120_000);
 });
 
+describe.each(BROWSER_NAMES)("a page that goes elsewhere before it has loaded, and stays, in %s", (browser) => {
+  /** Less than the 30 s a screenshot waits for a page that never gets ready, and than the limit of these calls. */
+  const LIMIT_MS = 25_000;
+  const TIMEOUT_MS = 60_000;
+  const STARTED = "The page started a download; PixelCheck did not save the file.";
+  const EMPTY = "Before it had loaded, the page went on to an address that answered 204 No Content. It stayed as it was then, so a part of it may be missing.";
+
+  const lookAt = (page: string): Promise<SeeResult> =>
+    see({ url: `${pageOrigin}${page}`, browser, timeoutMs: TIMEOUT_MS, artifactsRoot: workspace, cache: false, _open: openInStarted });
+  const visit = async (first: string, steps: ActStep[]): Promise<{ title: string; status: string; steps: unknown[]; shown: boolean }> => {
+    const r = await act({ url: `${pageOrigin}${first}`, browser, timeoutMs: TIMEOUT_MS, steps, artifactsRoot: workspace, _open: openInStarted });
+    return { title: r.title, status: r.status, steps: r.steps.map((s) => s.output ?? s.error), shown: r.screenshot !== null };
+  };
+  const timed = async <T>(work: Promise<T>): Promise<T> => {
+    const began = performance.now();
+    const result = await work;
+    expect(performance.now() - began).toBeLessThan(LIMIT_MS);
+    return result;
+  };
+
+  it.concurrent.each([
+    ["for-sales", { downloads: ["sales.csv"], warning: STARTED }],
+    ["for-none", { warning: EMPTY }],
+  ])("is shown as it is then, at once, with what it went for: /%s", async (page, told) => {
+    const [shown, busy, blank, opened, stepped] = await timed(
+      Promise.all([
+        lookAt(`/${page}`),
+        lookAt(`/busy-${page}`),
+        lookAt(`/blank-${page}`),
+        visit(`/${page}`, [{ type: "scroll", to_bottom: true }]),
+        visit("/report", [{ type: "goto", url: `${pageOrigin}/blank-${page}` }]),
+      ]),
+    );
+    for (const r of [shown, busy, blank]) {
+      expect(r).toMatchObject({ status: "ok", title: "Goes", screenshot: {}, ...told });
+      expect(r.may_still_be_loading).toBeUndefined();
+      expect(r.downloads).toEqual("downloads" in told ? told.downloads : undefined);
+    }
+    for (const r of [shown, busy]) expect(r.dom!.text_excerpt).toContain("Shown");
+    expect(blank.page_problem?.kind).toBe("blank");
+    expect(opened).toEqual({ title: "Goes", status: "ok", steps: [told], shown: true });
+    expect(stepped).toEqual({ title: "Goes", status: "ok", steps: [{ url: `${pageOrigin}/blank-${page}`, ...told }], shown: true });
+  }, 90_000);
+
+  it.concurrent("is there for the next calls of a session, and so is a page before an address that has none", async () => {
+    const session = `stays-${browser}`;
+    const origin = pageOrigin.replace("127.0.0.1", "localhost");
+    try {
+      const steps = async (): Promise<void> => {
+        expect((await callTool("see", { session, browser, url: `${origin}/for-none`, timeout_ms: TIMEOUT_MS })).text).toContain(EMPTY);
+        const none = await callTool("see", { session, url: `${origin}/none` });
+        expect(none.isError).toBe(true);
+        expect(none.text).toContain(`${origin}/none answered 204 No Content, so it has no page to show.`);
+        expect(none.text).not.toMatch(/timeout_ms|Retry/);
+        for (const wait of [{}, { wait_for: "load" }]) {
+          const next = await callTool("see", { session, timeout_ms: TIMEOUT_MS, ...wait });
+          expect(next.isError, next.text).toBe(false);
+          expect(next.text).toContain("Shown");
+          // What happened is told once.
+          expect(next.text).not.toMatch(/may_still_be_loading|"warning"/);
+        }
+        // The next page is waited for as any other.
+        const other = await callTool("see", { session, url: `${origin}/report` });
+        expect(other.isError, other.text).toBe(false);
+        expect(other.text).toContain(`${origin}/report`);
+      };
+      await timed(steps());
+    } finally {
+      await callTool("session", { action: "close", session });
+    }
+  }, 120_000);
+});
+
 describe("the pages WebKit opens behind the network guard", () => {
   const ADDRESS = "203.0.113.20";
   /** What was asked of other.test. */
@@ -589,16 +693,6 @@ describe("the pages WebKit opens behind the network guard", () => {
   });
   beforeEach(() => void (hits.length = 0));
 
-  const handle = makeCallToolHandler(buildDefaultRegistry(), () => undefined, () => null, () => null);
-  const call = async (name: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string; json: Record<string, unknown> }> => {
-    const reply = (await handle({ method: "tools/call", params: { name, arguments: args } }, {
-      signal: new AbortController().signal,
-      requestId: 1,
-      sendNotification: async () => {},
-      sendRequest: async () => ({}) as never,
-    } as never)) as { isError?: boolean; content: Array<{ text?: string }>; structuredContent?: Record<string, unknown> };
-    return { isError: reply.isError === true, text: reply.content.map((c) => c.text ?? "").join("\n"), json: reply.structuredContent ?? {} };
-  };
   /** What was asked of the other site for a tab: what a page loads from there is not limited. */
   const visits = (): string[] => hits.filter((hit) => !hit.endsWith("/pixel.png"));
 
@@ -607,12 +701,12 @@ describe("the pages WebKit opens behind the network guard", () => {
     vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", empty);
     try {
       for (const args of [{}, { session: "shop" }]) {
-        const r = await call("see", { url: `${other}/`, browser: "webkit", ...args });
+        const r = await callTool("see", { url: `${other}/`, browser: "webkit", ...args });
         expect(r.isError).toBe(true);
         // Not that WebKit is missing, as an attempt to start it would say.
         expect(r.text).toMatch(/^see failed: WebKit opens only pages on localhost and on hosts in PIXELCHECK_ALLOW_HOSTS/);
       }
-      expect((await call("see", { url: `${origin}/`, browser: "webkit" })).text).toContain("WebKit is not installed");
+      expect((await callTool("see", { url: `${origin}/`, browser: "webkit" })).text).toContain("WebKit is not installed");
     } finally {
       vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", undefined);
     }
@@ -624,18 +718,18 @@ describe("the pages WebKit opens behind the network guard", () => {
     const goes = async (): Promise<void> => {
       const limit = 20_000 * SLOW;
       const began = performance.now();
-      const r = await call("see", { url: `${origin}/?goes`, browser: "webkit", timeout_ms: limit });
+      const r = await callTool("see", { url: `${origin}/?goes`, browser: "webkit", timeout_ms: limit });
       expect(r.isError, r.text).toBe(true);
       expect(r.text).toContain(`Could not open ${origin}/?goes: it led to ${other}, which WebKit does not open`);
       expect(performance.now() - began).toBeLessThan(limit);
     };
     const others = async (): Promise<void> => {
       for (const id of ["link", "form", "script"]) {
-        const r = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: `#${id}` }, { type: "wait", ms: 300 }] });
+        const r = await callTool("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: `#${id}` }, { type: "wait", ms: 300 }] });
         expect(r.isError, `${id}: ${r.text}`).toBe(true);
         expect(r.text).toMatch(new RegExp(`The page tried to go to ${other}, which WebKit does not open, and was stopped`));
       }
-      const direct = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "goto", url: `${other}/goto` }] });
+      const direct = await callTool("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "goto", url: `${other}/goto` }] });
       expect(direct.isError).toBe(true);
       expect(direct.text).toContain("WebKit opens only pages on localhost");
     };
@@ -646,7 +740,7 @@ describe("the pages WebKit opens behind the network guard", () => {
   }, 120_000);
 
   it("are left again when a redirect led there, about which WebKit does not ask", async () => {
-    const r = await call("see", { url: `${origin}/leaves`, browser: "webkit" });
+    const r = await callTool("see", { url: `${origin}/leaves`, browser: "webkit" });
     expect(r.isError).toBe(true);
     expect(r.text).toContain(`The page went to ${other}, which WebKit does not open, and was closed`);
     expect(r.text).not.toContain("Elsewhere");
@@ -654,17 +748,17 @@ describe("the pages WebKit opens behind the network guard", () => {
 
   it("are the ones in new tabs too; the reply says which was stopped", async () => {
     const stopped = async (): Promise<void> => {
-      const tab = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#tab" }, { type: "wait", ms: 500 }, { type: "tab", do: "list" }] });
+      const tab = await callTool("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#tab" }, { type: "wait", ms: 500 }, { type: "tab", do: "list" }] });
       expect(tab.isError, tab.text).toBe(false);
       expect(tab.text).toContain(`site_refused: A page tried to go to a site that WebKit does not open, and was stopped: ${other}, in a new tab.`);
       expect(visits()).toEqual([]);
-      const hop = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#hop-tab" }, { type: "wait", ms: 500 }, { type: "tab", do: "list" }] });
+      const hop = await callTool("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#hop-tab" }, { type: "wait", ms: 500 }, { type: "tab", do: "list" }] });
       expect(hop.isError, hop.text).toBe(false);
       expect(hop.text).toContain(`site_refused: A page went to a site that WebKit does not open, and was closed again: ${other}, in a new tab.`);
       expect(hop.text).not.toContain("Elsewhere");
     };
     const fromNewTab = async (): Promise<void> => {
-      const near = await call("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#near" }, { type: "tab", do: "switch", index: 1 }, { type: "click", selector: "#script" }] });
+      const near = await callTool("act", { url: `${origin}/`, browser: "webkit", steps: [{ type: "click", selector: "#near" }, { type: "tab", do: "switch", index: 1 }, { type: "click", selector: "#script" }] });
       expect(near.isError).toBe(true);
       expect(near.text).toContain("which WebKit does not open");
     };
@@ -673,21 +767,21 @@ describe("the pages WebKit opens behind the network guard", () => {
 
   it("are the same for as long as a session is open, which goes on after a stop", async () => {
     try {
-      expect((await call("see", { session: "wk", url: `${origin}/`, browser: "webkit" })).isError).toBe(false);
-      const away = await call("see", { session: "wk", url: `${other}/next` });
+      expect((await callTool("see", { session: "wk", url: `${origin}/`, browser: "webkit" })).isError).toBe(false);
+      const away = await callTool("see", { session: "wk", url: `${other}/next` });
       expect(away.isError).toBe(true);
       expect(away.text).toContain("WebKit opens only pages on localhost");
-      const tab = await call("act", { session: "wk", steps: [{ type: "click", selector: "#tab" }, { type: "wait", ms: 500 }] });
+      const tab = await callTool("act", { session: "wk", steps: [{ type: "click", selector: "#tab" }, { type: "wait", ms: 500 }] });
       expect(tab.isError, tab.text).toBe(false);
       expect(tab.text).toContain("site_refused: A page tried to go to a site that WebKit does not open");
-      const hop = await call("act", { session: "wk", steps: [{ type: "click", selector: "#hop" }, { type: "wait", ms: 500 }] });
+      const hop = await callTool("act", { session: "wk", steps: [{ type: "click", selector: "#hop" }, { type: "wait", ms: 500 }] });
       expect(hop.isError).toBe(true);
       expect(hop.text).toContain("The tab is empty now.");
-      const on = await call("see", { session: "wk", url: `${origin}/near` });
+      const on = await callTool("see", { session: "wk", url: `${origin}/near` });
       expect(on.isError, on.text).toBe(false);
       expect(visits()).toEqual(["GET /after-a-redirect"]);
     } finally {
-      await call("session", { action: "close", session: "wk" });
+      await callTool("session", { action: "close", session: "wk" });
     }
   }, 120_000);
 });

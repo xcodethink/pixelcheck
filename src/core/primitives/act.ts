@@ -43,6 +43,7 @@ import { BROWSER_TITLE, browserField, errorPageOf, refuseUnsupported, type Brows
 import { CLOSE_LIMIT_MS, closeNow, markerOf, waitAtMost } from "../browser/close-on-cancel.js";
 import { launchAndOpenPage, navigationWaitUntil, openPageOnBrowser } from "../browser/open-page.js";
 import { NO_DIALOG_WARNING, watchDialogs, type DialogAnswer, type DialogReport, type DialogWatch } from "../dialogs.js";
+import { Downloads } from "../downloads.js";
 import { actOnFirstMatch, severalMatched } from "../first-match.js";
 import { gotoChecked, isGuardStop, throwIfGuardRefused } from "../net-guard/navigation.js";
 import { beginChainFor } from "../net-guard/scope.js";
@@ -341,6 +342,8 @@ export interface OpenedPlaywright {
   context: BrowserContext | null;
   /** False when the settle step ran out of time. Absent when it did not run. */
   settled?: boolean;
+  /** What the caller should know of how the page opened. */
+  warning?: string;
   consoleErrors: ConsoleError[];
   /** Optional WhiteboxCollector attached on default open paths. Test
    *  seams may omit it; act then skips diagnostics (ADR-034). */
@@ -477,10 +480,11 @@ export async function act(opts: ActOptions): Promise<ActResult> {
   // one place, before the return, whichever way the refusal was found.
   let refused = false;
 
-  // Listens from the moment the page exists, so a dialog it opens while it
-  // loads is counted too; a test seam that does not call `onPage` gets the
-  // listener once the page is open.
+  // Both listen from the moment the page exists, so a dialog it opens or a
+  // download it starts while it loads is counted too; a test seam that does
+  // not call `onPage` gets the listeners once the page is open.
   let dialogs: DialogWatch | undefined;
+  const downloads = new Downloads();
   let context: BrowserContext | undefined;
   let trace: RunTrace | undefined;
   /** The page the call ended on, for the test it is saved as, and how large the pages were. */
@@ -490,6 +494,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     const opened = await openSession(engine, {
       onPage: (p) => {
         dialogs = watchDialogs(p);
+        downloads.listen(p);
         context = p.context();
       },
       mocks,
@@ -513,6 +518,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     // sends at once is waited for. An explicit wait_for waits for no step.
     const tabs = new Tabs(opened.page, opened.context, {
       consoleErrors: opened.consoleErrors,
+      downloads,
       settle,
       onSwitch: opened.usePage,
     });
@@ -610,6 +616,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
         }
         address = now;
         if (i === 0) result = withDialogs(result, whileLoading);
+        if (i === 0 && !refused) result = withNews(result, { warning: opened.warning });
         const during = watch.taken();
         result = withDialogs(result, during);
         if (step.on_dialog && !during && result.status === "ok") result = withNews(result, { warning: NO_DIALOG_WARNING });
@@ -799,6 +806,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
     }
   } catch (err) {
     dialogs?.stop();
+    downloads.stop();
     status = "error";
     // A page that stopped answering in the middle of an action fails the
     // reads after it too. That the action may have taken effect is what the
@@ -1235,11 +1243,17 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         const wait = navigationWaitUntil(ctx.step.wait_for);
         // A goto step is a URL the caller gave: the network guard starts a new chain.
         beginChainFor(ctx.page, ctx.step.url);
-        await gotoChecked(ctx.page, ctx.step.url, {
-          waitUntil: wait,
-          timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
-          ...endsWithCall(),
-        });
+        let warning: string | undefined;
+        await gotoChecked(
+          ctx.page,
+          ctx.step.url,
+          {
+            waitUntil: wait,
+            timeout: ctx.step.timeout_ms ?? ctx.defaultTimeoutMs,
+            ...endsWithCall(),
+          },
+          (told) => (warning = told),
+        );
         if (
           typeof ctx.step.wait_for === "object" &&
           ctx.step.wait_for !== null &&
@@ -1254,7 +1268,7 @@ async function runStep(ctx: RunStepCtx): Promise<ActStepResult> {
         return {
           ...base,
           duration_ms: Date.now() - t0,
-          output: { url: ctx.step.url },
+          output: { url: ctx.step.url, ...(warning ? { warning } : {}) },
         };
       }
       case "click": {

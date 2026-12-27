@@ -191,7 +191,10 @@ jobs:
         run: npm run build
 
       - name: Other browsers than Chromium (vitest)
-        run: npx vitest run --config vitest.integration.config.ts tests/integration/other-browsers.test.ts
+        # Pages opened in them, and a project's own Playwright tests run in
+        # them. One command, so that a failure in the first file does not
+        # keep the second from running.
+        run: npx vitest run --config vitest.integration.config.ts tests/integration/other-browsers.test.ts tests/integration/test-runner-browsers.test.ts
 
       - name: Upload Playwright report on failure
         if: failure()

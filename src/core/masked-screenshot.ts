@@ -17,6 +17,7 @@ import { getLogger } from "./logger.js";
 import { takeMaskingTurn } from "./masking-turn.js";
 import { PAGE_READ_LIMIT_MS, withinReadLimit } from "./page-read-limit.js";
 import { redactSensitiveInputs, shouldRedactInputs } from "./recorder.js";
+import { withoutFontWait } from "./unfinished-page.js";
 
 const log = getLogger("screenshot");
 
@@ -50,7 +51,8 @@ export async function captureMasked(
   limitMs: number = PAGE_READ_LIMIT_MS,
   turnLimitMs: number = limitMs,
 ): Promise<Buffer> {
-  if (!shouldRedactInputs(undefined)) return capture();
+  const shoot = (): Promise<Buffer> => withoutFontWait(page, capture);
+  if (!shouldRedactInputs(undefined)) return shoot();
   const release = await takeMaskingTurn(page, turnLimitMs);
   const masking = redactSensitiveInputs(page);
   let pass: Awaited<typeof masking>;
@@ -66,7 +68,7 @@ export async function captureMasked(
     log.warn({ unreachable: pass.unreachableFrames, redacted: pass.redacted }, "input masking could not reach every frame");
   }
   try {
-    return await capture();
+    return await shoot();
   } finally {
     const restoring = pass.restore();
     void restoring.then(release, release);

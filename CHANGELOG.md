@@ -638,6 +638,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the page waited for its whole timeout, 30 seconds by default, and blamed
   a slow page. It now fails within about a second and says that the server
   closed the connection.
+- **A page that goes to a download, or to an empty answer, before it has
+  loaded no longer holds up the call.** `see`, `act` and the other page tools
+  waited for the whole timeout, and in WebKit a screenshot took 30 seconds
+  more. They now show the page as it was then, and `see` names the file, as
+  `act` does. An address that itself answers 204 No Content fails at once with
+  an error that says so, and no longer with the advice to try again.
 - **A name lookup that gets no answer fails after 5 seconds.** The network
   guard waited for the system's lookup as long as it took. It also looks a
   host up once for the requests of 30 seconds instead of once for each

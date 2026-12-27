@@ -1144,6 +1144,10 @@ export const SeeResultSchema = z.object({
   offline: OfflineField,
   may_still_be_loading: MayStillBeLoadingField,
   page_problem: PageProblemField,
+  /** Added in 3.0.0. File names of the downloads that started, at most five. No file is saved. */
+  downloads: z.array(z.string()).optional(),
+  /** Added in 3.0.0. PixelCheck's own words on how the page opened, or on its downloads. */
+  warning: z.string().optional(),
   note: z.string().nullable(),
   /** Added in 3.0.0. In an MCP reply to a call with a goal that no model
    *  answered: the question, for the AI that made the call to answer. */

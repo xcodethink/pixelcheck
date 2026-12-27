@@ -48,7 +48,7 @@
 import type { Frame, Page, Request, Response } from "playwright";
 
 import { browserNameOf, errorPageOf } from "../browser/browser-name.js";
-import { DroppedPageError, gotoUnlessDropped } from "../goto-dropped.js";
+import { DroppedPageError, gotoUnlessDropped, type OnStay } from "../goto-dropped.js";
 import {
   CLASS_TEXT,
   NO_ANSWER_HEADER,
@@ -584,7 +584,8 @@ async function errorPageShown(page: OpenablePage, ms: number): Promise<void> {
 /**
  * `page.goto` that is not disturbed by Chromium's error page, leaves none on
  * its way for the next one, and ends when the connection is lost mid-page
- * or the page was kept from going elsewhere (`isStopped`).
+ * or the page went elsewhere and stays (`isStopped`, `onStay`: see
+ * {@link gotoUnlessDropped}).
  *
  * `goto` fails before the browser shows its error page, and a navigation
  * started in between is reported as interrupted by it. So a failure is
@@ -600,6 +601,7 @@ async function gotoPastErrorPage(
   options: Parameters<Page["goto"]>[1],
   mayRetry: () => boolean = () => true,
   isStopped?: (url: string) => boolean,
+  onStay?: OnStay,
 ): Promise<Response | null> {
   const started = Date.now();
   // A timeout of 0 means none.
@@ -607,7 +609,7 @@ async function gotoPastErrorPage(
   const left = (): number => (limited ? Math.max(1, options!.timeout! - (Date.now() - started)) : ERROR_PAGE_WAIT_MS);
   try {
     try {
-      return await gotoUnlessDropped(page, url, options, isStopped);
+      return await gotoUnlessDropped(page, url, options, isStopped, onStay);
     } catch (err) {
       if (!ERROR_PAGE_IN_THE_WAY.test(messageOf(err)) || !mayRetry()) throw err;
       await page
@@ -616,7 +618,7 @@ async function gotoPastErrorPage(
           timeout: Math.min(left(), ERROR_PAGE_WAIT_MS),
         })
         .catch(() => undefined);
-      return await gotoUnlessDropped(page, url, limited ? { ...options, timeout: left() } : options, isStopped);
+      return await gotoUnlessDropped(page, url, limited ? { ...options, timeout: left() } : options, isStopped, onStay);
     }
   } catch (err) {
     const message = messageOf(err);
@@ -633,14 +635,19 @@ function messageOf(err: unknown): string {
   return firstLine(err instanceof Error ? err.message : String(err));
 }
 
-/** `page.goto`, failing with {@link GuardRefusedPageError} when the guard refused the document. */
+/**
+ * `page.goto`, failing with {@link GuardRefusedPageError} when the guard
+ * refused the document. A caller that shows the page as it is, also when it
+ * went on to a download before it had loaded, passes `onStay`.
+ */
 export async function gotoChecked(
   page: WatchedPage,
   url: string,
   options?: Parameters<Page["goto"]>[1],
+  onStay?: OnStay,
 ): Promise<Response | null> {
   const scope = currentNetGuard();
-  if (!scope) return gotoPastErrorPage(page, url, options);
+  if (!scope) return gotoPastErrorPage(page, url, options, undefined, undefined, onStay);
   watch(page, scope);
   const landing = newLanding(scope, url);
   landings.set(page, landing);
@@ -652,6 +659,7 @@ export async function gotoChecked(
       options,
       () => landing.stop === undefined,
       (to) => scope.sites?.allows(to) === false,
+      onStay,
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

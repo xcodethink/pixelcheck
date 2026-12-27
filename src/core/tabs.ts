@@ -8,14 +8,14 @@
  * after it another meaning. Only when the tab in use is gone does the call
  * go on in another, and says so.
  *
- * A download that a page starts is told too, by its file name. PixelCheck
- * saves none: its browsers refuse them, and here they are cancelled as well.
+ * A download that a page starts is told too, by its file name (downloads.ts).
  */
 import type { BrowserContext, Page, Request } from "playwright";
 
 import { browserNameOf } from "./browser/browser-name.js";
 import { settlesWithin } from "./call-scope.js";
 import { listenForConsoleErrors, newConsoleErrorLog } from "./console-errors.js";
+import { Downloads } from "./downloads.js";
 import { clipText } from "./error-text.js";
 import { followPage } from "./net-guard/navigation.js";
 import { currentNetGuard, runInNetGuardScope } from "./net-guard/scope.js";
@@ -62,11 +62,12 @@ const OTHER_BROWSERS_ASK_WITHIN_MS = 100;
 const TITLE_LIMIT_MS = 1_000;
 const CLOSE_LIMIT_MS = 2_000;
 const NAME_MAX_CHARS = 200;
-const DOWNLOADS_LISTED = 5;
 
 export interface TabsOptions {
   /** The first tab's console errors, already being gathered. */
   consoleErrors: ConsoleError[];
+  /** The call's downloads, when they are listened for since before the first tab had its page. */
+  downloads?: Downloads;
   /** Whether the call waits for what a step started, which needs each tab's requests counted. */
   settle: boolean;
   /** Told when the call goes on in another tab. */
@@ -81,8 +82,7 @@ export class Tabs {
   /** Requests for the document of a tab that is not there yet. */
   private readonly awaited = new Set<Request>();
   private opened: Page[] = [];
-  private downloads: string[] = [];
-  private downloadCount = 0;
+  private readonly downloads: Downloads;
 
   private readonly context: BrowserContext | null;
   /** How long after a step the request for a new tab's page can come. */
@@ -95,6 +95,8 @@ export class Tabs {
   ) {
     // A stand-in for a context, in a test, has no tabs.
     this.context = typeof context?.pages === "function" ? context : null;
+    this.downloads = opts.downloads ?? new Downloads();
+    this.stops.push(() => this.downloads.stop());
     this.askWithinMs = browserNameOf(current) === "chromium" ? 0 : OTHER_BROWSERS_ASK_WITHIN_MS;
     this.watch(current, opts.consoleErrors);
     if (!this.context || !context) return;
@@ -138,13 +140,9 @@ export class Tabs {
     if (this.watched.has(page)) return;
     const requests = this.opts.settle ? trackRequests(page, { navigations: true }) : undefined;
     if (requests) this.stops.push(() => requests.stop());
+    this.downloads.listen(page);
     if (typeof page.on === "function") {
       const listeners = removableListeners(page);
-      listeners.on("download", (download) => {
-        this.downloadCount++;
-        if (this.downloads.length < DOWNLOADS_LISTED) this.downloads.push(clipText(download.suggestedFilename(), NAME_MAX_CHARS));
-        void download.cancel().catch(() => undefined);
-      });
       // Closed while its page was still coming, its request is never said to
       // have finished or failed.
       listeners.on("close", () => {
@@ -248,14 +246,10 @@ export class Tabs {
     await this.arrival(NEW_TAB_LIMIT_MS);
     const news: TabNews = { warnings: [] };
 
-    if (this.downloadCount > 0) {
-      const n = this.downloadCount;
-      news.downloads = this.downloads;
-      news.warnings.push(
-        n === 1 ? "The page started a download; PixelCheck did not save the file." : `The page started ${n} downloads; PixelCheck did not save the files.`,
-      );
-      this.downloads = [];
-      this.downloadCount = 0;
+    const started = this.downloads.taken();
+    if (started) {
+      news.downloads = started.downloads;
+      news.warnings.push(started.warning);
     }
 
     const opened: Page[] = [];
