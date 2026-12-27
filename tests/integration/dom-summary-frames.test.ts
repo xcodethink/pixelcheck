@@ -198,6 +198,45 @@ describe("frames", () => {
     expect(s.textContent.match(/\[Frame\]/g)).toHaveLength(10);
     expect(s.outline).toContain("inside 3 frames are not in this summary");
   });
+
+  it("share one limit, the first frame before the next", async () => {
+    const buttons = (name: string, n: number): string => Array.from({ length: n }, (_, i) => `<button>${name} ${i}</button>`).join("");
+    const words = (name: string): string => `<p>${`${name} words `.repeat(12)}</p>`;
+    const s = await summaryOf(
+      {
+        "/": `${buttons("Page", 20)}<iframe src="/one" ${FRAME}></iframe><iframe src="/two" ${FRAME}></iframe>`,
+        "/one": `${words("first")}${buttons("One", 8)}`,
+        "/two": `${words("second")}${buttons("Two", 8)}`,
+      },
+      20,
+      200,
+    );
+    const listed = (name: string): number => s.outline.split(`<button> "${name} `).length - 1;
+    expect([listed("Page"), listed("One"), listed("Two")]).toEqual([20, 8, 2]);
+    expect(s.outline).toContain("(+6 more controls)");
+    expect(s.textContent.match(/first words/g)).toHaveLength(12);
+    expect(s.textContent.match(/second words/g)?.length ?? 0).toBeLessThan(6);
+  });
+
+  it("without an address of their own are of the site of the frame they are in", async () => {
+    const s = await summaryOf({
+      "/": `<h1>Page</h1><iframe src="${other}/pay" ${FRAME}></iframe>`,
+      "/pay": `<iframe srcdoc="<p>Written by the other site</p>" ${FRAME}></iframe>`,
+    });
+    expect(s.textContent).toBe(`[Frame ${new URL(other).host}]\nWritten by the other site`);
+    expect(s.frames).toEqual([other]);
+  });
+
+  it("are read ten at most, those inside others counted too", async () => {
+    const s = await summaryOf({
+      "/": `<h1>Page</h1>${`<iframe src="/outer" ${FRAME}></iframe>`.repeat(6)}`,
+      "/outer": `<p>Outer</p><iframe src="/inner" ${FRAME}></iframe>`,
+      "/inner": "<p>Inner</p>",
+    });
+    expect(s.textContent.match(/^\[Frame\]$/gm)).toHaveLength(10);
+    // The sixth outer one. What is in it is not known.
+    expect(s.outline).toContain("inside 1 frame are not in this summary");
+  });
 });
 
 describe("the result of see", () => {
