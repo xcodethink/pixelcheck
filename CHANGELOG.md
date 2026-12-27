@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+A major version. What is new, in short:
+
+- **No API key is needed to review a page.** `judge`, `compare`, `diagnose`,
+  `extract`, `audit_url` and `explore_url` let the AI that calls them do the
+  judging: they give it the page and the criteria, check its answer and write
+  the report.
+- **The browser can stay open** between calls, stay signed in, be handed to a
+  person for a while, and type passwords that the AI does not see.
+- **Tests**: run the project's Playwright tests, write new ones from what was
+  done in the browser, and simulate answers, failures and slow networks.
+- **Firefox and WebKit**, and commands for assistants without MCP.
+- **Shorter replies**, and an install of about half the size.
+
+Upgrading from 4.x: [MIGRATION.md](https://github.com/xcodethink/pixelcheck/blob/main/MIGRATION.md#v4x--v500)
+lists what changes, first of all that steps in words need
+`pixelcheck install agent`, and that the command line has the network guard on.
+
 ### Added
 
 - **`pixelcheck test`** runs the project's Playwright tests, without a key and
