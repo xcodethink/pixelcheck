@@ -43,6 +43,8 @@ export interface CriticOptions {
   persona: Persona;
   scenario: Scenario;
   instruction: string;
+  /** What to score. Default: the scenario's `scoring_dimensions`. */
+  dimensions?: readonly string[];
   /**
    * One or more raw screenshot buffers. When multiple are passed (typical
    * use: viewport-segmented full-page captures), each is compressed
@@ -79,7 +81,7 @@ export class CriticReplyError extends Error {
  */
 export async function runCritic(opts: CriticOptions): Promise<CriticResult> {
   const systemPrompt = buildSystemPrompt(opts.persona, opts.scenario);
-  const userPrompt = buildUserPrompt(opts.instruction, opts.scenario);
+  const userPrompt = buildUserPrompt(opts.instruction, opts.dimensions ?? opts.scenario.scoring_dimensions);
 
   // Compress each image to fit within Anthropic vision API limits.
   //
@@ -245,11 +247,10 @@ Guidelines:
 - Return ONLY the JSON, no prose, no code fences. The JSON must parse cleanly.`;
 }
 
-function buildUserPrompt(instruction: string, scenario: Scenario): string {
-  const dims = scenario.scoring_dimensions.join(", ");
+function buildUserPrompt(instruction: string, dimensions: readonly string[]): string {
   return `${textForModel(instruction)}
 
-Score the screenshot on these dimensions: ${dims}
+Score the screenshot on these dimensions: ${dimensions.join(", ")}
 
 Return JSON only.`;
 }

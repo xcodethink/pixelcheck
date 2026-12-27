@@ -22,6 +22,7 @@ import { runComputerUseTask } from "../core/computer-use.js";
 import { ComputerUseLimitError } from "../core/computer-use-limit.js";
 import { substituteTemplate, substituteTemplateForModel } from "../core/scenario.js";
 import { hostIsOpen } from "../core/written-urls.js";
+import { secretPattern } from "../core/known-secrets.js";
 import { fileNamePart } from "../core/unit-id.js";
 import { withRetry } from "../core/retry.js";
 import { waitForMessage } from "../core/email.js";
@@ -89,8 +90,17 @@ export async function executeStep(
   let retriesUsed = 0;
   const consoleErrors: ConsoleError[] = [];
 
-  const runOnce = async () => {
-    return await dispatch(step, ctx, origin);
+  const runOnce = async (): Promise<Partial<StepResult>> => {
+    const clean = secretsOut(step, ctx, origin);
+    try {
+      const done = await dispatch(step, ctx, origin);
+      return { ...done, error: clean(done.error), output: clean(done.output) };
+    } catch (err) {
+      if (!(err instanceof Error)) throw clean(err);
+      err.message = clean(err.message);
+      err.stack = clean(err.stack);
+      throw err;
+    }
   };
 
   try {
@@ -176,17 +186,17 @@ async function dispatch(step: Step, ctx: StepContext, origin: StepOrigin): Promi
     case "observe":
       return await handleObserve(step, ctx, origin);
     case "wait_for":
-      return await handleWaitFor(step, ctx);
+      return await handleWaitFor(step, ctx, origin);
     case "assert_visual":
       return await handleAssertVisual(step, ctx, origin);
     case "assert_dom":
-      return await handleAssertDom(step, ctx);
+      return await handleAssertDom(step, ctx, origin);
     case "assert_a11y":
-      return await handleAssertA11y(step, ctx);
+      return await handleAssertA11y(step, ctx, origin);
     case "check_email":
       return await handleCheckEmail(step, ctx, origin);
     case "screenshot":
-      return await handleScreenshot(step, ctx);
+      return await handleScreenshot(step, ctx, origin);
     case "computer_use":
       return await handleComputerUse(step, ctx, origin);
     case "custom":
@@ -222,6 +232,27 @@ function modelText(
   origin: StepOrigin,
 ): { text: string; variables: Record<string, string> } {
   return origin === "model" ? { text, variables: {} } : substituteTemplateForModel(text, tplCtx(ctx));
+}
+
+/**
+ * Takes the values of a step's secrets out of what the step says, its error
+ * and its output: a browser quotes the text it waited for, and a check quotes
+ * the page. In place of each value is its `%name%`, as in `modelText`.
+ */
+function secretsOut(step: Step, ctx: StepContext, origin: StepOrigin): <T>(said: T) => T {
+  const { variables } = modelText(JSON.stringify({ ...step, description: undefined }), ctx, origin);
+  const secrets = Object.entries(variables).sort(([, a], [, b]) => b.length - a.length);
+  if (secrets.length === 0) return (said) => said;
+  const patterns = secrets.map(([name, value]) => [secretPattern([value]), `%${name}%`] as const);
+  return (said) => mapTexts(said, (text) => patterns.reduce((left, [pattern, name]) => (pattern ? left.replace(pattern, () => name) : left), text));
+}
+
+/** `value` with `change` applied to every text in it. */
+function mapTexts<T>(value: T, change: (text: string) => string): T {
+  if (typeof value === "string") return change(value) as T;
+  if (Array.isArray(value)) return value.map((v) => mapTexts<unknown>(v, change)) as T;
+  if (value === null || typeof value !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapTexts<unknown>(v, change)])) as T;
 }
 
 /** `{ variables }` when there are any, to spread into a call's options. */
@@ -420,10 +451,11 @@ async function handleAct(
 
   // ── Layer 3a: Selector Hint (direct Playwright) ──────────────
   const verb = clickVerb(instruction);
-  if (step.selector_hint && verb && (await clickOn(ctx.page, step.selector_hint, verb, 5000))) {
+  const hint = step.selector_hint && stepText(step.selector_hint, ctx, origin);
+  if (hint && verb && (await clickOn(ctx.page, hint, verb, 5000))) {
     return {
       status: "pass",
-      output: { method: "selector_hint", selector: step.selector_hint },
+      output: { method: "selector_hint", selector: hint },
       execution_method: "selector_hint",
     };
   }
@@ -663,13 +695,14 @@ async function handleObserve(
 async function handleWaitFor(
   step: Extract<Step, { type: "wait_for" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
   const timeout = step.timeout ?? 15_000;
   if (step.selector) {
-    await ctx.page.locator(step.selector).first().waitFor({ timeout });
+    await ctx.page.locator(stepText(step.selector, ctx, origin)).first().waitFor({ timeout });
   } else if (step.text) {
     await ctx.page
-      .getByText(step.text, { exact: false })
+      .getByText(stepText(step.text, ctx, origin), { exact: false })
       .first()
       .waitFor({ timeout });
   } else if (step.ms) {
@@ -708,6 +741,8 @@ async function handleAssertVisual(
       persona: ctx.persona,
       scenario: ctx.scenario,
       instruction,
+      // A step the agent's model wrote is scored like the rest of its run.
+      dimensions: origin === "scenario" && step.dimensions?.length ? step.dimensions.map((d) => modelText(d, ctx, origin).text) : ctx.scenario.scoring_dimensions,
       imageBuffers,
       stepId: step.id,
     });
@@ -769,15 +804,43 @@ async function handleAssertVisual(
 async function handleAssertDom(
   step: Extract<Step, { type: "assert_dom" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
-  const locator = ctx.page.locator(step.selector);
+  const words = step.expected?.text_contains;
+  const filled = {
+    ...step,
+    selector: stepText(step.selector, ctx, origin),
+    expected: { ...step.expected, text_contains: words && stepText(words, ctx, origin) },
+  };
+  const deadline = step.timeout === undefined ? undefined : Date.now() + step.timeout;
+  for (;;) {
+    const left = deadline === undefined ? undefined : Math.max(0, deadline - Date.now());
+    const failures = await domFailures(filled, ctx.page).catch((err: unknown) => {
+      // A new page is on its way, and the check has time to see it.
+      if (left && /context was destroyed|navigat/i.test(String(err))) return ["the page was being replaced"];
+      throw err;
+    });
+    if (failures.length === 0) return { status: "pass" };
+    if (!left) throw new Error(`assert_dom failed: ${failures.join("; ")}${deadline === undefined ? "" : ` (waited ${step.timeout} ms)`}`);
+    await ctx.page.waitForTimeout(Math.min(100, left));
+  }
+}
+
+/** What the page does not have of all that the step expects. */
+async function domFailures(step: Extract<Step, { type: "assert_dom" }>, page: Page): Promise<string[]> {
+  const locator = page.locator(step.selector);
   const expected = step.expected ?? {};
   const failures: string[] = [];
 
-  // textContent() waits for an element that is not there yet. The two others
-  // do not, and throw for a selector the browser cannot read.
+  // textContent() waits for an element that is not there yet, so a check that
+  // looks again itself asks for the text only once the element is there. The
+  // two others do not wait, and throw for a selector the browser cannot read.
+  const readText = async () => {
+    if (step.timeout === undefined) return locator.first().textContent();
+    return (await locator.count()) > 0 ? locator.first().textContent({ timeout: 1_000 }) : null;
+  };
   const isVisible = expected.visible === undefined ? undefined : await locator.first().isVisible();
-  const text = expected.text_contains === undefined ? undefined : await locator.first().textContent().catch(() => null);
+  const text = expected.text_contains === undefined ? undefined : await readText().catch(() => null);
   const count = await locator.count();
   if (count === 0 && expected.count === undefined && expected.visible !== false) {
     failures.push(`nothing on the page matches ${JSON.stringify(step.selector)}`);
@@ -788,11 +851,7 @@ async function handleAssertDom(
     }
     if (expected.count !== undefined && count !== expected.count) failures.push(`expected count ${expected.count}, got ${count}`);
   }
-
-  if (failures.length > 0) {
-    throw new Error(`assert_dom failed: ${failures.join("; ")}`);
-  }
-  return { status: "pass" };
+  return failures;
 }
 
 /**
@@ -815,12 +874,13 @@ function axeCore(): string {
 async function handleAssertA11y(
   step: Extract<Step, { type: "assert_a11y" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
   // Layer 1: Stability gate — ensure page is fully rendered before analysis
   await waitForPageStable(ctx.page, { timeout: 5000 });
 
   const standard = step.standard ?? "wcag2aa";
-  const exclude = step.exclude ?? [];
+  const exclude = (step.exclude ?? []).map((selector) => stepText(selector, ctx, origin));
   const impactFilter = step.impact_filter;
 
   let axeResults: {
@@ -856,12 +916,9 @@ async function handleAssertA11y(
         const axe = (window as any).axe;
         if (!axe) throw new Error("axe-core not available after injection");
 
-        return axe.run(document, {
+        return axe.run(runOpts.exclude.length > 0 ? { exclude: runOpts.exclude } : document, {
           runOnly: { type: "tag", values: runOpts.tags },
           resultTypes: ["violations", "passes", "incomplete"],
-          ...(runOpts.exclude.length > 0
-            ? { exclude: runOpts.exclude.map((s: string) => [s]) }
-            : {}),
         });
       },
       { tags: axeTags, exclude },
@@ -1039,8 +1096,10 @@ async function handleCheckEmail(
 async function handleScreenshot(
   step: Extract<Step, { type: "screenshot" }>,
   ctx: StepContext,
+  origin: StepOrigin,
 ): Promise<Partial<StepResult>> {
-  const shot = await ctx.recorder.screenshot(step.label ?? step.id, step.full_page);
+  // The label names the file, so a secret in it stays a placeholder.
+  const shot = await ctx.recorder.screenshot(modelText(step.label ?? step.id, ctx, origin).text, step.full_page);
   const diff = await maybeDiff(shot.filepath, step.id, ctx);
   return {
     status: diff?.regression ? "warn" : "pass",
@@ -1089,16 +1148,19 @@ async function maybeDiff(
 }
 
 /**
- * Steps the outer retry does not re-run, since a failed attempt may have
- * acted on the page: `act` (its own fallback cascade is its recovery),
- * `computer_use`, `custom`, and `assert_visual` with `critical_review`.
+ * Steps the outer retry does not re-run. A failed attempt may have acted on
+ * the page: `act` (its own fallback cascade is its recovery), `computer_use`,
+ * `custom`, and `assert_visual` with `critical_review`. Or it has already
+ * looked again and again for as long as it was given: `assert_dom` with a
+ * `timeout`.
  */
 function runsOnce(step: Step): boolean {
   return (
     step.type === "act" ||
     step.type === "computer_use" ||
     step.type === "custom" ||
-    (step.type === "assert_visual" && step.critical_review)
+    (step.type === "assert_visual" && step.critical_review) ||
+    (step.type === "assert_dom" && step.timeout !== undefined)
   );
 }
 
@@ -1161,7 +1223,7 @@ async function handleCustom(
     if (!mod.default) {
       throw new Error(`Custom handler ${handlerPath} has no default export`);
     }
-    const result = await mod.default(step, ctx);
+    const result = await mod.default({ ...step, inputs: mapTexts(step.inputs, (text) => stepText(text, ctx, origin)) }, ctx);
     // `{}` is a pass, as before. Nothing at all, or a status there is not, says nothing about the page.
     if (typeof result !== "object" || result === null) throw new Error('it returned nothing. Return an object such as { status: "pass" }');
     if (!["pass", "warn", "fail", "skip"].includes(result.status ?? "pass")) {

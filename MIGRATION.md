@@ -95,6 +95,14 @@ do but update and restart the client. What follows matters if you
 - **`pixelcheck run` exits with 0 when functional scenarios pass.** A run
   without any step that gives a score exited with 1 also when every step had
   passed. A job that expected 1 there sees 0 now.
+- **`pixelcheck run` exits with 1 when planned units did not run**: when there
+  was nothing to run, and also when the budget was spent before every unit
+  had started, even if the units that ran passed. A job that relied on 0
+  there has to raise `--budget` (or `budget_usd`), or choose fewer units with
+  `--scenario` or `--persona`.
+- **`pixelcheck init` without a folder exits with 1 when its input ends before
+  the last question.** It wrote nothing before either, but exited with 0. In a
+  script, give the folder: `pixelcheck init <dir> --name <name> --url <url>`.
 - **`pixelcheck doctor` exits with 0 without an API key.** A missing key was a
   failure before. A script that used the exit code to look for the key has to
   look at the variable itself.
@@ -122,10 +130,21 @@ do but update and restart the client. What follows matters if you
 
   Every other scenario loads as before. Where a dropped field changes what is
   tested, such as `expected` on an `act` step, the run prints a warning.
+- **Three settings that did nothing in 4.0.x now work.** Look at them if your
+  scenarios have them:
+  - `exclude` in `assert_a11y`: what it names is no longer checked, so there
+    can be fewer violations and a higher score.
+  - `timeout` in `assert_dom`: the check waits up to that long, once, and
+    `retry` is not used. Without it, nothing changes.
+  - `dimensions` in `assert_visual`: the critic scores these in that step.
+    Before, it scored the scenario's `scoring_dimensions` in every step. To
+    keep that, remove `dimensions`.
 - **Your `personas/` folder no longer hides the bundled personas.** If a
   scenario's `applies_to` names a bundled persona that your folder does not
   have, the scenario was skipped for it and now runs. Remove the id from
   `applies_to` if you do not want that.
+- **`--personas` with a folder that is not there exits with 1.** Leave the
+  option out if the project has no personas of its own.
 - **Ids of personas and scenarios follow one rule.** An id holds 1 to 80
   letters, digits, `-`, `_` and `.`, and does not start with `.`. A file
   with another id does not load, and the error names the file. Change the

@@ -653,7 +653,7 @@ export const RESULT_SCHEMA_VERSION = "3.0.0";
   `file` in `diagnostics`, `inline_image`, `goal_for_caller`, `downloads` and
   `warning` on `SeeResult`, `navigated_to` on an `act` step, `horizontal_scrollable` in
   `layout`, `not_scored` on `JudgeResult`, `CompareResult` and visual
-  scoring, `judged_by` and `not_scored` on audits, `first_side` and the mode `single_pass` on `CompareResult`,
+  scoring, `judged_by` and `not_scored` on audits, `not_run` on `AuditRun`, `first_side` and the mode `single_pass` on `CompareResult`,
   `dropped_findings` on `DiagnoseResult` and `lcp_breakdown` in its
   `diagnostics.performance`, whose times are then those of the middle one of
   several loads, the engine `caller` on

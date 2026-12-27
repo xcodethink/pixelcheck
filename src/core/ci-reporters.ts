@@ -106,7 +106,8 @@ export function escapeXml(s: string): string {
  * (scenario × persona) audit unit inside it. `pass_with_issues` is
  * surfaced as a `<failure>` with `type="warning"` so the pipeline can
  * choose to fail or warn based on its own policy. `fail` becomes
- * `<failure>` with `type="error"`.
+ * `<failure>` with `type="error"`. A planned unit that did not run is a
+ * `<skipped>` testcase with the reason.
  */
 export function writeJunitXmlReport(
   inputAudit: AuditRun,
@@ -127,8 +128,11 @@ export function renderJunitXml(audit: AuditRun): string {
     if (!bySc.has(r.scenario_id)) bySc.set(r.scenario_id, []);
     bySc.get(r.scenario_id)!.push(r);
   }
+  const notRun = audit.not_run ?? [];
+  for (const unit of notRun) if (!bySc.has(unit.scenario_id)) bySc.set(unit.scenario_id, []);
+  const skippedAttribute = (count: number): string => (count > 0 ? ` skipped="${count}"` : "");
 
-  const totalTests = audit.results.length;
+  const totalTests = audit.results.length + notRun.length;
   const totalFails = audit.summary.fail;
   const totalWarns = audit.summary.pass_with_issues;
   const totalTimeSec = (audit.duration_ms / 1000).toFixed(3);
@@ -136,11 +140,12 @@ export function renderJunitXml(audit: AuditRun): string {
   const lines: string[] = [];
   lines.push('<?xml version="1.0" encoding="UTF-8"?>');
   lines.push(
-    `<testsuites name="${escapeXml(audit.project_name)}" tests="${totalTests}" failures="${totalFails + totalWarns}" errors="0" time="${totalTimeSec}">`,
+    `<testsuites name="${escapeXml(audit.project_name)}" tests="${totalTests}" failures="${totalFails + totalWarns}"${skippedAttribute(notRun.length)} errors="0" time="${totalTimeSec}">`,
   );
 
   for (const [scId, results] of bySc) {
-    const scName = results[0]?.scenario_name ?? scId;
+    const skipped = notRun.filter((unit) => unit.scenario_id === scId);
+    const scName = (results[0] ?? skipped[0])?.scenario_name ?? scId;
     const suiteFails = results.filter((r) => r.status === "fail").length;
     const suiteWarns = results.filter(
       (r) => r.status === "pass_with_issues",
@@ -150,7 +155,7 @@ export function renderJunitXml(audit: AuditRun): string {
     ).toFixed(3);
 
     lines.push(
-      `  <testsuite name="${escapeXml(scName)}" tests="${results.length}" failures="${suiteFails + suiteWarns}" errors="0" time="${suiteTime}" timestamp="${escapeXml(audit.started_at)}">`,
+      `  <testsuite name="${escapeXml(scName)}" tests="${results.length + skipped.length}" failures="${suiteFails + suiteWarns}"${skippedAttribute(skipped.length)} errors="0" time="${suiteTime}" timestamp="${escapeXml(audit.started_at)}">`,
     );
 
     for (const r of results) {
@@ -177,6 +182,14 @@ export function renderJunitXml(audit: AuditRun): string {
       }
 
       lines.push(`    </testcase>`);
+    }
+
+    for (const unit of skipped) {
+      lines.push(
+        `    <testcase classname="${escapeXml(scName)}" name="${escapeXml(unit.persona_display_name)}" time="0.000">`,
+        `      <skipped message="${escapeXml(unit.reason)}"/>`,
+        `    </testcase>`,
+      );
     }
 
     lines.push(`  </testsuite>`);

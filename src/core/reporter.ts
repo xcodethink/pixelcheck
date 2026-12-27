@@ -7,6 +7,7 @@ import { getLogger } from "./logger.js";
 import { escapeHtml } from "./html-escape.js";
 import { isRunScored, isUnitScored, NOT_SCORED_TEXT } from "./unit-score.js";
 import { networkGuardLines } from "./net-guard/run-guard.js";
+import { notRun, whyNotRun } from "./not-run.js";
 import { reportLink } from "./report-links.js";
 import { stepProblems, stepReason } from "./step-problems.js";
 import { spaT } from "./reporter-spa-i18n.js";
@@ -88,6 +89,8 @@ export function writeMarkdownSummary(
   lines.push(`| Total issues | ${audit.summary.total_issues} |`);
   lines.push(`| Critical issues | ${audit.summary.critical_issues} |`);
   lines.push("");
+  const left = notRun(audit);
+  if (left) lines.push(`${left.count}. ${left.why}`, "");
   const guardLines = networkGuardLines(audit.network_guard);
   if (guardLines.length > 0) {
     lines.push("## Network guard");
@@ -192,9 +195,9 @@ export function renderRunWarnings(warnings: readonly string[]): string {
  * that ran nothing showed only a row of zeros. Empty when every planned
  * unit ran.
  */
-function renderRunCoverage(summary: AuditRun["summary"]): string {
-  const { planned, total } = summary;
-  const why = "A unit is skipped when the budget cap stops new units or its persona is missing.";
+function renderRunCoverage(audit: AuditRun): string {
+  const { planned, total } = audit.summary;
+  const why = whyNotRun(audit);
   let text: string;
   if (total === 0) {
     // A result written before `planned` existed does not say what was planned.
@@ -205,7 +208,7 @@ function renderRunCoverage(summary: AuditRun["summary"]): string {
           ? `No scenarios ran in this audit: none of the ${planned} planned unit(s) ran. ${why}`
           : "No scenarios ran in this audit: it had no scenario and persona pairs to run.";
   } else if (planned !== undefined && planned > total) {
-    text = `${planned - total} of ${planned} planned unit(s) did not run; the counts above cover the ${total} that did. ${why}`;
+    text = `${notRun(audit)?.count}; the counts above cover the ${total} that did. ${why}`;
   } else {
     return "";
   }
@@ -432,7 +435,7 @@ ${renderRunWarnings([...networkGuardLines(audit.network_guard), ...warnings])}
     <div class="card"><div class="num">${audit.summary.total_issues}</div><div class="label">Issues</div></div>
     <div class="card"><div class="num" style="color:var(--fail)">${audit.summary.critical_issues}</div><div class="label">Critical</div></div>
   </div>
-  ${renderRunCoverage(audit.summary)}
+  ${renderRunCoverage(audit)}
   ${trendSection}
   ${sections}
 </div>

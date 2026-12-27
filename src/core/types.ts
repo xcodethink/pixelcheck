@@ -95,10 +95,11 @@ export const WaitForStepSchema = BaseStepSchema.extend({
 export const AssertVisualStepSchema = BaseStepSchema.extend({
   type: z.literal("assert_visual"),
   instruction: z.string(),
-  // Free-form to allow scenario-specific dimensions like
-  // information_density, payment_flow_clarity, workflow_visibility, etc.
-  // The scoring_dimensions enum on the Scenario schema gates the canonical set.
-  dimensions: z.array(z.string()).default(["visual_polish", "localization"]),
+  /**
+   * What the critic scores in this step, in place of the scenario's
+   * `scoring_dimensions`. Any names, also ones that list does not allow.
+   */
+  dimensions: z.array(z.string()).optional(),
 });
 
 export const AssertDomStepSchema = BaseStepSchema.extend({
@@ -568,6 +569,8 @@ export interface AuditRun {
   finished_at: string;
   duration_ms: number;
   results: ScenarioRunResult[];
+  /** The planned units that did not run, and why. Absent when all did. */
+  not_run?: UnitNotRun[];
   summary: {
     /** Units the matrix asked for. `total` is how many produced a result. */
     planned: number;
@@ -590,6 +593,16 @@ export interface AuditRun {
   judged_by?: "caller" | "model";
   /** Patterns the reporter should redact from output */
   redact_patterns?: string[];
+}
+
+/** A unit the run planned and did not start. */
+export interface UnitNotRun {
+  scenario_id: string;
+  scenario_name: string;
+  persona_id: string;
+  persona_display_name: string;
+  /** One or more sentences, for a person. */
+  reason: string;
 }
 
 /** What the network guard did in a run. */

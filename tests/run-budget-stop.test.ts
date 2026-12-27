@@ -27,7 +27,9 @@ vi.mock("../src/core/stagehand-wrapper.js", () => ({
   }),
 }));
 
-import { writeMarkdownSummary } from "../src/core/reporter.js";
+import { renderJunitXml } from "../src/core/ci-reporters.js";
+import { writeHtmlReport, writeMarkdownSummary } from "../src/core/reporter.js";
+import { AuditRunSchema } from "../src/core/result-schema.js";
 import { runAudit } from "../src/core/runner.js";
 import { PersonaSchema, ProjectConfigSchema, ScenarioSchema } from "../src/core/types.js";
 
@@ -56,14 +58,14 @@ afterEach(() => {
   fs.rmSync(folder, { recursive: true, force: true });
 });
 
-async function run(ids: string[], budget: { config: number; call?: number }, concurrency = 1) {
+async function run(ids: string[], budget: { config: number; call?: number }, concurrency = 1, personaId = persona.id) {
   const scenarios = ids.map(scenario);
   const { audit } = await runAudit({
     config: ProjectConfigSchema.parse({ project_name: "t", base_url: "https://shop.example", budget_usd: budget.config }),
     budgetUsd: budget.call,
     personas: new Map([[persona.id, persona]]),
     scenarios,
-    matrix: scenarios.map((s) => ({ scenario: s, personaId: persona.id })),
+    matrix: scenarios.map((s) => ({ scenario: s, personaId })),
     outputRoot: folder,
     concurrency,
   });
@@ -77,6 +79,34 @@ describe("the budget of a run", () => {
     expect(audit.summary).toMatchObject({ planned: 4, total: 2 });
     expect(audit.summary.total_cost_usd).toBeCloseTo(1.2);
     expect(fs.readFileSync(writeMarkdownSummary(audit, folder), "utf8")).toContain("| Planned | 4 — 2 unit(s) did not run |");
+  });
+
+  it("is named as the reason in every report, in the same words", async () => {
+    const audit = await run(["a", "b", "c", "d"], { config: 1 });
+    const why = "The budget of $1 was spent, so no new unit started. Raise --budget (or budget_usd), or run fewer units with --scenario.";
+    const unit = (id: string) => ({ scenario_id: id, scenario_name: id, persona_id: "p1", persona_display_name: "P1", reason: why });
+    expect(AuditRunSchema.parse(audit).not_run).toEqual([unit("c"), unit("d")]);
+    expect(fs.readFileSync(writeMarkdownSummary(audit, folder), "utf8")).toContain(`\n2 of 4 planned unit(s) did not run. ${why}\n`);
+    expect(fs.readFileSync(writeHtmlReport(audit, folder), "utf8")).toContain(`2 of 4 planned unit(s) did not run; the counts above cover the 2 that did. ${why}`);
+    const junit = renderJunitXml(audit);
+    expect(junit).toContain('<testsuites name="t" tests="4" failures="0" skipped="2" errors="0"');
+    expect(junit).toContain(
+      `  <testsuite name="c" tests="1" failures="0" skipped="1" errors="0" time="0.000" timestamp="${audit.started_at}">\n` +
+        `    <testcase classname="c" name="P1" time="0.000">\n      <skipped message="${why}"/>\n    </testcase>\n  </testsuite>`,
+    );
+  });
+
+  it("is not the reason when a persona is missing", async () => {
+    const audit = await run(["a"], { config: 1 }, 1, "nobody");
+    expect(audit.not_run).toMatchObject([{ persona_id: "nobody", persona_display_name: "nobody", reason: 'No persona has the id "nobody".' }]);
+    expect(fs.readFileSync(writeHtmlReport(audit, folder), "utf8")).toContain('none of the 1 planned unit(s) ran. No persona has the id &quot;nobody&quot;.');
+  });
+
+  it("leaves no trace when every unit ran", async () => {
+    const audit = await run(["a", "b"], { config: 5 });
+    expect(audit).not.toHaveProperty("not_run");
+    expect(renderJunitXml(audit)).not.toContain("skipped");
+    expect(fs.readFileSync(writeMarkdownSummary(audit, folder), "utf8")).not.toContain("did not run");
   });
 
   it("is spent when it is reached to the cent", async () => {

@@ -55,6 +55,14 @@ describe("a field a check does not have", () => {
     expect(step({ type, ...fields }).error).toContain(`\`${wrong}\` is not a field of ${type}. Its fields, nearest first: ${nearest}, `);
   });
 
+  it("a `timeout` the step does not read is a warning", () => {
+    expect(step({ type: "assert_visual", instruction: "Rate it", timeout: 5000 })).toEqual({ error: "", warnings: ['shop.yaml: step "prices": `timeout` has no effect on assert_visual.'] });
+    expect(step({ type: "check_email", timeout: 5000 }).warnings).toEqual(['shop.yaml: step "prices": `timeout` has no effect on check_email. Use `wait_seconds`.']);
+    for (const read of [{ type: "assert_dom", selector: "h1" }, { type: "wait_for", text: "Hi" }, { type: "visit", url: "https://shop.example" }, { type: "custom", handler: "./own.js" }]) {
+      expect(step({ ...read, timeout: 5000 }).warnings).toEqual([]);
+    }
+  });
+
   it("is listed with the other problems of the file", () => {
     const { error } = load({ goal: 3, steps: [{ type: "assert_dom", selector: "h1", expect: {} }] });
     expect(error).toContain("goal: ");

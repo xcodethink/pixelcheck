@@ -120,6 +120,7 @@ export default defineConfig({
         "tests/integration/step-commands.test.ts",
         "tests/integration/scripted-without-agent.test.ts",
         "tests/integration/act-step-once.test.ts",
+        "tests/integration/check-steps.test.ts",
         "tests/integration/mcp-sessions.test.ts",
         "tests/integration/test-runner.test.ts",
         "tests/integration/test-runner-browsers.test.ts",

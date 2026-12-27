@@ -68,6 +68,25 @@ describe("a visual check whose reply judges nothing", () => {
   });
 });
 
+describe("the dimensions of a visual check", () => {
+  const scenario = { id: "s", steps: [], scoring_dimensions: ["completion", "localization"] };
+  const asked = async (given: Record<string, unknown>, origin?: "model") => {
+    critic.mockResolvedValue({ verdict: {}, scores: [{ dimension: "trust_signals", score: 9 }], issues: [], costUsd: 0, raw: {} });
+    await executeStep(step({ type: "assert_visual", instruction: "Is it clear?", ...given }), context({ scenario }), origin);
+    return (critic.mock.lastCall![0] as { dimensions: string[] }).dimensions;
+  };
+
+  it("are those the step lists, and else those of its scenario", async () => {
+    expect(await asked({ dimensions: ["trust_signals", "payment_flow_clarity"] })).toEqual(["trust_signals", "payment_flow_clarity"]);
+    expect(await asked({})).toEqual(["completion", "localization"]);
+    expect(await asked({ dimensions: [] })).toEqual(["completion", "localization"]);
+  });
+
+  it("of a step an agent wrote are always those of its scenario", async () => {
+    expect(await asked({ dimensions: ["visual_polish"] }, "model")).toEqual(["completion", "localization"]);
+  });
+});
+
 describe("an element check", () => {
   const rows = (count: number, text: string | null = "Total: 3") => {
     const locator = { first: () => locator, isVisible: async () => count > 0, textContent: async () => text, count: async () => count };
@@ -113,6 +132,39 @@ describe("an element check", () => {
     const { status, error } = await executeStep(check, context({ page: rows(3) }));
     expect(status).not.toBe("pass");
     expect(error).toContain('expected visible=false, got true; expected text to contain "Total: 4", got "Total: 3"; expected count 4, got 3');
+  });
+
+  it("with a `timeout` waits that long, once, for all that is expected", async () => {
+    let now = 0;
+    const appearing = (at: number) => {
+      const there = () => now >= at;
+      const locator = { first: () => locator, isVisible: async () => there(), textContent: async () => (there() ? "Total: 3" : null), count: async () => (there() ? 1 : 0) };
+      return page({ locator: () => locator, waitForTimeout: async (ms: number) => { now += ms; } });
+    };
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const run = async (at: number, over: Record<string, unknown> = {}) => {
+      now = 0;
+      return executeStep(step({ type: "assert_dom", selector: ".total", expected: { visible: true, text_contains: "3" }, timeout: 5_000, retry: 2, ...over }), context({ page: appearing(at) }));
+    };
+    try {
+      expect(await run(4_000)).toMatchObject({ status: "pass", retries_used: 0 });
+      expect(await run(9_000)).toMatchObject({ error: 'assert_dom failed: nothing on the page matches ".total" (waited 5000 ms)', retries_used: 0 });
+      expect(now).toBe(5_000);
+      expect((await run(4_000, { timeout: undefined, retry: 0 })).status).not.toBe("pass");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("with a `timeout` goes on when the page is replaced meanwhile, and ends at once for a selector that cannot be read", async () => {
+    const failing = (message: string) => {
+      let calls = 0;
+      const locator = { first: () => locator, count: async () => { if (calls++ === 0) throw new Error(message); return 1; } };
+      return page({ locator: () => locator, waitForTimeout: async () => undefined });
+    };
+    const run = (message: string) => executeStep(step({ type: "assert_dom", selector: "h1", timeout: 5_000 }), context({ page: failing(message) }));
+    expect((await run("locator.count: Execution context was destroyed, most likely because of a navigation")).status).toBe("pass");
+    expect((await run('Unexpected token "" while parsing css selector')).error).toContain("Unexpected token");
   });
 
   it("an element without text does not contain the words asked for", async () => {

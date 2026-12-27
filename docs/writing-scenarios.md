@@ -63,8 +63,8 @@ them stops before any browser opens. A `custom` step gets the component as
   description: Optional human note
   critical: false                   # if true, fail aborts the scenario
   critical_review: false            # if true, escalate critic to Computer Use second pass
-  retry: 2                          # 0..5, exponential backoff; ignored (0) for act, computer_use, custom, and assert_visual with critical_review
-  timeout: 15000                    # per-step timeout in ms (overrides default)
+  retry: 2                          # 0..5, exponential backoff; ignored (0) for act, computer_use, custom, assert_visual with critical_review, and assert_dom with timeout
+  timeout: 15000                    # in ms, on visit (default 30000), wait_for (15000) and assert_dom (none); a custom handler can read it
   fallback: computer_use            # what to do on terminal failure: computer_use | skip | fail
 ```
 
@@ -78,6 +78,7 @@ them stops before any browser opens. A `custom` step gets the component as
     visible: true                   # or false: hidden, or not on the page
     text_contains: USD              # in the first match
     count: 3                        # exactly; 0 for none
+  timeout: 5000                     # optional: wait up to 5 s for all of this, then fail
 ```
 
 A field that a check does not have is an error when the file is loaded, since
@@ -113,7 +114,11 @@ the check would pass without it. Put notes in `description`.
 
 ## Template substitution
 
-Strings inside any step value support these placeholders:
+These placeholders are filled in every text of a step that is used on the
+page, in the mailbox, by a model or by a custom handler: URLs, instructions,
+tasks, selectors, the text to wait for or expect, `exclude`, `dimensions`,
+`label` and `inputs`. Names (`id`, `store_as`, `handler`), `description` and
+the `schema` of `extract` are taken as written.
 
 | Placeholder | Resolves to |
 |---|---|
@@ -123,6 +128,8 @@ Strings inside any step value support these placeholders:
 | `${stripe.exp}` | Stripe test card expiration |
 | `${stripe.cvc}` | Stripe test card CVC |
 | `${stripe.pk_test}` | Stripe test publishable key |
+| `${store.temp_inbox_address}` | The address of the scenario's temp inbox (see `check_email`) |
+| `${store.name}` | A text that a custom handler kept in `ctx.store.name` |
 
 An unresolved placeholder is left in the string as written.
 
@@ -139,8 +146,10 @@ and its value is also removed from the run's HAR. A credential that says
 goes by that, whatever its name.
 The model sees the placeholder `%VAR_NAME%` (or
 `%persona.test_credentials.<name>%`); an `act` or `computer_use` step fills
-in the value on this machine as it types it into the page. A `visit` URL and
-a `check_email` match use the value itself.
+in the value on this machine as it types it into the page. A URL, a selector,
+a text to wait for or expect, and the `inputs` of a custom handler have the
+value itself, since no model reads them. In the step's error and output, and in
+the file name a `label` gives, the placeholder stands for it.
 
 The placeholder keeps the value out of the text a model reads, not out of
 what the page shows. A password field shows dots, but a field that shows
@@ -187,6 +196,10 @@ somewhere. Read the scenario, or run it with only the variables it needs in the
 environment.
 
 ## Example: critical visual assertion with escalation
+
+`dimensions` is what the critic scores in this step. Without it, the
+scenario's `scoring_dimensions` are used. Here any name is allowed. In the
+report, each dimension is the average of the checks that scored it.
 
 ```yaml
 - id: rate-checkout

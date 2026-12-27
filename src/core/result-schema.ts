@@ -106,7 +106,8 @@ import { getLogger } from "./logger.js";
  *           by default: `summary`, `failures` and `file` stand for them.
  *           `diagnostics: "full"` and the library's results keep them. The
  *           schemas themselves only gained optional fields, among them
- *           `network_guard` on AuditRun and BenchmarkReport, and
+ *           `network_guard` on AuditRun and BenchmarkReport, `not_run` on
+ *           AuditRun, and
  *           `judged_by` and `not_scored` on audits. `audit_url` and
  *           `explore_url` reply with the new AuditBrief when the calling AI
  *           does the audit, and a long call replies with the new JobResult
@@ -618,6 +619,18 @@ export const AuditRunSchema = z.object({
   finished_at: z.string(),
   duration_ms: z.number().nonnegative(),
   results: z.array(ScenarioRunResultSchema),
+  /** Added in 3.0.0. */
+  not_run: z
+    .array(
+      z.object({
+        scenario_id: z.string(),
+        scenario_name: z.string(),
+        persona_id: z.string(),
+        persona_display_name: z.string(),
+        reason: z.string(),
+      }),
+    )
+    .optional(),
   summary: z.object({
     // Optional, not required: reports written before schema 1.4.0 do not
     // carry it, and a required field would make every one of them fail to

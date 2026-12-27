@@ -57,7 +57,7 @@ The CLI emits CI-friendly exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | All scenarios pass |
-| 1 | One or more scenarios failed (critical issues or critical step failures), or the network guard refused an address a page asked for |
+| 1 | One or more scenarios failed (critical issues or critical step failures), the network guard refused an address a page asked for, or planned units did not run |
 | 2 | All scenarios passed but with warn-level issues |
 | 3 | Quality-gate regression: overall score below `--min-score` (no hard failure) |
 
@@ -65,6 +65,11 @@ The network guard refuses private and local addresses that your config and
 scenarios do not name. The terminal and the report list each one with the
 `PIXELCHECK_ALLOW_HOSTS` entry that opens it; set that variable on the job, or
 pass `--no-guard` to run without the guard.
+
+A run whose budget is spent starts no more units. It exits 1 also when every
+unit that ran passed, since the others were not checked. The terminal and the
+reports say how many and why, `audit.json` names them in `not_run`, and
+`junit.xml` lists each as skipped.
 
 A hard scenario failure (1) takes precedence over a gate regression (3), which
 takes precedence over warnings (2). Code 3 lets CI distinguish a score
@@ -114,8 +119,9 @@ with one persona and read the cost in the terminal or in `audit.json`, then
 multiply by the number of units.
 
 `budget_usd` in `config.yaml` (default 3) or `--budget` keeps new units from
-starting once a run has spent that much. `AUDIT_COST_MAX_RUN_USD` (default 5)
-and `AUDIT_COST_MAX_DAILY_USD` (default 50) stop the model calls themselves.
+starting once a run has spent that much. If that leaves units out, the run
+exits 1. `AUDIT_COST_MAX_RUN_USD` (default 5) and `AUDIT_COST_MAX_DAILY_USD`
+(default 50) stop the model calls themselves.
 
 ## Slack / Telegram notifications
 
@@ -140,5 +146,5 @@ To run a failing unit again on your machine, use its scenario and persona:
 | The run stops with "Stagehand not installed" | A scenario has a natural-language step (`act`, `extract`, `observe`), and the optional component is not on the runner. Add `npx pixelcheck install agent` before the run |
 | OAuth scenarios fail with "captcha" | Google challenged the test account; rotate or rerun later |
 | Localization scenario reports false English mixins | Brand names like your product name should be in the critic's exempt list — verify the prompt template |
-| Budget exhausted before all units run | Increase `--budget` or use `--scenario` to filter |
+| The run says that planned units did not run | The budget was spent before they could start. Increase `--budget` or use `--scenario` to filter |
 | Same scenario flaky across runs | Increase `retry` on the unstable step, or add `wait_for` before it |

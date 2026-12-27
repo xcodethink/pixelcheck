@@ -613,6 +613,21 @@ describe("runCritic — user prompt", () => {
     );
     expect(req.userPrompt).toMatch(/Return JSON only\.$/);
   });
+
+  it("asks for the given dimensions instead of the scenario's", async () => {
+    llmMock.next.value = { text: "{}", inputTokens: 0, outputTokens: 0, costUsd: 0 };
+    await runCritic({
+      model: "x",
+      persona: basePersona(),
+      scenario: baseScenario({ scoring_dimensions: ["completion", "localization"] }),
+      instruction: "i",
+      dimensions: ["payment_flow_clarity"],
+      imageBuffers: [await makePngBytes()],
+      stepId: "s",
+    });
+    const req = llmMock.captures.lastReq as { userPrompt: string };
+    expect(req.userPrompt).toMatch(/on these dimensions: payment_flow_clarity\n/);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────

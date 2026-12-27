@@ -344,6 +344,11 @@ lists what changes, first of all that steps in words need
   by a model**, since their scores are not comparable. The history knows them
   by the tag `caller`, so `pixelcheck run --tag caller` is refused. Nothing in
   the history file changed.
+- **A run cut short by its budget exits 1.** When the budget was spent, the
+  units left over did not run, and the run still exited 0 if the others had
+  passed. The terminal, `summary.md`, both HTML reports and the Slack and
+  Telegram notices now say how many units did not run and why, `junit.xml`
+  lists them as skipped, and `audit.json` names them in `not_run`.
 - **`pixelcheck run`, `explore` and `benchmark` have the network guard on.**
   A page cannot reach a private or local address that the config, the
   scenario or the command line does not name, by a redirect, a frame, an
@@ -574,8 +579,18 @@ lists what changes, first of all that steps in words need
   probably meant, or the personas each scenario applies to, a command that
   works and the line to add. Such an id next to others that do exist is a
   warning. A run in which no unit ran no longer exits 0.
+- **A folder that `--personas` names has to be there.** `run` and `benchmark`
+  went on with the built-in personas only and said nothing. They now name the
+  folder and exit 1. Next to `--project` the option was ignored; it is now
+  used in place of the project's `personas/`. Without the option, a project
+  needs no such folder, as before.
 - **An unknown command is called that.** `pixelcheck doktor` reported "too many
   arguments for 'run'"; it now asks whether you meant `doctor`.
+- **The `pixelcheck init` wizard uses every answer piped into it.** It took the
+  first line, lost the others, wrote nothing and exited 0. It now takes one
+  line for each question; an empty line means the default. When the input ends
+  before the last question, and on Ctrl+C, it says which answer is missing,
+  writes nothing and exits 1.
 - **`pixelcheck init` and `doctor` say what they did.** The wizard names both
   scenario files it writes. Its closing check starts no browser, says so, and
   no longer calls the MCP tools ready. In the folder above a project,
@@ -594,6 +609,19 @@ lists what changes, first of all that steps in words need
   for a status that does not exist. They no longer pass. A screenshot that
   could not be compared with its baseline is a warning of the run. The
   `error` a `custom` step returns is in the report.
+- **Three settings of a check had no effect, and now have.** `exclude` of
+  `assert_a11y` leaves out the elements it names. `timeout` of `assert_dom` is
+  how long the check waits for all it expects before it fails. `dimensions` of
+  `assert_visual` is what the critic scores in that step, in place of the
+  scenario's `scoring_dimensions`; how scores are worked out is as before.
+  `timeout` on a step that does not read it is a warning. See
+  [MIGRATION.md](MIGRATION.md#scenarios-and-personas).
+- **Templates such as `${persona.locale}` are filled in every step.** In
+  `wait_for`, `assert_dom`, the `exclude` of `assert_a11y`, `selector_hint`,
+  the `label` of a screenshot and the `inputs` of a `custom` step they were
+  taken as written, so a check waited for the words `${persona.locale}`. The
+  value of a password or an environment variable is not repeated in a step's
+  error, output or log line; its name is there instead, as `%NAME%`.
 - **A `custom` step finds its file.** A relative `handler` was looked up in
   PixelCheck's own folder, so the example in the guide could not work. It is
   now seen from the folder of the scenario file. An absolute path works on

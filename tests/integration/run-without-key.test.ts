@@ -109,6 +109,17 @@ describe("pixelcheck run without an API key", () => {
     expect(out).not.toContain("not evaluated");
   }, 90_000);
 
+  it("exits 1 when the budget left units out, though every unit that ran passed", async () => {
+    const both = ["--scenario", "functional", "--scenario", "own-code", "--allow-custom-handlers"];
+    const cut = await run(...both, "--budget", "0", "-j", "1");
+    expect(cut.code, cut.out).toBe(1);
+    expect(cut.out).toContain("PASS 1  WARN 0  FAIL 0");
+    expect(cut.out).toContain("1 of 2 planned unit(s) did not run. The budget of $0 was spent, so no new unit started. Raise --budget");
+    const whole = await run(...both);
+    expect(whole.code, whole.out).toBe(0);
+    expect(whole.out).not.toContain("did not run");
+  }, 120_000);
+
   it("does not call --min-score met when nothing gives a score", async () => {
     const { code, out } = await run("--scenario", "functional", "--min-score", "7");
     expect(code, out).toBe(3);
