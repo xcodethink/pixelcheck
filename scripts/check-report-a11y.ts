@@ -26,9 +26,13 @@
  * covers a third of what it appears to.
  *
  * What this still does not cover, so the number is not read as more than it
- * is: axe sees the DOM as rendered. The SPA explorer has filters and expandable
- * rows whose states are never entered here, and no report is checked after a
- * theme toggle. A clean run means the initial render of three reports is clean.
+ * is: axe sees the DOM as rendered. The filters of the SPA explorer are never
+ * used here, and no report is checked after a theme toggle. A clean run means
+ * the initial render of three reports is clean.
+ *
+ * axe also cannot tell that something opens by mouse only: a unit of the
+ * explorer did, on a plain element with a click handler, and passed. So the
+ * keys are pressed here.
  *
  * Exits 0 (no violations) / 1 (violations found).
  */
@@ -36,7 +40,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { renderTrendsHtml } from "../src/core/reporter-trends.js";
 import { writeHtmlReport } from "../src/core/reporter.js";
 import { writeSpaReport } from "../src/core/reporter-spa.js";
@@ -139,6 +143,21 @@ async function buildPages(dir: string): Promise<Array<{ name: string; file: stri
   return pages;
 }
 
+/** What is wrong with opening and closing a unit of the explorer by keyboard; empty when nothing is. */
+async function keyboardProblems(page: Page): Promise<string[]> {
+  const problems: string[] = [];
+  await page.getByRole("button", { name: "Collapse" }).click();
+  const unit = page.getByRole("button", { name: "Signup × US Desktop" });
+  const body = page.locator(".unit-body").first();
+  for (const [key, open] of [["Enter", true], ["Space", false], ["Enter", true]] as const) {
+    await unit.focus({ timeout: 5_000 });
+    await page.keyboard.press(key);
+    if ((await body.isVisible()) !== open) problems.push(`${key} did not ${open ? "open" : "close"} a unit`);
+    if ((await unit.getAttribute("aria-expanded")) !== String(open)) problems.push(`after ${key}, aria-expanded is not ${open}`);
+  }
+  return problems;
+}
+
 async function main(): Promise<void> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pixelcheck-a11y-"));
   const axeSource = fs.readFileSync(
@@ -179,6 +198,11 @@ async function main(): Promise<void> {
             );
           }
         }
+      }
+      if (name.startsWith("audit explorer")) {
+        const problems = await keyboardProblems(page);
+        total += problems.length;
+        for (const problem of problems) process.stderr.write(`  [keyboard] ${problem}\n`);
       }
       await page.close();
     }

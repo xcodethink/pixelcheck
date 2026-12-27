@@ -713,6 +713,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The package's files no longer end with a comment that names a source map.
   The maps were never in the package, so debuggers and error trackers looked
   for 298 files that do not exist.
+- **A unit of the interactive report opens by keyboard.** Its heading reacted
+  to the mouse only, and a screen reader was not told that it opens.
 
 ### Security
 
