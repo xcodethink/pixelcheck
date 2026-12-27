@@ -27,7 +27,9 @@ vi.mock("../src/core/stagehand-wrapper.js", () => ({
   }),
 }));
 
+import { renderExplainText, runExplain } from "../src/commands/explain.js";
 import { renderJunitXml } from "../src/core/ci-reporters.js";
+import { renderPdfHtml } from "../src/core/reporter-pdf.js";
 import { writeHtmlReport, writeMarkdownSummary } from "../src/core/reporter.js";
 import { AuditRunSchema } from "../src/core/result-schema.js";
 import { runAudit } from "../src/core/runner.js";
@@ -88,6 +90,8 @@ describe("the budget of a run", () => {
     expect(AuditRunSchema.parse(audit).not_run).toEqual([unit("c"), unit("d")]);
     expect(fs.readFileSync(writeMarkdownSummary(audit, folder), "utf8")).toContain(`\n2 of 4 planned unit(s) did not run. ${why}\n`);
     expect(fs.readFileSync(writeHtmlReport(audit, folder), "utf8")).toContain(`2 of 4 planned unit(s) did not run; the counts above cover the 2 that did. ${why}`);
+    expect(renderExplainText(runExplain(undefined, audit))).toContain(`2 of 4 planned unit(s) did not run. ${why}`);
+    expect(renderPdfHtml(audit)).toContain("<tr><td>Planned, did not run</td><td>2</td></tr>");
     const junit = renderJunitXml(audit);
     expect(junit).toContain('<testsuites name="t" tests="4" failures="0" skipped="2" errors="0"');
     expect(junit).toContain(
@@ -106,6 +110,8 @@ describe("the budget of a run", () => {
     const audit = await run(["a", "b"], { config: 5 });
     expect(audit).not.toHaveProperty("not_run");
     expect(renderJunitXml(audit)).not.toContain("skipped");
+    expect(renderPdfHtml(audit)).not.toContain("did not run");
+    expect(runExplain(undefined, audit)).not.toHaveProperty("not_run");
     expect(fs.readFileSync(writeMarkdownSummary(audit, folder), "utf8")).not.toContain("did not run");
   });
 

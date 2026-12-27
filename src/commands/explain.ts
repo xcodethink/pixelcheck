@@ -22,6 +22,7 @@ import * as path from "node:path";
 import type { AuditRun, Issue } from "../core/types.js";
 import { WCAG_CATALOG, wcagHelpUrl, type WcagSuccessCriterion } from "../core/wcag.js";
 import { t, type Locale } from "../core/i18n.js";
+import { notRun } from "../core/not-run.js";
 import { pixelcheckHome } from "../core/home-dir.js";
 import { stepProblems, type StepProblem } from "../core/step-problems.js";
 
@@ -67,6 +68,8 @@ export interface ExplainResult {
   matched_issues: ExplainedIssue[];
   related_issues: ExplainedIssue[];
   total_issues_in_report: number;
+  /** How many of the planned units did not run, and why. Left out when all of them ran. */
+  not_run?: string;
   /** The steps that kept a unit from passing without leaving an issue. */
   failed_steps: Array<Omit<StepProblem, "text"> & { scenario_id: string; persona_id: string }>;
 }
@@ -343,8 +346,11 @@ export function runExplain(query: string | undefined, audit: AuditRun): ExplainR
     }
   }
 
+  // A file given with --report may be cut down to its results.
+  const left = audit.summary ? notRun(audit) : undefined;
   return {
     run_id: audit.run_id,
+    ...(left ? { not_run: `${left.count}. ${left.why}` } : {}),
     query: query ?? null,
     matched_issues: matched,
     related_issues: related,
@@ -376,6 +382,7 @@ export function renderExplainText(result: ExplainResult, locale: Locale = "en"):
   lines.push(`Run: ${result.run_id}`);
   if (result.query !== null) lines.push(`Query: "${result.query}"`);
   lines.push(`Total issues in report: ${result.total_issues_in_report}`);
+  if (result.not_run) lines.push(result.not_run);
   lines.push("");
 
   const failedSteps = result.failed_steps.map((s) => `  [${s.status.toUpperCase()}] Step "${s.step_id}" (${s.step_type}): ${s.reason}\n    ${s.scenario_id} / ${s.persona_id}`);

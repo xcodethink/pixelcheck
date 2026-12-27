@@ -319,6 +319,8 @@ function coverSection(
   const durationStr = `${(audit.duration_ms / 1000).toFixed(1)} s`;
   const cost = `$${audit.summary.total_cost_usd.toFixed(3)}`;
   const anyScored = averageUnitScore(audit.results).average !== null;
+  // An audit saved by an older version does not say how many were planned.
+  const left = (audit.summary.planned ?? 0) - audit.summary.total;
 
   const logo = logoDataUri
     ? `<img src="${logoDataUri}" alt="logo" style="max-height: 36pt; margin-bottom: 18pt;">`
@@ -342,7 +344,7 @@ function coverSection(
     <div class="summary-card">
       <table>
         <tr><td>${escapeHtml(t("total_scenarios", locale))}</td><td>${audit.summary.total}</td></tr>
-        <tr><td>${escapeHtml(t("pass", locale))}</td><td>${audit.summary.pass}</td></tr>
+${left > 0 ? `        <tr><td>${escapeHtml(t("planned_not_run", locale))}</td><td>${left}</td></tr>\n` : ""}        <tr><td>${escapeHtml(t("pass", locale))}</td><td>${audit.summary.pass}</td></tr>
         <tr><td>${escapeHtml(t("pass_with_issues", locale))}</td><td>${audit.summary.pass_with_issues}</td></tr>
         <tr><td>${escapeHtml(t("fail", locale))}</td><td>${audit.summary.fail}</td></tr>
         <tr><td>${escapeHtml(t("critical_issues", locale))}</td><td>${audit.summary.critical_issues}</td></tr>
