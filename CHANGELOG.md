@@ -325,6 +325,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by a model**, since their scores are not comparable. The history knows them
   by the tag `caller`, so `pixelcheck run --tag caller` is refused. Nothing in
   the history file changed.
+- **A run cut short by its budget exits 1.** When the budget was spent, the
+  units left over did not run, and the run still exited 0 if the others had
+  passed. The terminal, `summary.md`, both HTML reports and the Slack and
+  Telegram notices now say how many units did not run and why, `junit.xml`
+  lists them as skipped, and `audit.json` names them in `not_run`.
 - **`pixelcheck run`, `explore` and `benchmark` have the network guard on.**
   A page cannot reach a private or local address that the config, the
   scenario or the command line does not name, by a redirect, a frame, an

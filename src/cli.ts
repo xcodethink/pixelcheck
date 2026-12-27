@@ -11,6 +11,7 @@ import { ScenarioSchema, type NetworkGuardSummary } from "./core/types.js";
 import { loadProjectPersonas, personaCount, resolveBundledPersonasDir } from "./core/persona.js";
 import { loadScenarios, fillMatrixStartUrls } from "./core/scenario.js";
 import { selectUnits } from "./core/run-selection.js";
+import { notRun } from "./core/not-run.js";
 import { runAudit } from "./core/runner.js";
 import { checkedTag } from "./core/run-dir.js";
 import {
@@ -1814,6 +1815,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
   });
 
   const warnings = [...loadWarnings, ...runWarnings];
+  const left = notRun(audit);
 
   // Persist reports
   const reportsDir = path.resolve(opts.out);
@@ -1861,7 +1863,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
     writeMarkdownSummary(audit, runDir),
   );
   const spaPath = tryWrite("audit-explorer.html", () =>
-    writeSpaReport(audit, runDir, { warnings }),
+    writeSpaReport(audit, runDir, { warnings: [...warnings, ...(left ? [`${left.count}. ${left.why}`] : [])] }),
   );
   for (const w of runWarnings) console.warn(chalk.yellow(`[WARNING] ${w}`));
 
@@ -1958,35 +1960,12 @@ async function runCommand(opts: RunOpts): Promise<void> {
   reportEnvironmentFailures(audit);
   printNetworkGuard(audit.network_guard);
 
-  // Say when the run covered less of the matrix than it planned to.
-  //
-  // Units skipped for budget, or dropped because their persona was missing,
-  // return from the runner without pushing a result — so `summary.total` is
-  // the executed count, not the planned one. A three-unit matrix truncated
-  // after the first reports `total: 1` and "FAIL 1", which is indistinguishable
-  // from a one-unit matrix that ran to completion. Had that unit passed, it
-  // would have read as a clean audit of the whole matrix.
-  //
-  // Measured: matrix of 3, --budget 0.02, -j 1 → 2 "unit skipped" events, and
-  // nothing in the summary or the JSON report mentioning them.
-  // Prefer what the run recorded over what this process happens to hold.
-  // They agree here, but `summary.planned` is what a consumer reading
-  // audit.json sees, and the two must not be able to disagree unnoticed.
-  const planned = audit.summary.planned ?? matrix.length;
-  const executed = audit.results.length;
-  if (executed < planned) {
+  // The counts above are of the units that ran. A run cut short in which
+  // those passed would otherwise read as a clean audit of the whole matrix.
+  if (left) {
     console.log("");
-    console.log(
-      chalk.yellow(
-        `  ${planned - executed} of ${planned} planned unit(s) did not run.`,
-      ),
-    );
-    console.log(
-      chalk.gray(
-        "    The counts above cover the " +
-          `${executed} that did. Common cause: the budget cap stopped new units.`,
-      ),
-    );
+    console.log(chalk.red(`  ${left.count}. ${left.why}`));
+    console.log(chalk.gray(`    The counts above cover the ${audit.results.length} that did.`));
   }
 
   // A unit that should have scores and has none was never evaluated, and must
@@ -2070,7 +2049,8 @@ async function runCommand(opts: RunOpts): Promise<void> {
   // Exit-code contract (documented for CI):
   //   0 = clean pass
   //   1 = one or more scenarios FAILED (functional break) — most severe;
-  //       or the network guard refused an address a page asked for
+  //       or the network guard refused an address a page asked for;
+  //       or the budget kept units of the plan from starting
   //   2 = passed with warnings (non-critical issues)
   //   3 = quality-gate regression: overall score below --min-score
   // Distinct codes let CI tell a score regression apart from a functional
@@ -2086,6 +2066,7 @@ async function runCommand(opts: RunOpts): Promise<void> {
   // What the guard refused is missing from the pages, so the verdict covers
   // less than it says.
   if (guardRefusedSomething(audit.network_guard)) process.exit(1);
+  if (left) process.exit(1);
   if (audit.summary.fail > 0) process.exit(1);
 
   if (opts.minScore !== undefined && gateScore.average === null) {

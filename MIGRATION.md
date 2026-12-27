@@ -95,6 +95,11 @@ do but update and restart the client. What follows matters if you
 - **`pixelcheck run` exits with 0 when functional scenarios pass.** A run
   without any step that gives a score exited with 1 also when every step had
   passed. A job that expected 1 there sees 0 now.
+- **`pixelcheck run` exits with 1 when planned units did not run**: when there
+  was nothing to run, and also when the budget was spent before every unit
+  had started, even if the units that ran passed. A job that relied on 0
+  there has to raise `--budget` (or `budget_usd`), or choose fewer units with
+  `--scenario` or `--persona`.
 - **`pixelcheck doctor` exits with 0 without an API key.** A missing key was a
   failure before. A script that used the exit code to look for the key has to
   look at the variable itself.

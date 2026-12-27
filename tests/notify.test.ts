@@ -70,6 +70,15 @@ describe("notifySlack", () => {
     expect(body.text).toMatch(/Total cost.*1\.234/);
   });
 
+  it("does not say [PASS] for a run that left units out", async () => {
+    process.env.SLACK_WEBHOOK = "https://hooks.slack.com/services/bbb";
+    (global.fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({});
+    await notifySlack(makeAudit({ planned: 3, total: 1, pass: 1, pass_with_issues: 0, fail: 0 }));
+    const [, init] = (global.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    const { text } = JSON.parse((init as RequestInit).body as string);
+    expect(text).toMatch(/^\[FAIL\][^]*Fail: 0\n2 of 3 planned unit\(s\) did not run\. A unit is skipped when/);
+  });
+
   it("uses [WARN] tag when there are pass_with_issues but no fails", async () => {
     process.env.SLACK_WEBHOOK = "https://hooks.slack.com/services/bbb";
     (global.fetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({});

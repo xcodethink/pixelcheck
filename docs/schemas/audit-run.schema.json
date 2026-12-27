@@ -374,6 +374,37 @@
             "additionalProperties": false
           }
         },
+        "not_run": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scenario_id": {
+                "type": "string"
+              },
+              "scenario_name": {
+                "type": "string"
+              },
+              "persona_id": {
+                "type": "string"
+              },
+              "persona_display_name": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "scenario_id",
+              "scenario_name",
+              "persona_id",
+              "persona_display_name",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
         "summary": {
           "type": "object",
           "properties": {

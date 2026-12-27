@@ -569,6 +569,8 @@ export interface AuditRun {
   finished_at: string;
   duration_ms: number;
   results: ScenarioRunResult[];
+  /** The planned units that did not run, and why. Absent when all did. */
+  not_run?: UnitNotRun[];
   summary: {
     /** Units the matrix asked for. `total` is how many produced a result. */
     planned: number;
@@ -591,6 +593,16 @@ export interface AuditRun {
   judged_by?: "caller" | "model";
   /** Patterns the reporter should redact from output */
   redact_patterns?: string[];
+}
+
+/** A unit the run planned and did not start. */
+export interface UnitNotRun {
+  scenario_id: string;
+  scenario_name: string;
+  persona_id: string;
+  persona_display_name: string;
+  /** One or more sentences, for a person. */
+  reason: string;
 }
 
 /** What the network guard did in a run. */

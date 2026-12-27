@@ -16,6 +16,7 @@ import type {
   StepResult,
   Issue,
   DimensionScore,
+  UnitNotRun,
 } from "./types.js";
 import { createStagehandWrapper } from "./stagehand-wrapper.js";
 import { agentNeed, requireAgentFor } from "./needs-agent.js";
@@ -52,6 +53,7 @@ import { pageAbandoned } from "./abandoned-pages.js";
 import { uniqueIssues } from "./unique-issues.js";
 import { checkedTag, claimRunDir, runStamp } from "./run-dir.js";
 import { overallScore, runSummary, unitStatus } from "./unit-result.js";
+import { budgetSpent } from "./not-run.js";
 import { AgentEventBus, attachConsoleLogger } from "../agent/events.js";
 import { ObserverServer } from "../observer/server.js";
 import { redactEvent } from "../observer/redact-event.js";
@@ -228,6 +230,11 @@ async function runAuditInner(
   }
   const totalCost = { value: 0 };
   let stoppedForBudget = false;
+  const notRun: UnitNotRun[] = [];
+  const leaveOut = (scenario: Scenario, personaId: string, reason: string): void => {
+    const persona_display_name = opts.personas.get(personaId)?.display_name ?? personaId;
+    notRun.push({ scenario_id: scenario.id, scenario_name: scenario.name, persona_id: personaId, persona_display_name, reason });
+  };
 
   const tasks = opts.matrix.map(({ scenario, personaId }) =>
     limit(async () => {
@@ -236,6 +243,7 @@ async function runAuditInner(
           { scenarioId: scenario.id, personaId, reason: "budget_exceeded" },
           `unit skipped`,
         );
+        leaveOut(scenario, personaId, budgetSpent(budget));
         return;
       }
       const persona = opts.personas.get(personaId);
@@ -244,6 +252,7 @@ async function runAuditInner(
           { scenarioId: scenario.id, personaId },
           `persona not found for scenario`,
         );
+        leaveOut(scenario, personaId, `No persona has the id "${personaId}".`);
         return;
       }
       const origin = originOf(opts.config.base_url);
@@ -326,6 +335,7 @@ async function runAuditInner(
     finished_at: finishedAt,
     duration_ms: Date.now() - startMs,
     results,
+    ...(notRun.length > 0 && { not_run: notRun }),
     summary,
     config: opts.config,
   };
