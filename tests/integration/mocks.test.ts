@@ -41,6 +41,13 @@ const ASKS = (address: string): string => `<!doctype html><title>Asks</title><h1
 fetch(${JSON.stringify(address)}).then((r) => r.text()).catch(() => "nothing").then((t) => { document.querySelector("h1").textContent = "Answer: " + t; });
 </script>`;
 
+/** Made of a page, a script, a style sheet, a worker and data. */
+const MADE_OF = `<!doctype html><title>Account</title><link rel="stylesheet" href="/own.css"><h1 id="data">Loading…</h1><p id="worker"></p><p id="script"></p>
+<script src="/own.js"></script><script>
+fetch("/api/orders").then((r) => r.text()).then((t) => { document.getElementById("data").textContent = "Orders: " + t; });
+new Worker("/own-worker.js").onmessage = (e) => { document.getElementById("worker").textContent = "Worker: " + e.data; };
+</script>`;
+
 const METADATA = "http://169.254.169.254/latest/meta-data/";
 
 /** Asks for /api/orders when it starts, as one that fills its store does, and answers it out of its own store from then on. */
@@ -70,6 +77,10 @@ beforeAll(async () => {
     if (pathname === "/leads-away") return page(`<title>Leads away</title><a id="link" href="${elsewhere()}">Go</a> <a id="moved" href="/moved">Go</a> <button onclick="window.open('${elsewhere()}')">Go</button>`);
     if (pathname === "/asks-metadata") return page(ASKS(METADATA));
     if (pathname === "/asks-moved") return page(ASKS("/api/moved"));
+    if (pathname === "/account") return page(MADE_OF);
+    if (pathname === "/own.css") return void res.setHeader("content-type", "text/css").end("h1 { color: rgb(1, 2, 3) }");
+    if (pathname === "/own.js") return void res.setHeader("content-type", "text/javascript").end('document.getElementById("script").textContent = "Script: real";');
+    if (pathname === "/own-worker.js") return void res.setHeader("content-type", "text/javascript").end('postMessage("real");');
     if (pathname.startsWith("/api/")) return void res.end(`real ${pathname}`);
     res.writeHead(404).end();
   });
@@ -275,6 +286,35 @@ describe("a session", () => {
     expect(cleared.json.mocks).toBeUndefined();
     expect(said(cleared, "Simulated:")).toBeUndefined();
     expect(reached("/api/orders")).toBe(1);
+  }, 120_000);
+
+  it("with a saved sign-in takes made-up data, and no made-up page, script, style sheet or worker, which could read the sign-in", async () => {
+    const js = (text: string) => ({ body: text, headers: { "content-type": "text/javascript" } });
+    const mocks = [
+      { url: "**/account", body: "<title>Made up</title>" },
+      { url: "**/own.js", ...js('document.getElementById("script").textContent = "Script: made up";') },
+      { url: "**/own-worker.js", ...js('postMessage("made up");') },
+      { url: "**/own.css", body: "h1::after { content: 'made up' }", headers: { "content-type": "text/css" } },
+      { url: "**/api/orders", json: [7] },
+    ];
+    const call = { url: `${origin}/account`, wait_for: "text=Worker:", mocks };
+    const saved = await server.call("see", { ...call, session: "rules", profile: "buyer", sites: [new URL(origin).host] });
+    expect(saved.json).toMatchObject({ status: "ok", title: expect.stringContaining(">>>Account<<<") });
+    for (const text of ["Orders: [7]", "Script: real", "Worker: real"]) expect(shown(saved)).toContain(text);
+    expect(saved.json.mocks.used).toEqual([{ rule: "**/api/orders → 200", method: "GET", count: 1 }]);
+    expect(saved.json.mocks.withheld.sort()).toEqual(["**/account → 200", "**/own-worker.js → 200", "**/own.css → 200", "**/own.js → 200"]);
+    expect(said(saved, "Simulated:")).toContain("with a saved sign-in, pages, scripts and style sheets come from the site only");
+    expect(problems("see", saved.json)).toBeUndefined();
+    // An answer without content is nothing the page could run.
+    const failing = await server.call("see", { session: "rules", url: `${origin}/account`, wait_for: "text=Worker:", mocks: [{ url: "**/own.js", status: 500 }] });
+    expect(shown(failing)).not.toContain("Script:");
+    expect(failing.json.mocks).not.toHaveProperty("withheld");
+    await server.call("session", { action: "close" });
+
+    // Without one, all of them are made up.
+    const free = await server.call("see", { ...call, mocks: mocks.slice(1), session: "rules" });
+    for (const text of ["Script: made up", "Worker: made up"]) expect(shown(free)).toContain(text);
+    expect(free.json.mocks).not.toHaveProperty("withheld");
   }, 120_000);
 
   it("stays offline until a call says otherwise", async () => {

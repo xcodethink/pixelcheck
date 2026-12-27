@@ -388,6 +388,12 @@
               "items": {
                 "type": "string"
               }
+            },
+            "withheld": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [

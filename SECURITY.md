@@ -186,6 +186,10 @@ run them.
   it, and use the sign-in. Use test accounts, leave the folder out of backups
   and cloud sync, and delete a profile you no longer need with the action
   `forget` of the MCP tool `session`.
+- **`mocks` cannot put a script into a signed-in site.** In a session with a
+  `profile`, a rule gives data, images and failures, but no page, script or
+  style sheet. A site that writes its data into the page as HTML can still be
+  given a script that way.
 - **`fill_secret` types a password the AI does not see.** It is in the password
   store of your system, or in 1Password. PixelCheck types it only on the site
   you added it for, down to protocol and port, and only in a password, code or

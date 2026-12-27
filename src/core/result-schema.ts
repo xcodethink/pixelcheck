@@ -1098,6 +1098,7 @@ export const MocksReportSchema = z.object({
   used: z.array(z.object({ rule: z.string(), method: z.string(), count: z.number().int().positive() })),
   /** The rules that answered nothing in this call. */
   unused: z.array(z.string()),
+  withheld: z.array(z.string()).optional(),
 });
 
 /** Added in 3.0.0. Set when the browser had no network connection at the end of the call. */

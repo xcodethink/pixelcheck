@@ -17,7 +17,7 @@ import type { BrowserContext, Cookie, Page } from "playwright";
 import { CallCancelledError, runInCallScope, settlesWithin } from "../call-scope.js";
 import { deleteAtExit, keepAtExit } from "../delete-at-exit.js";
 import { getLogger } from "../logger.js";
-import { takeSimulation } from "../mocks.js";
+import { keepSiteCode, takeSimulation } from "../mocks.js";
 import { followPage, passOverRefusedSite, untoldRefusals } from "../net-guard/navigation.js";
 import { PageNotAnsweringError, withinReadLimit } from "../page-read-limit.js";
 import { resizePage } from "../page-screen.js";
@@ -238,6 +238,7 @@ export class BrowserSession {
     if (this.over) throw new CallCancelledError("the session was closed while it opened");
     const { context } = browser;
     registerGuard(context, guard);
+    if (this.settings.profile !== undefined) keepSiteCode(context);
     if (cookies.length > 0) await context.addCookies(cookies);
     this.login?.begin(await context.cookies());
     await Promise.all(context.pages().map((page) => this.follow(page)));

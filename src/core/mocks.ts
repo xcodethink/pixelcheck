@@ -258,14 +258,21 @@ interface Simulation {
   hadRules?: true;
   /** There can be none from now on. */
   refused?: true;
+  /** The browser has a saved sign-in, see {@link keepSiteCode}. */
+  signedIn?: true;
+  /** Rules that would have answered with such code, since the last reply. */
+  withheld: Set<Rule>;
 }
+
+/** What a page runs or is made of. `other` has the scripts of workers. */
+const SITE_CODE = new Set(["document", "script", "stylesheet", "other"]);
 
 const simulations = new WeakMap<BrowserContext, Simulation>();
 const answered = new WeakSet<Request>();
 
 function simulationOf(context: BrowserContext): Simulation {
   let sim = simulations.get(context);
-  if (!sim) simulations.set(context, (sim = { rules: [], given: [], offline: false, speeds: new Map(), reported: new Set() }));
+  if (!sim) simulations.set(context, (sim = { rules: [], given: [], offline: false, speeds: new Map(), reported: new Set(), withheld: new Set() }));
   return sim;
 }
 
@@ -292,6 +299,15 @@ export function refuseMocks(context: BrowserContext): void {
   simulationOf(context).refused = true;
 }
 
+/**
+ * From now on no rule gives a page, script or style sheet of its own making
+ * in `context`. It has a saved sign-in: a script that a rule puts into the
+ * signed-in site could read that and send it anywhere, which no tool can.
+ */
+export function keepSiteCode(context: BrowserContext): void {
+  simulationOf(context).signedIn = true;
+}
+
 /** Use these rules in `context`, in every tab, in place of those it had. */
 export async function setMocks(context: BrowserContext, { rules }: CheckedMocks): Promise<void> {
   const moved = browserNameOf({ context: () => context }) === "webkit" ? rules.findIndex((r) => Math.floor((r.response?.status ?? 0) / 100) === 3) : -1;
@@ -313,6 +329,7 @@ export async function setMocks(context: BrowserContext, { rules }: CheckedMocks)
   }
   sim.rules = rules;
   sim.given = [];
+  sim.withheld.clear();
   if (rules.length === 0) {
     const { remove } = sim;
     sim.remove = undefined;
@@ -339,6 +356,10 @@ async function answer(route: Route, sim: Simulation): Promise<void> {
   const rule = sim.rules.find((r) => (r.method === undefined || r.method === method) && r.matches(url));
   try {
     if (!rule) return await route.fallback();
+    if (sim.signedIn && rule.response?.body?.length && SITE_CODE.has(request.resourceType())) {
+      sim.withheld.add(rule);
+      return await route.fallback();
+    }
     if (!sim.offline) {
       answered.add(request);
       count(sim, rule, method);
@@ -458,6 +479,8 @@ export interface MocksReport {
   used: Array<{ rule: string; method: string; count: number }>;
   /** The rules that answered nothing. */
   unused: string[];
+  /** The rules that a page, script or style sheet matched, which only the site gives in a browser with a saved sign-in. */
+  withheld?: string[];
 }
 
 export interface SimulationReport {
@@ -472,6 +495,8 @@ export function takeSimulation(context: BrowserContext): SimulationReport {
   if (!sim) return {};
   const { given, rules } = sim;
   sim.given = [];
+  const withheld = [...sim.withheld].map((r) => r.text);
+  sim.withheld.clear();
   const used = new Set(given.map((g) => g.rule));
   return {
     ...(rules.length > 0
@@ -480,6 +505,7 @@ export function takeSimulation(context: BrowserContext): SimulationReport {
             active: rules.map((r) => r.text),
             used: rules.flatMap((r) => given.filter((g) => g.rule === r).map(({ method, count: n }) => ({ rule: r.text, method, count: n }))),
             unused: rules.filter((r) => !used.has(r)).map((r) => r.text),
+            ...(withheld.length > 0 ? { withheld } : {}),
           },
         }
       : {}),
@@ -495,6 +521,11 @@ export function simulationText({ mocks, offline }: SimulationReport, { inSession
     const answers = mocks.used.map(({ rule, method, count: n }) => `${rule.startsWith(`${method} `) ? "" : `${method} `}${rule} ${times(n)}`);
     lines.push(`Simulated: ${answers.join("; ") || "nothing"}.`);
     if (mocks.unused.length > 0) lines.push(`Not used: ${mocks.unused.join("; ")}.`);
+    if (mocks.withheld) {
+      lines.push(
+        `The site answered itself, not ${mocks.withheld.join("; ")}: with a saved sign-in, pages, scripts and style sheets come from the site only. Use a session without \`profile\` for that.`,
+      );
+    }
     lines.push(
       "PixelCheck gave these answers, not the server. Service workers are off while there are rules." +
         (inSession ? " The rules stay in this session until a call passes other `mocks`, or [] for none." : ""),

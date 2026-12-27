@@ -87,6 +87,8 @@ lists what changes, first of all that steps in words need
   step in `act`, cut the network. Every reply lists the rules in use, those
   that answered, and those that were not needed. Other tools and scenario
   files refuse both, since their reports are about the real site.
+  In a session with a saved sign-in, a rule can give data, images and
+  failures; pages, scripts and style sheets still come from the site.
 - **`act` can save what it did as a Playwright test.** `save_test` with a
   `file` and a `name` writes the steps to the project when all of them
   worked, as code a person would write, with two checks at the end: the

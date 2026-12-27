@@ -1292,6 +1292,7 @@ A call takes up to 20 rules, and the first one that matches a request answers it
 ```
 
 - **In a session**, rules stay until a call gives others, or `"mocks": []` for none, and the browser stays offline until a call passes `offline: false`. Every reply lists the rules in use, so that you do not take made-up data for real.
+- **With a saved sign-in** (`profile`), pages, scripts and style sheets always come from the site: a made-up script could read the sign-in and send it away. A rule with content for one of them is passed over, and the reply says so (`mocks.withheld`). Data (`fetch`), images and failures are simulated as in any other session.
 - **In the network log** (`diagnostics`), a request that a rule answered has `mocked: true`.
 - **Service workers are off while there are rules**, since they could answer from their own store. Without rules they work as usual, also offline.
 - **Not simulated**: WebSockets, requests of a shared worker, and the address a redirect leads to, which the browser asks the server for. While there are rules, the browser's question whether another site allows a request (CORS preflight) is always answered with yes.
