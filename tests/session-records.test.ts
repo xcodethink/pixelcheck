@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { identityOf, killTree, ownIdentity, type ProcessIdentity } from "../src/core/process-identity.js";
 import { EVICT_AFTER_IDLE_MS, SessionRecords, type SessionRecord } from "../src/core/session/records.js";
+import { running } from "./helpers/processes.js";
 
 const POSIX = process.platform !== "win32";
 const MINUTE = 60_000;
@@ -96,14 +97,8 @@ function write(id: string, changes: Partial<SessionRecord>): string {
 }
 
 const read = (file: string) => JSON.parse(fs.readFileSync(file, "utf-8")) as SessionRecord;
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
+/** One that has ended is not, though its number is in use until Node has collected it. */
+const alive = (pid: number): boolean => running([pid]).length > 0;
 const reserve = (id: string, limit = 6, profile?: string) =>
   records.reserve({ id: `session-${id}`, name: `name-${id}`, profile, idleMs: 30 * MINUTE }, limit);
 
