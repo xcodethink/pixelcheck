@@ -87,6 +87,8 @@ beforeAll(async () => {
   browser = await chromium.launch();
   server = http.createServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    // A page that never gets further than its title.
+    if (_req.url === "/no-body-yet") return void res.write("<!doctype html><title>Coming</title>");
     res.end(_req.url === "/smooth" ? SMOOTH : ENDS);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -96,6 +98,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await browser?.close();
+  server?.closeAllConnections();
   await new Promise<void>((resolve) => server?.close(() => resolve()));
   fs.rmSync(workspace, { recursive: true, force: true });
 });
@@ -264,6 +267,18 @@ describe("scrollForLazyContent", () => {
       await page.close();
     }
   }, 60_000);
+
+  it("ends on a page that has no body yet", async () => {
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+    try {
+      await page.goto(`${origin}/no-body-yet`, { waitUntil: "commit" });
+      await page.waitForFunction(() => document.title === "Coming");
+      expect(await page.evaluate(() => document.body === null)).toBe(true);
+      expect(await scrollForLazyContent(page, { returnTo: "start" })).toBe("reached-end");
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
 
   it("reports a page that closed instead of throwing", async () => {
     const page = await pageWith(ENDS);

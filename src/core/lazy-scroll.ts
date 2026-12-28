@@ -69,9 +69,11 @@ export async function scrollForLazyContent(
               if (moved && waited < stillMaxMs) return;
               settling = false;
             }
+            // A page that is still arriving may have no <body> yet. An error
+            // here would leave the timer running, and the scroll without an end.
             const scrollHeight = Math.max(
-              document.body.scrollHeight,
-              document.documentElement.scrollHeight,
+              document.body?.scrollHeight ?? 0,
+              document.documentElement?.scrollHeight ?? 0,
             );
             // "instant": a page that asks for smooth scrolling would
             // otherwise animate each step, and the count of steps would run

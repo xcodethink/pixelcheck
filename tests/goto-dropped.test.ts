@@ -227,6 +227,48 @@ describe("gotoUnlessDropped", () => {
       await expect(going).rejects.toThrow(/^page\.goto: Timeout 5000ms exceeded\.$/);
     });
 
+    describe("and the browser ends the navigation itself, as Firefox now and then does", () => {
+      const GIVEN_UP = "page.goto: NS_BINDING_ABORTED; maybe frame was detached?\nCall log:\n  - navigating";
+
+      it.each([
+        ["before it is known that the page stays", false],
+        ["after it", true],
+      ])("has the page as it is all the same: %s", async (_when, known) => {
+        const { going, own, stays, goes, end } = halfOpen();
+        const elsewhere = () => goes(EMPTY, ["response", "requestfailed"], { status: 204, error: "NS_BINDING_ABORTED" });
+        if (known) elsewhere();
+        end(new Error(GIVEN_UP));
+        await vi.advanceTimersByTimeAsync(100);
+        if (!known) elsewhere();
+        await stateAfterASecond(going);
+        await expect(going).resolves.toBe(own);
+        expect(stays.mock.calls).toEqual([[expect.stringContaining("the page went on to an address that answered 204 No Content")]]);
+      });
+
+      it("fails in the browser's words, a moment later, when nothing says that the page stays", async () => {
+        const { going, stays, end } = halfOpen();
+        end(new Error(GIVEN_UP));
+        expect(await stateAfterASecond(going)).toBe("still opening");
+        expect(await stateAfterASecond(going)).toBe(GIVEN_UP);
+        expect(stays).not.toHaveBeenCalled();
+      });
+
+      it("fails at once when it was not given up, the wait is for the network, or the page had not begun to open", async () => {
+        const failed = halfOpen();
+        failed.end(new Error("page.goto: NS_ERROR_CONNECTION_REFUSED"));
+        await expect(failed.going).rejects.toThrow("NS_ERROR_CONNECTION_REFUSED");
+
+        const quiet = halfOpen({ waitUntil: "networkidle" });
+        quiet.end(new Error(GIVEN_UP));
+        expect(await stateAfterASecond(quiet.going)).toBe(GIVEN_UP);
+
+        const { page, end } = openingPage();
+        const opening = gotoUnlessDropped(page, "http://site.example/", undefined, undefined, () => undefined);
+        end(new Error(GIVEN_UP));
+        await expect(opening).rejects.toThrow("NS_BINDING_ABORTED");
+      });
+    });
+
     it("goes on waiting for the page it goes to after that", async () => {
       const { going, goes, stays, events, request, finish } = halfOpen();
       goes(FILE, ["response", "requestfailed", "download"]);

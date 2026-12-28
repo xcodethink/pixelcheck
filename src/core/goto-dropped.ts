@@ -23,6 +23,7 @@ import { STATUS_CODES } from "node:http";
 import type { ConsoleMessage, Download, Page, Request, Response } from "playwright";
 
 import { browserNameOf, isAborted } from "./browser/browser-name.js";
+import { settlesWithin } from "./call-scope.js";
 import { clipText } from "./error-text.js";
 import { removableListeners } from "./removable-listeners.js";
 import { leaveUnfinished } from "./unfinished-page.js";
@@ -30,6 +31,12 @@ import { withoutFragment } from "./without-fragment.js";
 
 /** How long `page.goto` may still end by itself after the page's request failed. */
 const GRACE_MS = 500;
+
+/** How long it may take to be known that a page stays, once `page.goto` has ended: {@link GRACE_MS}, and having the page drawn. */
+const STAY_KNOWN_MS = 2_000;
+
+/** Playwright's words for a navigation that was given up, with what the browser calls that. */
+const GOTO_GIVEN_UP = /^page\.goto: ([^;\n]+?)(?:; maybe frame was detached\?| at \S+)?(?:\n|$)/;
 
 /** What WebKit writes when it does not open the port of an address, which follows. */
 const PORT_REFUSED = /^Not allowed to use restricted network port \d+: (\S+)$/;
@@ -118,9 +125,10 @@ export async function gotoUnlessDropped(
   let answer: { to: Request; status: number } | undefined;
   let file: string | undefined;
   let left: Request | undefined;
+  const shownPage = (): Response | undefined => pages.filter((res) => res.request() !== left).at(-1);
   /** Called when one more of these is known: browsers tell of a download before or after the request for it is given up. */
   const mayStay = (): void => {
-    const shown = pages.filter((res) => res.request() !== left).at(-1);
+    const shown = shownPage();
     if (!onStay || !left || !shown || options?.waitUntil === "networkidle") return;
     const status = answer?.to === left ? answer.status : 0;
     if (NO_CONTENT.has(status)) giveUp(() => (onStay(stayed(status)), stay(shown)));
@@ -170,8 +178,19 @@ export async function gotoUnlessDropped(
     listeners.on("download", onDownload);
   }
   if (browserNameOf(page) === "webkit") listeners.on("console", onConsole);
+  /**
+   * Firefox now and then ends `page.goto` itself, as given up, for a page
+   * that is there and went elsewhere: whether it stays is known only after.
+   */
+  const orStays = async (err: unknown): Promise<never> => {
+    const reason = GOTO_GIVEN_UP.exec(err instanceof Error ? err.message : String(err))?.[1];
+    if (onStay && shownPage() && options?.waitUntil !== "networkidle" && reason !== undefined && isAborted(reason)) {
+      await settlesWithin(ended, STAY_KNOWN_MS);
+    }
+    throw err;
+  };
   try {
-    const opened = page.goto(url, options);
+    const opened = page.goto(url, options).catch(orStays);
     // Left behind when the race is lost: it ends with the page's next
     // navigation or its close, and nobody waits for it.
     opened.catch(() => undefined);
