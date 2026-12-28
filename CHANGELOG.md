@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+
+- Four internal modules that nothing in PixelCheck used: `debug-log`,
+  `min-repro`, `plugin` and `verbosity` in `src/core/`. They were not exported
+  from the package and no command or tool called them. A program that loads
+  one of these files by its path inside `dist/` has to stop doing so.
+
+### Documentation
+
+- The README no longer lists `PIXELCHECK_VERBOSITY`, `PIXELCHECK_DEBUG_LOG` and
+  `--debug-log`. The two variables had no effect, and the flag did not exist.
+  To see more or less, use `LOG_LEVEL`; to keep the log in a file, `LOG_FILE`.
+
 ## [5.0.0] - 2026-12-27 — an AI reviews pages without a key; browsers stay open; tests run and are written; Firefox and WebKit
 
 A major version. What is new, in short:
