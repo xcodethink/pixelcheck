@@ -68,6 +68,30 @@ describe("a visual check whose reply judges nothing", () => {
   });
 });
 
+describe("a visual check the model says the page does not pass", () => {
+  const statusFor = async (passed: boolean | undefined, score: number, severity?: string) => {
+    const issues = severity ? [{ severity, description: "d", recommendation: "r" }] : [];
+    critic.mockResolvedValue({ verdict: { passed }, scores: [{ dimension: "completion", score }], issues, costUsd: 0, raw: {} });
+    return (await executeStep(step({ type: "assert_visual", instruction: "Is it clear?" }), context())).status;
+  };
+
+  it("is a warning at least, however good the scores are", async () => {
+    expect(await statusFor(false, 9)).toBe("warn");
+    expect(await statusFor(false, 9, "low")).toBe("warn");
+  });
+
+  it("still fails where it failed before", async () => {
+    expect(await statusFor(false, 3)).toBe("fail");
+    expect(await statusFor(false, 9, "critical")).toBe("fail");
+  });
+
+  it("changes nothing when it passes, or when the model does not say", async () => {
+    expect(await statusFor(true, 9)).toBe("pass");
+    expect(await statusFor(undefined, 9)).toBe("pass");
+    expect(await statusFor(true, 6)).toBe("warn");
+  });
+});
+
 describe("the dimensions of a visual check", () => {
   const scenario = { id: "s", steps: [], scoring_dimensions: ["completion", "localization"] };
   const asked = async (given: Record<string, unknown>, origin?: "model") => {

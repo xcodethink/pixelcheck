@@ -54,11 +54,27 @@ async function windowsStart(pid: number): Promise<string | null> {
 }
 
 /** Fields of `/proc/<pid>/stat` after the command, which is in brackets and may hold spaces. */
-function linuxStartTicks(pid: number | "self"): string | null {
+function linuxFields(pid: number | "self"): string[] {
   const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf-8");
-  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-  const ticks = fields[19];
+  return stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+}
+
+function linuxStartTicks(pid: number | "self"): string | null {
+  const ticks = linuxFields(pid)[19];
   return ticks !== undefined && /^\d+$/.test(ticks) ? ticks : null;
+}
+
+/**
+ * Whether the process has ended and only its number is left, until its
+ * parent asks how it ended. In a container whose first process never asks,
+ * that is for good.
+ */
+function linuxEnded(pid: number): boolean {
+  try {
+    return /^[ZXx]$/.test(linuxFields(pid)[0]!);
+  } catch {
+    return false;
+  }
 }
 
 let linuxPlace: string | null | undefined;
@@ -154,7 +170,7 @@ export function quickState(identity: ProcessIdentity): "gone" | "in use" | "unkn
     if (boot !== ownBoot) return "gone";
     if (namespace !== ownNamespace) return "unknown";
   }
-  if (!pidInUse(pid)) return "gone";
+  if (!pidInUse(pid) || (process.platform === "linux" && linuxEnded(pid))) return "gone";
   // Linux tells when it started without a program being run.
   const current = process.platform === "linux" ? linuxStart(pid) : null;
   return current !== null && start !== null && sameStart(start, current) === false ? "gone" : "in use";

@@ -494,6 +494,28 @@ describe("runCritic — verdict defaults & optional fields", () => {
     });
     expect(result.verdict.passed).toBe(false);
   });
+
+  describe("when the model says that the page does not pass", () => {
+    const low = { severity: "low", description: "The footer is grey.", recommendation: "Make it darker." };
+    const issuesOf = async (reply: Record<string, unknown>) => {
+      llmMock.next.value = { text: JSON.stringify({ issues: [], scores: [{ dimension: "completion", score: 9, justification: "Fine." }], ...reply }), inputTokens: 0, outputTokens: 0, costUsd: 0 };
+      const { issues } = await runCritic({ model: "x", persona: basePersona(), scenario: baseScenario(), instruction: "i", imageBuffers: [await makePngBytes()], stepId: "s" });
+      return issues.map(({ severity, step_id, description }) => ({ severity, step_id, description }));
+    };
+
+    it("has that as an issue when it named none, whatever the scores", async () => {
+      expect(await issuesOf({ passed: false })).toEqual([
+        { severity: "medium", step_id: "s", description: "The model said that the page does not pass, but named no issue." },
+      ]);
+    });
+
+    it("adds nothing to an issue it named, to a page that passes, or to a reply without a score", async () => {
+      expect(await issuesOf({ passed: false, issues: [low] })).toEqual([{ severity: "low", step_id: "s", description: low.description }]);
+      expect(await issuesOf({ passed: true })).toEqual([]);
+      expect(await issuesOf({})).toEqual([]);
+      expect(await issuesOf({ passed: false, scores: [] })).toEqual([]);
+    });
+  });
 });
 
 // ─────────────────────────────────────────────────────────────

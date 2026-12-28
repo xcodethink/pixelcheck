@@ -47,7 +47,8 @@ function circles(graph: ReadonlyMap<string, readonly string[]>): string[][] {
 }
 
 describe("the source files", () => {
-  it("do not import each other in a circle, but for two that need nothing of each other while they load", () => {
+  // Reads and parses every source file: under a second here, over five on a slow CI machine.
+  it("do not import each other in a circle, but for two that need nothing of each other while they load", { timeout: 60_000 }, () => {
     const files = readdirSync(SRC, { recursive: true, encoding: "utf-8" })
       .filter((f) => /(?<!\.d)\.tsx?$/.test(f))
       .map((f) => path.join(SRC, f));

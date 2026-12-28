@@ -786,7 +786,8 @@ async function handleAssertVisual(
 
   let status: StepResult["status"] = "pass";
   if (hasCriticalIssue || minScore < 4) status = "fail";
-  else if (hasHighIssue || minScore < 7) status = "warn";
+  // Good scores do not turn a "does not pass" into a pass.
+  else if (hasHighIssue || minScore < 7 || critic.verdict?.passed === false) status = "warn";
 
   return {
     status,

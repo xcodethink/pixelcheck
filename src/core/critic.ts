@@ -167,6 +167,17 @@ export async function runCritic(opts: CriticOptions): Promise<CriticResult> {
     }
   }
 
+  // A model may say that the page does not pass and name nothing wrong with
+  // it. With good scores that would look like a clean pass, so the report has it.
+  if (verdict.passed === false && scores.length > 0 && issues.length === 0) {
+    issues.push({
+      severity: "medium",
+      step_id: opts.stepId,
+      description: "The model said that the page does not pass, but named no issue.",
+      recommendation: "Read what it says about each score, and look at the screenshots of this step.",
+    });
+  }
+
   return {
     schema_version: RESULT_SCHEMA_VERSION,
     verdict,
