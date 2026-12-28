@@ -98,7 +98,7 @@ const OWN: Record<string, string> = {
     ["sales", "none"].flatMap((to) => [
       [`/for-${to}`, `<title>Goes</title><h1>Goes</h1><img src="/never" alt=""><script>setTimeout(() => { location.href = "/${to}"; }, 200)</script><p>Shown</p>`],
       [`/busy-for-${to}`, `<title>Goes</title><h1>Goes</h1><img src="/never" alt=""><script>setTimeout(() => { location.href = "/${to}"; setTimeout(() => { const end = performance.now() + 1700; while (performance.now() < end); }, 300); }, 200)</script><p>Shown</p>`],
-      [`/blank-for-${to}`, `<title>Goes</title><script>location.href = "/${to}"</script><h1>Goes</h1>`],
+      [`/blank-for-${to}`, `<title>Goes</title><script>location.href = "/${to}"</script>`],
     ]),
   ),
   "/logs": `<title>Logs</title><script>const e = new TypeError("not saved"); console.error("saving failed:", e.message); console.error(e); console.error("state", { step: 2 });</script>`,
