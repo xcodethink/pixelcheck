@@ -1565,8 +1565,6 @@ The ones you are most likely to set. Logging, the cost guard, the result cache a
 | `PIXELCHECK_STAGEHAND_INIT_TIMEOUT_MS` | `60000` | Time limit for starting the browser agent that `act` steps, `extract` and audits use. |
 | `PIXELCHECK_UNIT_DEADLINE_MS` | `600000` | Time limit for one persona × scenario unit of an audit. |
 | `PIXELCHECK_MAX_RETRIES` | each step's `retry` | Retries for every audit scenario step, overriding the step's own `retry`. |
-| `PIXELCHECK_VERBOSITY` | `normal` | CLI output: `quiet`, `normal` or `verbose`. |
-| `PIXELCHECK_DEBUG_LOG` | unset | `1` writes a detailed NDJSON debug log next to each audit run (same as `--debug-log`). |
 
 ## Logging
 
