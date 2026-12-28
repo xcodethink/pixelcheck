@@ -7,7 +7,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { commandLines, identityOf, killTree, ownIdentity, stillRunning } from "../src/core/process-identity.js";
+import { commandLines, identityOf, killTree, ownIdentity, pidInUse, stillRunning } from "../src/core/process-identity.js";
 
 const POSIX = process.platform !== "win32";
 const children: ChildProcess[] = [];
@@ -41,6 +41,17 @@ describe("stillRunning", () => {
   it("says no for a process that ended", async () => {
     expect(await stillRunning({ pid: endedPid(), start: ownIdentity().start })).toBe("no");
   });
+
+  it.runIf(process.platform === "linux")("says no for a process that ended and that its parent never collects", async () => {
+    // The shell becomes a program that does not know of the child it had.
+    const parent = spawn("sh", ["-c", "sleep 1 & echo $!; exec sleep 30"], { stdio: ["ignore", "pipe", "ignore"] });
+    children.push(parent);
+    const pid = Number(await new Promise((r) => parent.stdout.once("data", (chunk) => r(String(chunk)))));
+    const child = await identityOf(pid);
+    expect(await stillRunning(child)).toBe("yes");
+    await expect.poll(() => stillRunning(child), { timeout: 10_000 }).toBe("no");
+    expect(pidInUse(pid)).toBe(true);
+  }, 20_000);
 
   it("says no when the pid now belongs to a process that started at another time", async () => {
     const child = idle();

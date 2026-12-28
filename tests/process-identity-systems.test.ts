@@ -107,6 +107,16 @@ describe("on Linux", () => {
     expect(await stillRunning(recorded)).toBe("no");
   });
 
+  it.each(["Z", "X"])("one that has ended is gone, though nobody has collected it and its number is in use: %s", async (state) => {
+    const { quickState, stillRunning } = await on("linux");
+    const recorded = { pid: 41, start: `${PLACE}/7000` };
+    linuxProcess(41, 7_000, { command: "bash" });
+    expect(quickState(recorded)).toBe("in use");
+    linuxProcess(41, 7_000, { command: "bash", state });
+    expect(quickState(recorded)).toBe("gone");
+    expect(await stillRunning(recorded)).toBe("no");
+  });
+
   it("one from before a restart of the machine is gone, though its number is in use", async () => {
     const { quickState } = await on("linux");
     linuxProcess(41, 7_000);
