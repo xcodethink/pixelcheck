@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A page the model says does not pass is no longer reported as passed.** In
+  an audit by a model (with an API key), a visual check passed when all its
+  scores were good, even if the model also said that the page does not pass. It
+  is now a warning at least, the scenario reads "passed with issues" and
+  `pixelcheck run` ends with code 2. When the model named no issue, the
+  report says so. Audits judged by the AI that calls PixelCheck are not
+  affected: such a verdict has no such field.
+- The SBOM attached to a release is in CycloneDX 1.7 (was 1.6).
+
+### Fixed
+
+- Firefox: a page that went elsewhere while it was still arriving, to an
+  address without content (204) or to a download, was now and then reported as
+  not opened, in about 2 of 100 tries, and `act` took more than a minute to
+  say so. It is now shown as it is, as in the other tries.
+- The scroll before a full-page screenshot did not end on a page that had no
+  `<body>` yet, and was waited for until its limit of 15 seconds.
+- Linux: the browser kept by the shell commands (`pixelcheck open` and the
+  others) stayed open after its terminal was closed when nothing collected the
+  ended shell, as in a container whose first process does not do that. It now
+  closes within seconds, as elsewhere.
+
 ### Removed
 
 - Four internal modules that nothing in PixelCheck used: `debug-log`,
