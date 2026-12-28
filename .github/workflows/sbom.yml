@@ -1,4 +1,4 @@
-# SBOM (Software Bill of Materials) generation — CycloneDX 1.6.
+# SBOM (Software Bill of Materials) generation — CycloneDX 1.7.
 #
 # Why a separate workflow:
 # - SBOM is the auditable "ingredients list" of every dependency
@@ -10,7 +10,7 @@
 # - The artifact is uploaded to the GitHub Release page so users can
 #   download alongside the npm package.
 #
-# Format: CycloneDX 1.6 JSON (industry-standard supply-chain format,
+# Format: CycloneDX 1.7 JSON (industry-standard supply-chain format,
 # ingestible by Dependency-Track / Snyk / GitHub Dependency Graph /
 # Sonatype Lifecycle).
 #

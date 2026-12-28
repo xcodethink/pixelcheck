@@ -333,17 +333,16 @@ project, or use `pixelcheck install agent` instead.
 
 ### Development tools (not in the package)
 
-On 2026-12-27, `npm audit` on the whole tree reports 11 advisories, 9 moderate
-and 2 high, all in development tools and what they pull in:
+On 2026-12-28, `npm audit` on the whole tree reports 2 advisories, both
+moderate, in one development tool and what it pulls in:
 
 | Tool (direct dev dependency) | Through | Highest severity |
 |---|---|---|
-| `@cyclonedx/cyclonedx-npm` (SBOM) | `libxmljs2`, `node-gyp`, `make-fetch-happen`, `cacache`, `glob`, `http-cache-semantics`, `tar` | high |
 | `typedoc` | `minimatch` | moderate |
 
-None of them is in the published package, so the gate, which audits the
-shipped tree (`--omit=dev`), is unaffected. They are picked up when
-Dependabot updates the tools.
+Neither is in the published package, so the gate, which audits the shipped
+tree (`--omit=dev`), is unaffected. They are picked up when Dependabot
+updates the tool.
 
 ---
 
