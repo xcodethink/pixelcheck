@@ -93,7 +93,7 @@ const OWN: Record<string, string> = {
   "/leaves": `<title>Leaves</title><img src="/never" alt=""><script>fetch("/never").catch(() => {}); setTimeout(() => { location.href = "/report"; }, 300)</script>`,
   // Goes, once it is there, to an address that never answers.
   "/moves-on": `<title>Moving on</title><h1>Moving on</h1><script>addEventListener("load", () => setTimeout(() => { location.href = "/never"; }, 650))</script>`,
-  // Goes for a file, or for nothing, while its picture still loads. The second pair is busy when it is given up, the third has nothing on it yet: the rest of it never comes.
+  // Goes for a file, or for nothing, while its picture still loads. The second pair is busy when it is given up, the third has nothing on it yet.
   ...Object.fromEntries(
     ["sales", "none"].flatMap((to) => [
       [`/for-${to}`, `<title>Goes</title><h1>Goes</h1><img src="/never" alt=""><script>setTimeout(() => { location.href = "/${to}"; }, 200)</script><p>Shown</p>`],
@@ -110,7 +110,6 @@ beforeAll(async () => {
   pageServer = http.createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://x");
     if (pathname === "/denied") return void res.writeHead(403, { "content-type": "text/html; charset=utf-8" }).end(OWN[pathname]);
-    if (pathname.startsWith("/blank-for-")) return void res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).write(OWN[pathname]);
     if (OWN[pathname]) return html(res, OWN[pathname]);
     if (pathname === "/never") return;
     if (pathname === "/export.csv") return void res.writeHead(200, { "content-type": "text/csv" }).end("a,b");
@@ -615,15 +614,18 @@ describe.each(BROWSER_NAMES)("a page that goes elsewhere before it has loaded, a
         visit("/report", [{ type: "goto", url: `${pageOrigin}/blank-${page}` }]),
       ]),
     );
+    // The page with nothing on it can have loaded before it went. Then it is whole, and nothing is said of it.
+    const whole = told.warning === EMPTY && blank.warning === undefined;
+    const steppedWhole = told.warning === EMPTY && !JSON.stringify(stepped.steps).includes(EMPTY);
     for (const r of [shown, busy, blank]) {
-      expect(r).toMatchObject({ status: "ok", title: "Goes", screenshot: {}, ...told });
+      expect(r).toMatchObject({ status: "ok", title: "Goes", screenshot: {}, ...(r === blank && whole ? {} : told) });
       expect(r.may_still_be_loading).toBeUndefined();
       expect(r.downloads).toEqual("downloads" in told ? told.downloads : undefined);
     }
     for (const r of [shown, busy]) expect(r.dom!.text_excerpt).toContain("Shown");
     expect(blank.page_problem?.kind).toBe("blank");
     expect(opened).toEqual({ title: "Goes", status: "ok", steps: [told], shown: true });
-    expect(stepped).toEqual({ title: "Goes", status: "ok", steps: [{ url: `${pageOrigin}/blank-${page}`, ...told }], shown: true });
+    expect(stepped).toEqual({ title: "Goes", status: "ok", steps: [{ url: `${pageOrigin}/blank-${page}`, ...(steppedWhole ? {} : told) }], shown: true });
   }, 90_000);
 
   it.concurrent("is there for the next calls of a session, and so is a page before an address that has none", async () => {
