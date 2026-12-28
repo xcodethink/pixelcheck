@@ -226,9 +226,10 @@ describe("a reply about a path that is not an image", () => {
 
 /**
  * A plain read of a named pipe waits until something writes to it, and it
- * blocks the whole process. The call runs in a child process with a short
- * time limit so that, if it waits, the child is ended and the test fails
- * instead of hanging.
+ * blocks the whole process. The call runs in a child process with a time
+ * limit so that, if it waits, the child is ended and the test fails instead
+ * of hanging. The answer takes under a second here; a slow CI machine took
+ * more than eight to start the child alone.
  */
 describe.skipIf(!POSIX)("a named pipe as screenshot_path", () => {
   function runProbe(mode: "judge" | "compare", target: string) {
@@ -240,7 +241,7 @@ describe.skipIf(!POSIX)("a named pipe as screenshot_path", () => {
       {
         cwd: REPO,
         encoding: "utf8",
-        timeout: 8_000,
+        timeout: 60_000,
         env: { ...process.env, PIXELCHECK_HOME: path.join(workspace, "home"), AUDIT_RESULT_CACHE_DISABLED: "1" },
       },
     );
@@ -255,7 +256,7 @@ describe.skipIf(!POSIX)("a named pipe as screenshot_path", () => {
   }
 
   for (const mode of ["judge", "compare"] as const) {
-    it(`${mode} refuses it without waiting`, { timeout: 15_000 }, () => {
+    it(`${mode} refuses it without waiting`, { timeout: 75_000 }, () => {
       const pipe = path.join(workspace, "pipe.png");
       spawnSync("mkfifo", [pipe]);
       expect(fs.statSync(pipe).isFIFO()).toBe(true);
