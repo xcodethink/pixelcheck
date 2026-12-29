@@ -70,6 +70,7 @@ import { consoleErrorCount } from "../console-errors.js";
 import { screenshotMasked } from "../masked-screenshot.js";
 import { captureZoom, needsWholePage, type ZoomInfo, type ZoomOptions } from "../zoom.js";
 import { refLines, REFS_FIRST, REFS_LAST, refsFile, takeRefs, type PageRefs } from "../refs/snapshot.js";
+import { TargetError } from "../refs/target.js";
 
 const log = getLogger("primitive.see");
 
@@ -228,7 +229,7 @@ export interface SeeResult extends SimulationReport {
   loaded_at: string;
   status: "ok" | "error";
   error?: string;
-  /** Set when a browser session failed the call, such as `session_lost`. */
+  /** Set when a browser session failed the call, such as `session_lost`, and `ref_stale` when `zoom` names a number that is not on this page any more. */
   error_code?: string;
   /** The browser the page was opened in. Absent for Chromium. */
   browser?: OtherBrowser;
@@ -458,6 +459,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
   let costUsd = 0;
   let status: SeeResult["status"] = "ok";
   let errorMsg: string | undefined;
+  let errorCode: string | undefined;
   /** ADR-034 — populated from WhiteboxCollector inside the
    *  inner try, surfaced on the result if collection succeeded. */
   let diagnostics: SeeResult["diagnostics"] = undefined;
@@ -689,6 +691,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
   } catch (err) {
     status = "error";
     errorMsg = describeError(err, { url: opts.url });
+    errorCode = err instanceof TargetError ? err.code : undefined;
     if (isGuardStop(err)) {
       // What was read may be the guard's answer in place of the page.
       urlFinal = opts.url;
@@ -718,6 +721,7 @@ async function computeSee(opts: CheckedSeeOptions): Promise<SeeResult> {
     loaded_at: startedAt,
     status,
     error: errorMsg,
+    ...(errorCode === undefined ? {} : { error_code: errorCode }),
     ...browserField(opts.browser),
     dom,
     console: consoleSection,

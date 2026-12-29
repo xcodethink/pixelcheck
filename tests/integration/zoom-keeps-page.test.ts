@@ -301,6 +301,22 @@ describe("a close-up", () => {
     expect([await noticed(page), await noticed(frame)]).toEqual([[], []]);
   });
 
+  it("of an element in a frame scrolls back the frame and the page around it", async () => {
+    const page = await (await contextWith(WINDOW)).newPage();
+    const inner = `<body style='margin:0;height:4000px'><button style='position:absolute;left:20px;top:2500px;width:120px;height:40px;border:0;background:#00f;color:#00f;font-size:4px'>Pay</button>`;
+    await page.setContent(`<body style="margin:0;height:6000px"><iframe style="position:absolute;left:100px;top:3000px;width:400px;height:300px;border:0" srcdoc="${inner}"></iframe>`);
+    const frame = page.frames()[1]!;
+    await frame.waitForSelector("button");
+    await page.evaluate(() => scrollTo(0, 60));
+    await frame.evaluate(() => scrollTo(0, 25));
+    const places = async () => [await page.evaluate(() => scrollY), await frame.evaluate(() => scrollY)];
+    const { png, info } = await captureZoom(page, { find: { role: "button", name: "pay" } });
+    expect(await picture(png)).toBe("240x80 0,0,255");
+    expect(info).toMatchObject({ x: 120, width: 120, height: 40, scale: 2 });
+    expect(info).not.toHaveProperty("selector");
+    expect(await places()).toEqual([60, 25]);
+  });
+
   it("that fails leaves the page as it was", async () => {
     const page = await watched(await contextWith(PHONE));
     const before = await now(page);

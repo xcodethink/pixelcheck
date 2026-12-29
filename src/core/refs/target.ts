@@ -123,6 +123,8 @@ export interface LocateOptions {
   forTest?: boolean;
   /** The caller can name an element by its number. */
   inSession?: boolean;
+  /** The caller has no `output` for the list of controls that goes with an error. */
+  withoutList?: boolean;
 }
 
 /** Turn what a step says about its element into a selector. Throws a {@link TargetError} when it stands for no one element. */
@@ -188,7 +190,7 @@ function holds(name: string, wanted: string): boolean {
 }
 
 /** The one visible element that fits. Waits for it, but not when several fit: more time makes no fewer. */
-async function findOne(page: Page, by: FindBy, { findMs: limitMs, inSession }: LocateOptions): Promise<Named> {
+async function findOne(page: Page, by: FindBy, { findMs: limitMs, inSession, withoutList }: LocateOptions): Promise<Named> {
   const end = limitMs === 0 ? Infinity : Date.now() + limitMs;
   for (let wait = 100; ; wait = Math.min(wait * 2, 1_000)) {
     throwIfCallCancelled();
@@ -196,7 +198,7 @@ async function findOne(page: Page, by: FindBy, { findMs: limitMs, inSession }: L
     if (usable.length === 1) return usable[0]!;
     if (usable.length > 1) {
       const refs = new Set(usable.map((n) => n.ref));
-      const controls = await listed(page, (all) => all.filter((r) => refs.has(r.ref)));
+      const controls = withoutList ? [] : await listed(page, (all) => all.filter((r) => refs.has(r.ref)));
       const few = controls.length < usable.length ? `${controls.length} of them` : "them";
       throw new TargetError(
         `${usable.length} elements are a ${inWords(by)}, so nothing was done.${controls.length > 0 ? ` \`output.controls\` lists ${few}.` : ""} Give ${inSession ? "the ref of one, " : ""}a name that fits only one, or a selector.`,
@@ -205,7 +207,7 @@ async function findOne(page: Page, by: FindBy, { findMs: limitMs, inSession }: L
       );
     }
     if (Date.now() + wait > end) {
-      const controls = hidden ? [] : await listed(page, (all) => closest(all, by));
+      const controls = hidden || withoutList ? [] : await listed(page, (all) => closest(all, by));
       throw new TargetError(
         hidden
           ? `The ${inWords(by)} is on the page but cannot be seen. Open the part of the page that shows it, then retry.`

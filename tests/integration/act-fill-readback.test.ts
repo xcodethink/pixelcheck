@@ -118,6 +118,19 @@ describe("fill reads back what the field holds", () => {
     }
   }, 60_000);
 
+  it("empties a field that is given an empty text, and says when the page puts one back", async () => {
+    const r = await run([
+      { type: "fill", selector: "#plain", value: "typed" },
+      { type: "fill", selector: "#plain", value: "" },
+      { type: "fill", selector: "#ce", value: "typed" },
+      { type: "fill", selector: "#ce", value: "" },
+      { type: "fill", selector: "#controlled", value: "" },
+    ]);
+    expect(r.steps.map((s) => s.status)).toEqual(Array(5).fill("ok"));
+    expect(r.steps.slice(0, 4).map((s) => s.output)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(outputOf(r, 4)).toMatchObject({ warning: expect.stringContaining("holds a different value"), value: "LOCKED" });
+  }, 60_000);
+
   it("says what the field holds when it cut, rewrote or refused the value", async () => {
     const r = await run([
       { type: "fill", selector: "#max5", value: "1234567890" },

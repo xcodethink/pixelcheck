@@ -95,7 +95,7 @@ export const stepShape = {
     },
     value: {
       ...ONE_OR_SEVERAL("string"),
-      description: "[fill] The text. [select] The option's value attribute.",
+      description: "[fill] The text; '' clears the field. [select] The option's value.",
     },
     secret: {
       type: "string",
@@ -129,7 +129,7 @@ export const stepShape = {
       type: "array",
       items: { type: "string" },
       maxItems: MAX_UPLOAD_FILES,
-      description: "[upload] Paths of files in the project folder.",
+      description: "[upload] Files in the project folder.",
     },
     from: { type: ["string", "object"], description: "[drag] What to drag: a selector, {ref} or {find}." },
     to: { type: ["string", "object"], description: "[drag] Where to drop it." },
@@ -151,7 +151,7 @@ export const stepShape = {
     instruction: {
       type: "string",
       description:
-        "[act] E.g. 'Click Sign up in the navigation'.",
+        "[act] E.g. 'Click Sign up'.",
     },
     goal: {
       type: "string",
@@ -161,7 +161,7 @@ export const stepShape = {
     timeout_ms: {
       type: "number",
       description:
-        "[goto/click/fill/fill_secret/press/hover/select/upload/drag/tab/back/wait_for/scroll] Default 30000.",
+        "[goto/click/fill/fill_secret/press/hover/select/upload/drag/tab/back/wait_for/scroll]",
     },
     wait_for: {
       type: "string",
@@ -171,7 +171,7 @@ export const stepShape = {
     on_dialog: {
       type: "string",
       enum: ["accept", "dismiss"],
-      description: "The answer to an alert, confirm or prompt that opens in this step. Default dismiss.",
+      description: "The answer to an alert, confirm or prompt in this step. Default dismiss.",
     },
     prompt_text: { type: "string", description: "For a prompt; needs on_dialog: 'accept'." },
   },
@@ -188,7 +188,7 @@ export const MAX_ACT_STEPS = 100;
 const inputSchema = {
   type: "object",
   properties: {
-    url: { type: "string", description: "Leave out in a `session` to go on with the page it has open." },
+    url: { type: "string", description: "In a `session`: leave out for the page it has open." },
     ...undescribedArgs(SESSION_ARGS),
     steps: { type: "array", description: `In order, at most ${MAX_ACT_STEPS}.`, maxItems: MAX_ACT_STEPS, items: stepShape },
     ...undescribedArgs(VIEWER_ARGS),
@@ -203,7 +203,7 @@ const inputSchema = {
     save_test: {
       type: "object",
       description:
-        "When every step worked, write them to the project as a Playwright test: {file: 'tests/checkout.spec.ts', name: 'checkout works'}. Secrets become environment variables. overwrite: true replaces the file.",
+        "When every step worked, write them to the project as a Playwright test: {file: 'tests/checkout.spec.ts', name: 'checkout'}. Secrets become environment variables. overwrite: true replaces the file.",
       properties: { file: { type: "string" }, name: { type: "string" }, overwrite: { type: "boolean" } },
       required: ["file"],
     },
@@ -294,8 +294,8 @@ function notANumber(selector: string, at: string, instead: string): string {
   throw new Error(`${at} is ${selector}, the number of an element in a list, not a CSS selector: give ${instead} in its place.`);
 }
 
-/** How a step, or one end of a drag, names its element. That it does so in one way is checked with the whole list ({@link checkTargets}). */
-function target(s: Record<string, unknown>, at: string): PossibleTarget {
+/** How a step, one end of a drag, or see's `zoom` names its element. That a step does so in one way is checked with the whole list ({@link checkTargets}). */
+export function elementIn(s: Record<string, unknown>, at: string): PossibleTarget {
   // Some callers fill in every field: an empty one says nothing.
   const given = (value: unknown): boolean => value !== undefined && value !== null && value !== "";
   return {
@@ -313,11 +313,11 @@ function findBy(value: unknown, at: string): FindBy {
 
 function dragEnd(value: unknown, at: string): DragEnd {
   const end = asObject(value);
-  return end ? (target(end, at) as Exclude<DragEnd, string>) : notANumber(requireString(value, at), at, `{"ref": ${JSON.stringify(value)}}`);
+  return end ? (elementIn(end, at) as Exclude<DragEnd, string>) : notANumber(requireString(value, at), at, `{"ref": ${JSON.stringify(value)}}`);
 }
 
 function coerceStep(s: Record<string, unknown>, i: number): ActStep {
-  const on = (): ElementTarget => target(s, `steps[${i}]`) as ElementTarget;
+  const on = (): ElementTarget => elementIn(s, `steps[${i}]`) as ElementTarget;
   const t = s.type as string;
   switch (t) {
     case "goto":
@@ -337,7 +337,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
       return {
         type: "fill",
         ...on(),
-        value: requireString(s.value, `steps[${i}].value`),
+        value: s.value === "" ? "" : requireString(s.value, `steps[${i}].value`),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "fill_secret":
@@ -353,7 +353,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
       return {
         type: "press",
         key: requireString(s.key, `steps[${i}].key`),
-        ...target(s, `steps[${i}]`),
+        ...elementIn(s, `steps[${i}]`),
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,
       };
     case "hover":
@@ -415,7 +415,7 @@ function coerceStep(s: Record<string, unknown>, i: number): ActStep {
     case "scroll":
       return {
         type: "scroll",
-        ...target(s, `steps[${i}]`),
+        ...elementIn(s, `steps[${i}]`),
         delta_y: typeof s.delta_y === "number" ? s.delta_y : undefined,
         to_bottom: typeof s.to_bottom === "boolean" ? s.to_bottom : undefined,
         timeout_ms: typeof s.timeout_ms === "number" ? s.timeout_ms : undefined,

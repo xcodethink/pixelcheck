@@ -197,6 +197,23 @@ describe("see with refs", () => {
     if (process.platform !== "win32") expect(fs.statSync(refs.file!).mode & 0o777).toBe(0o600);
   }, 60_000);
 
+  it("gives numbers a close-up can be of, as long as their control is there", async () => {
+    const { lines } = await look("/dialog");
+    const ref = /\[(f?\d*e\d+)\] button "Keep"/.exec(lines.join("\n"))![1]!;
+    const zoomed = async (zoom: object) => (await server.call("see", { session: "refs", zoom })).json;
+    expect(await zoomed({ ref })).toMatchObject({ status: "ok", zoom: { scale: 2 } });
+    expect((await zoomed({ ref })).zoom).toEqual((await zoomed({ find: { role: "button", name: "Keep" } })).zoom);
+    expect((await zoomed({ ref })).zoom).toEqual({ ...(await zoomed({ selector: "#kept" })).zoom, selector: undefined });
+
+    // The page puts another button in its place.
+    await server.call("act", { session: "refs", steps: [{ type: "click", selector: "#open" }] });
+    expect(await zoomed({ ref })).toMatchObject({ status: "error", error_code: "ref_stale", error: expect.stringContaining("is not on this page now") });
+    // The controls that fit are not listed: a result of see has no place for them.
+    await look("/controls");
+    const several = await zoomed({ find: { role: "button", name: "Edit" } });
+    expect(several).toMatchObject({ status: "error", error: expect.stringMatching(/^2 elements are a button "Edit", so nothing was done\. Give a name/) });
+  }, 60_000);
+
   it("needs a session, where the numbers stay good", async () => {
     const { isError, texts } = await server.call("see", { url: `${origin}/form`, refs: true });
     expect(isError).toBe(true);

@@ -61,13 +61,18 @@ pixelcheck upload "#photo" package.json
 pixelcheck scroll --to-bottom
 pixelcheck wait "#total"
 pixelcheck click 'button "Delete"' --on-dialog accept
-pixelcheck see --full-page
+pixelcheck fill 'textbox "Town"' ""
+pixelcheck see --no-full-page
 pixelcheck see --zoom "#total"
 pixelcheck click 'link "Terms"'
 pixelcheck back
 pixelcheck tab
 pixelcheck sessions
 ${FENCE}
+
+\`fill\` with \`""\` empties the field. The screenshot shows the whole page; with
+\`--no-full-page\` only the part in view, as a visitor sees it: what sticks to the
+edge of the screen is then where it belongs. \`--zoom\` shows one element, larger.
 
 Several steps in one go, which is quicker, and a file or standard input spares
 the quoting (\`act -\`):
@@ -91,9 +96,10 @@ ${FENCE}
 
 \`call\` runs any tool with a JSON object as its arguments: \`judge\` and \`compare\`
 to review a page, \`diagnose\` to find why one is broken, \`audit_url\` for a whole
-review, \`run_tests\` for the project's Playwright tests. Without a model key they
-reply with what you need to judge yourself. A call that takes longer than 45
-seconds replies with a \`job_id\`; follow it with \`pixelcheck call job_status\`.
+review, \`explore_url\` to try whether a visitor can reach a goal, \`run_tests\` for
+the project's Playwright tests. Without a model key they reply with what you need
+to judge yourself. A call that takes longer than 45 seconds replies with a
+\`job_id\`; follow it with \`pixelcheck call job_status\`.
 
 ## Exit codes
 
@@ -114,7 +120,8 @@ With \`--json\` every command prints one object: \`ok\`, \`exit_code\`, \`result
 - A click whose reply says \`timeout_maybe_applied\` may have worked. Look at the
   page before you repeat it.
 - The browser closes when you run \`pixelcheck close\`, after ${Math.round(idleMs / 60_000)} minutes without
-  a command, and when the terminal is closed.
+  a command, and when the terminal is closed. \`pixelcheck close --all\` closes
+  every browser these commands opened, in all projects.
 - Use test accounts. To keep a sign-in for later: \`pixelcheck open <url> --site
   <site> --profile <name>\`.
 - In a browser opened that way, \`pixelcheck fill <element> --secret <name>\` types

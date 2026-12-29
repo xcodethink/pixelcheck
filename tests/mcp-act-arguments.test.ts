@@ -40,6 +40,7 @@ describe("steps that cannot be carried out", () => {
     ["a switch to no tab", step({ type: "tab", do: "switch" }), "steps[1].index must be the number of a tab, from 0"],
     ["a switch to half a tab", step({ type: "tab", do: "switch", index: 1.5 }), "steps[1].index must be the number of a tab, from 0"],
     ["one file instead of a list", step({ type: "upload", selector: "#a", files: "a.png" }), "steps[1].files must be an array of file paths"],
+    ["a fill without a text", step({ type: "fill", selector: "#a" }), "`steps[1].value` is required (a string)"],
     ["a wait without a time", step({ type: "wait" }), "steps[1].ms must be a number"],
     ["an element found by words alone", step({ type: "click", find: "Save" }), 'steps[1].find must be an object such as {"role": "button", "name": "Save"}'],
     ["an element found by no role", step({ type: "click", find: { name: "Save" } }), "steps[1].find.role"],
@@ -63,6 +64,11 @@ describe("steps that cannot be carried out", () => {
 
 describe("what a call asks for", () => {
   const steps = [{ type: "back" }];
+
+  it("can be that a field is emptied", async () => {
+    await run(step({ type: "fill", selector: "#a", value: "" }));
+    expect(ran.calls[0]!.steps).toEqual([{ type: "back" }, { type: "fill", selector: "#a", value: "" }]);
+  });
 
   it("reaches the browser as given", async () => {
     await run({ steps, wait_for: "domcontentloaded", full_page: false, include_dom: false, include_console: true, timeout_ms: 5_000, stop_on_error: false, engine: "playwright" });

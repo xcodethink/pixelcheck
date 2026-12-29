@@ -463,7 +463,8 @@ class TestWriter {
 
   /** The code of a value typed into a field. */
   private typed(value: string, selector: string, facts: StepFacts, page: string, field: string, what: string): string {
-    const secret = isSecretField(facts.field) || this.secrets.isIn(value);
+    // Emptying a password field types no password.
+    const secret = value !== "" && (isSecretField(facts.field) || this.secrets.isIn(value));
     if (!secret) return this.text(what, value);
     this.secretFields.push({ page, code: field });
     return this.secrets.variable(value, calledIn(selector, facts), what);

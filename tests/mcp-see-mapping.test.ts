@@ -77,6 +77,8 @@ describe("MCP see — arg mapping + persona resolution", () => {
     const region = { x: 0, y: 400, width: 600, height: 300 };
     await seeTool.handler({ url: "https://example.com", zoom: { region, scale: 3 } });
     expect(lastOpts().zoom).toEqual({ region, scale: 3 });
+    await seeTool.handler({ url: "https://example.com", zoom: { find: { role: "heading", name: "Total" }, scale: 1 } });
+    expect(lastOpts().zoom).toEqual({ find: { role: "heading", name: "Total" }, scale: 1 });
     await seeTool.handler({ url: "https://example.com" });
     expect(lastOpts()).not.toHaveProperty("zoom");
 
@@ -98,11 +100,20 @@ describe("MCP see — arg mapping + persona resolution", () => {
     ["nothing to zoom in on", {}],
     ["an empty selector", { selector: " " }],
     ["both", { selector: ".price", region: { x: 0, y: 0, width: 1, height: 1 } }],
+    ["an element named in two ways", { selector: ".price", find: { role: "button" } }],
     ["not an object", ".price"],
     ["half a region", { region: { x: 0, y: 0, width: 100 } }],
     ["an empty region", { region: { x: 0, y: 0, width: 0, height: 10 } }],
   ])("refuses a zoom with %s before it opens the page", async (_what, zoom) => {
     await expect(seeTool.handler({ url: "https://example.com", zoom })).rejects.toThrow(/^Invalid arguments: zoom/);
+    expect(mockSee).not.toHaveBeenCalled();
+  });
+
+  it("takes a control's number for a close-up only in a session, and no number as a selector", async () => {
+    const zoomed = (zoom: object) => seeTool.handler({ url: "https://example.com", zoom });
+    await expect(zoomed({ ref: "e8" })).rejects.toThrow(/^Invalid arguments: zoom\.ref is a number that only holds in a `session`/);
+    await expect(zoomed({ selector: "e8" })).rejects.toThrow(/zoom\.selector is e8, the number of an element in a list.*"ref": "e8"/);
+    await expect(zoomed({ find: { name: "Save" } })).rejects.toThrow(/zoom\.find\.role/);
     expect(mockSee).not.toHaveBeenCalled();
   });
 
