@@ -278,9 +278,9 @@ sentence in `error`:
   effect. Look at the page before repeating the step.
 - `covered`, on the same two: something else on the page lies over the
   element, and `error` says what. Nothing was done.
-- `ref_stale`, on the same two: the number in `ref` stands for no element of
-  the page as it is now. Nothing was done. `see` with `refs: true` gives new
-  numbers.
+- `ref_stale`, on the same two, and on the result of `see` with a `zoom` on a
+  number: the number in `ref` stands for no element of the page as it is now.
+  Nothing was done. `see` with `refs: true` gives new numbers.
 - `session_lost`, on the result: the browser of the session went away during
   the call.
 
@@ -420,7 +420,7 @@ close-up, `layout` is absent, and the result has `zoom`:
 
 ```jsonc
 "zoom": {
-  "selector": ".price",   // absent when an area was asked for
+  "selector": ".price",   // absent unless the part was named by a selector
   "x": 40, "y": 1230,     // the part shown, in page pixels from the top left
   "width": 100, "height": 20,
   "scale": 2,             // how much larger than on the page
