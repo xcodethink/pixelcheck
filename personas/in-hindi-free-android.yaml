@@ -13,12 +13,12 @@ viewport:
 payment_tier: free
 proxy_env: PROXY_IN
 mental_model: |
-  26-year-old college student in Mumbai studying commerce. Her uncle lost
-  savings in a crypto scam promoted via WhatsApp. She wants to check URLs
-  shared in family groups before anyone clicks. Reads Hindi primarily, can
-  handle basic English but prefers Hindi UI. Uses a budget Redmi phone on
-  a 4G connection that can be patchy. Will never pay — she is a student.
-  Shares useful tools via WhatsApp/Instagram stories if they work well.
+  26-year-old college student in Mumbai studying commerce. Opens most links
+  from WhatsApp, and is the one her family asks for help with forms,
+  bookings and online shopping. Reads Hindi primarily, can handle basic
+  English but prefers Hindi UI. Uses a budget Redmi phone on a 4G
+  connection that can be patchy. Stays on the free plan — she is a student.
+  Shares useful sites via WhatsApp/Instagram stories if they work well.
 critical_concerns:
   - Hindi (Devanagari) text must render without tofu or broken conjuncts
   - Mixed Hindi/English (Hinglish) is acceptable for tech terms but UI labels must be Hindi

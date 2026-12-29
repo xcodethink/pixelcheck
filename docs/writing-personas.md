@@ -27,12 +27,13 @@ network_profile: broadband                   # optional: broadband (not slowed, 
 payment_tier: pro                            # required: free | pro | max | power
 proxy_env: PROXY_JP                          # optional, name of env var holding proxy URL
 mental_model: |                              # required, multi-line; fed to the vision critic
-  35-year-old housewife in Tokyo. Suspicious of crypto scams after a friend
-  was defrauded. Limited English. Expects Japanese-only experience. Will pay
-  for Pro if value is clear but won't tolerate marketing fluff.
+  35-year-old translator in Tokyo who works from home. Compares three
+  products before she signs up for one. Limited English. Expects
+  Japanese-only experience. Will pay for Pro if value is clear but won't
+  tolerate marketing fluff.
 critical_concerns:                           # required, list of language-/region-specific concerns
   - All text must be in 日本語
-  - Crypto jargon must come with Japanese explanations
+  - Technical terms must come with Japanese explanations
   - Prices should display in JPY
 test_credentials:                            # optional, all values support ${ENV_VAR}
   google_account: ${TEST_GOOGLE_JP}
@@ -65,8 +66,8 @@ If you can't articulate what's *unique* about a persona, you don't need it. Each
 
 The vision critic is told to "evaluate from the perspective of {mental_model}". A vague model gives vague scores. Be specific:
 
-- **Bad**: "A user wanting to check scams"
-- **Good**: "32-year-old NYC paralegal, paranoid after a family member was defrauded, will not pay before seeing free-tier value, mobile-first iPhone user, expects trust signals above the fold"
+- **Bad**: "A user who wants to buy something"
+- **Good**: "32-year-old NYC paralegal, compares prices on her commute with one hand free, will not pay before seeing free-tier value, mobile-first iPhone user, expects trust signals above the fold"
 
 ### 3. critical_concerns drives issue severity
 

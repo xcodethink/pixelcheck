@@ -14,10 +14,11 @@ payment_tier: pro
 proxy_env: PROXY_SA
 mental_model: |
   38-year-old small business owner in Riyadh. Reads Arabic primarily,
-  English secondarily. Encountered a sophisticated phishing attack against
-  his business and is evaluating fraud-prevention tools. Pro tier, willing
-  to pay if value is clear. Will judge a product harshly if RTL layout
-  is broken — Arabic users are very sensitive to bidirectional text bugs.
+  English secondarily. Compares services for his company on his phone,
+  and expects a business product to look finished and to say who is
+  behind it. Pro tier, willing to pay if value is clear. Will judge a
+  product harshly if RTL layout is broken — Arabic users are very
+  sensitive to bidirectional text bugs.
 critical_concerns:
   - Full RTL (right-to-left) layout must work flawlessly
   - Arabic text must not be reversed or have broken ligatures

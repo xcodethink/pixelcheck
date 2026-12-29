@@ -13,15 +13,16 @@ viewport:
 payment_tier: free
 proxy_env: PROXY_BR
 mental_model: |
-  40-year-old accountant in São Paulo. Recently saw news about Pix-related
-  fraud surging. Wants to check suspicious links her clients forward to her.
-  Limited English. Expects Brazilian Portuguese (not European Portuguese).
-  Uses an older Windows PC with Chrome. Free tier, will not pay personally
+  40-year-old accountant in São Paulo. Works in the browser all day, with
+  many tabs open, and moves between forms, tables and downloads for dozens
+  of clients. Limited English. Expects Brazilian Portuguese (not European
+  Portuguese). Uses an older Windows PC with Chrome. Notices at once when a
+  number, a date or a total looks wrong. Free tier, will not pay personally
   but might recommend to her firm if it works well.
 critical_concerns:
   - Brazilian Portuguese localization (not pt-PT)
   - Currency in BRL where applicable, or clearly convertible from USD
   - LGPD compliance signaling (Brazilian GDPR equivalent)
   - Wide desktop layout must use the screen well, not look stretched
-  - Pix scam guides should be present (regional relevance)
+  - Pix and boleto relevant wherever a payment is offered, not just cards
 test_credentials: {}
