@@ -582,6 +582,9 @@ describe.each(OTHER_BROWSERS)("a page in %s whose network guard is not there any
 });
 
 describe.each(BROWSER_NAMES)("a page that goes elsewhere before it has loaded, and stays, in %s", (browser) => {
+  // One test at a time: the first opens five browsers at once. With those of the
+  // other tests as well, a page on a slow machine took longer to answer than the
+  // two seconds it is given, and was reported, rightly, as perhaps still loading.
   /** Less than the 30 s a screenshot waits for a page that never gets ready, and than the limit of these calls. */
   const LIMIT_MS = 25_000;
   const TIMEOUT_MS = 60_000;
@@ -601,7 +604,7 @@ describe.each(BROWSER_NAMES)("a page that goes elsewhere before it has loaded, a
     return result;
   };
 
-  it.concurrent.each([
+  it.each([
     ["for-sales", { downloads: ["sales.csv"], warning: STARTED }],
     ["for-none", { warning: EMPTY }],
   ])("is shown as it is then, at once, with what it went for: /%s", async (page, told) => {
@@ -628,7 +631,7 @@ describe.each(BROWSER_NAMES)("a page that goes elsewhere before it has loaded, a
     expect(stepped).toEqual({ title: "Goes", status: "ok", steps: [{ url: `${pageOrigin}/blank-${page}`, ...(steppedWhole ? {} : told) }], shown: true });
   }, 90_000);
 
-  it.concurrent("is there for the next calls of a session, and so is a page before an address that has none", async () => {
+  it("is there for the next calls of a session, and so is a page before an address that has none", async () => {
     const session = `stays-${browser}`;
     const origin = pageOrigin.replace("127.0.0.1", "localhost");
     try {

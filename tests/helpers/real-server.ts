@@ -73,7 +73,15 @@ export async function startRealServer(home: string, env: Record<string, string> 
       return fs
         .readdirSync(dir)
         .filter((n) => n.endsWith(".json"))
-        .map((n) => JSON.parse(fs.readFileSync(path.join(dir, n), "utf-8")) as SessionRecord)
+        .flatMap((n) => {
+          try {
+            return [JSON.parse(fs.readFileSync(path.join(dir, n), "utf-8")) as SessionRecord];
+          } catch (err) {
+            // The session ended between the two looks, and its file went with it.
+            if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+            throw err;
+          }
+        })
         .filter((r) => r.owner.pid === pid);
     },
     close: async () => void (await client.close().catch(() => undefined)),
