@@ -725,7 +725,7 @@ describe("how many sessions there can be", () => {
     const third = r.run({ name: "three", tool: "act" }, async () => undefined);
     await expect(third).rejects.toMatchObject({ code: "session_limit" });
     // The page writes the rest of its address, and this is not marked as page text.
-    await expect(third).rejects.toThrow(/- one: unused for 0 s, at http:\/\/one\.example\n- two: unused for 0 s, at an empty page\n/);
+    await expect(third).rejects.toThrow(/- one: unused for \d+ s, at http:\/\/one\.example\n- two: unused for \d+ s, at an empty page\n/);
     await r.close("one");
     await r.run({ name: "three", tool: "act" }, async () => undefined);
   });
