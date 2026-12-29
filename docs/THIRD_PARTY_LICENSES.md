@@ -11,15 +11,15 @@ the v1.0.0 dependency tree and updated whenever dependencies change.
 
 | License | Count |
 |---|---|
-| MIT | 213 |
-| Apache-2.0 | 34 |
-| BSD-3-Clause | 19 |
+| MIT | 216 |
+| Apache-2.0 | 43 |
+| BSD-3-Clause | 17 |
 | ISC | 13 |
 | BSD-2-Clause | 3 |
 | MPL-2.0 | 1 |
 | LGPL-3.0-or-later | 1 (binary only — see § Notable Notes) |
-| Other permissive (Unlicense, MIT-or-WTFPL, AFL-2.1-or-BSD-3-Clause) | 4 |
-| **Total** | **288 packages** |
+| Other permissive (0BSD, Unlicense, MIT-or-WTFPL, AFL-2.1-or-BSD-3-Clause, BSD-2-Clause-or-MIT-or-Apache-2.0) | 5 |
+| **Total** | **299 packages** |
 
 **Zero GPL / AGPL / SSPL contamination.** All licenses are compatible with
 permissive commercial redistribution under MIT.
@@ -30,9 +30,9 @@ permissive commercial redistribution under MIT.
 
 ### libvips (LGPL-3.0-or-later) — bundled by sharp
 
-`@img/sharp-libvips-<platform>-<arch>@1.2.4` ships a prebuilt **libvips**
+`@img/sharp-libvips-<platform>-<arch>@1.3.5` ships a prebuilt **libvips**
 binary licensed under **LGPL-3.0-or-later**. The package
-`sharp@^0.34.5` itself is Apache-2.0 and dynamically links to libvips at
+`sharp@^0.35.3` itself is Apache-2.0 and dynamically links to libvips at
 runtime.
 
 **Compatibility with our MIT distribution**:
@@ -173,7 +173,7 @@ package must be replaced).
 The full text of each license is available in the corresponding npm package's
 `LICENSE` file (`node_modules/<pkg>/LICENSE`) after `npm install`.
 
-For audit purposes, the complete machine-readable inventory (288 packages
+For audit purposes, the complete machine-readable inventory (299 packages
 with name, version, license, homepage, and repository URL) is available at
 `docs/third-party-licenses.csv` (regenerated per release).
 
