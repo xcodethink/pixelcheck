@@ -12,6 +12,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import { clipText } from "../error-text.js";
 import { AnswerError, checkedAnswer, type AnswerPlace } from "../judgement/answer.js";
 import { RESULT_SCHEMA_VERSION, type DimensionNotScored } from "../result-schema.js";
 import { isPlainObject } from "../schema-problems.js";
@@ -29,6 +30,8 @@ export interface CheckedVerdict {
   issues: Array<Issue & { step_id: string }>;
   criteria_met: string[];
   criteria_missed: string[];
+  /** The same with their words, and the reason the verdict gives. */
+  criteria: Array<{ description: string; met: boolean; reason?: string }>;
   /** Where PixelCheck decided otherwise than the verdict. */
   overruled: string[];
 }
@@ -139,6 +142,10 @@ export function checkVerdict(audit: CallerAudit, verdict: unknown): CheckedVerdi
     ) as CheckedVerdict["issues"],
     criteria_met: audit.criteria.filter((c) => met.has(c.id)).map((c) => c.id),
     criteria_missed: audit.criteria.filter((c) => !met.has(c.id)).map((c) => c.id),
+    criteria: audit.criteria.map(({ id, description, decided_by }) => {
+      const reason = decided_by === "you" ? list(given.criteria).find((c) => c.id === id)?.reason : undefined;
+      return { description, met: met.has(id), ...(typeof reason === "string" ? { reason } : {}) };
+    }),
     overruled,
   };
 }
@@ -156,6 +163,9 @@ export async function copyEvidence(audit: CallerAudit, runDir: string): Promise<
   }
   return files;
 }
+
+/** What an exploration is called in lists. Its report has the whole goal. */
+export const exploreName = (goal: string): string => `MCP explore: ${clipText(goal, 40)}`;
 
 /** The walk and its verdict as the result every audit has. `pictures` holds the file of each step's screenshot. */
 export function auditRunOf(
@@ -188,7 +198,7 @@ export function auditRunOf(
   const all = verdict.criteria_missed.length === 0;
   const result: ScenarioRunResult = {
     scenario_id: explore ? "mcp-explore" : "mcp-audit",
-    scenario_name: explore ? `MCP explore: ${audit.goal.slice(0, 40)}` : `MCP audit: ${url}`,
+    scenario_name: explore ? exploreName(audit.goal) : `MCP audit: ${url}`,
     persona_id: audit.persona.id,
     persona_display_name: audit.persona.display_name,
     ...timing,

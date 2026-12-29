@@ -188,8 +188,9 @@ describe("an audit without a key", () => {
   }, 60_000);
 
   it("explores a goal, and says which criteria were met", async () => {
+    const goal = "Buy a plan as a visitor who has never been here, and get <b>something</b> to show for it";
     const brief = json(
-      await call("explore_url", { url: `${base}/plans`, goal: "Buy a plan", success_criteria: ["The page says thank you", "A receipt is shown"], max_actions: 2 }),
+      await call("explore_url", { url: `${base}/plans`, goal, success_criteria: ["The page says thank you", "A receipt is shown"], max_actions: 2 }),
     );
     const { session, audit_id } = brief as { session: string; audit_id: string };
     await step("s1", "see", { session, url: `${base}/plans` });
@@ -209,6 +210,23 @@ describe("an audit without a key", () => {
     expect(report).toMatchObject({ judged_by: "caller", criteria_met: ["c0"], criteria_missed: ["c1"], total_actions: 2, cost_usd: 0 });
     expect(reportsMade("mcp-explore")).toHaveLength(1);
     expect(modelRequests).toBe(0);
+
+    // A person who opens the report reads what was tried, and what came of it.
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ locale: "en-US" });
+      await page.goto(pathToFileURL(report.report_html as string).href);
+      // A result that did not pass is open from the start.
+      await page.locator(".goal").waitFor();
+      expect(await page.getByRole("button", { name: /^MCP explore: Buy a plan as a visitor who has never b…/ }).count()).toBe(1);
+      expect(await page.locator(".goal").innerText()).toBe(goal);
+      expect(await page.locator(".criteria .issue").allInnerTexts()).toEqual([
+        expect.stringMatching(/^MET\s*The page says thank you\s+The heading at s2\.$/i),
+        expect.stringMatching(/^NOT MET\s*A receipt is shown\s+None at s2\.$/i),
+      ]);
+    } finally {
+      await browser.close();
+    }
   }, 60_000);
 
   it("goes on in a new server when the one before was killed", async () => {

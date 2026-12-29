@@ -122,7 +122,8 @@ async function writeReport(audit: CallerAudit, verdict: unknown): Promise<Caller
   const run = auditRunOf(audit, checked, { runId, pictures: await copyEvidence(audit, runDir) });
   const warnings = [...audit.interruptions, ...checked.overruled];
   const report_json = writeJsonReport(run, runDir);
-  const report_html = writeSpaReport(run, runDir, { warnings });
+  const exploration = audit.tool === "explore_url" ? { goal: audit.goal, criteria: checked.criteria } : undefined;
+  const report_html = writeSpaReport(run, runDir, { warnings, exploration });
   const notSaved = await saveMcpAuditToHistory(run);
   if (notSaved) warnings.push(notSaved);
   return { audit: run, report_json, report_html, warnings };
