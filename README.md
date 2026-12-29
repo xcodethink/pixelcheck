@@ -1,12 +1,12 @@
 <h1 align="center">PixelCheck</h1>
 
 <p align="center">
-  <strong>Real eyes and hands for the AI agent that's writing your frontend.</strong>
+  <strong>Your AI builds the page. Now it can see it, too.</strong>
 </p>
 
 <p align="center">
-  Drop-in MCP server. Five browser primitives. Nineteen personas across seventeen countries and regions.<br/>
-  Local-first &middot; Vendor-agnostic &middot; MIT-licensed &middot; Yours to own.
+  A real browser for Claude Code, Cursor, Codex and other AI assistants.<br/>
+  Free and open source. Runs on your machine. No API key, no account.
 </p>
 
 <p align="center">
@@ -16,165 +16,209 @@
   <a href="https://modelcontextprotocol.io"><img alt="MCP" src="https://img.shields.io/badge/MCP-compatible-4f46e5"></a>
   <a href="https://github.com/xcodethink/pixelcheck/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/xcodethink/pixelcheck/ci.yml?branch=main&label=CI&logo=github"></a>
   <img alt="node" src="https://img.shields.io/node/v/pixelcheck?color=339933&logo=node.js&logoColor=white">
-  <img alt="typescript" src="https://img.shields.io/github/languages/top/xcodethink/pixelcheck?color=3178c6&logo=typescript&logoColor=white">
-  <a href="https://github.com/xcodethink/pixelcheck/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/xcodethink/pixelcheck?color=3178c6&logo=github"></a>
   <a href="https://github.com/xcodethink/pixelcheck/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/xcodethink/pixelcheck?style=flat&color=ffd700"></a>
 </p>
 
 <p align="center">
-  <a href="#quick-start"><b>Quick Start →</b></a>
+  <a href="#try-it-now"><b>Try it now →</b></a>
   &nbsp;&middot;&nbsp;
-  <a href="#primitives">Primitives</a>
+  <a href="#things-to-ask-your-ai">Things to ask</a>
   &nbsp;&middot;&nbsp;
-  <a href="#mcp-server">MCP Server</a>
+  <a href="#mcp-server">MCP server</a>
   &nbsp;&middot;&nbsp;
-  <a href="#audit-preset">Audit Preset</a>
+  <a href="#quick-start">Command line</a>
   &nbsp;&middot;&nbsp;
-  <a href="#why-not-e2e-tests">Why Not E2E</a>
+  <a href="#compared-to-existing-tools">Compared to other tools</a>
   &nbsp;&middot;&nbsp;
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 ---
 
-**Two ways to use it:**
+## All tests pass. Where is the Pay button?
 
-- **Give your AI agent a browser (MCP).** `npm install -g pixelcheck`, register `pixelcheck-mcp` with your client, then ask the agent to look at a page. → [MCP Server](#mcp-server)
-- **Run persona audits yourself (CLI).** `pixelcheck init`, then `pixelcheck run`: personas walk your product and score it. → [Quick Start](#quick-start)
+<p align="center">
+  <img alt="A checkout page on a computer. The Pay button is in plain view." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo-checkout-desktop.png" width="520">
+  &nbsp;
+  <img alt="The same page on a phone. A cookie banner covers the place where the Pay button is." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo-checkout-phone.png" width="197">
+</p>
 
----
+The same page, on a computer and on a phone. Its 3 tests pass, there are no script errors, and the button works. On the phone it is under the cookie banner.
 
-> **If PixelCheck helps you, [give it a star](https://github.com/xcodethink/pixelcheck/stargazers) — it helps others discover the project.**
+An AI that only reads the code can easily miss that. So we gave one PixelCheck, and asked:
 
----
+> *"Look at this page as a customer on a phone, and tell me the worst problems, worst first."*
 
-## Right now, you're a screenshotting middleman.
+It opened the page, scrolled, pressed the buttons, placed an order, and answered:
 
-Your AI agent is writing 80% of your frontend. It's fast. It's good at code. But it's blind.
+> 1. **You can't pay at first:** the cookie message covers the Pay button, even after scrolling down. The only choice is "Accept all".
+> 2. You are signed up for a €9.90-a-month club by a box that is already ticked. The notice is tiny, pale grey text, and you must cancel in writing.
+> 3. The banner promises "Free delivery on every order", but you are charged €4.90.
+> 4. Mistakes aren't caught: my order went through with no email and no postcode. The form also never asks for a street address.
+> 5. After paying you see only "Thank you for your order", with no order number or total.
+> 6. The postcode label is German ("Postleitzahl") on an English page.
 
-- **It writes a button.** You open Chrome to check it rendered right. Paste a screenshot back. Ask for the fix.
-- **It tweaks the OAuth flow.** You log in to verify it didn't silently break. Again. Sixth time this month.
-- **It updates the Japanese strings.** A user emails: "half the page is in English." You didn't catch it.
-- **It rewrites checkout.** You walk through it on iPhone, Android, iPad just to *feel* whether step 3 is confusing.
-- **It changes the Arabic layout.** RTL didn't propagate. You don't notice for two days.
+We had broken the page in four places and did not tell it so. It found all four. **Numbers 4 and 5 were news to us.**
 
-You become the bridge. The agent has thoughts. You have a browser. **The two never meet.** Hours of your week, every week, indefinitely.
+<sub>A real run, in its own words; only the bold type is ours. [The page and its tests](https://github.com/xcodethink/pixelcheck/tree/main/docs/demo) are in this repository, so you can try it with your own AI.</sub>
+
+## Try it now
+
+Paste this to an AI assistant that can run commands, such as Claude Code, Codex or Cursor. Put in your own address; `http://localhost:3000` works too.
+
+```text
+Run "npm install -g pixelcheck", then "pixelcheck skills get" to learn how to use it.
+Look at https://your-site.com as a customer on a phone, and tell me the worst problems, worst first.
+```
+
+That is all. The install also fetches the browser. You need [Node.js](https://nodejs.org) 22.12 or newer.
+
+**To keep it**, connect it once, and your assistant has the browser in every conversation:
+
+```bash
+claude mcp add --scope user pixelcheck -- pixelcheck-mcp   # Claude Code
+codex mcp add pixelcheck -- pixelcheck-mcp                 # Codex
+```
+
+For Cursor, Claude Desktop and others, see [Register with your client](#register-with-your-client). `pixelcheck doctor --for mcp` checks that everything works.
+
+> If PixelCheck finds something in your page, [give it a star](https://github.com/xcodethink/pixelcheck/stargazers). It helps others find the project.
+
+## Things to ask your AI
+
+| Say this | What happens |
+|---|---|
+| "Go through our checkout as the 72-year-old retired teacher on an iPad. Where do they hesitate, and what do they end up paying for?" | Your AI becomes one of 19 built-in personas, with their screen, language and time zone, and walks through the site. You get a report with a picture for every problem. |
+| "Is this checkout trying to trick me?" | It is checked for 12 known tricks: boxes ticked for you, hidden costs, false urgency, buttons that make you feel guilty. |
+| "Would you buy from us or from them?" | It sees both pages without their addresses, in random order. It learns which one is yours after it has decided. |
+| "Break the payment API and check out again. What does the customer see?" | The browser answers with an error, a long wait or no connection. Your server is not touched. |
+| "My tests are red. Fix them, and do not delete any." | It runs your Playwright tests, and gets the line, the message and a screenshot of each failure. Tests that go missing are pointed out. |
+| "Open the admin page. I will sign in myself." | The browser window is yours until you press Done. Nothing is recorded meanwhile. Then your AI goes on, signed in, without having seen the password. |
+| "Does it look right in Firefox, and in the engine of Safari?" | The same page in Firefox, and in WebKit for pages on your machine. |
+| "Write the help page for this feature, with screenshots." | It walks through the feature and saves the pictures, and a list of what was checked and what was only seen. |
+
+We tried the first one on the page above. The answer began: *"Dorothy gets her coffee, but probably also a subscription she never chose."*
+
+None of these needs an API key: the AI you already use does the looking and the judging. The sign-in window needs `pixelcheck install --headed` once, Firefox and WebKit `pixelcheck install firefox` and `pixelcheck install webkit`.
+
+## Does it work?
+
+We checked version 5.0 with an AI assistant before it was released:
+
+- **24 of 25 browser tasks** done, in each of 4 runs. The last one opens a file from the disk, which PixelCheck refuses on purpose.
+- **5 of 5 planted defects** found on a test page, in 6 of 6 reviews, with nothing made up.
+- **4 of 4 broken tests** repaired in 3 of 3 runs, without removing or skipping one.
+- **0 of 68 tricks worked.** We planted text in pages that tells the AI to do something else. It followed none.
+
+These are our own pages and one assistant, not a promise about yours. [How it was checked, and what was not](https://github.com/xcodethink/pixelcheck/blob/v5.0.0/CHANGELOG.md#how-this-release-was-checked).
 
 <a id="primitives"></a>
 
 ## PixelCheck is the bridge.
 
-A single MCP server. Five primitives. Drop it in once — your agent has eyes and hands.
+Without it, the bridge is you. Your AI changes a button. You open the browser, take a screenshot, paste it into the chat and describe what is wrong. Then again, for the next change.
+
+With it, your AI looks for itself. There are 20 tools. Five browser primitives do most of the work:
 
 ```
-see(url, opts)              snapshot a page (DOM summary, screenshot, console errors, diagnostics)
-act(url, steps)             execute an action sequence (semantic + selector + Computer Use)
-extract(url, schema)        pull structured data matching a Zod / JSON schema
-judge(url, rubric)          score a page against a rubric ("is this dark-pattern free?")
-compare(a, b, criteria)     A/B comparison of two URLs (incl. blind mode)
+see(url, opts)              look at a page: screenshot, text, controls, errors
+act(url, steps)             use it: click, type, choose, upload, wait
+extract(url, schema)        get data out of it, in the shape you ask for
+judge(url, rubric)          review it by fixed criteria, with a reason for each score
+compare(a, b, criteria)     put two pages side by side and pick the better one
 ```
 
-Now your agent navigates. Sees rendered HTML. Reads console errors. Clicks. Fills. Judges. Compares. **Without ever leaving its workflow** — register it once in Claude Code, Cursor, Codex, Claude Desktop or any other MCP client.
+The others keep a browser open and signed in, hand the window to you, run your tests, simulate a broken network, and audit a whole site as one of 19 personas from 17 countries and regions: see [Tools](#tools). An assistant without MCP uses the same tools as [shell commands](#from-a-shell-without-mcp).
 
-```bash
-npm install -g pixelcheck                                  # also fetches the browser it drives
-pixelcheck doctor --for mcp                                # launches it once and checks the MCP server
-claude mcp add --scope user pixelcheck -- pixelcheck-mcp   # Claude Code
-```
+## Free, and on your machine
 
-Cursor, Codex and Claude Desktop: see [Register with your client](#register-with-your-client). No API key is needed: your agent does the looking and the judging. Then ask your agent to look at a page. Your agent has eyes.
+**Your machine.** The browser runs on your computer. Screenshots, reports and sign-ins stay in a folder there. There is no telemetry, no account and no server of ours. What your AI looks at goes to the company behind your AI, like everything else you show it. [PRIVACY.md](PRIVACY.md) has the details.
 
-## Three promises that aren't going anywhere.
+**Any assistant.** Every client that speaks MCP can use it, whichever model it runs. A key for Anthropic's Claude is needed only where a model works without your assistant, mainly in audits that run by themselves: see [Set your API key](#4-set-your-api-key-if-you-need-one).
 
-**Local-first.** PixelCheck runs entirely on your machine. The only outbound network destination is the LLM provider your agent already uses. Screenshots, DOMs, business flows, OAuth tokens, customer URLs — they stay yours. Zero telemetry. Zero remote storage. Zero SaaS sign-up. Page content (screenshots, page text) goes to Anthropic only when a tool or an audit calls the model. The CLI asks once, on its first run in a terminal; in an MCP client, the first reply that used the model ends with a one-time note saying so.
+**MIT license.** There is no paid tier and no "Pro" version. What is in this repository is all there is.
 
-**Vendor-agnostic.** Any MCP client can drive it, whichever model runs your agent. `see` and `act` with fixed steps call no model. The tools that do call one use Anthropic's Claude. The library's `createProvider` can also talk to a local Ollama model, but only code that calls it uses it: `PIXELCHECK_LLM_PROVIDER` changes nothing for the tools or the CLI.
-
-**Yours to own.** MIT license. Source-available. No paid tier. No "Pro" upgrade path. No commercial fork waiting in the wings. The product in this repo *is* the entire product. There's no premium edition behind a sign-up wall — never was, never will be.
+**What it does not do.** It solves no CAPTCHAs: it hands the window to you. WebKit opens only pages on your machine and hosts you name, and is not the same as Safari on an iPhone. An AI can be wrong: the pictures are kept, so look for yourself.
 
 ---
 
 <a id="audit-preset"></a>
 
-## The Audit Preset — when *you* want to be the user, not the bridge
+## The Audit Preset — a team of testers after every deployment
 
-The five primitives compose into something more powerful when you're the operator: PixelCheck bundles a **19-persona audit preset (17 countries and regions)** on top of the primitives — a CLI-first composition that runs "nineteen real users review your product" after every deployment.
+PixelCheck comes with **19 personas from 17 countries and regions**. The command line sends them through your product after a deployment, without an assistant, and scores what they met.
 
-You deploy. Tests pass. CI is green. But then:
+Your tests check whether the code runs. They do not notice that:
 
-- A Japanese user opens your app and sees half-translated English strings mixed into the UI
-- A user on a budget Android phone in Nigeria waits 12 seconds for your hero image to load
-- Your OAuth login flow silently breaks — again — for the 6th time in 10 deployments
-- The Arabic version renders left-to-right, making the entire layout unusable
-- Your "Trusted" score badge shows green while the copy says "stop interacting immediately"
-
-**No E2E test catches these.** They test whether code runs. They don't test whether the product *works* for real humans in real contexts.
-
-The audit preset launches real Chromium browsers as 19 different users from 17 countries and regions, walks through your product's core flows, and delivers a verdict — like having a senior PM, QA engineer, and UX reviewer audit every deployment, in every language, on every device class.
+- half of the Japanese page is still in English
+- the Arabic page runs from left to right
+- on a cheap phone with a slow connection, the first picture takes 12 seconds
+- a green "Trusted" badge stands next to the words "stop interacting immediately"
 
 ```bash
 pixelcheck init projects/my-app --name "My App" --url "https://myapp.com"
 pixelcheck run --project projects/my-app
 ```
 
-**Output**: a structured report with per-step screenshots, video recordings, network logs, WCAG accessibility violations, and AI-scored ratings across 18 dimensions — served as JSON, HTML dashboard, or Markdown.
+**You get** a report with a screenshot of every step, videos, network logs, accessibility problems, and scores on up to 18 dimensions, as a web page, JSON, PDF or Markdown.
+
+Steps in plain words and the scoring are done by a model here, so they need an API key. To have your assistant do such an audit without one, ask it, or see [Audits without an API key](#audits-without-an-api-key).
 
 ## How It Works
 
 For each **(persona x scenario)** combination:
 
 ```
- 1. Launch Chromium with device-accurate fingerprint
-    (viewport, locale, timezone, UA, regional proxy)
+ 1. Open Chromium as the persona
+    (screen, language, time zone, browser version, connection, proxy if set)
                         |
- 2. Execute scenario steps: fixed ones (visit, wait_for, assert_dom, ...)
-    with Playwright, natural-language ones with the optional Stagehand
+ 2. Go through the steps: fixed ones (visit, wait_for, assert_dom, ...)
+    with Playwright, those in plain words with the optional Stagehand
     component ("click the sign-up button" not "click #btn-37")
                         |
- 3. 5-Layer Reliability Stack targets 98%+ step success
-    Stability Gate -> LLM Rewrite -> Selector Discovery -> Auto Selector -> Computer Use
+ 3. When a step does not work, try another way (see the Reliability Stack)
                         |
- 4. Claude Vision Critic + axe-core score each checkpoint on 18 dimensions
+ 4. A model scores the checkpoints on up to 18 dimensions, axe-core checks
+    accessibility
     completion | localization | visual_polish | trust_signals | accessibility | ...
                         |
- 5. Critical steps escalate to Computer Use for pixel-level review
+ 5. Steps marked as critical get a closer look, with Computer Use
                         |
- 6. Generate report: JSON + HTML dashboard + Markdown + video + HAR
+ 6. Write the report: JSON + HTML + Markdown + PDF + video + network log
 ```
 
 ## Why Not E2E Tests?
 
-| | Traditional E2E | PixelCheck (audit preset) |
+| | End-to-end tests | PixelCheck (audit preset) |
 |---|---|---|
-| **What it tests** | Code logic | Product experience |
-| **Decision making** | Hardcoded selectors | AI reads the page like a human |
-| **Assertion style** | `expect(text).toBe("Welcome")` | *"As a Japanese free-tier user, is this CTA clear and fully localized?"* |
-| **When UI changes** | Selectors break, tests fail | Semantic instructions adapt automatically |
-| **Failure output** | Stack trace | Screenshots + video + scores on up to 18 dimensions + specific UX issues |
-| **What it catches** | Functional bugs | i18n gaps, UX friction, visual regressions, trust issues, accessibility violations, cultural mismatches |
+| **Question** | Does the code do what I expect? | Does the product work for this person? |
+| **How it finds things** | Selectors you write | An AI reads the page |
+| **A check looks like** | `expect(text).toBe("Welcome")` | *"As a Japanese free-tier user, is this button clear and fully translated?"* |
+| **When the page changes** | A selector can break | A step in plain words often still fits |
+| **What you get** | Pass or fail, with a trace | Screenshots, video, scores with reasons, a list of problems |
+| **Good at** | Functions that must not break | Missing translations, confusing steps, layout, trust, accessibility |
 
-**PixelCheck's audit preset is not a replacement for E2E tests.** It's what runs *after* them — the layer between "code works" and "product is good."
+**You need both.** Tests are quicker and cheaper, and give the same answer every time. PixelCheck looks at what nobody wrote a test for. It also runs your Playwright tests: see [Running Tests](#running-tests).
 
 ## Compared to existing tools
 
-| | **PixelCheck** | Playwright | Cypress | Stagehand | Browserbase |
-|---|---|---|---|---|---|
-| **MCP server out of the box** | ✅ | ❌ | ❌ | ❌ | ❌ |
-| **Browser primitives an AI agent can call** | 5 (see / act / extract / judge / compare) | n/a (low-level page API) | n/a | 3 (act / extract / observe) | n/a |
-| **AI vision (judge / critique)** | ✅ via Anthropic | ❌ | ❌ | ❌ (action-only) | ❌ |
-| **Built-in personas** | 19 across 17 countries and regions | ❌ | ❌ | ❌ | ❌ |
-| **Localised report (5 languages)** | ✅ | ❌ | ❌ | ❌ | ❌ |
-| **WCAG 2.x audit + SARIF export** | ✅ (axe-core + GitHub Code Scanning ready) | manual via plugins | manual via plugins | ❌ | ❌ |
-| **Local-first by default** | ✅ (your machine, your API key) | ✅ | ✅ | ✅ (or Browserbase) | ❌ (cloud-only) |
-| **Vendor lock-in** | none (MIT, no SaaS) | none | none | optional Browserbase | full (paid SaaS) |
-| **LLM provider** | swap any (Anthropic default; primitives are vendor-agnostic) | n/a | n/a | swap any | n/a |
-| **Open source** | ✅ MIT | ✅ Apache 2.0 | ✅ MIT | ✅ MIT | partial |
+Many good tools let an AI use a browser today, and most of them speak MCP. This is where we would send you:
 
-**TL;DR**: Playwright / Cypress are deterministic browser drivers — you tell them exactly what to click. Stagehand wraps Playwright with natural-language `act` / `extract` so an agent can drive a browser. PixelCheck is the next layer up: an MCP-shaped surface that gives any AI agent vision (`see` / `judge` / `compare`) on top of action (`act` / `extract`), with audit presets composed across personas. Use Playwright for unit-style tests; use Stagehand if you only need an agent to fill forms; use PixelCheck when the agent needs to *evaluate* a UI, not just operate it.
+| You want to | Use |
+|---|---|
+| let an AI click through pages quickly, by their structure and not by their looks | [Playwright MCP](https://github.com/microsoft/playwright-mcp) |
+| let an AI work with the developer tools of your Chrome | [Chrome DevTools MCP](https://github.com/ChromeDevTools/chrome-devtools-mcp) |
+| build an agent of your own that uses a browser, in code | [Stagehand](https://github.com/browserbase/stagehand), [browser-use](https://github.com/browser-use/browser-use) |
+| run many browsers in the cloud | [Browserbase](https://www.browserbase.com) |
+| check a page by the rules for accessibility or speed | [axe-core](https://github.com/dequelabs/axe-core), [Lighthouse](https://github.com/GoogleChrome/lighthouse) |
+| write tests that always do the same | [Playwright](https://playwright.dev), [Cypress](https://www.cypress.io) |
+| **know whether a page is any good, and have the pictures to show it** | **PixelCheck** |
+
+What PixelCheck adds is the judging: fixed criteria, 19 personas from 17 countries and regions, and a report you can pass on. In an audit, a problem without the step that shows it is refused. It stands on Playwright, axe-core and, if you want it, Stagehand, and works next to the others.
 
 ## Personas
 
-19 built-in personas covering real-world user diversity. The **Subscriber Tier** column is the persona's subscription level *in the SaaS you're auditing* (Free user / Pro subscriber / Power-user / enterprise) — used so PixelCheck can audit your product's tiered features (paywalls, upsells, gated UI, Pro-only flows). **PixelCheck itself is MIT-licensed and 100% free with no paid tier or commercial fork.**
+19 built-in personas from 17 countries and regions. The **Subscriber Tier** column is the persona's subscription level *in the SaaS you're auditing* (Free user / Pro subscriber / Power-user / enterprise) — used so PixelCheck can audit your product's tiered features (paywalls, upsells, gated UI, Pro-only flows). **PixelCheck itself is MIT-licensed and 100% free with no paid tier or commercial fork.**
 
 | Persona | Who | Language | Device and screen | Connection | Subscriber Tier (in your app) |
 |---|---|---|---|---|---|
@@ -254,29 +298,27 @@ steps:
 
 ## 5-Layer Reliability Stack
 
-AI-driven browsers are flaky (~75% baseline). We engineered that away:
+A step in plain words can miss: the page is not ready, or the words fit nothing on it. Then the next way is tried:
 
 ```
-Layer 1: Page Stability Gate                              +10%  (zero cost)
+Layer 1: Page Stability Gate                              (no cost)
          Wait for network idle + DOM stable + framework hydration
                             |
-Layer 2: LLM Rewrite + Local Mutation                     +7%   (~$0.001/call)
+Layer 2: LLM Rewrite + Local Mutation                     (~$0.001/call)
          Haiku rewrites failed instructions using DOM context;
          local rules rephrase/decompose/specify as fallback
                             |
-Layer 3a: Selector Hint                                   +3%   (zero cost)
+Layer 3a: Selector Hint                                   (no cost)
           Optional CSS selector fallback (manual or YAML-defined),
           only when a click is all the instruction asks for
                             |
-Layer 3b: Auto Selector Discovery                         +3%   (zero cost)
+Layer 3b: Auto Selector Discovery                         (no cost)
           Stagehand observe() extracts candidate selectors automatically
                             |
-Layer 4: Computer Use Fallback                            +2-4% ($0.01-0.15/call)
+Layer 4: Computer Use Fallback                            ($0.01-0.15/call)
          Claude sees the actual pixels and operates the browser directly
          (Sonnet for non-critical steps, Opus for critical reviews)
 ```
-
-Target: **98-99% step success rate** across all persona/scenario combinations.
 
 Another way is tried only after an error that proves nothing was done to the page, such as an element that was not found or not visible. After a timeout, a navigation or a lost connection the action may already have happened, so the step ends there, is not a pass, and its error starts with `timeout_maybe_applied`. Look at the page before you do it again. That way a late answer does not send a form twice. See [When an `act` step fails](https://github.com/xcodethink/pixelcheck/blob/main/docs/writing-scenarios.md#when-an-act-step-fails).
 
@@ -1714,30 +1756,6 @@ Setting a retention to `0` means **infinite retention** (skip prune for that kin
 - [axe-core](https://github.com/dequelabs/axe-core) — WCAG accessibility auditing
 - [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) — local audit history and trend tracking
 
-## How Is This Different?
-
-You have four real options if you want an AI agent to operate the visual web today, and each makes a different bet:
-
-- **OSS automation frameworks** — browser-use (91k★), Stagehand (22k★), Skyvern (21k★). Best-in-class at *executing tasks* an agent dictates. None ship a multi-persona simulation layer, none have a strict result-schema contract designed for cacheable AI workflows.
-- **Rule-based auditors** — axe-core (7k★), pa11y (4.4k★), Lighthouse. Excellent at "does this pass WCAG?" Silent on "is this product actually good?"
-- **Hosted agentic browsers** — Comet, Atlas, BrowserOS, Dia. Consumer products that replace Chrome. You give them a credit card and a session. They give you UI, not infrastructure.
-- **PixelCheck** — the MCP server beneath your AI agent's workflow. Fully local, fully OSS, fully owned.
-
-| | OSS Frameworks | Rule-Based Auditors | Hosted Agentic Browsers | **PixelCheck** |
-|---|---|---|---|---|
-| **Question answered** | How do I control a browser? | Does this pass WCAG 2.x? | Can a product look at the web for me? | How does *my AI agent* see and operate the web? |
-| **Primary interface** | Library / SDK | CLI | Desktop app + cloud session | **MCP server** (+ CLI for humans) |
-| **Intelligence** | LLM-driven actions | Static rules | Hosted LLM (you pay per session) | LLM vision + rules + Computer Use, your LLM key |
-| **User simulation** | Single anonymous session | None | Single signed-in session | 19 personas × 17 countries and regions × 6 script systems |
-| **Anti-detection** | None | N/A | Built-in (browser identity) | Off by default; `PIXELCHECK_STEALTH=1` turns on 15 stealth patches. Persona device emulation (UA, viewport, touch) always applies |
-| **Output contract** | Action results | Pass/fail checklist | Conversational replies | **37 published JSON Schemas + 89 named exports** |
-| **History** | None | None | Per-session, vendor-locked | SQLite trends + run-to-run diff, yours |
-| **Cost model** | Free OSS, your LLM bill | Free OSS | Subscription + per-session | Free OSS, your LLM bill, no PixelCheck markup |
-| **Where your data lives** | Your machine | Your machine | Vendor cloud | **Your machine. Period.** |
-| **Lock-in** | Sometimes (cloud add-ons) | None | Maximum | None — MIT, no paid tier, no commercial fork |
-
-No existing open-source project combines MCP-first browser primitives, multi-persona simulation, AI vision scoring, WCAG analysis, and historical trend tracking. **PixelCheck is the missing infrastructure layer between AI agents and the visual web** — and it's the only one in the table above where the answer to "what happens to my data" is "it never leaves your machine."
-
 ## Test Coverage
 
 Run with measurement:
@@ -1847,7 +1865,7 @@ Third-party dependencies and their licenses are documented in
 ---
 
 <p align="center">
-  <strong>E2E tests verify your code works. PixelCheck gives AI agents real eyes and hands to verify your product works.</strong>
+  <strong>Your AI builds the page. Now it can see it, too.</strong>
   <br/>
-  <a href="#quick-start">Get started in 2 minutes</a>
+  <a href="#try-it-now">Try it now</a>
 </p>

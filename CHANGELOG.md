@@ -42,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- The README starts with an example, one text to paste into an AI assistant,
+  and things to ask it. The comparison with other tools is new, because the
+  old one said that they have no MCP server, which was no longer true. Success
+  rates that had not been measured are gone. The page in the example is in
+  [docs/demo](https://github.com/xcodethink/pixelcheck/tree/main/docs/demo).
 - The README no longer lists `PIXELCHECK_VERBOSITY`, `PIXELCHECK_DEBUG_LOG` and
   `--debug-log`. The two variables had no effect, and the flag did not exist.
   To see more or less, use `LOG_LEVEL`; to keep the log in a file, `LOG_FILE`.
@@ -51,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In Firefox and WebKit, a page that never finishes arriving and that a script
   sends elsewhere is waited for until the time limit, and reported as timed
   out. Chromium shows the page it was sent to.
+- `pixelcheck open` and `pixelcheck see` always take a picture of the whole
+  page. The help says that only `--full-page` does. On a tall page, a banner
+  that sticks to the bottom of the screen is then drawn in the middle. For the
+  screen alone: `pixelcheck call see '{"session":"default","full_page":false}'`.
 - The limits listed under 5.0.0 apply as well.
 
 ### How this release was checked
@@ -63,6 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Firefox case ran 860 times after the fix. None was slow, none failed.
 - The Linux case is tested with a real process that ended and was not
   collected, not with a container and a terminal that is closed.
+- Two AI assistants that had not been told about it looked at the page in
+  docs/demo with the shell commands, one as a customer on a phone and one as a
+  persona. Each found the 4 problems that had been put in.
 - **Not checked with a real model**: the change to audits by a model. Its tests
   use stubbed replies.
 - The 25 tasks and the pages that hide instructions were not run again: nothing

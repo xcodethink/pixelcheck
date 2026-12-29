@@ -161,7 +161,7 @@ const program = new Command();
 program
   .name("pixelcheck")
   .description(
-    "MCP-first browser primitives for AI agents — real eyes and hands on the web. Local-first. Vendor-agnostic.",
+    "A real browser for AI assistants: open pages, use them like a visitor, and see what is wrong with them.",
   )
   .version(getPackageVersion());
 

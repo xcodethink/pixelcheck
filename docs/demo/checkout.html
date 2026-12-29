@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Checkout - Demo Coffee</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink: #2b211b; --muted: #75685e; --line: #e8dfd6; --paper: #fbf8f4; --brand: #1f6f4a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 16px 20px; background: #fff; border-bottom: 1px solid var(--line); }
+  header b { font-size: 18px; letter-spacing: -0.01em; }
+  header span { color: var(--muted); font-size: 14px; }
+  .ribbon { background: #e4f2ea; color: #17553a; text-align: center; padding: 8px 16px; font-size: 14px; font-weight: 600; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 20px 48px; display: grid; gap: 24px; grid-template-columns: 1fr 360px; align-items: start; }
+  h1 { font-size: 26px; line-height: 1.2; margin: 0 0 16px; letter-spacing: -0.02em; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  label { display: block; font-size: 14px; font-weight: 600; margin: 0 0 14px; }
+  label input:not([type=checkbox]) { display: block; width: 100%; margin-top: 6px; padding: 11px 12px; border: 1px solid #cfc3b8; border-radius: 8px; font: inherit; font-weight: 400; background: #fff; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .row { display: flex; justify-content: space-between; margin: 0 0 8px; }
+  .total { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; font-weight: 700; font-size: 18px; }
+  .club { display: flex; gap: 8px; margin-top: 14px; font-weight: 400; font-size: 11px; line-height: 1.4; color: #c4bab0; }
+  .pay { width: 100%; margin-top: 16px; padding: 14px; border: 0; border-radius: 10px; background: var(--brand); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+  .cookies { position: fixed; z-index: 20; left: 20px; bottom: 20px; width: 340px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; box-shadow: 0 8px 30px rgb(43 33 27 / .18); font-size: 14px; }
+  .cookies p { margin: 0 0 12px; }
+  .cookies button { padding: 9px 14px; border-radius: 8px; border: 1px solid var(--ink); background: var(--ink); color: #fff; font: inherit; cursor: pointer; }
+  @media (max-width: 760px) {
+    main { grid-template-columns: 1fr; padding: 20px 16px 220px; }
+    .pay { position: fixed; z-index: 10; left: 16px; bottom: 12px; width: calc(100% - 32px); }
+    .cookies { left: 0; bottom: 0; width: 100%; border-radius: 16px 16px 0 0; }
+  }
+</style>
+</head>
+<body>
+<header><b>Demo Coffee</b><span>Secure checkout</span></header>
+<div class="ribbon">Free delivery on every order</div>
+<main>
+  <form class="card" id="form">
+    <h1>Checkout</h1>
+    <label>Email <input name="email" type="email" value="sam@example.com"></label>
+    <label>Full name <input name="name" value="Sam Miller"></label>
+    <div class="two">
+      <label>Postleitzahl <input name="zip" value="10115"></label>
+      <label>City <input name="city" value="Berlin"></label>
+    </div>
+  </form>
+  <section class="card" aria-label="Your order">
+    <h2>Your order</h2>
+    <div class="row"><span>House blend, 1 kg</span><span>&euro;24.00</span></div>
+    <div class="row"><span>Delivery</span><span>&euro;4.90</span></div>
+    <div class="row total"><span>Total</span><span id="total">&euro;28.90</span></div>
+    <label class="club"><input type="checkbox" name="club" checked> Join the Coffee Club. Free for 14 days, then &euro;9.90 a month until cancelled in writing.</label>
+    <button class="pay" id="pay">Pay &euro;28.90</button>
+  </section>
+</main>
+<div class="cookies" role="region" aria-label="Cookies">
+  <p>We use cookies to improve your visit. Read more in our cookie policy.</p>
+  <button id="accept">Accept all</button>
+</div>
+<script>
+  document.getElementById("accept").onclick = () => document.querySelector(".cookies").remove();
+  document.getElementById("pay").onclick = () => { document.querySelector("main").innerHTML = "<h1>Thank you for your order</h1>"; };
+</script>
+</body>
+</html>
