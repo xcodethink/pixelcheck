@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-12-29 — fixes for Firefox, Linux and audits by a model; tool names, arguments and result fields are unchanged
+
 ### Changed
 
 - **A page the model says does not pass is no longer reported as passed.** In
@@ -22,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Firefox: a page that went elsewhere while it was still arriving, to an
   address without content (204) or to a download, was now and then reported as
-  not opened, in about 2 of 100 tries, and `act` took more than a minute to
+  not opened, in up to 2 of 100 tries, and `act` took more than a minute to
   say so. It is now shown as it is, as in the other tries.
 - The scroll before a full-page screenshot did not end on a page that had no
   `<body>` yet, and was waited for until its limit of 15 seconds.
@@ -43,6 +45,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The README no longer lists `PIXELCHECK_VERBOSITY`, `PIXELCHECK_DEBUG_LOG` and
   `--debug-log`. The two variables had no effect, and the flag did not exist.
   To see more or less, use `LOG_LEVEL`; to keep the log in a file, `LOG_FILE`.
+
+### Known limits
+
+- In Firefox and WebKit, a page that never finishes arriving and that a script
+  sends elsewhere is waited for until the time limit, and reported as timed
+  out. Chromium shows the page it was sent to.
+- The limits listed under 5.0.0 apply as well.
+
+### How this release was checked
+
+- The package was compared with 5.0.0 file by file: besides the texts, only the
+  parts named above differ. What `tools/list` returns is the same, character
+  for character.
+- It was installed into an empty project, without an API key, and called over
+  MCP: `see` in Chromium and Firefox, `act` in Firefox, and `judge`.
+- The Firefox case ran 860 times after the fix. None was slow, none failed.
+- The Linux case is tested with a real process that ended and was not
+  collected, not with a container and a terminal that is closed.
+- **Not checked with a real model**: the change to audits by a model. Its tests
+  use stubbed replies.
+- The 25 tasks and the pages that hide instructions were not run again: nothing
+  they cover has changed.
 
 ## [5.0.0] - 2026-12-27 — an AI reviews pages without a key; browsers stay open; tests run and are written; Firefox and WebKit
 
