@@ -10,10 +10,13 @@ export function overallScore(scores: readonly DimensionScore[]): number {
   return scores.length ? scores.reduce((s, x) => s + x.score, 0) / scores.length : 0;
 }
 
-/** A critical issue or a failed step fails the unit; any other issue, or a step with a warning, is a pass with issues. */
-export function unitStatus(issues: readonly Issue[], steps: readonly StepResult[]): ScenarioRunResult["status"] {
+/**
+ * A critical issue or a failed step fails the unit; any other issue, a step
+ * with a warning, or a criterion in `missed` is a pass with issues.
+ */
+export function unitStatus(issues: readonly Issue[], steps: readonly StepResult[], missed: readonly string[] = []): ScenarioRunResult["status"] {
   if (issues.some((i) => i.severity === "critical") || steps.some((s) => s.status === "fail")) return "fail";
-  return issues.length > 0 || steps.some((s) => s.status === "warn") ? "pass_with_issues" : "pass";
+  return issues.length > 0 || missed.length > 0 || steps.some((s) => s.status === "warn") ? "pass_with_issues" : "pass";
 }
 
 /**

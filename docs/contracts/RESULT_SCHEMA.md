@@ -525,6 +525,10 @@ that cannot be used is an MCP error that names each problem; a second verdict
 gets the first report again. Reports of audits by a model have no
 `judged_by`.
 
+An `ExploreUrlResult` with an entry in `criteria_missed` has the `status`
+`pass_with_issues` at best, whoever judged, also when no issue was named. Up to
+pixelcheck 5.0.1 it could be `pass`.
+
 ### Page text in MCP replies is fenced
 
 In the MCP replies of `see`, `act`, `extract`, `judge`, `compare`,

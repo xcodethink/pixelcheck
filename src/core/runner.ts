@@ -98,6 +98,12 @@ export interface RunnerOptions {
    * this machine. Default false: such a step fails and says how to allow it.
    */
   allowCustomHandlers?: boolean;
+  /**
+   * A unit that missed one of its success criteria does not pass: it is
+   * `pass_with_issues` at best. Default false: the criteria it missed are in
+   * its `agent_summary` and do not change its status.
+   */
+  needsEveryCriterion?: boolean;
 }
 
 /**
@@ -290,6 +296,7 @@ async function runAuditInner(
               observer,
               warnings: runWarnings,
               allowCustomHandlers: opts.allowCustomHandlers ?? false,
+              needsEveryCriterion: opts.needsEveryCriterion ?? false,
             }),
         ),
       );
@@ -426,6 +433,7 @@ interface RunOneOpts {
   /** The run's warnings; the unit adds what it could not do. */
   warnings?: Set<string>;
   allowCustomHandlers: boolean;
+  needsEveryCriterion: boolean;
 }
 
 /** Best-effort screenshot of the page at the point a unit stopped. */
@@ -875,7 +883,7 @@ async function runOne(
   }
 
   // Determine final status
-  const status = unitStatus(issues, stepResults);
+  const status = unitStatus(issues, stepResults, opts.needsEveryCriterion ? agentSummary?.criteria_missed : []);
 
   opts.eventBus?.emitEvent("session:end", {
     scenario_id: opts.scenario.id,

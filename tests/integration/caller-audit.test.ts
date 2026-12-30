@@ -207,7 +207,7 @@ describe("an audit without a key", () => {
     const wrongTool = await call("audit_url", { audit_id, verdict: {} });
     expect(textOf(wrongTool)).toContain("came from explore_url");
     const report = json(await call("explore_url", { audit_id, verdict: { scores: scoresFor(brief, 5), issues: [], criteria } }));
-    expect(report).toMatchObject({ judged_by: "caller", criteria_met: ["c0"], criteria_missed: ["c1"], total_actions: 2, cost_usd: 0 });
+    expect(report).toMatchObject({ status: "pass_with_issues", judged_by: "caller", criteria_met: ["c0"], criteria_missed: ["c1"], total_actions: 2, cost_usd: 0 });
     expect(reportsMade("mcp-explore")).toHaveLength(1);
     expect(modelRequests).toBe(0);
 

@@ -106,6 +106,12 @@ describe("MCP audits in history", () => {
     expect(await lastReportId()).toBe("2026-12-21_1100_mcp-explore");
   });
 
+  it("a run explore_url makes needs every success criterion to pass", async () => {
+    runAudit.mockResolvedValue(finishedRun("2026-12-21_1100_mcp-explore", "2026-12-21T11:00:00.000Z"));
+    await exploreUrlTool.handler({ url: "https://shop.example/", goal: "find pricing", judge_by: "model" });
+    expect(runAudit).toHaveBeenCalledWith(expect.objectContaining({ needsEveryCriterion: true }));
+  });
+
   it("returns the newer of two runs", async () => {
     runAudit.mockResolvedValueOnce(finishedRun("2026-12-21_0900_mcp", "2026-12-21T09:00:00.000Z"));
     await auditUrlTool.handler({ url: "https://shop.example/", judge_by: "model" });

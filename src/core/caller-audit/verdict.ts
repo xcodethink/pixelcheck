@@ -202,7 +202,7 @@ export function auditRunOf(
     persona_id: audit.persona.id,
     persona_display_name: audit.persona.display_name,
     ...timing,
-    status: unitStatus(issues, steps),
+    status: unitStatus(issues, steps, explore ? verdict.criteria_missed : []),
     fingerprint_id: "session",
     steps,
     scores: verdict.scores,

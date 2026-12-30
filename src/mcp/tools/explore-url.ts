@@ -143,6 +143,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     outputRoot: outRoot,
     headless: true,
     tag: "explore",
+    needsEveryCriterion: true,
   });
 
   // Written for every run, so a failed or surprising exploration can be
