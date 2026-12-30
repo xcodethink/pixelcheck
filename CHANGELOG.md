@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.2] - 2026-12-30 — small fixes after 5.0.1; tool names and result fields are unchanged, `see` accepts more for `zoom`
+
 ### Added
 
 - `see`: a close-up (`zoom`) can be of a control named by its number (`ref`,
@@ -27,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `kr-korean-pro-desktop`, `mx-spanish-free-mobile`, `ng-english-free-android`,
   `ru-russian-free-desktop`, `sa-arabic-pro-mobile`, `th-thai-free-mobile`,
   `us-english-senior-tablet`.
+- **`explore_url` no longer passes when a success criterion was missed.** Its
+  `status` came from the issues and the steps alone, so it could be `pass`
+  next to an entry in `criteria_missed`. It is now `pass_with_issues` at best,
+  with and without an API key. `pixelcheck explore`, and scenarios with a goal
+  in `pixelcheck run`, have the status they had.
 - The HTML report of `explore_url` shows the whole goal, and each success
   criterion with whether it was met and, when your AI judged, why. It showed
   the first characters of the goal, and no criteria.
@@ -54,6 +61,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uses and has sent no text yet: these two browsers do not run its scripts
   before that. With an encoding in the `Content-Type` header or in a
   `<meta charset>`, the page it was sent to is shown, as in Chromium.
+
+### Known limits
+
+- `pixelcheck explore`, and a scenario with a goal in `pixelcheck run`, can
+  still end as `pass` with a missed criterion. The criteria that were missed
+  are in `agent_summary` in `audit.json`.
+- The limits listed under 5.0.0 apply as well.
+
+### How this release was checked
+
+- The package was compared with 5.0.1 file by file: only the parts named above
+  differ. In what `tools/list` returns, `zoom` of `see` has two more
+  properties, and nine descriptions are worded differently.
+- It was installed into an empty project, without an API key: `see` in Chromium
+  and Firefox, `act` in Firefox and `judge` over MCP, and in a shell a picture
+  of only the part in view and a close-up of a link by its name.
+- An exploration of the page in docs/demo that missed one of its two criteria
+  ended as `pass_with_issues`, and its report was looked at in a browser.
+- The new tests of the fixes were run on the code of 5.0.1 too, where 15 of
+  them fail.
+- **Not checked**: how much the scores of real audits move with the ten
+  personas, and an exploration by a real model. The tests of the latter use
+  stubbed replies.
 
 ## [5.0.1] - 2026-12-29 — fixes for Firefox, Linux and audits by a model; tool names, arguments and result fields are unchanged
 
