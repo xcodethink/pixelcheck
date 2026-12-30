@@ -12,6 +12,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+// Loaded here, and not within the time limit of the first test that needs it.
+import "playwright-core";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";

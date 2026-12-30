@@ -9,6 +9,7 @@ import * as path from "node:path";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "./helpers/agent-component-loaded.js";
 
 const fake = vi.hoisted(() => ({
   free: undefined as undefined | (() => { bavail: bigint; bsize: number }),

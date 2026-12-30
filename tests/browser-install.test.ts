@@ -9,6 +9,8 @@
  */
 
 import { describe, it, expect, afterEach, vi } from "vitest";
+// Loaded here, and not within the time limit of the first test that needs it.
+import "playwright-core";
 import {
   cftPlatformToken,
   resolveHeadlessShell,

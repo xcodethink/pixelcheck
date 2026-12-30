@@ -15,6 +15,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { Page } from "playwright";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import "./helpers/agent-component-loaded.js";
 import { runDoctor, shownProxySetting } from "../src/commands/doctor.js";
 import { recordConsoleErrors } from "../src/core/browser/open-page.js";
 import { redactConsoleError } from "../src/core/console-redaction.js";
