@@ -1,6 +1,6 @@
 {
   "name": "pixelcheck",
-  "version": "5.0.1",
+  "version": "5.0.2",
   "mcpName": "io.github.xcodethink/pixelcheck",
   "description": "A real browser for your AI assistant: it opens your pages, uses them like a visitor, and shows you what is wrong. MCP server and command line. No API key needed.",
   "type": "module",
@@ -141,6 +141,9 @@
     "fast-uri": "^3.1.5",
     "openai": {
       "zod": "$zod"
+    },
+    "typedoc": {
+      "minimatch": "^6.2.3"
     }
   },
   "peerDependencies": {

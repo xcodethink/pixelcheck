@@ -12,13 +12,14 @@
  * is scrolled to an element out of view and back, and that its window has
  * another size for a moment when the area is not all in view.
  */
-import type { Locator, Page } from "playwright";
+import type { ElementHandle, JSHandle, Locator, Page } from "playwright";
 
 import { orCancelled, settlesWithin } from "./call-scope.js";
 import { clipText } from "./error-text.js";
 import { captureMasked } from "./masked-screenshot.js";
 import { withinReadLimit } from "./page-read-limit.js";
 import { captureArea } from "./page-screen.js";
+import { locate, type ElementTarget } from "./refs/target.js";
 
 /** The longest side of a close-up, in pixels: what a vision model takes without scaling it down. */
 export const ZOOM_MAX_EDGE = 1568;
@@ -42,8 +43,8 @@ export interface ZoomRegion {
   height: number;
 }
 
-/** What to show: an element (`selector`), or an area in page pixels (`region`). */
-export type ZoomTarget = { selector: string; region?: undefined } | { region: ZoomRegion; selector?: undefined };
+/** What to show: an element, named as in a step of `act`, or an area in page pixels (`region`). */
+export type ZoomTarget = (ElementTarget & { region?: undefined }) | { region: ZoomRegion; selector?: undefined; ref?: undefined; find?: undefined };
 
 export type ZoomOptions = ZoomTarget & {
   /** How much larger than on the page, 1 to 4. Default 2. */
@@ -85,30 +86,30 @@ function withoutRounding(area: ZoomRegion, view: ZoomRegion): ZoomRegion {
 
 /** Whether what is further down the page has to be there first: not for an element, which is scrolled to, nor for an area in view. */
 export async function needsWholePage(page: Page, zoom: ZoomOptions): Promise<boolean> {
-  return zoom.selector === undefined && !isWithin(zoom.region, (await measure(page)).viewport);
+  return zoom.region !== undefined && !isWithin(zoom.region, (await measure(page)).viewport);
 }
 
 /** Take the close-up. The page is scrolled to an element that is out of view, and back. */
 export async function captureZoom(page: Page, zoom: ZoomOptions): Promise<{ png: Buffer; info: ZoomInfo }> {
-  const element = zoom.selector === undefined ? undefined : await firstVisible(page, zoom.selector);
-  const scrollBack = await rememberScroll(page, element);
+  const target = zoom.region === undefined ? await visibleTarget(page, zoom) : undefined;
+  const scrollBack = await rememberScroll(page, target?.element);
   try {
-    return await capture(page, zoom, element);
+    return await capture(page, zoom, target);
   } finally {
     await scrollBack();
   }
 }
 
-async function capture(page: Page, zoom: ZoomOptions, element: Locator | undefined): Promise<{ png: Buffer; info: ZoomInfo }> {
-  if (zoom.selector === undefined) return captureOf(page, zoom, await regionArea(page, zoom.region));
-  const place = await elementArea(page, zoom.selector, element!);
+async function capture(page: Page, zoom: ZoomOptions, target: Target | undefined): Promise<{ png: Buffer; info: ZoomInfo }> {
+  if (zoom.region !== undefined) return captureOf(page, zoom, await regionArea(page, zoom.region));
+  const place = await elementArea(page, target!);
   const taken = await captureOf(page, zoom, place);
   if (isWithin(place.area, place.viewport)) return taken;
   // For what does not fit the window the page was told of another size (see
   // `captureArea`). One that laid itself out anew for it is not where it was
   // measured, and stays that way: the second picture is right.
   // One that took the element away is shown as it was.
-  const now = await elementPlace(page, zoom.selector, element!).catch(() => place);
+  const now = await elementPlace(page, target!).catch(() => place);
   return isSame(place.area, now.area) ? taken : captureOf(page, zoom, now);
 }
 
@@ -199,26 +200,27 @@ async function regionArea(page: Page, region: ZoomRegion): Promise<Area> {
   return { wanted: region, area, viewport };
 }
 
-async function elementArea(page: Page, selector: string, element: Locator): Promise<Area> {
+async function elementArea(page: Page, target: Target): Promise<Area> {
+  const { element, called } = target;
   const before = await element.boundingBox({ timeout: FIND_LIMIT_MS });
-  if (!before) throw new Error(`${named(selector)} has no size of its own, only what is in it has: it is not drawn (display: contents). Name an element inside it.`);
+  if (!before) throw new Error(`${called} has no size of its own, only what is in it has: it is not drawn (display: contents). Name an element inside it.`);
   await element.scrollIntoViewIfNeeded({ timeout: FIND_LIMIT_MS }).catch((err: unknown) => {
     if (!(err instanceof Error && err.name === "TimeoutError")) throw err;
-    throw new Error(`${named(selector)} did not stay in one place for ${FIND_LIMIT_MS / 1_000} s, so it was not scrolled to: it may be moving. Pass a region in place of the selector.`);
+    throw new Error(`${called} did not stay in one place for ${FIND_LIMIT_MS / 1_000} s, so it was not scrolled to: it may be moving. Pass a region in place of the selector.`);
   });
   const box = await element.boundingBox({ timeout: FIND_LIMIT_MS });
   if (box?.x !== before.x || box?.y !== before.y) {
     await contentLoaded(page, element);
   }
-  return elementPlace(page, selector, element);
+  return elementPlace(page, target);
 }
 
 /** Where the element is now. */
-async function elementPlace(page: Page, selector: string, element: Locator): Promise<Area> {
+async function elementPlace(page: Page, { element, called }: Target): Promise<Area> {
   const box = await element.boundingBox({ timeout: FIND_LIMIT_MS });
   const { size, viewport } = await measure(page);
   const area = box && onPage({ ...box, x: box.x + viewport.x, y: box.y + viewport.y }, size);
-  if (!box || !area) throw notVisible(selector);
+  if (!box || !area) throw notVisible(called);
   return { wanted: box, area: withoutRounding(area, viewport), viewport };
 }
 
@@ -231,20 +233,33 @@ const scrolledTo = (el: Element | null) => {
   return { boxes, left: window.scrollX, top: window.scrollY };
 };
 
+/** Where `element` and what is around it is scrolled to: in its own document, and when that is a frame's, in those around the frame. */
+async function placesAround(element: Locator): Promise<Array<JSHandle<ReturnType<typeof scrolledTo>>>> {
+  const places = [await element.evaluateHandle(scrolledTo, undefined, { timeout: FIND_LIMIT_MS })];
+  const handle = await element.elementHandle({ timeout: FIND_LIMIT_MS });
+  for (let frame = await handle?.ownerFrame(); frame?.parentFrame(); frame = frame.parentFrame()) {
+    const holder = (await frame.frameElement()) as ElementHandle<Element>;
+    places.push(await holder.evaluateHandle(scrolledTo));
+    void holder.dispose().catch(() => undefined);
+  }
+  void handle?.dispose().catch(() => undefined);
+  return places;
+}
+
 /** Remember where the page, and what is in it around `element`, is scrolled to. The result scrolls it all back, and never rejects. */
 async function rememberScroll(page: Page, element: Locator | undefined): Promise<() => Promise<void>> {
-  const places = element
-    ? await element.evaluateHandle(scrolledTo, undefined, { timeout: FIND_LIMIT_MS })
-    : await withinReadLimit(page.evaluateHandle(scrolledTo, null), "measuring it");
+  const places = await withinReadLimit(element ? placesAround(element) : page.evaluateHandle(scrolledTo, null).then((all) => [all]), "measuring it");
   return async () => {
-    const back = places.evaluate(({ boxes, left, top }) => {
-      for (const was of boxes) {
-        if (was.box.scrollLeft !== was.left || was.box.scrollTop !== was.top) was.box.scrollTo({ left: was.left, top: was.top, behavior: "instant" });
-      }
-      if (window.scrollX !== left || window.scrollY !== top) window.scrollTo({ left, top, behavior: "instant" });
-    });
-    await settlesWithin(back, SCROLL_BACK_LIMIT_MS);
-    void places.dispose().catch(() => undefined);
+    const back = places.map((place) =>
+      place.evaluate(({ boxes, left, top }) => {
+        for (const was of boxes) {
+          if (was.box.scrollLeft !== was.left || was.box.scrollTop !== was.top) was.box.scrollTo({ left: was.left, top: was.top, behavior: "instant" });
+        }
+        if (window.scrollX !== left || window.scrollY !== top) window.scrollTo({ left, top, behavior: "instant" });
+      }),
+    );
+    await settlesWithin(Promise.all(back), SCROLL_BACK_LIMIT_MS);
+    for (const place of places) void place.dispose().catch(() => undefined);
   };
 }
 
@@ -267,16 +282,30 @@ async function contentLoaded(page: Page, element: Locator): Promise<void> {
   await withinReadLimit(loaded, "waiting for the images in the element");
 }
 
-const named = (selector: string): string => clipText(selector, 80);
-
-function notVisible(selector: string): Error {
+function notVisible(called: string): Error {
   return new Error(
-    `${named(selector)} is on the page but not visible, so there is nothing to zoom in on. Open the part of the page that shows it first, with act in the same session.`,
+    `${called} is on the page but not visible, so there is nothing to zoom in on. Open the part of the page that shows it first, with act in the same session.`,
   );
 }
 
+/** An element to show, and what an error calls it. */
+interface Target {
+  element: Locator;
+  called: string;
+}
+
+/** The element `target` names, once it is visible. */
+async function visibleTarget(page: Page, target: ElementTarget): Promise<Target> {
+  if (target.selector !== undefined) {
+    const called = clipText(target.selector, 80);
+    return { element: await firstVisible(page, target.selector, called), called };
+  }
+  const { selector, shown: called } = await locate(page, target, { limitMs: FIND_LIMIT_MS, findMs: FIND_LIMIT_MS, withoutList: true });
+  return { element: await firstVisible(page, selector, called), called };
+}
+
 /** The first visible element that `selector` matches, once there is one. */
-async function firstVisible(page: Page, selector: string): Promise<Locator> {
+async function firstVisible(page: Page, selector: string, called: string): Promise<Locator> {
   const matches = page.locator(selector);
   const end = Date.now() + FIND_LIMIT_MS;
   for (;;) {
@@ -285,9 +314,9 @@ async function firstVisible(page: Page, selector: string): Promise<Locator> {
       if (await withinReadLimit(matches.nth(i).isVisible(), "looking for the element")) return matches.nth(i);
     }
     if (Date.now() >= end) {
-      if (count > 0) throw notVisible(selector);
+      if (count > 0) throw notVisible(called);
       throw new Error(
-        `No element matches ${named(selector)}, so there is nothing to zoom in on. Check the selector against dom.summary; if the element appears later, pass it as wait_for too.`,
+        `No element matches ${called}, so there is nothing to zoom in on. Check the selector against dom.summary; if the element appears later, pass it as wait_for too.`,
       );
     }
     await orCancelled(page.waitForTimeout(FIND_INTERVAL_MS));

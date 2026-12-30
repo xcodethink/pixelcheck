@@ -1002,10 +1002,11 @@ With `inline_image: true`, a `see` or `act` reply also holds the screenshot as a
 
 ```jsonc
 { "url": "https://example.com/pricing", "zoom": { "selector": ".price" } }
+{ "session": "default", "zoom": { "ref": "e8" } }
 { "url": "https://example.com/pricing", "zoom": { "region": { "x": 0, "y": 1200, "width": 600, "height": 300 }, "scale": 3 } }
 ```
 
-The part is an element, of which the first visible match is taken, or an area in page pixels from the top left. `scale` is 2 unless you pass another, from 1 to 4. The image is at most 1,568 px a side: a larger part is shown at a smaller scale, or cut, and `zoom.note` in the result says so. The page is left as it was: it notices nothing of a part in view, and for one out of view it is scrolled there and back, or told of another window size for a moment, as with a full-page screenshot. A photo on it has no more detail than the page loaded. The image is in the reply, and the page summary is left out unless `include_dom` is `true`. When no element matches the selector, or none of the matches is visible, the call fails and says which.
+The part is an element, or an area in page pixels from the top left. The element is named as in a step of `act`: by `selector`, by `find`, or in a `session` by its number, `ref`. Of several matches, the first visible one is taken. `scale` is 2 unless you pass another, from 1 to 4. The image is at most 1,568 px a side: a larger part is shown at a smaller scale, or cut, and `zoom.note` in the result says so. The page is left as it was: it notices nothing of a part in view, and for one out of view it is scrolled there and back, or told of another window size for a moment, as with a full-page screenshot. A photo on it has no more detail than the page loaded. The image is in the reply, and the page summary is left out unless `include_dom` is `true`. When no element matches, or none of the matches is visible, the call fails and says which.
 
 **The controls by number.** With `refs: true` in a `session`, `see` lists every button, link and field a person could see and use, in frames and open shadow roots too:
 

@@ -66,6 +66,12 @@ test("sign in", async ({ page }) => {
     expect(fixme).toEqual([]);
   });
 
+  it("empties a password field without asking for the password", () => {
+    const { code, env } = write([{ type: "fill", selector: "#password", value: "" }], {}, [{ field: secretField }]);
+    expect(code).toContain('page.locator("#password").fill("");');
+    expect(env).toEqual([]);
+  });
+
   it("starts at the first goto when the page was open before", async () => {
     const run = await runGenerated(write([{ type: "goto", url: "http://localhost:3000/a" }], { url: undefined }).code);
     expect(run.calls[0]).toBe('page.goto("http://localhost:3000/a")');

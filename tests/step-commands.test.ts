@@ -83,6 +83,24 @@ describe("the call of a command", () => {
     expect((await callOf("see", "--zoom", ".price"))[1]).toEqual({ session: "default", zoom: { selector: ".price" } });
   });
 
+  it("a close-up is of an element named as in the other commands", async () => {
+    expect((await callOf("see", "--zoom", "e8"))[1].zoom).toEqual({ ref: "e8" });
+    expect((await callOf("see", "--zoom", 'heading "Total"'))[1].zoom).toEqual({ find: { role: "heading", name: "Total" } });
+  });
+
+  it("the screenshot is of the whole page unless told not to be, and the help says so", async () => {
+    for (const command of [["see"], ["open", "http://a.test"]]) {
+      expect((await callOf(...command))[1]).not.toHaveProperty("full_page");
+      expect((await callOf(...command, "--full-page"))[1].full_page).toBe(true);
+      expect((await callOf(...command, "--no-full-page"))[1].full_page).toBe(false);
+      const program = new Command();
+      addStepCommands(program, { out: vi.fn(), err: vi.fn(), stdin: async () => "", cwd: process.cwd() });
+      const said = program.commands.find((c) => c.name() === command[0])!.helpInformation();
+      expect(said).toMatch(/--no-full-page +A screenshot of only the part in view/);
+      expect(said).not.toMatch(/ --full-page/);
+    }
+  });
+
   it.each([
     [["click", "e3"], { type: "click", ref: "e3" }],
     [["click", "e3", "--on-dialog", "accept", "--prompt-text", "x"], { type: "click", ref: "e3", on_dialog: "accept", prompt_text: "x" }],
@@ -135,7 +153,7 @@ describe("the call of a command", () => {
   it("is one the tool accepts", async () => {
     const commands = [
       "open http://a.test --headed --browser webkit --viewport 390x844 --persona ana --locale vi-VN --timezone Asia/Tokyo --site a.test --profile p --full-page --wait-for #x --timeout 500 --goal x",
-      "see --zoom #a", "click e3 --on-dialog accept --prompt-text x --timeout 5", "fill e3 x", "fill e3 --secret shop --username", "select e3 a b", "press Enter e3", "hover e3", "upload e3 a.png",
+      "see --zoom #a", "see --zoom e8", "see --no-full-page", "click e3 --on-dialog accept --prompt-text x --timeout 5", "fill e3 x", "fill e3 --secret shop --username", "select e3 a b", "press Enter e3", "hover e3", "upload e3 a.png",
       "scroll e3 --by 5", "wait 5", "wait #a --state hidden", "back", "tab 1", "sessions", "close",
     ];
     for (const command of commands) {
@@ -149,6 +167,7 @@ describe("the call of a command", () => {
 describe("a command that is wrong", () => {
   it.each([
     [["wait", "e3"], /CSS selector, or milliseconds/],
+    [["see", "--zoom", "Total sum"], /names no element/],
     [["click", "Sign in"], /names no element/],
     [["fill", "e3"], /a text, or --secret/],
     [["fill", "e3", "x", "--secret", "shop"], /a text, or --secret/],

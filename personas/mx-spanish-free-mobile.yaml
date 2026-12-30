@@ -14,15 +14,15 @@ payment_tier: free
 proxy_env: PROXY_MX
 mental_model: |
   45-year-old small business owner in Mexico City running a retail shop.
-  Received a phishing SMS pretending to be from his bank (BBVA Mexico).
-  Wants to check if URLs in messages are safe before clicking. Limited
-  technical knowledge. Reads Mexican Spanish only. Mid-range Samsung
-  phone. Will not pay but will recommend to other business owners in his
-  WhatsApp groups if the tool is easy to use.
+  Looks things up on his phone between customers, often with one hand, and
+  is interrupted halfway through. Limited technical knowledge. Reads
+  Mexican Spanish only. Mid-range Samsung phone. Will not pay before he has
+  seen that something works, but recommends it to other business owners in
+  his WhatsApp groups if it is easy to use.
 critical_concerns:
   - Latin American Spanish (es-MX), not Castilian Spanish (es-ES)
   - Simple, non-technical language for explanations
-  - Scam types relevant to LATAM (bank phishing, WhatsApp fraud, fake OXXO payments)
+  - OXXO cash payment and bank transfer relevant wherever a payment is offered
   - WhatsApp share integration
   - No assumptions about credit card availability (many users are unbanked)
   - Time to value under 30s — must get a clear answer fast

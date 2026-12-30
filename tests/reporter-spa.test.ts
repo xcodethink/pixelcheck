@@ -162,6 +162,29 @@ describe("writeSpaReport", () => {
   });
 });
 
+describe("writeSpaReport — what an exploration was to reach", () => {
+  const exploration = {
+    goal: "Buy <b>one</b> with secret-token-abcdef123",
+    criteria: [{ description: "The page says thank you", met: false, reason: "It says secret-token-abcdef123" }],
+  };
+  const embedded = (html: string): Record<string, unknown> =>
+    JSON.parse(/id="__AUDIT_DATA__">([\s\S]*?)<\/script>/.exec(html)![1]!) as Record<string, unknown>;
+
+  it("goes into the page with the goal and each criterion, without the values to hide", () => {
+    const html = fs.readFileSync(writeSpaReport(mkAudit({ redact_patterns: ["secret-token-abcdef123"] }), tmp, { exploration }), "utf8");
+    expect(html).not.toContain("secret-token-abcdef123");
+    expect(html).not.toContain("<b>one</b>");
+    expect(embedded(html)["exploration"]).toEqual({
+      goal: "Buy <b>one</b> with [REDACTED]",
+      criteria: [{ description: "The page says thank you", met: false, reason: "It says [REDACTED]" }],
+    });
+  });
+
+  it("is not in the report of an audit", () => {
+    expect(embedded(fs.readFileSync(writeSpaReport(mkAudit(), tmp), "utf8"))).not.toHaveProperty("exploration");
+  });
+});
+
 describe("writeSpaReport — escapeHtml on header metadata", () => {
   // escapeHtml only runs on audit.project_name and audit.run_id (the two
   // <title> + header text interpolations outside the <script type=json>

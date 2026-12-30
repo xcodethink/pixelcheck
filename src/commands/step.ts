@@ -124,6 +124,7 @@ const AS_OPTIONS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b([Rr]aise|larger) timeout_ms\b/g, "$1 --timeout"],
   [/\bpass network_profile: "none"/g, "open the page without --persona"],
   [/\bretry with headless: true/g, "retry without --headed"],
+  [/\bPass full_page: false\b/g, "Pass --no-full-page"],
 ];
 
 /** `reply` as someone at a shell has to read it. The text of the page in a result stays as it is. */
@@ -248,7 +249,9 @@ export function addStepCommands(program: Command, io: StepIo): void {
     command
       .option("--wait-for <what>", "What to wait for before looking: load, domcontentloaded, networkidle or a CSS selector")
       .option("--goal <question>", "A question about the page, for you to answer from the screenshot")
-      .option("--full-page", "A screenshot of the whole page, not only the part in view")
+      // The default, so the help leaves it out. Declared before the other, which would else set it in every call.
+      .addOption(new Option("--full-page").hideHelp())
+      .option("--no-full-page", "A screenshot of only the part in view, not of the whole page")
       .option("--no-refs", "Without the numbered list of controls")
       .option(...LIMIT);
   const looking = ({ session, goal, fullPage, waitFor, refs, timeout }: Look): Record<string, unknown> => ({
@@ -300,11 +303,11 @@ export function addStepCommands(program: Command, io: StepIo): void {
     );
 
   look(add("see", "Look at the page that is open now: its summary, a new numbered list of its controls and a screenshot file"))
-    .option("--zoom <selector>", "A close-up of this element instead, to read small text")
+    .option("--zoom <element>", `A close-up of an element instead, to read small text. ${ELEMENT}`)
     .action(
       call((o: Look & { zoom?: string }) => ({
         tool: "see",
-        args: given({ ...looking(o), ...(o.zoom === undefined ? {} : { zoom: { selector: o.zoom }, refs: undefined }) }),
+        args: given({ ...looking(o), ...(o.zoom === undefined ? {} : { zoom: element(o.zoom), refs: undefined }) }),
         without: NO_PAGE,
       })),
     );
@@ -316,7 +319,7 @@ export function addStepCommands(program: Command, io: StepIo): void {
 
   add("fill", "Put text into a field, in place of what is in it")
     .argument("<element>", ELEMENT)
-    .argument("[text]", "The text")
+    .argument("[text]", 'The text; "" empties the field')
     .option("--secret <name>", "In place of a text: the password your user added with `pixelcheck secret add`. You are not shown it. Needs a browser opened with --profile")
     .option("--username", "With --secret: the user name that is kept with the password")
     .option(...LIMIT)

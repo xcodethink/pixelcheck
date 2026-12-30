@@ -22,7 +22,7 @@ import {
   sessionOf,
   type CallerAudit,
 } from "../src/core/caller-audit/store.js";
-import { auditRunOf, checkVerdict, copyEvidence } from "../src/core/caller-audit/verdict.js";
+import { auditRunOf, checkVerdict, copyEvidence, exploreName } from "../src/core/caller-audit/verdict.js";
 import { DIMENSION_GUIDE } from "../src/core/dimension-guide.js";
 import { AnswerError } from "../src/core/judgement/answer.js";
 import { AuditBriefSchema, AuditRunSchema } from "../src/core/result-schema.js";
@@ -350,7 +350,11 @@ describe("a verdict", () => {
       { id: "c0", met: true, reason: "Yes." },
       { id: "c1", met: false, reason: "No." },
     ];
-    expect(checkVerdict(audit, { scores, issues: [], criteria })).toMatchObject({ criteria_met: ["c0"], criteria_missed: ["c1"] });
+    expect(checkVerdict(audit, { scores, issues: [], criteria })).toMatchObject({
+      criteria_met: ["c0"],
+      criteria_missed: ["c1"],
+      criteria: [{ description: "a", met: true, reason: "Yes." }, { description: "b", met: false, reason: "No." }],
+    });
   });
 
   it("counts an issue given twice once", async () => {
@@ -360,6 +364,11 @@ describe("a verdict", () => {
 });
 
 describe("the run a verdict becomes", () => {
+  it("of an exploration is called after its goal, which says when it was cut", () => {
+    expect(exploreName("Buy a plan")).toBe("MCP explore: Buy a plan");
+    expect(exploreName("Find the price of the yearly plan and see whether it can be cancelled")).toBe("MCP explore: Find the price of the yearly plan and s…");
+  });
+
   it("has the form of every audit, with a picture for each issue in the report's folder", async () => {
     const audit = await walked(start(), result(), result({ status: "error", error: "No element matches" }));
     const checked = checkVerdict(audit, { scores: scoresFor(audit), issues: [issue("s2", { severity: "critical", dimension: "completion" })] });

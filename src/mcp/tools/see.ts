@@ -34,12 +34,14 @@ import { CACHE_ARGS, CONTENT_ARGS, LOADING_ARGS, VIEWER_ARGS } from "../page-arg
 import { runInPlace, SESSION_ARGS, urlArg, withNotices } from "../session-call.js";
 import { SIMULATION_ARGS, simulationArgs, simulationNotice } from "../simulation.js";
 import type { ToolDefinition } from "../registry.js";
+import { elementIn } from "./act.js";
+import type { ElementTarget } from "../../core/refs/target.js";
 import { ZOOM_MAX_SCALE, type ZoomOptions, type ZoomRegion } from "../../core/zoom.js";
 
 const inputSchema = {
   type: "object",
   properties: {
-    url: { type: "string", description: "Leave out in a `session` to look at the page it has open." },
+    url: { type: "string", description: "In a `session`: leave out for the page it has open." },
     ...SESSION_ARGS,
     goal: {
       type: "string",
@@ -52,9 +54,11 @@ const inputSchema = {
     zoom: {
       type: "object",
       description:
-        "A close-up instead of the page, as an image in the reply, to read small text: the element `selector`, or the area `region` in page pixels. At most 1568x1568 px.",
+        "A close-up instead, as an image in the reply, to read small text: the element `selector`, find or ref as in act, or the area `region` in page pixels. At most 1568x1568 px.",
       properties: {
         selector: { type: "string" },
+        find: { type: "object" },
+        ref: { type: "string" },
         region: {
           type: "object",
           properties: { x: { type: "number" }, y: { type: "number" }, width: { type: "number" }, height: { type: "number" } },
@@ -83,18 +87,23 @@ function parseWaitFor(value: unknown): WaitFor | undefined {
   return { type: "selector", selector: value };
 }
 
-const ZOOM_HELP = 'zoom needs either `selector`, such as {"selector": ".price"}, or `region`, such as {"region": {"x": 0, "y": 400, "width": 600, "height": 300}}';
+const ZOOM_HELP =
+  'zoom needs one of `selector`, such as {"selector": ".price"}, `find`, such as {"find": {"role": "button", "name": "Save"}}, `ref`, such as {"ref": "e8"}, or `region`, such as {"region": {"x": 0, "y": 400, "width": 600, "height": 300}}';
 
 /** The `zoom` argument. A close-up of nothing in particular is an error: the caller would take the image for it. */
-function parseZoom(value: unknown): ZoomOptions | undefined {
+function parseZoom(value: unknown, inSession: boolean): ZoomOptions | undefined {
   if (value === undefined || value === null) return undefined;
   const bad = (why: string): Error => new Error(`Invalid arguments: ${why}. Fix the call; sending it again unchanged fails the same way.`);
   if (typeof value !== "object" || Array.isArray(value)) throw bad(ZOOM_HELP);
-  const { selector, region, scale } = value as Record<string, unknown>;
+  const { region, scale } = value as Record<string, unknown>;
   const size = typeof scale === "number" && Number.isFinite(scale) ? { scale } : {};
-  const hasSelector = typeof selector === "string" && selector.trim().length > 0;
-  if (hasSelector === (region !== undefined && region !== null)) throw bad(ZOOM_HELP);
-  if (hasSelector) return { selector, ...size };
+  const element = elementIn(value as Record<string, unknown>, "zoom");
+  const hasRegion = region !== undefined && region !== null;
+  if (Object.keys(element).length + Number(hasRegion) !== 1 || element.selector?.trim() === "") throw bad(ZOOM_HELP);
+  if (element.ref !== undefined && !inSession) {
+    throw bad("zoom.ref is a number that only holds in a `session`, and this call opens a page of its own. Name the element with `find` or `selector`");
+  }
+  if (!hasRegion) return { ...(element as ElementTarget), ...size };
   const { x, y, width, height } = region as Record<string, unknown>;
   const sides = [x, y, width, height];
   if (!sides.every((n): n is number => typeof n === "number" && Number.isFinite(n)) || (width as number) <= 0 || (height as number) <= 0) {
@@ -107,7 +116,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult<ToolCo
   const url = await urlArg(args);
   const simulated = simulationArgs(args);
   const goal = typeof args.goal === "string" && args.goal.length > 0 ? args.goal : undefined;
-  const zoom = parseZoom(args.zoom);
+  const zoom = parseZoom(args.zoom, args.session !== undefined);
   if (args.refs === true && args.session === undefined) {
     throw new Error(
       "Invalid arguments: `refs` needs a `session`. A call without one closes its browser, and the numbers would stand for nothing.\nFix the call; sending it again unchanged fails the same way.",

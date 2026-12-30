@@ -1465,6 +1465,30 @@ describe("runAudit — autonomous mode", () => {
     });
   });
 
+  it.each([
+    ["passes with issues at best when every criterion is needed", { needsEveryCriterion: true }, "pass_with_issues"],
+    ["has the status of its issues and steps otherwise", {}, "pass"],
+  ] as const)("a unit that missed a success criterion %s", async (_name, options, status) => {
+    mockAutonomousLoop.mockResolvedValueOnce({
+      stepResults: [makeStepResult({ step_id: "auto-1", step_type: "act" })],
+      criticResults: [],
+      issues: [],
+      agent_summary: { mode: "autonomous", total_actions: 5, plan_count: 1, convergence_reason: "max_actions", criteria_met: ["c0"], criteria_missed: ["c1"] },
+    });
+    const persona = mkPersona();
+    const scenario = mkScenario({ mode: "autonomous", goal: "find the CTA" } as Partial<Scenario>);
+    const { audit } = await runAudit({
+      config: mkConfig(),
+      personas: new Map([[persona.id, persona]]),
+      scenarios: [scenario],
+      matrix: [{ scenario, personaId: persona.id }],
+      outputRoot: tmp,
+      ...options,
+    });
+    expect(audit.results[0].status).toBe(status);
+    expect(audit.summary).toMatchObject({ total: 1, [status]: 1 });
+  });
+
   it("merges issues and step results from autonomous loop", async () => {
     mockAutonomousLoop.mockResolvedValueOnce({
       stepResults: [

@@ -14,6 +14,7 @@ import * as path from "node:path";
 import { loadProjectPersonas } from "../../core/persona.js";
 import { ProjectConfigSchema, ScenarioSchema } from "../../core/types.js";
 import { ExploreUrlResultSchema } from "../../core/result-schema.js";
+import { exploreName } from "../../core/caller-audit/verdict.js";
 import { whoJudges } from "../../core/judgement/request.js";
 import { DESCRIBED_IN, undescribedArgs } from "../page-args.js";
 import { AUDIT_ARGS, BUDGET_ARG, auditFollowUp, isAuditFollowUp, startAudit, type CallerReport } from "../caller-audit.js";
@@ -115,7 +116,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
 
   const scenario = ScenarioSchema.parse({
     id: "mcp-explore",
-    name: `MCP explore: ${goal.slice(0, 40)}`,
+    name: exploreName(goal),
     priority: "P1",
     goal,
     applies_to: { personas: [persona.id] },
@@ -142,6 +143,7 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
     outputRoot: outRoot,
     headless: true,
     tag: "explore",
+    needsEveryCriterion: true,
   });
 
   // Written for every run, so a failed or surprising exploration can be
@@ -150,8 +152,10 @@ async function handler(args: Record<string, unknown>): Promise<ToolResult> {
   // finished one that found little. Write none; the reply is not sent
   // either.
   throwIfCallCancelled();
-  const { reports, notSaved } = await saveModelReport(audit, path.join(outRoot, audit.run_id), warnings);
   const r = audit.results[0];
+  const met = r?.agent_summary?.criteria_met ?? [];
+  const criteria = successCriteria.map(({ id, description }) => ({ description, met: met.includes(id) }));
+  const { reports, notSaved } = await saveModelReport(audit, path.join(outRoot, audit.run_id), warnings, { goal, criteria });
   return withNotice(
     stampedTextResult("ExploreUrlResult", ExploreUrlResultSchema, {
       status: r?.status,

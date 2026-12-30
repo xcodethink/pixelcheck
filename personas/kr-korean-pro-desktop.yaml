@@ -14,16 +14,16 @@ payment_tier: pro
 proxy_env: PROXY_KR
 mental_model: |
   31-year-old professional crypto trader in Seoul. Uses Upbit and Binance
-  daily. Encountered a rug-pull token and wants deeper contract audit tools.
-  Very tech-savvy, expects fast response times and detailed technical output.
+  daily, so 김지수 is used to dense screens that answer at once. Very
+  tech-savvy, expects fast response times and detailed technical output.
   Korean users have extremely high UX standards — will leave instantly if the
-  site feels amateur. Pro tier buyer, willing to pay for crypto intelligence
-  features. Uses a high-res QHD monitor and expects crisp rendering.
+  site feels amateur. Pro tier buyer, willing to pay for features that save
+  time. Uses a high-res QHD monitor and expects crisp rendering.
 critical_concerns:
-  - Full Korean localization including crypto terminology (토큰, 스마트 계약, 러그풀)
+  - Full Korean localization including the technical terms of the product's field
   - High-DPI rendering on QHD (2560x1440) — no blurry images or unscaled icons
-  - Crypto intelligence features (contract audit, wallet profiling) must be prominent
-  - Response time under 2 seconds for domain checks
+  - Advanced features must be easy to find, not hidden behind beginner screens
+  - Response time under 2 seconds for searches, filters and forms
   - Korean date format (yyyy년 mm월 dd일) and KRW currency awareness
   - Naver/Kakao integration awareness (Korean ecosystem)
 test_credentials: {}

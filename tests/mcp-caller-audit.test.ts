@@ -173,8 +173,15 @@ describe("an exploration", () => {
     const { audit_id } = await begin("explore_url", { success_criteria: ["The price is shown", "The size can be chosen"], max_actions: 10 });
     await walk(audit_id);
     const reply = (await call("explore_url", { audit_id, verdict: verdictOn(audit_id, [true, false]) })).json();
-    expect(reply).toMatchObject({ criteria_met: ["c0"], criteria_missed: ["c1"], total_actions: 2, judged_by: "caller", cost_usd: 0, convergence: "no_progress" });
+    expect(reply).toMatchObject({ status: "pass_with_issues", criteria_met: ["c0"], criteria_missed: ["c1"], total_actions: 2, judged_by: "caller", cost_usd: 0, convergence: "no_progress" });
     expect(reportsIn("mcp-explore")).toHaveLength(1);
+  });
+
+  it("passes when every criterion is met and nothing was found", async () => {
+    const { audit_id } = await begin("explore_url", { success_criteria: ["The price is shown", "The size can be chosen"] });
+    await walk(audit_id);
+    const reply = (await call("explore_url", { audit_id, verdict: verdictOn(audit_id, [true, true]) })).json();
+    expect(reply).toMatchObject({ status: "pass", criteria_missed: [], convergence: "goal_met" });
   });
 
   it("ends for want of actions when it used every one it had, and takes the picture of an issue along", async () => {

@@ -31,14 +31,21 @@ import {
   type SpaLocale,
 } from "./reporter-spa-i18n.js";
 
+/** What an exploration was to reach: its goal, and what had to hold for it. */
+export interface Exploration {
+  goal: string;
+  criteria: ReadonlyArray<{ description: string; met: boolean; reason?: string }>;
+}
+
 export function writeSpaReport(
   audit: AuditRun,
   runDir: string,
-  opts: { warnings?: readonly string[] } = {},
+  opts: { warnings?: readonly string[]; exploration?: Exploration } = {},
 ): string {
   const filePath = path.join(runDir, "audit-explorer.html");
-  const safe = redactDeep(audit, buildRedactPatterns(audit.redact_patterns ?? []));
-  const html = renderSpa(withLinks(safe, runDir), opts.warnings ?? []);
+  const patterns = buildRedactPatterns(audit.redact_patterns ?? []);
+  const exploration = opts.exploration && redactDeep(opts.exploration, patterns);
+  const html = renderSpa({ ...withLinks(redactDeep(audit, patterns), runDir), ...(exploration ? { exploration } : {}) }, opts.warnings ?? []);
   fs.writeFileSync(filePath, html);
   return filePath;
 }
@@ -68,7 +75,7 @@ function dictionaries(): Record<string, Record<string, string>> {
   );
 }
 
-function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
+function renderSpa(audit: AuditRun & { exploration?: Exploration }, warnings: readonly string[] = []): string {
   // IMPORTANT: embed JSON using a script tag with type=application/json to
   // avoid HTML/JS escape hazards. The SPA reads from #__AUDIT_DATA__.
   // Escape both < and > so an attacker-controlled string value can never
@@ -172,6 +179,9 @@ function renderSpa(audit: AuditRun, warnings: readonly string[] = []): string {
   .issue.low { border-left-color: var(--fg-dim); }
   .issue .sev { font-size: 10px; font-weight: 600; text-transform: uppercase; margin-right: 6px; }
   .issue .rec { color: var(--fg-dim); font-size: 11px; margin-top: 3px; }
+  .issue.met { border-left-color: var(--pass); } .issue.met .sev { color: var(--pass); }
+  .issue.missed { border-left-color: var(--warn); } .issue.missed .sev { color: var(--warn); }
+  .goal { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
   .issue.pictured { display: flex; gap: 12px; }
   .issue .text { flex: 1; min-width: 0; }
   .shot { flex: none; display: block; width: 180px; color: var(--fg-dim); font-size: 11px; text-decoration: none; }
@@ -409,6 +419,14 @@ function renderUnit(r, globalMax) {
     (i.recommendation ? '<div class="rec">→ ' + esc(i.recommendation) + '</div>' : '') + '</div></div>'
   ).join('');
 
+  // An exploration has one result. A goal without criteria is its own: it is shown once, as one.
+  const { goal, criteria } = audit.exploration || { criteria: [] };
+  const alone = criteria.length === 1 && criteria[0].description === goal;
+  const sought = criteria.map(c =>
+    '<div class="issue ' + (c.met ? 'met' : 'missed') + '"><span class="sev">' + esc(t(c.met ? 'criterion_met' : 'criterion_missed')) + '</span>' +
+    esc(c.description) + (c.reason ? '<div class="rec">' + esc(c.reason) + '</div>' : '') + '</div>'
+  ).join('');
+
   const stepHeader = '<tr>' +
     '<th>' + esc(t('step_col_id')) + '</th>' +
     '<th>' + esc(t('step_col_type')) + '</th>' +
@@ -424,6 +442,8 @@ function renderUnit(r, globalMax) {
       '<span class="status-badge status-' + esc(status) + '">' + esc(word(status)) + '</span>' +
     '</div>' +
     '<div class="unit-body">' +
+      (goal ? '<h4>' + esc(t('section_goal')) + '</h4>' + (alone ? '' : '<p class="goal">' + esc(goal) + '</p>') : '') +
+      (sought ? (alone ? '' : '<h4>' + esc(t('section_criteria')) + '</h4>') + '<div class="criteria">' + sought + '</div>' : '') +
       (dims ? '<h4>' + esc(t('section_dimensions')) + '</h4><div class="dims">' + dims + '</div>' : '') +
       (steps ? '<h4>' + esc(t('section_steps_n', { n: r.steps.length })) + '</h4>' +
         '<table class="steps-table"><thead>' + stepHeader + '</thead>' +
