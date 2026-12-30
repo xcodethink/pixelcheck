@@ -15,6 +15,15 @@ import { defaultWorkers, MAX_TIME_LIMIT_MS, runTests, testEnvironment, type RunT
 import { runTestsTool } from "../../src/mcp/tools/run-tests.js";
 import { fakeProject, resultsJson, type FakeProject } from "./fake-project.js";
 
+/** How long a run waits for the one before it to end. Undefined: as long as it does outside the tests. */
+const previousRun = vi.hoisted(() => ({ waitMs: undefined as number | undefined }));
+vi.mock("../../src/core/file-lock.js", async (original) => {
+  const real = await original<typeof import("../../src/core/file-lock.js")>();
+  const withFileLock: typeof real.withFileLock = (file, fn, options) =>
+    real.withFileLock(file, fn, previousRun.waitMs === undefined ? options : { ...options, timeoutMs: previousRun.waitMs });
+  return { ...real, withFileLock };
+});
+
 let home: string;
 let project: FakeProject;
 
@@ -24,6 +33,7 @@ beforeEach(() => {
   project = fakeProject({ "tests/e2e/a.spec.ts": "expect(1); expect(2);", "tests/e2e/b (1).spec.ts": "" });
 });
 afterEach(() => {
+  previousRun.waitMs = undefined;
   vi.unstubAllEnvs();
   project.remove();
   fs.rmSync(home, { recursive: true, force: true });
@@ -231,6 +241,8 @@ describe("stopping a run", () => {
     const first = run({ signal: cancel.signal });
     await untilStarted();
     vi.spyOn(process, "cwd").mockReturnValue(project.dir);
+    // The refusal comes after the wait. All of it would take most of this test's time limit.
+    previousRun.waitMs = 200;
     const [second, asked] = await Promise.all([run(), runTestsTool.handler({})]).finally(() => vi.mocked(process.cwd).mockRestore());
     expect(second).toMatchObject({ status: "error", playwright: null });
     expect(second.error).toContain("already running");
@@ -239,6 +251,7 @@ describe("stopping a run", () => {
     expect(asked.isError).toBe(true);
     expect((JSON.parse(asked.content[0]!.text) as { error: string }).error).toMatch(/already running.* job_status with its job_id says when it has ended; then retry\.$/);
     // The next one waits for a cancelled run to be over, and is not refused.
+    previousRun.waitMs = undefined;
     cancel.abort();
     project.plan({ results: oneFailed(), exitCode: 1 });
     const third = run();
