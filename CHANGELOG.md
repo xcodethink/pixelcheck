@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The README begins with a moving picture of a real run and what PixelCheck is
+  good at, and shows four questions with the answers an AI gave.
+- The setup samples for Cursor and Claude Desktop have no API key in them any
+  more. Most tools need none; the README says which do.
+
 ## [5.0.2] - 2026-12-30 — small fixes after 5.0.1; tool names and result fields are unchanged, `see` accepts more for `zoom`
 
 ### Added
