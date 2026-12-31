@@ -147,8 +147,6 @@ interface RawControl {
   ariaLabel: string;
   /** What names a field besides those two: its `<label>`, or what `aria-labelledby` names. "…" stands for what another field in it holds. */
   label?: string;
-  /** True when `label` holds only its start. */
-  labelCut?: boolean;
   placeholder: string;
   /** The `href` attribute as written, for links. */
   href: string;
@@ -250,6 +248,8 @@ export const FIELD_TERMS = {
 const CONTROL_TEXT_MAX = 60;
 /** How much of a field's value its line shows. */
 const CONTROL_VALUE_MAX = 100;
+/** How much of a name is read before credentials are taken out of it and it is cut to what is shown: far more than that, so that one at the cut is whole when it is looked for. */
+const NAME_READ_MAX = 1_000;
 /** How many selected options of a `<select multiple>` its line lists. */
 const SELECTED_MAX = 10;
 /** How many images that did not load the visible text lists. */
@@ -404,6 +404,7 @@ export async function readDomSummary(
         faintMax,
         textMax,
         valueMax,
+        nameRead,
         selectedMax,
         brokenMax,
         altMax,
@@ -1116,7 +1117,7 @@ export async function readDomSummary(
             if (closest(el, `sup, sub, :disabled, [aria-disabled="true"], [aria-hidden="true"], ${EDITABLE}`)) return "";
             const own = Array.from(kidsOf(el)).map((n) => (n.nodeType === Node.TEXT_NODE ? (n.nodeValue ?? "") : ""));
             const words = own.join(" ").replace(/\s+/g, " ").trim();
-            return (words.match(/[\p{L}\p{N}]/gu) ?? []).length > 2 ? words.slice(0, textMax * 2) : "";
+            return (words.match(/[\p{L}\p{N}]/gu) ?? []).length > 2 ? words.slice(0, nameRead) : "";
           },
           // The lines that can be seen: a word that is swapped for a picture
           // is moved out of its box, past the page's edge or where it is cut.
@@ -1219,7 +1220,6 @@ export async function readDomSummary(
           role: string;
           ariaLabel: string;
           label: string;
-          labelCut: boolean;
           placeholder: string;
           href: string;
           absHref: string;
@@ -1401,8 +1401,7 @@ export async function readDomSummary(
             role: el.getAttribute("role") ?? "",
             ariaLabel,
             // What has a text of its own is known by that.
-            label: fullText && !el.matches(`input, select, textarea, ${EDITABLE}`) ? "" : head(spokenLabel.replace(/\s+/g, " "), fieldTerms.labelMax),
-            labelCut: spokenLabel.replace(/\s+/g, " ").length > fieldTerms.labelMax,
+            label: fullText && !el.matches(`input, select, textarea, ${EDITABLE}`) ? "" : head(spokenLabel.replace(/\s+/g, " "), nameRead),
             placeholder,
             href,
             absHref,
@@ -1765,6 +1764,7 @@ export async function readDomSummary(
         nodeCap: TEXT_NODE_CAP,
         textMax: CONTROL_TEXT_MAX,
         valueMax: CONTROL_VALUE_MAX,
+        nameRead: NAME_READ_MAX,
         selectedMax: SELECTED_MAX,
         brokenMax: BROKEN_IMAGES_MAX,
         altMax: ALT_TEXT_MAX,
@@ -2026,10 +2026,10 @@ function displayHref(raw: string, abs: string, pageUrl: string): string {
 }
 
 function formatControl(c: RawControl, pageUrl: string): string {
-  // As a browser reads `role`: the first word of it that it knows, or else
-  // what the element is without one.
+  // The first word of `role` that is a control's, or else what the element is
+  // without one.
   const role = c.role.toLowerCase().split(/\s+/).find((word) => CONTROL_ROLES.has(word)) ?? c.type;
-  const named = shownName(c.label && c.labelCut ? `${c.label.trimEnd()}…` : (c.label ?? ""), [], role);
+  const named = shownName(c.label ?? "", [], role);
   const label = [c.text, c.ariaLabel, c.placeholder].some((said) => shownName(said, [], role) === named) ? "" : named;
   const id = c.id ? (/^[A-Za-z][\w-]*$/.test(c.id) ? `#${c.id}` : `#${quote(c.id)}`) : "";
   const href = c.href ? displayHref(c.href, c.absHref, pageUrl) : "";

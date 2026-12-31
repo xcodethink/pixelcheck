@@ -53,6 +53,7 @@ const NAMED: ReadonlyArray<[what: string, html: string, name: string]> = [
   ["a long label", `<label>${"All of the terms and conditions ".repeat(8)}<input></label>`, `${"All of the terms and conditions ".repeat(8).slice(0, 79)}…`],
   ["a long label of what one agrees to", `<label>${"All of the terms and conditions ".repeat(8)}<input type="checkbox"></label>`, `${"All of the terms and conditions ".repeat(8).slice(0, 199)}…`],
   ["a long label with a space where it is cut", `<label>${"a".repeat(200)} and more <input type="checkbox"></label>`, `${"a".repeat(199)}…`],
+  ["a long label with an address that holds a password where it is cut", `<label>${"a ".repeat(90)}https://me:secret-words@a.example/ <input type="checkbox"></label>`, `${"a ".repeat(90)}https://a.example/`],
   ["a long label of a checkbox with a role that does not exist", `<label>${"All of the terms ".repeat(8)}<input type="checkbox" role="tickbox"></label>`, "All of the terms ".repeat(8).trim()],
   ["a long label of a checkbox with a choice of roles", `<label>${"All of the terms ".repeat(8)}<input type="checkbox" role="tickbox switch"></label>`, "All of the terms ".repeat(8).trim()],
   ["a label with an address that holds a token", `<label>Send to https://a.example/cb?token=abcdef123456 <input></label>`, "Send to https://a.example/cb?token=[redacted]"],
