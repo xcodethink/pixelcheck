@@ -182,6 +182,22 @@ async function emptyButRecord(dir: string): Promise<void> {
 }
 
 /**
+ * Delete `dir`, in which only its record is left, under its own name. When
+ * the folder does not go, it gets its record back. Killed between the two, it
+ * is an empty folder that stays.
+ */
+async function removeWithRecord(dir: string): Promise<void> {
+  const record = path.join(dir, OWNER_FILE);
+  const owner = await fs.promises.readFile(record).catch(() => null);
+  try {
+    await fs.promises.rm(dir, REMOVE_OPTIONS);
+  } catch (err) {
+    if (owner) await fs.promises.writeFile(record, owner, { mode: 0o600 }).catch(() => undefined);
+    throw err;
+  }
+}
+
+/**
  * Delete `dir`. A deletion cut short at any moment is taken up again by a
  * later process: the folder has its record, or the name that needs none.
  */
@@ -196,6 +212,10 @@ async function remove(dir: string): Promise<boolean> {
         // Under its own name it needs its record until nothing else is in it.
         await emptyButRecord(dir);
         if (await renamed(dir, deleting)) target = deleting;
+        else {
+          await removeWithRecord(dir);
+          return true;
+        }
       }
     }
     await fs.promises.rm(target, REMOVE_OPTIONS);

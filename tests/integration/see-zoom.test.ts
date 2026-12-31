@@ -42,6 +42,9 @@ const page = (card: string): string => `<!doctype html><style>
   </div>
   <input type="checkbox" id="tall" style="position: absolute; left: 500px; top: 300px; width: 13px; height: 13px; margin: 0">
   <label for="tall" style="position: absolute; left: 520px; top: 300px; width: 10px; height: 900px"></label>
+  <label style="position: absolute; left: 40px; top: 400px; width: 150px; height: 20px"><span id="made" role="checkbox" tabindex="0" style="position: absolute; left: 0; top: 0; width: 12px; height: 12px"></span></label>
+  <span id="news" role="switch" tabindex="0" aria-labelledby="none news-label" style="position: absolute; left: 40px; top: 440px; width: 12px; height: 12px"></span>
+  <span id="news-label" style="position: absolute; left: 60px; top: 440px; width: 80px; height: 14px">News</span>
   <label for="town" style="position: absolute; left: 600px; top: 300px; width: 60px; height: 20px">Town</label>
   <input id="town" style="position: absolute; left: 700px; top: 300px; width: 60px; height: 20px">
   <script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", '<div class="late"></div>'), 2000)</script>`;
@@ -115,6 +118,9 @@ describe("see with zoom", () => {
   it("shows what one ticks with its label, which says what it is", async () => {
     expect((await look({ selector: "#protect" })).zoom).toEqual({ selector: "#protect", x: 40, y: 300, width: 230, height: 40, scale: 2 });
     expect((await look({ find: { role: "switch", name: "Offers" } })).zoom).toMatchObject({ x: 290, y: 300, width: 90, height: 12 });
+    // One made of a <span>, in its label or named by another element.
+    expect((await look({ selector: "#made" })).zoom).toMatchObject({ x: 40, y: 400, width: 150, height: 20 });
+    expect((await look({ selector: "#news" })).zoom).toMatchObject({ x: 40, y: 440, width: 100, height: 14 });
     // One larger than the window, and the label of a field one types in, are not part of it.
     expect((await look({ selector: "#tall" })).zoom).toMatchObject({ x: 500, y: 300, width: 13, height: 13 });
     expect((await look({ selector: "#town" })).zoom).toMatchObject({ x: 700, y: 300, width: 60, height: 20 });

@@ -932,14 +932,17 @@ export async function readDomSummary(
               let strength = 1;
               for (let a: Element | null = box; a; a = up(a)) {
                 const s = getComputedStyle(a);
+                // Without a box of its own it paints and fades nothing.
+                const boxless = s.display === "contents";
                 const backdrop = s.getPropertyValue("backdrop-filter");
-                const bg = toRgba(s.backgroundColor);
+                const bg = boxless ? [0, 0, 0, 0] : toRgba(s.backgroundColor);
                 if (
                   !bg ||
-                  s.backgroundImage !== "none" ||
-                  s.filter !== "none" ||
-                  s.mixBlendMode !== "normal" ||
-                  (backdrop !== "" && backdrop !== "none")
+                  (!boxless &&
+                    (s.backgroundImage !== "none" ||
+                      s.filter !== "none" ||
+                      s.mixBlendMode !== "normal" ||
+                      (backdrop !== "" && backdrop !== "none")))
                 ) {
                   known = false;
                   break;
@@ -954,7 +957,7 @@ export async function readDomSummary(
                 }
                 if (!known) break;
                 if (bg[3]! > 0) layers.push(bg);
-                const opacity = parseFloat(s.opacity);
+                const opacity = boxless ? 1 : parseFloat(s.opacity);
                 if (opacity < 1) strength = layers.length > 0 ? NaN : strength * opacity;
                 if (bg[3]! >= 1) {
                   opaque = true;
@@ -968,7 +971,8 @@ export async function readDomSummary(
                   const l = layers[i]!;
                   for (let ch = 0; ch < 3; ch++) under[ch] = l[3]! * l[ch]! + (1 - l[3]!) * under[ch]!;
                 }
-                if (strength > 0) contrast = ratio(painted([fill[0]!, fill[1]!, fill[2]!, fill[3]! * strength], under));
+                // In an SVG, shapes are behind the text, and its colour is `fill`.
+                if (strength > 0 && !closest(target, "svg")) contrast = ratio(painted([fill[0]!, fill[1]!, fill[2]!, fill[3]! * strength], under));
                 if (!readable(fill, under)) {
                   // Nearly the colour of its ancestors' background. It still
                   // shows where something else is visibly painted under its
@@ -1047,7 +1051,47 @@ export async function readDomSummary(
         // nothing but the backgrounds around the text is painted near it.
         let small: { px: number; words: string } | null = null;
         let faint: { contrast: number; needs: number; words: string } | null = null;
-        const [wordsOf, alone] = [
+        // Where a ::before or ::after that is positioned paints, which can be
+        // outside its element; null for one whose place cannot be told.
+        let loose: Array<DOMRect | null> | null = null;
+        const [loosePaint, wordsOf, alone] = [
+          (): Array<DOMRect | null> => {
+            if (loose !== null) return loose;
+            const found: Array<DOMRect | null> = [];
+            for (const el of elements.length > painterCap ? [] : elements) {
+              for (const part of ["::before", "::after"]) {
+                const s = getComputedStyle(el, part);
+                if (s.content === "none" || s.content === "normal" || !/^(absolute|fixed)$/.test(s.position)) continue;
+                if (s.display === "none" || s.visibility !== "visible" || parseFloat(s.opacity) === 0) continue;
+                if (s.backgroundImage === "none" && (toRgba(s.backgroundColor)?.[3] ?? 1) === 0) continue;
+                const elCheck = (el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+                if (elCheck && !elCheck.call(el, { checkOpacity: true, opacityProperty: true, checkVisibilityCSS: true, visibilityProperty: true })) continue;
+                const [left = 0, top = 0, width = 0, height = 0, ox = 0, oy = 0] = [s.left, s.top, s.width, s.height, ...s.transformOrigin.split(" ")].map((n) => parseFloat(n));
+                const moved = [s.translate, s.rotate, s.scale].some((m) => (m || "none") !== "none");
+                if (moved || ![left, top, width, height, ox, oy].every((n) => Number.isFinite(n))) {
+                  found.push(null);
+                  continue;
+                }
+                // What its place counts from: its element, or what is
+                // positioned around that.
+                let from: Element | null = s.position === "fixed" ? null : el;
+                while (from) {
+                  const f = getComputedStyle(from);
+                  if (f.position !== "static" || f.transform !== "none") break;
+                  from = up(from);
+                }
+                const r = from?.getBoundingClientRect();
+                const at = r ? [r.left + from!.clientLeft, r.top + from!.clientTop] : s.position === "fixed" ? [0, 0] : [-scrollX, -scrollY];
+                const m = new DOMMatrix(s.transform === "none" ? "" : s.transform);
+                const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x = 0, y = 0]) => m.transformPoint(new DOMPoint(x - ox, y - oy)));
+                const [xs, ys] = [corners.map((c) => c.x + ox), corners.map((c) => c.y + oy)];
+                const [x, y] = [Math.min(...xs), Math.min(...ys)];
+                const [toX, toY] = [at[0]! + left + (parseFloat(s.marginLeft) || 0), at[1]! + top + (parseFloat(s.marginTop) || 0)];
+                found.push(new DOMRect(toX + x, toY + y, Math.max(...xs) - x, Math.max(...ys) - y));
+              }
+            }
+            return (loose = found);
+          },
           (el: Element): string => {
             if (closest(el, `sup, sub, :disabled, [aria-disabled="true"], [aria-hidden="true"], ${EDITABLE}`)) return "";
             const own = Array.from(kidsOf(el)).map((n) => (n.nodeType === Node.TEXT_NODE ? (n.nodeValue ?? "") : ""));
@@ -1059,7 +1103,9 @@ export async function readDomSummary(
             const letters = lettersOf(el);
             const around = new Set<Element>();
             for (let a: Element | null = box; a; a = up(a)) around.add(a);
-            return !underlaysOverCap && !painters.some(([other, r]) => {
+            if (underlaysOverCap) return false;
+            if (loosePaint().some((r) => r === null || letters.some((l) => r.right > l.left + 1 && r.left < l.right - 1 && r.bottom > l.top + 1 && r.top < l.bottom - 1))) return false;
+            return !painters.some(([other, r]) => {
               if (around.has(other)) return false;
               if (!letters.some((l) => r.right > l.left + 1 && r.left < l.right - 1 && r.bottom > l.top + 1 && r.top < l.bottom - 1)) return false;
               // A menu or a dialog that is not open is there with its box too.

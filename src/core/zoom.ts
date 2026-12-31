@@ -225,7 +225,11 @@ const labelsAround = (el: Element): { left: number; top: number; right: number; 
   if (!el.matches('input[type="checkbox" i], input[type="radio" i], [role="checkbox"], [role="radio"], [role="switch"]')) return null;
   const own = el.getBoundingClientRect();
   let { left, top, right, bottom } = own;
-  for (const label of Array.from((el as HTMLInputElement).labels ?? [])) {
+  const root = el.getRootNode() as Document | ShadowRoot;
+  const named = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id ? root.getElementById(id) : null));
+  // One made of a <div> has no `labels`, also when a <label> is around it.
+  for (const label of [...Array.from((el as HTMLInputElement).labels ?? []), el.closest("label"), ...named]) {
+    if (!label) continue;
     const r = label.getBoundingClientRect();
     if (r.width === 0 || r.height === 0 || getComputedStyle(label).visibility !== "visible") continue;
     const wide = Math.max(right, r.right) - Math.min(left, r.left);

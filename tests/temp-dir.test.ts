@@ -192,6 +192,25 @@ describe("a deletion that is cut short", () => {
     expect((await sweepAbandonedTempDirs([parent])).removed).toEqual([dir]);
   });
 
+  it("gives a folder that does not go its record back", async () => {
+    const dir = abandoned("pixelcheck-session-");
+    const remove = fs.promises.rm.bind(fs.promises);
+    vi.spyOn(fs.promises, "rename").mockRejectedValue(Object.assign(new Error("in use"), { code: "EPERM" }));
+    vi.spyOn(fs.promises, "rm").mockImplementation(async (what, options) => {
+      if (what !== dir) return remove(what, options);
+      fs.rmSync(path.join(dir, OWNER_FILE));
+      throw Object.assign(new Error("in use"), { code: "EBUSY" });
+    });
+    try {
+      expect((await sweepAbandonedTempDirs([parent])).removed).toEqual([]);
+    } finally {
+      vi.mocked(fs.promises.rename).mockRestore();
+      vi.mocked(fs.promises.rm).mockRestore();
+    }
+    expect(fs.readdirSync(dir)).toEqual([OWNER_FILE]);
+    expect((await sweepAbandonedTempDirs([parent])).removed).toEqual([dir]);
+  });
+
   it("is taken up again by the next one, with or without the record", async () => {
     const withRecord = path.join(parent, "pixelcheck-deleting-pixelcheck-session-a");
     fs.renameSync(abandoned("pixelcheck-session-"), withRecord);

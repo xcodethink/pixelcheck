@@ -66,9 +66,24 @@ describe("text that is hard to read", () => {
     ["a panel that is not around it", '<div style="position: relative"><div style="position: absolute; inset: 0; background: #000"></div><p style="position: relative; color: #ccc">Over it</p></div>'],
     ["a picture", `<div style="position: relative"><svg style="position: absolute; inset: 0; width: 100%; height: 100%"><rect width="999" height="99"/></svg><p style="position: relative; color: #ccc">Over it</p></div>`],
     ["a background picture", '<div style="background-image: linear-gradient(#000, #000)"><p style="color: #ccc">Over it</p></div>'],
+    ["a stripe that is drawn beyond its element", '<style>.s { position: relative; height: 0 } .s::before { content: ""; position: absolute; left: -100px; top: 0; width: 2000px; height: 200px; background: #000; z-index: -1 }</style><div class="s"></div><p style="color: #ccc">Over it</p>'],
+    ["a stripe that is moved there", '<style>.s { position: relative; height: 0 } .s::after { content: ""; position: absolute; left: 0; top: -900px; width: 2000px; height: 200px; background: #000; z-index: -1; transform: translateY(900px) }</style><div class="s"></div><p style="color: #ccc">Over it</p>'],
+    ["a shape in a drawing, whose text has a colour of its own", '<svg width="300" height="60" style="color: #ccc"><rect width="300" height="60"/><text x="10" y="30" fill="#fff">Over it</text></svg>'],
     ["a background that fades with it", '<div style="background: #000"><div style="opacity: 0.5; background: #333"><p style="color: #777">Over it</p></div></div>'],
   ])("has no contrast named over %s", async (_, body) => {
     expect(await hardToRead(body)).toBe("");
+  }, 60_000);
+
+  it("is measured without what has no box around it, which paints and fades nothing", async () => {
+    expect(await hardToRead('<div style="display: contents; opacity: 0.4"><p style="color: #000">Black</p></div>')).toBe("");
+    expect(await hardToRead('<div style="display: contents; background: #000"><p style="color: #333">On white</p></div>')).toBe("");
+  }, 60_000);
+
+  it("is found next to a stripe that is elsewhere, or in a menu that is not open", async () => {
+    const stripe = 'content: ""; position: absolute; left: 0; width: 2000px; height: 20px; background: #000';
+    const said = await hardToRead(`<style>.a { position: relative; height: 0 } .a::before { ${stripe}; top: 0; transform: translateY(600px) } .menu { display: none } .menu::after { ${stripe}; top: 0 }</style>
+      <div class="a"></div><div class="menu">Menu</div><p style="color: #aaa">Fees apply.</p>`);
+    expect(said).toContain('"Fees apply."');
   }, 60_000);
 
   it("is found under a dialog that is not open", async () => {
