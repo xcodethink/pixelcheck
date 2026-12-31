@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   summary names it before anything else and says that the overall score is an
   average. A page with a paid option ticked in advance could get 5 of 10 with
   nothing next to it. How the score is made is unchanged.
+- The name of a checkbox, a radio button or a switch is shown with up to 200
+  characters in `refs` and `dom.summary`. It was cut at 80, like the names of
+  other controls, and what was cut off was the end of the sentence one agrees
+  to: the price, or how to cancel.
 - `see` with `zoom` on a checkbox, a radio button or a switch shows its label
   too. It showed the empty box, without what one agrees to.
 - A shell command that finds no open page says which project it looked in, when

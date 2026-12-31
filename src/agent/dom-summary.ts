@@ -1397,7 +1397,7 @@ export async function readDomSummary(
             role: el.getAttribute("role") ?? "",
             ariaLabel,
             // What has a text of its own is known by that.
-            label: fullText && !el.matches(`input, select, textarea, ${EDITABLE}`) ? "" : head(spokenLabel.replace(/\s+/g, " "), fieldTerms.labelMax),
+            label: fullText && !el.matches(`input, select, textarea, ${EDITABLE}`) ? "" : head(spokenLabel.replace(/\s+/g, " "), fieldTerms.labelMax + 1),
             placeholder,
             href,
             absHref,
@@ -2021,7 +2021,7 @@ function displayHref(raw: string, abs: string, pageUrl: string): string {
 }
 
 function formatControl(c: RawControl, pageUrl: string): string {
-  const named = shownName(c.label ?? "");
+  const named = shownName(c.label ?? "", [], c.role || c.type);
   const label = [c.text, c.ariaLabel, c.placeholder].some((said) => shownName(said) === named) ? "" : named;
   const id = c.id ? (/^[A-Za-z][\w-]*$/.test(c.id) ? `#${c.id}` : `#${quote(c.id)}`) : "";
   const href = c.href ? displayHref(c.href, c.absHref, pageUrl) : "";

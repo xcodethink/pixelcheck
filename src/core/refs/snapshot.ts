@@ -214,7 +214,7 @@ export async function usableOf(page: Page, nodes: readonly SnapshotNode[]): Prom
 
 /** The name of an element as a result shows it. */
 export function nameOf({ node, facts }: { node: SnapshotNode; facts: ElementFacts }): string {
-  return shownName(node.name || facts.text, facts.embedded);
+  return shownName(node.name || facts.text, facts.embedded, node.role);
 }
 
 /**

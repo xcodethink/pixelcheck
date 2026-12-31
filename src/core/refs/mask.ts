@@ -166,13 +166,17 @@ export function withoutValues(name: string, values: readonly string[]): string {
 
 /** Longest a control's name may be in a result. */
 const NAME_MAX = 80;
+/** The same for what one ticks. Its name is what one agrees to, often a sentence that ends with the price or how to cancel. */
+const TICKED_NAME_MAX = 200;
+const TICKED: ReadonlySet<string> = new Set(["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"]);
 
 /**
  * The name of a control as a result shows it, in the list of `refs` and in
  * the page summary: on one line, without the `values` other fields put into
- * it, without credentials, and not too long.
+ * it, without credentials, and not too long for a control of its `role`.
  */
-export function shownName(name: string, values: readonly string[] = []): string {
+export function shownName(name: string, values: readonly string[] = [], role = ""): string {
   const shown = redactText(withoutValues(name, values).replace(/\s+/g, " ").trim());
-  return shown.length > NAME_MAX ? `${shown.slice(0, NAME_MAX - 1)}…` : shown;
+  const max = TICKED.has(role) ? TICKED_NAME_MAX : NAME_MAX;
+  return shown.length > max ? `${shown.slice(0, max - 1)}…` : shown;
 }
