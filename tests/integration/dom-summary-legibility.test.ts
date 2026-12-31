@@ -79,11 +79,38 @@ describe("text that is hard to read", () => {
     expect(await hardToRead('<div style="display: contents; background: #000"><p style="color: #333">On white</p></div>')).toBe("");
   }, 60_000);
 
+  // A stripe that is 20 px high and 10 px wide where its own numbers put it, and behind the text where something around it puts it.
+  it.each([
+    ["is of an element without a box", ".s { display: contents } .s::before { position: absolute; left: 0; top: 0; width: 2000px; height: 400px }", ""],
+    ["is fixed in something that is moved", ".o { transform: translateY(-900px) } .s::before { position: fixed; left: 0; top: 900px; width: 2000px; height: 400px }", ""],
+    ["counts from something with a filter", ".o { filter: blur(0); margin-top: -900px; height: 900px } .s::before { position: absolute; left: 0; top: 800px; width: 2000px; height: 400px }", ""],
+    ["is in something that is scaled", ".o { position: relative; height: 0; transform: scale(40); transform-origin: 0 0 } .s::before { position: absolute; left: 0; top: 0; width: 100px; height: 10px }", ""],
+    ["is further down a page that is too long to be read to its end", ".s { position: relative; height: 0 } .s::before { position: absolute; left: 0; top: -400px; width: 2000px; height: 800px }", "x<!---->".repeat(20_001)],
+  ])("has no contrast named over a stripe that %s", async (_, css, before) => {
+    const said = await hardToRead(`<style>.s::before { content: ""; background: #000; z-index: -1 } ${css}</style><p style="color: #ccc">Over it</p><div style="height: 0; overflow: hidden">${before}</div><div class="o"><div class="s"></div></div>`);
+    expect(said).toBe("");
+  }, 60_000);
+
   it("is found next to a stripe that is elsewhere, or in a menu that is not open", async () => {
     const stripe = 'content: ""; position: absolute; left: 0; width: 2000px; height: 20px; background: #000';
     const said = await hardToRead(`<style>.a { position: relative; height: 0 } .a::before { ${stripe}; top: 0; transform: translateY(600px) } .menu { display: none } .menu::after { ${stripe}; top: 0 }</style>
       <div class="a"></div><div class="menu">Menu</div><p style="color: #aaa">Fees apply.</p>`);
     expect(said).toContain('"Fees apply."');
+  }, 60_000);
+
+  it.each([
+    ["moved past the page's edge for a coloured patch", "width: 25px; height: 13px; text-indent: -9999px"],
+    ["moved out of a patch that cuts it off", "width: 25px; height: 13px; text-indent: 100%; white-space: nowrap; overflow: hidden"],
+  ])("is not a word that is %s", async (_, css) => {
+    expect(await hardToRead(`<div style="${css}; font-size: 10px; background: #39b54a; color: #cfb78b">Green</div>`)).toBe("");
+  }, 60_000);
+
+  it("has no contrast named with the colour of a box that it has run out of", async () => {
+    // The words are beside the black box, on white.
+    expect(await hardToRead('<div style="width: 100px; background: #000; color: #333; text-indent: 200px; white-space: nowrap">Beside it</div>')).toBe("");
+    // Cut off at the end, it starts on its box.
+    const said = await hardToRead('<div style="width: 90px; background: #000; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Longer than its box is wide</div>');
+    expect(said).toBe('Lowest contrast: 1.66 to 1, "Longer than its box is wide" (WCAG AA asks for 4.5 at its size)');
   }, 60_000);
 
   it("is found under a dialog that is not open", async () => {

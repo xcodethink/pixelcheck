@@ -1051,37 +1051,54 @@ export async function readDomSummary(
         // nothing but the backgrounds around the text is painted near it.
         let small: { px: number; words: string } | null = null;
         let faint: { contrast: number; needs: number; words: string } | null = null;
-        // Where a ::before or ::after that is positioned paints, which can be
-        // outside its element; null for one whose place cannot be told.
+        // Where each ::before or ::after that is positioned paints, which can
+        // be outside its element. Null for one whose place is not plain to
+        // see: something around it is moved or scaled, or may be what its
+        // place counts from.
         let loose: Array<DOMRect | null> | null = null;
-        const [loosePaint, wordsOf, alone] = [
+        const settled = new Map<Element, boolean>();
+        const [isSettled, loosePaint, wordsOf, linesSeen, alone] = [
+          (el: Element): boolean => {
+            const known = settled.get(el);
+            if (known !== undefined) return known;
+            const s = getComputedStyle(el);
+            const none = [s.transform, s.translate, s.rotate, s.scale, s.filter, s.getPropertyValue("backdrop-filter"), s.perspective, s.contain];
+            const own = none.every((v) => (v || "none") === "none") && (s.willChange || "auto") === "auto" && (s.containerType || "normal") === "normal";
+            const above = up(el);
+            const answer = own && (!above || isSettled(above));
+            settled.set(el, answer);
+            return answer;
+          },
           (): Array<DOMRect | null> => {
             if (loose !== null) return loose;
+            // Not every element of a page this large was looked at.
+            if (capped || elements.length > painterCap) return (loose = [null]);
             const found: Array<DOMRect | null> = [];
-            for (const el of elements.length > painterCap ? [] : elements) {
+            for (const el of elements) {
               for (const part of ["::before", "::after"]) {
                 const s = getComputedStyle(el, part);
                 if (s.content === "none" || s.content === "normal" || !/^(absolute|fixed)$/.test(s.position)) continue;
                 if (s.display === "none" || s.visibility !== "visible" || parseFloat(s.opacity) === 0) continue;
                 if (s.backgroundImage === "none" && (toRgba(s.backgroundColor)?.[3] ?? 1) === 0) continue;
-                const elCheck = (el as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
-                if (elCheck && !elCheck.call(el, { checkOpacity: true, opacityProperty: true, checkVisibilityCSS: true, visibilityProperty: true })) continue;
+                // One of an element without a box is shown when what is around that is.
+                let host: Element | null = el;
+                while (host && getComputedStyle(host).display === "contents") host = up(host);
+                const hostCheck = (host as (Element & { checkVisibility?: (o: object) => boolean }) | null)?.checkVisibility;
+                if (hostCheck && !hostCheck.call(host, { checkOpacity: true, opacityProperty: true, checkVisibilityCSS: true, visibilityProperty: true })) continue;
                 const [left = 0, top = 0, width = 0, height = 0, ox = 0, oy = 0] = [s.left, s.top, s.width, s.height, ...s.transformOrigin.split(" ")].map((n) => parseFloat(n));
                 const moved = [s.translate, s.rotate, s.scale].some((m) => (m || "none") !== "none");
-                if (moved || ![left, top, width, height, ox, oy].every((n) => Number.isFinite(n))) {
+                if (moved || !isSettled(el) || ![left, top, width, height, ox, oy].every((n) => Number.isFinite(n))) {
                   found.push(null);
                   continue;
                 }
-                // What its place counts from: its element, or what is
-                // positioned around that.
                 let from: Element | null = s.position === "fixed" ? null : el;
-                while (from) {
-                  const f = getComputedStyle(from);
-                  if (f.position !== "static" || f.transform !== "none") break;
-                  from = up(from);
-                }
+                while (from && getComputedStyle(from).position === "static") from = up(from);
                 const r = from?.getBoundingClientRect();
-                const at = r ? [r.left + from!.clientLeft, r.top + from!.clientTop] : s.position === "fixed" ? [0, 0] : [-scrollX, -scrollY];
+                const at = r
+                  ? [r.left + from!.clientLeft - from!.scrollLeft, r.top + from!.clientTop - from!.scrollTop]
+                  : s.position === "fixed"
+                    ? [0, 0]
+                    : [-scrollX, -scrollY];
                 const m = new DOMMatrix(s.transform === "none" ? "" : s.transform);
                 const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x = 0, y = 0]) => m.transformPoint(new DOMPoint(x - ox, y - oy)));
                 const [xs, ys] = [corners.map((c) => c.x + ox), corners.map((c) => c.y + oy)];
@@ -1098,9 +1115,25 @@ export async function readDomSummary(
             const words = own.join(" ").replace(/\s+/g, " ").trim();
             return (words.match(/[\p{L}\p{N}]/gu) ?? []).length > 2 ? words.slice(0, textMax * 2) : "";
           },
+          // The lines that can be seen: a word that is swapped for a picture
+          // is moved out of its box, past the page's edge or where it is cut.
+          (el: Element, box: Element): DOMRect[] => lettersOf(el).filter((l) => !outOfSight(box, l)),
           (el: Element, box: Element): boolean => {
             const painters = paintersOf();
-            const letters = lettersOf(el);
+            // The backgrounds counted for it, which are under the words only
+            // where the words have not run out of them. That of the page
+            // itself is everywhere.
+            const under: DOMRect[] = [];
+            for (let a: Element | null = box; a && a !== document.body && a !== document.documentElement; a = up(a)) {
+              const s = getComputedStyle(a);
+              const alpha = s.display === "contents" ? 0 : (toRgba(s.backgroundColor)?.[3] ?? 0);
+              if (alpha > 0) under.push(a.getBoundingClientRect());
+              if (alpha >= 1) break;
+            }
+            const letters = linesSeen(el, box).filter((l) =>
+              under.every((r) => r.right > l.left + 1 && r.left < l.right - 1 && r.bottom > l.top + 1 && r.top < l.bottom - 1),
+            );
+            if (letters.length === 0) return false;
             const around = new Set<Element>();
             for (let a: Element | null = box; a; a = up(a)) around.add(a);
             if (underlaysOverCap) return false;
@@ -1122,9 +1155,9 @@ export async function readDomSummary(
         ];
         // The words on a button have the browser's own size unless the page
         // sets one, and in WebKit on a Mac that is 11 px.
-        for (const { at, px } of looks.filter((l) => l.px < smallPx && !closest(l.at, "button")).sort((a, b) => a.px - b.px)) {
+        for (const { at, box, px } of looks.filter((l) => l.px < smallPx && !closest(l.at, "button")).sort((a, b) => a.px - b.px)) {
           const words = wordsOf(at);
-          if (!words) continue;
+          if (!words || linesSeen(at, box).length === 0) continue;
           small = { px, words };
           break;
         }
