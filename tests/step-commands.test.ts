@@ -4,11 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Outcome } from "../src/daemon/client.js";
 
-const { callDaemon, stopDaemons } = vi.hoisted(() => ({ callDaemon: vi.fn(), stopDaemons: vi.fn() }));
-vi.mock("../src/daemon/client.js", async (original) => ({ ...(await original<object>()), callDaemon, stopDaemons }));
+const { callDaemon, otherProjects, stopDaemons } = vi.hoisted(() => ({ callDaemon: vi.fn(), otherProjects: vi.fn(), stopDaemons: vi.fn() }));
+vi.mock("../src/daemon/client.js", async (original) => ({ ...(await original<object>()), callDaemon, otherProjects, stopDaemons }));
 
 import { addStepCommands, element, exitCodeOf, UsageError, viewport } from "../src/commands/step.js";
 import { DaemonError } from "../src/daemon/client.js";
+import { projectRoot } from "../src/daemon/place.js";
 import { ALL_TOOLS } from "../src/mcp/server.js";
 import { argProblems, argRefusal } from "../src/mcp/arg-check.js";
 
@@ -23,6 +24,7 @@ beforeEach(() => {
   err = [];
   stdin = "";
   callDaemon.mockReset().mockResolvedValue(replies('{"status":"ok"}'));
+  otherProjects.mockReset().mockResolvedValue([]);
   stopDaemons.mockReset().mockResolvedValue({ closed: [], unsure: [] });
   vi.stubEnv("PIXELCHECK_SESSION", undefined);
 });
@@ -213,6 +215,16 @@ describe("what is printed", () => {
     callDaemon.mockResolvedValue({ reply: null, lost: true });
     expect(await give("click", "e3", "--json")).toBe(1);
     expect(JSON.parse(out[1]!)).toMatchObject({ ok: false, exit_code: 1, notes: [expect.stringMatching(/crashed or was killed/)] });
+  });
+
+  it("says which project it looked in, when PixelCheck runs for another one", async () => {
+    callDaemon.mockResolvedValue({ reply: null, lost: false });
+    otherProjects.mockResolvedValue(["/a", "/b"]);
+    expect(await give("click", "e3")).toBe(1);
+    expect(err[0]).toBe(
+      `No page is open. Open one first: pixelcheck open <url>\nEach project has browsers of its own, and this is ${projectRoot()}. PixelCheck also runs for /a, /b: for a page opened there, give the command there.`,
+    );
+    expect([await give("sessions"), out[0]]).toEqual([0, expect.stringMatching(/^No browser is open\.\nEach project .* \/a, \/b:/)]);
   });
 
   it("says when the background program cannot do it, with its code", async () => {

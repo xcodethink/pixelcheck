@@ -11,7 +11,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { identityOf, ownIdentity } from "../src/core/process-identity.js";
 import {
@@ -160,6 +160,36 @@ describe("a deletion that is cut short", () => {
     expect((await sweep).removed.sort()).toEqual(dirs.sort());
     expect([...withoutRecord]).toEqual([]);
     expect(fs.readdirSync(parent)).toEqual([]);
+  });
+
+  it("empties a folder that cannot be renamed yet, and then renames it", async () => {
+    // As on Windows: no renaming while a file in the folder is open.
+    const dir = abandoned("playwright-artifacts-");
+    const rename = fs.promises.rename.bind(fs.promises);
+    const heldWith: string[][] = [];
+    vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+      const held = fs.readdirSync(from);
+      heldWith.push(held);
+      if (held.length > 1) throw Object.assign(new Error("a file in it is open"), { code: "EPERM" });
+      return rename(from, to);
+    });
+    try {
+      expect((await sweepAbandonedTempDirs([parent])).removed).toEqual([dir]);
+    } finally {
+      vi.mocked(fs.promises.rename).mockRestore();
+    }
+    expect(heldWith.at(-1)).toEqual([OWNER_FILE]);
+    expect(fs.readdirSync(parent)).toEqual([]);
+  });
+
+  it.skipIf(!POSIX || process.getuid?.() === 0)("keeps the record of a folder that can be neither renamed nor emptied", async () => {
+    const dir = abandoned("pixelcheck-session-");
+    fs.writeFileSync(path.join(parent, `pixelcheck-deleting-${path.basename(dir)}`), "in the way");
+    fs.chmodSync(path.join(dir, "Default"), 0o500);
+    expect((await sweepAbandonedTempDirs([parent])).removed).toEqual([]);
+    expect(fs.existsSync(path.join(dir, OWNER_FILE))).toBe(true);
+    fs.chmodSync(path.join(dir, "Default"), 0o700);
+    expect((await sweepAbandonedTempDirs([parent])).removed).toEqual([dir]);
   });
 
   it("is taken up again by the next one, with or without the record", async () => {

@@ -13,6 +13,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   good at, and shows four questions with the answers an AI gave.
 - The setup samples for Cursor and Claude Desktop have no API key in them any
   more. Most tools need none; the README says which do.
+- `dom.summary` ends with `[Small or Faint Text]` when the page has text
+  smaller than 12 px or with less contrast than WCAG AA asks for: the smallest
+  and the faintest, each with its number. An AI that did an audit itself was
+  asked to judge text size and contrast, and no reply said what they are. A
+  text over a picture, or over anything whose colour is not certain, gets no
+  number.
+- `judge` with dark patterns: when one was found (a score below 5), the
+  summary names it before anything else and says that the overall score is an
+  average. A page with a paid option ticked in advance could get 5 of 10 with
+  nothing next to it. How the score is made is unchanged.
+- `see` with `zoom` on a checkbox, a radio button or a switch shows its label
+  too. It showed the empty box, without what one agrees to.
+- A shell command that finds no open page says which project it looked in, when
+  PixelCheck also runs for another one. It only said that no page is open,
+  also when the page was open and the command was given in another folder.
+
+### Fixed
+
+- The folder of a process that was killed is deleted with its owner record
+  last, also on Windows while a file in it is open. A deletion cut short at
+  that moment left a folder that nobody would delete.
 
 ## [5.0.2] - 2026-12-30 — small fixes after 5.0.1; tool names and result fields are unchanged, `see` accepts more for `zoom`
 

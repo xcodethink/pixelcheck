@@ -150,6 +150,13 @@ export async function callDaemon(place: DaemonPlace, tool: string, args: Record<
 }
 
 /** What became of the programs, by the project they are of. */
+/** The folders of the other projects a program runs for. */
+export async function otherProjects({ key }: DaemonPlace): Promise<string[]> {
+  const others = allDaemons().filter(({ place }) => place.key !== key);
+  const running = await Promise.all(others.map(async ({ state }) => (await stillRunning(state)) !== "no"));
+  return others.filter((_, i) => running[i]).map(({ place }) => place.root).sort();
+}
+
 export interface Stopped {
   closed: string[];
   /** One that did not answer and may still run: its process could not be looked up, so it was not ended. */

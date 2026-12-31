@@ -921,7 +921,7 @@ They print what the MCP tools reply, or with `--json` one object for a program. 
 
 `pixelcheck skills get` prints the guide for an assistant, always that of the installed version. [skills/pixelcheck/SKILL.md](skills/pixelcheck/SKILL.md) is a skill file that tells your assistant to read it: copy the folder to where your assistant looks for skills, such as `.claude/skills/` in the project.
 
-The browser is kept by a background program, one for each project. It listens on a local socket that only your user can open, never on the network, and shares no browser with the MCP server. A browser closes when you close it, after 30 minutes without a command, and within seconds of the terminal being closed; the program ends after an hour without a command. `pixelcheck close --all` closes everything at once.
+The browser is kept by a background program, one for each project (the folder with its `.git` or `package.json`), so give the commands for a page in the project it was opened in. It listens on a local socket that only your user can open, never on the network, and shares no browser with the MCP server. A browser closes when you close it, after 30 minutes without a command, and within seconds of the terminal being closed; the program ends after an hour without a command. `pixelcheck close --all` closes everything at once.
 
 ### Check that it runs
 
@@ -1059,7 +1059,7 @@ With `inline_image: true`, a `see` or `act` reply also holds the screenshot as a
 { "url": "https://example.com/pricing", "zoom": { "region": { "x": 0, "y": 1200, "width": 600, "height": 300 }, "scale": 3 } }
 ```
 
-The part is an element, or an area in page pixels from the top left. The element is named as in a step of `act`: by `selector`, by `find`, or in a `session` by its number, `ref`. Of several matches, the first visible one is taken. `scale` is 2 unless you pass another, from 1 to 4. The image is at most 1,568 px a side: a larger part is shown at a smaller scale, or cut, and `zoom.note` in the result says so. The page is left as it was: it notices nothing of a part in view, and for one out of view it is scrolled there and back, or told of another window size for a moment, as with a full-page screenshot. A photo on it has no more detail than the page loaded. The image is in the reply, and the page summary is left out unless `include_dom` is `true`. When no element matches, or none of the matches is visible, the call fails and says which.
+The part is an element, or an area in page pixels from the top left. The element is named as in a step of `act`: by `selector`, by `find`, or in a `session` by its number, `ref`. Of several matches, the first visible one is taken. A checkbox, a radio button or a switch is shown with its label. `scale` is 2 unless you pass another, from 1 to 4. The image is at most 1,568 px a side: a larger part is shown at a smaller scale, or cut, and `zoom.note` in the result says so. The page is left as it was: it notices nothing of a part in view, and for one out of view it is scrolled there and back, or told of another window size for a moment, as with a full-page screenshot. A photo on it has no more detail than the page loaded. The image is in the reply, and the page summary is left out unless `include_dom` is `true`. When no element matches, or none of the matches is visible, the call fails and says which.
 
 **The controls by number.** With `refs: true` in a `session`, `see` lists every button, link and field a person could see and use, in frames and open shadow roots too:
 
@@ -1491,7 +1491,7 @@ Built-in rubrics:
 | `dark_pattern` (12) | `forced_continuity`, `hidden_costs`, `preselected_options`, `fake_urgency`, `confirmshaming`, `obstruction`, `misdirection`, `trick_questions`, `disguised_ads`, `bait_and_switch`, `privacy_zuckering`, `nagging` | Brignull taxonomy + Norwegian Consumer Council 2018 |
 | `custom` | Caller-supplied | Any one-off rubric — pricing clarity, conversion path, accessibility narrative, … |
 
-Score direction is uniform: **higher = better**, regardless of kind. Aesthetic 10 = excellent; dark-pattern 10 = no dark pattern detected. So `overall_score` (mean of all verdict scores) is monotonic across mixed rubrics.
+Score direction is uniform: **higher = better**, regardless of kind. Aesthetic 10 = excellent; dark-pattern 10 = no dark pattern detected. So `overall_score` (mean of all verdict scores) is monotonic across mixed rubrics. An average hides a single bad trick: when a dark pattern scores below 5, `summary` begins with its name and score.
 
 Returns a `JudgeResult` (see [docs/schemas/judge-result.schema.json](./docs/schemas/judge-result.schema.json)) with `rubrics`, `criteria` (every criterion a model scored; `[]` when your agent judged, since the first reply listed them, or when the call failed), `verdicts[]` (per-criterion `{ criterion_id, score, rationale, evidence }`), `findings[]` (severity-graded issues with `location`), `overall_score`, `summary`, plus the standard `dom` / `console` / `screenshot` / `cost_usd` envelope. Artefacts land under `$AUDIT_JUDGES_DIR` or `~/.pixelcheck/judges/<UTC-iso>-<rand6>/judge.json`. See [ADR-014](https://github.com/xcodethink/pixelcheck/blob/main/docs/decisions/ADR-014-judge-and-compare-primitives.md) for design rationale.
 

@@ -162,6 +162,25 @@ async function abandonedIn(parent: string): Promise<string[]> {
   return found;
 }
 
+/** Rename `from`, with a few tries: Windows refuses while a file in it is open, which mostly is for a moment. */
+async function renamed(from: string, to: string): Promise<boolean> {
+  for (let tries = RENAME_TRIES; tries > 0; tries--) {
+    try {
+      await fs.promises.rename(from, to);
+      return true;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, RENAME_AGAIN_MS));
+    }
+  }
+  return false;
+}
+
+/** Delete what is in `dir`, all but its record. */
+async function emptyButRecord(dir: string): Promise<void> {
+  const names = await fs.promises.readdir(dir).catch(() => []);
+  for (const name of names) if (name !== OWNER_FILE) await fs.promises.rm(path.join(dir, name), REMOVE_OPTIONS);
+}
+
 /**
  * Delete `dir`. A deletion cut short at any moment is taken up again by a
  * later process: the folder has its record, or the name that needs none.
@@ -171,14 +190,12 @@ async function remove(dir: string): Promise<boolean> {
     let target = dir;
     const name = path.basename(dir);
     if (!name.startsWith(DELETING_PREFIX)) {
-      const renamed = path.join(path.dirname(dir), DELETING_PREFIX + name);
-      // Windows refuses while a file in it is open, which mostly is for a
-      // moment. When it stays so, the folder is deleted under its own name.
-      for (let tries = RENAME_TRIES; tries > 0 && target === dir; tries--) {
-        await fs.promises.rename(dir, renamed).then(
-          () => (target = renamed),
-          () => new Promise((resolve) => setTimeout(resolve, RENAME_AGAIN_MS)),
-        );
+      const deleting = path.join(path.dirname(dir), DELETING_PREFIX + name);
+      if (await renamed(dir, deleting)) target = deleting;
+      else {
+        // Under its own name it needs its record until nothing else is in it.
+        await emptyButRecord(dir);
+        if (await renamed(dir, deleting)) target = deleting;
       }
     }
     await fs.promises.rm(target, REMOVE_OPTIONS);

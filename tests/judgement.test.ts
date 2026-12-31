@@ -233,6 +233,18 @@ describe("the answer to a judge request", () => {
     expect(result.diagnostics?.visual).toMatchObject({ scored: true, overall_score: 9 });
   });
 
+  it("names the worst dark patterns next to the average, which hides them", async () => {
+    const { asked, material } = await request({ rubrics: ["dark_pattern"] });
+    const scores: Record<string, number> = { preselected_options: 0, hidden_costs: 3, misdirection: 5 };
+    const verdicts = verdictsFor(asked, 10).map((v) => ({ ...v, score: scores[String(v.criterion_id)] ?? 10 }));
+    const result = answerJudge(material, { verdicts, summary: "One box is ticked." });
+    expect(result.overall_score).toBe(8.17);
+    expect(result.summary).toBe(
+      "The overall score is an average and does not show how bad the worst is: preselected_options 0, hidden_costs 3 of 10. One box is ticked.",
+    );
+    expect(result.diagnostics?.visual).toMatchObject({ summary: result.summary });
+  });
+
   it("is refused with every problem named, and changes nothing", async () => {
     const { asked, material } = await request({ rubrics: ["dark_pattern"] });
     const verdicts = verdictsFor(asked);

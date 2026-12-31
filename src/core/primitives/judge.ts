@@ -496,6 +496,11 @@ export function judgeResult(subject: JudgeSubject, outcome: JudgeOutcome): Judge
       const note = `Not scored: ${missing.join(", ")}.`;
       summary = summary ? `${note} ${summary}` : note;
     }
+    const tricks = overall === null ? [] : darkPatternsFound(verdicts, criteria);
+    if (tricks.length > 0) {
+      const note = `The overall score is an average and does not show how bad the worst is: ${tricks.map((v) => `${v.criterion_id} ${v.score}`).join(", ")} of 10.`;
+      summary = summary ? `${note} ${summary}` : note;
+    }
   }
 
   // ADR-034: judge IS visual scoring, so always emit a normalized
@@ -869,6 +874,15 @@ export function computeOverallScore(
   if (criteriaCount > 0 && scored < criteriaCount) return null;
   const sum = verdicts.reduce((acc, v) => acc + v.score, 0);
   return Number((sum / verdicts.length).toFixed(2));
+}
+
+/** A dark pattern scored below this is there: 10 is none, 0 the worst. */
+const DARK_PATTERN_FOUND_BELOW = 5;
+
+/** The dark patterns that were found, the worst first. One is enough to mislead a visitor, however well the page does on the others. */
+function darkPatternsFound(verdicts: JudgeVerdict[], criteria: JudgeCriterionSpec[]): JudgeVerdict[] {
+  const patterns = new Set(criteria.filter((c) => c.kind === "dark_pattern").map((c) => c.id));
+  return verdicts.filter((v) => patterns.has(v.criterion_id) && v.score < DARK_PATTERN_FOUND_BELOW).sort((a, b) => a.score - b.score);
 }
 
 /** The ids of the criteria no verdict scored, in rubric order. */

@@ -34,6 +34,16 @@ const page = (card: string): string => `<!doctype html><style>
   <img class="lazy" loading="lazy" src="/slow.svg" style="position: absolute; left: 600px; top: 5800px; width: 60px; height: 40px">
   <div class="scroller"><i></i><div class="inner"></div></div>
   <form><input name="card-number" autocomplete="cc-number" value="${card}"></form>
+  <div style="position: absolute; left: 40px; top: 300px; width: 400px; height: 60px">
+    <input type="checkbox" id="protect" style="position: absolute; left: 0; top: 4px; width: 13px; height: 13px; margin: 0">
+    <label for="protect" style="position: absolute; left: 30px; top: 0; width: 200px; height: 40px">Until cancelled in writing</label>
+    <button role="switch" id="mail" style="position: absolute; left: 250px; top: 0; width: 20px; height: 10px; padding: 0; border: 0"></button>
+    <label for="mail" style="position: absolute; left: 280px; top: 0; width: 60px; height: 12px">Offers</label>
+  </div>
+  <input type="checkbox" id="tall" style="position: absolute; left: 500px; top: 300px; width: 13px; height: 13px; margin: 0">
+  <label for="tall" style="position: absolute; left: 520px; top: 300px; width: 10px; height: 900px"></label>
+  <label for="town" style="position: absolute; left: 600px; top: 300px; width: 60px; height: 20px">Town</label>
+  <input id="town" style="position: absolute; left: 700px; top: 300px; width: 60px; height: 20px">
   <script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", '<div class="late"></div>'), 2000)</script>`;
 
 let server: http.Server;
@@ -100,6 +110,14 @@ describe("see with zoom", () => {
     // An image that starts to load once it is in view.
     const lazy = await look({ selector: ".lazy" });
     expect(await middle(lazy.screenshot!.path)).toBe("0,255,0");
+  }, 60_000);
+
+  it("shows what one ticks with its label, which says what it is", async () => {
+    expect((await look({ selector: "#protect" })).zoom).toEqual({ selector: "#protect", x: 40, y: 300, width: 230, height: 40, scale: 2 });
+    expect((await look({ find: { role: "switch", name: "Offers" } })).zoom).toMatchObject({ x: 290, y: 300, width: 90, height: 12 });
+    // One larger than the window, and the label of a field one types in, are not part of it.
+    expect((await look({ selector: "#tall" })).zoom).toMatchObject({ x: 500, y: 300, width: 13, height: 13 });
+    expect((await look({ selector: "#town" })).zoom).toMatchObject({ x: 700, y: 300, width: 60, height: 20 });
   }, 60_000);
 
   it("shows an area given in page pixels, cut to the page", async () => {

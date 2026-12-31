@@ -215,9 +215,37 @@ async function elementArea(page: Page, target: Target): Promise<Area> {
   return elementPlace(page, target);
 }
 
-/** Where the element is now. */
+/**
+ * Runs in the page: how far the labels of a checkbox or a radio button reach
+ * beyond it on each side. On its own it is a picture of an empty box; what
+ * one agrees to with it is in its label. Null for any other element. A label
+ * that would not fit the window with it is left out.
+ */
+const labelsAround = (el: Element): { left: number; top: number; right: number; bottom: number } | null => {
+  if (!el.matches('input[type="checkbox" i], input[type="radio" i], [role="checkbox"], [role="radio"], [role="switch"]')) return null;
+  const own = el.getBoundingClientRect();
+  let { left, top, right, bottom } = own;
+  for (const label of Array.from((el as HTMLInputElement).labels ?? [])) {
+    const r = label.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || getComputedStyle(label).visibility !== "visible") continue;
+    const wide = Math.max(right, r.right) - Math.min(left, r.left);
+    const high = Math.max(bottom, r.bottom) - Math.min(top, r.top);
+    if (wide > window.innerWidth || high > window.innerHeight) continue;
+    left = Math.min(left, r.left);
+    top = Math.min(top, r.top);
+    right = Math.max(right, r.right);
+    bottom = Math.max(bottom, r.bottom);
+  }
+  return { left: own.left - left, top: own.top - top, right: right - own.right, bottom: bottom - own.bottom };
+};
+
+/** Where the element is now, a checkbox or a radio button with its label. */
 async function elementPlace(page: Page, { element, called }: Target): Promise<Area> {
-  const box = await element.boundingBox({ timeout: FIND_LIMIT_MS });
+  const own = await element.boundingBox({ timeout: FIND_LIMIT_MS });
+  const more = own && (await element.evaluate(labelsAround, undefined, { timeout: FIND_LIMIT_MS }));
+  const box = more
+    ? { x: own.x - more.left, y: own.y - more.top, width: own.width + more.left + more.right, height: own.height + more.top + more.bottom }
+    : own;
   const { size, viewport } = await measure(page);
   const area = box && onPage({ ...box, x: box.x + viewport.x, y: box.y + viewport.y }, size);
   if (!box || !area) throw notVisible(called);
