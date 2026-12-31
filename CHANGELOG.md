@@ -41,6 +41,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   last, also on Windows while a file in it is open. A deletion cut short at
   that moment left a folder that nobody would delete.
 
+### Known limits
+
+- A page gets no contrast in `[Small or Faint Text]` where it is not certain
+  what is painted behind a faint text. Of 20 public pages that were compared
+  with axe-core, two had faint text that axe-core named and this did not.
+- The limits listed under 5.0.2 and 5.0.0 apply as well.
+
+### How this release was checked
+
+- The package was compared with 5.0.2 file by file: only the parts named above
+  differ. What `tools/list` returns is the same.
+- It was installed into an empty project, without an API key, next to 5.0.2:
+  each change above was tried on a checkout page, over MCP or in a shell, and
+  the replies of the two versions were compared. `see` ran in Chromium and
+  Firefox, and `act` in Firefox.
+- The contrasts named on 20 public pages were compared with axe-core. One was
+  named on 8 of them: 7 are the same as axe-core's, and the eighth, which
+  axe-core left undecided, was worked out from the two colours.
+- **Not checked by hand**: the folder of a killed process on Windows. The
+  tests for it run there.
+
 ## [5.0.2] - 2026-12-30 — small fixes after 5.0.1; tool names and result fields are unchanged, `see` accepts more for `zoom`
 
 ### Added
