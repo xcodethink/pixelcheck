@@ -6,6 +6,7 @@
  * the proxy the user had set, and `doctor` said there was no proxy.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import "./helpers/agent-component-loaded.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";

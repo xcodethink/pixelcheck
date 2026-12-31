@@ -11,6 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "./helpers/agent-component-loaded.js";
 
 import {
   agentComponentDir,

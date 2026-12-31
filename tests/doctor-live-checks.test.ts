@@ -11,6 +11,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "./helpers/agent-component-loaded.js";
+// Loaded here, and not within the time limit of the first test that needs them.
+import "@anthropic-ai/sdk";
+import "playwright-core";
 
 const fake = vi.hoisted(() => ({ request: undefined as unknown, title: "pixelcheck doctor" }));
 

@@ -6,6 +6,7 @@
  * real handshake runs in tests/doctor-cli-e2e.test.ts.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import "./helpers/agent-component-loaded.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
