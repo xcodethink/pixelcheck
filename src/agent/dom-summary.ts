@@ -16,6 +16,7 @@ import type { ElementHandle, Frame, Page } from "playwright";
 import { ERROR_DOCUMENT } from "../core/browser/browser-name.js";
 import { withinReadLimit } from "../core/page-read-limit.js";
 import { shownName } from "../core/refs/mask.js";
+import { CONTROL_ROLES } from "../core/refs/snapshot.js";
 import { redactUrl } from "../core/url-redaction.js";
 import { withoutFragment } from "../core/without-fragment.js";
 
@@ -35,6 +36,12 @@ export interface DomSummary {
    * `dom.summary`, with the text separately in `dom.text_excerpt`.
    */
   outline: string;
+  /**
+   * The smallest text under `SMALL_TEXT_PX` and the faintest under what WCAG
+   * AA asks for, measured on the page itself, not in its frames. The results
+   * have it at the end of `dom.summary`. Absent when there is neither.
+   */
+  legibility?: string;
   /**
    * The headings listed under `[Headings]`, in page order: visible `h1`–`h6`
    * only, at most 20, each as `"<tag>: <text>"`. The `see`, `act` and
@@ -65,7 +72,7 @@ export interface DomResult {
   interactive_count: number;
   /** Visible `h1`–`h6` headings of the page itself in page order, at most 20, each `"<tag>: <text>"`: the summary's `[Headings]` list. */
   headings: string[];
-  /** Headings and controls (links as absolute addresses, credentials redacted), then those of each frame. */
+  /** Headings and controls (links as absolute addresses, credentials redacted), then those of each frame, then the smallest and the faintest text when it is hard to read. */
   summary: string;
   /** Visible text, one block per line, then that of each frame; a "(truncated: …)" line says where it was cut. */
   text_excerpt?: string;
@@ -77,7 +84,7 @@ export function domResult(summary: DomSummary): DomResult {
   return {
     interactive_count: summary.totalInteractive,
     headings: summary.headings ?? [],
-    summary: summary.outline,
+    summary: [summary.outline, summary.legibility].filter(Boolean).join("\n\n"),
     text_excerpt: summary.textContent || undefined,
     ...(summary.frames ? { frames: summary.frames } : {}),
   };
@@ -125,6 +132,11 @@ const MIN_OPACITY = 0.05;
  * larger page that text is kept rather than judged.
  */
 const PAINTER_SCAN_CAP = 20_000;
+
+/** Text smaller than this (CSS px) is named as small in the results. */
+const SMALL_TEXT_PX = 12;
+/** How many faint texts are looked at, the faintest first, for one that nothing else is painted near. */
+const FAINT_LOOKED_AT = 20;
 
 /** A control as collected in the page, before formatting. */
 interface RawControl {
@@ -261,6 +273,10 @@ interface RawSummary {
   errorPage?: boolean;
   /** For each frame asked about, where among the page's elements it is; null when it is not shown. */
   framePlaces?: Array<number | null>;
+  /** The smallest text that is under `SMALL_TEXT_PX`. */
+  small?: { px: number; words: string } | null;
+  /** The faintest text whose contrast (WCAG ratio) is under the `needs` of WCAG AA for its size. */
+  faint?: { contrast: number; needs: number; words: string } | null;
 }
 
 interface Unread {
@@ -382,6 +398,8 @@ export async function readDomSummary(
         minChromaGap,
         painterCap,
         minOpacity,
+        smallPx,
+        faintMax,
         textMax,
         valueMax,
         selectedMax,
@@ -724,6 +742,37 @@ export async function readDomSummary(
         // first need, which is rare.
         let underlays: Array<[Element, DOMRect]> | null = null;
         let underlaysOverCap = false;
+        const [paintersOf, lettersOf] = [
+          (): Array<[Element, DOMRect]> => {
+            if (underlays !== null) return underlays;
+            const boxes: Array<[Element, DOMRect]> = [];
+            const all = [document.body, ...shadows].flatMap((r) => Array.from(r ? r.querySelectorAll("*") : []));
+            if (all.length > painterCap) underlaysOverCap = true;
+            else {
+              for (const el of all) {
+                const er = el.getBoundingClientRect();
+                if (er.width > 1 && er.height > 1) boxes.push([el, er]);
+              }
+            }
+            return (underlays = boxes);
+          },
+          // The line boxes of an element's own text.
+          (el: Element): DOMRect[] => {
+            const letters: DOMRect[] = [];
+            for (const child of Array.from(kidsOf(el))) {
+              if (child.nodeType !== Node.TEXT_NODE || !(child.nodeValue ?? "").trim()) continue;
+              const range = document.createRange();
+              range.selectNodeContents(child);
+              for (const r of Array.from(range.getClientRects())) {
+                if (r.width > 0 && r.height > 0) letters.push(r);
+              }
+            }
+            return letters;
+          },
+        ];
+        // Shown text that is small, or of little contrast with the backgrounds
+        // it is in; 0 for a contrast that is not known.
+        const looks: Array<{ at: Element; box: Element; px: number; contrast: number; needs: number }> = [];
         // The canvas is white unless the page asks for dark: the root's
         // color-scheme, or while that is "normal", the color-scheme meta
         // (Chromium honours one anywhere in the document). For a reader who
@@ -742,13 +791,14 @@ export async function readDomSummary(
         const whiteCanvas =
           !matchMedia("(prefers-color-scheme: dark)").matches &&
           !(schemeWords.includes("dark") && !schemeWords.includes("light"));
-        // Two helpers, held in an array so that no name is bound to them (see
+        // Helpers, held in an array so that no name is bound to them (see
         // the note at the top of this callback). toRgba reads any computed
         // colour, oklch() and color() included, as [r, g, b, alpha] through a
         // 1×1 canvas that is never attached to the page; null when it cannot.
-        // readable says whether a colour painted over an opaque one can be
-        // told apart from it: by the WCAG luminance ratio, or failing that by
-        // hue and saturation (a*, b* in CIELAB).
+        // painted gives a colour painted over an opaque one, and that one, in
+        // CIE XYZ, and ratio the WCAG luminance ratio of two such. readable
+        // says whether the first can be told apart from the second: by that
+        // ratio, or failing that by hue and saturation (a*, b* in CIELAB).
         let probe: CanvasRenderingContext2D | null | undefined;
         // Linear sRGB to CIE XYZ (D65); the middle row is luminance.
         const XYZ = [
@@ -757,7 +807,7 @@ export async function readDomSummary(
           [0.0193, 0.1192, 0.9505],
         ];
         const WHITE = [0.95047, 1, 1.08883];
-        const [toRgba, readable] = [
+        const [toRgba, painted, ratio, readable] = [
           (value: string): number[] | null => {
             const m = /^rgba?\(\s*([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\s*\)$/.exec(value);
             if (m) return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
@@ -773,7 +823,7 @@ export async function readDomSummary(
             const px = probe.getImageData(0, 0, 1, 1).data;
             return [px[0]!, px[1]!, px[2]!, px[3]! / 255];
           },
-          (fg: number[], bg: number[]): boolean => {
+          (fg: number[], bg: number[]): number[][] => {
             const xyz = [
               [0, 0, 0],
               [0, 0, 0],
@@ -786,9 +836,15 @@ export async function readDomSummary(
                 for (let row = 0; row < 3; row++) xyz[k]![row]! += XYZ[row]![ch]! * lin;
               }
             }
-            const y0 = xyz[0]![1]!;
-            const y1 = xyz[1]![1]!;
-            if ((Math.max(y0, y1) + 0.05) / (Math.min(y0, y1) + 0.05) >= minContrast) return true;
+            return xyz;
+          },
+          (xyz: number[][]): number => {
+            const [y0, y1] = [xyz[0]![1]!, xyz[1]![1]!];
+            return (Math.max(y0, y1) + 0.05) / (Math.min(y0, y1) + 0.05);
+          },
+          (fg: number[], bg: number[]): boolean => {
+            const xyz = painted(fg, bg);
+            if (ratio(xyz) >= minContrast) return true;
             const ab = [
               [0, 0],
               [0, 0],
@@ -860,7 +916,9 @@ export async function readDomSummary(
             // colour: a hero picture is usually a positioned sibling, not an
             // ancestor). Text with a shadow or an outline is left in too.
             const ts = getComputedStyle(target);
-            if (parseFloat(ts.fontSize) < minFontPx) continue;
+            const px = parseFloat(ts.fontSize);
+            if (px < minFontPx) continue;
+            let contrast = 0;
             const fill = toRgba(ts.getPropertyValue("-webkit-text-fill-color") || ts.color);
             const outlined =
               ts.textShadow !== "none" || parseFloat(ts.getPropertyValue("-webkit-text-stroke-width") || "0") > 0;
@@ -870,16 +928,22 @@ export async function readDomSummary(
               const layers: number[][] = [];
               let known = true;
               let opaque = false;
+              // How much of the text's colour shows; NaN when a background
+              // fades with it, so that their contrast is another.
+              let strength = 1;
               for (let a: Element | null = box; a; a = up(a)) {
                 const s = getComputedStyle(a);
+                // Without a box of its own it paints and fades nothing.
+                const boxless = s.display === "contents";
                 const backdrop = s.getPropertyValue("backdrop-filter");
-                const bg = toRgba(s.backgroundColor);
+                const bg = boxless ? [0, 0, 0, 0] : toRgba(s.backgroundColor);
                 if (
                   !bg ||
-                  s.backgroundImage !== "none" ||
-                  s.filter !== "none" ||
-                  s.mixBlendMode !== "normal" ||
-                  (backdrop !== "" && backdrop !== "none")
+                  (!boxless &&
+                    (s.backgroundImage !== "none" ||
+                      s.filter !== "none" ||
+                      s.mixBlendMode !== "normal" ||
+                      (backdrop !== "" && backdrop !== "none")))
                 ) {
                   known = false;
                   break;
@@ -894,6 +958,8 @@ export async function readDomSummary(
                 }
                 if (!known) break;
                 if (bg[3]! > 0) layers.push(bg);
+                const opacity = boxless ? 1 : parseFloat(s.opacity);
+                if (opacity < 1) strength = layers.length > 0 ? NaN : strength * opacity;
                 if (bg[3]! >= 1) {
                   opaque = true;
                   break;
@@ -906,35 +972,19 @@ export async function readDomSummary(
                   const l = layers[i]!;
                   for (let ch = 0; ch < 3; ch++) under[ch] = l[3]! * l[ch]! + (1 - l[3]!) * under[ch]!;
                 }
+                // In an SVG, shapes are behind the text, and its colour is `fill`.
+                if (strength > 0 && !closest(target, "svg")) contrast = ratio(painted([fill[0]!, fill[1]!, fill[2]!, fill[3]! * strength], under));
                 if (!readable(fill, under)) {
                   // Nearly the colour of its ancestors' background. It still
                   // shows where something else is visibly painted under its
                   // letters: only the text's own line boxes count, so a dark
                   // child beside the text does not rescue it.
-                  if (underlays === null) {
-                    underlays = [];
-                    const all = [document.body, ...shadows].flatMap((r) => Array.from(r ? r.querySelectorAll("*") : []));
-                    if (all.length > painterCap) underlaysOverCap = true;
-                    else {
-                      for (const el of all) {
-                        const er = el.getBoundingClientRect();
-                        if (er.width > 1 && er.height > 1) underlays.push([el, er]);
-                      }
-                    }
-                  }
-                  const letters: DOMRect[] = [];
-                  for (const child of Array.from(kidsOf(target))) {
-                    if (child.nodeType !== Node.TEXT_NODE || !(child.nodeValue ?? "").trim()) continue;
-                    const range = document.createRange();
-                    range.selectNodeContents(child);
-                    for (const r of Array.from(range.getClientRects())) {
-                      if (r.width > 0 && r.height > 0) letters.push(r);
-                    }
-                  }
+                  const painters = paintersOf();
+                  const letters = lettersOf(target);
                   const around = new Set<Element>();
                   for (let a: Element | null = box; a; a = up(a)) around.add(a);
                   let underlaid = underlaysOverCap;
-                  for (const [el, er] of underlays) {
+                  for (const [el, er] of painters) {
                     if (underlaid) break;
                     // The box and its ancestors are the layers already counted.
                     if (around.has(el)) continue;
@@ -990,8 +1040,133 @@ export async function readDomSummary(
                 }
               }
             }
+            const needs = px >= 24 || (px >= 18.66 && Number(ts.fontWeight) >= 700) ? 3 : 4.5;
+            if (px < smallPx || (contrast > 0 && contrast < needs)) looks.push({ at: target, box, px, contrast, needs });
           }
           (strict ? shownText : usable).add(target);
+        }
+
+        // Of what is hard to read, the smallest and the faintest. Left out: a
+        // mark or two, footnote numbers, and what WCAG makes no demand on (a
+        // control that is off, decoration). A contrast counts only where
+        // nothing but the backgrounds around the text is painted near it.
+        let small: { px: number; words: string } | null = null;
+        let faint: { contrast: number; needs: number; words: string } | null = null;
+        // Where each ::before or ::after that is positioned paints, which can
+        // be outside its element. Null for one whose place is not plain to
+        // see: something around it is moved or scaled, or may be what its
+        // place counts from.
+        let loose: Array<DOMRect | null> | null = null;
+        const settled = new Map<Element, boolean>();
+        const [isSettled, loosePaint, wordsOf, linesSeen, alone] = [
+          (el: Element): boolean => {
+            const known = settled.get(el);
+            if (known !== undefined) return known;
+            const s = getComputedStyle(el);
+            const none = [s.transform, s.translate, s.rotate, s.scale, s.filter, s.getPropertyValue("backdrop-filter"), s.perspective, s.contain];
+            const own = none.every((v) => (v || "none") === "none") && (s.willChange || "auto") === "auto" && (s.containerType || "normal") === "normal";
+            const above = up(el);
+            const answer = own && (!above || isSettled(above));
+            settled.set(el, answer);
+            return answer;
+          },
+          (): Array<DOMRect | null> => {
+            if (loose !== null) return loose;
+            // Not every element of a page this large was looked at.
+            if (capped || elements.length > painterCap) return (loose = [null]);
+            const found: Array<DOMRect | null> = [];
+            for (const el of elements) {
+              for (const part of ["::before", "::after"]) {
+                const s = getComputedStyle(el, part);
+                if (s.content === "none" || s.content === "normal" || !/^(absolute|fixed)$/.test(s.position)) continue;
+                if (s.display === "none" || s.visibility !== "visible" || parseFloat(s.opacity) === 0) continue;
+                if (s.backgroundImage === "none" && (toRgba(s.backgroundColor)?.[3] ?? 1) === 0) continue;
+                // One of an element without a box is shown when what is around that is.
+                let host: Element | null = el;
+                while (host && getComputedStyle(host).display === "contents") host = up(host);
+                const hostCheck = (host as (Element & { checkVisibility?: (o: object) => boolean }) | null)?.checkVisibility;
+                if (hostCheck && !hostCheck.call(host, { checkOpacity: true, opacityProperty: true, checkVisibilityCSS: true, visibilityProperty: true })) continue;
+                const [left = 0, top = 0, width = 0, height = 0, ox = 0, oy = 0] = [s.left, s.top, s.width, s.height, ...s.transformOrigin.split(" ")].map((n) => parseFloat(n));
+                const moved = [s.translate, s.rotate, s.scale].some((m) => (m || "none") !== "none");
+                if (moved || !isSettled(el) || ![left, top, width, height, ox, oy].every((n) => Number.isFinite(n))) {
+                  found.push(null);
+                  continue;
+                }
+                let from: Element | null = s.position === "fixed" ? null : el;
+                while (from && getComputedStyle(from).position === "static") from = up(from);
+                const r = from?.getBoundingClientRect();
+                const at = r
+                  ? [r.left + from!.clientLeft - from!.scrollLeft, r.top + from!.clientTop - from!.scrollTop]
+                  : s.position === "fixed"
+                    ? [0, 0]
+                    : [-scrollX, -scrollY];
+                const m = new DOMMatrix(s.transform === "none" ? "" : s.transform);
+                const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x = 0, y = 0]) => m.transformPoint(new DOMPoint(x - ox, y - oy)));
+                const [xs, ys] = [corners.map((c) => c.x + ox), corners.map((c) => c.y + oy)];
+                const [x, y] = [Math.min(...xs), Math.min(...ys)];
+                const [toX, toY] = [at[0]! + left + (parseFloat(s.marginLeft) || 0), at[1]! + top + (parseFloat(s.marginTop) || 0)];
+                found.push(new DOMRect(toX + x, toY + y, Math.max(...xs) - x, Math.max(...ys) - y));
+              }
+            }
+            return (loose = found);
+          },
+          (el: Element): string => {
+            if (closest(el, `sup, sub, :disabled, [aria-disabled="true"], [aria-hidden="true"], ${EDITABLE}`)) return "";
+            const own = Array.from(kidsOf(el)).map((n) => (n.nodeType === Node.TEXT_NODE ? (n.nodeValue ?? "") : ""));
+            const words = own.join(" ").replace(/\s+/g, " ").trim();
+            return (words.match(/[\p{L}\p{N}]/gu) ?? []).length > 2 ? words : "";
+          },
+          // The lines that can be seen: a word that is swapped for a picture
+          // is moved out of its box, past the page's edge or where it is cut.
+          (el: Element, box: Element): DOMRect[] => lettersOf(el).filter((l) => !outOfSight(box, l)),
+          (el: Element, box: Element): boolean => {
+            const painters = paintersOf();
+            // The backgrounds counted for it, which are under the words only
+            // where the words have not run out of them. That of the page
+            // itself is everywhere.
+            const under: DOMRect[] = [];
+            for (let a: Element | null = box; a && a !== document.body && a !== document.documentElement; a = up(a)) {
+              const s = getComputedStyle(a);
+              const alpha = s.display === "contents" ? 0 : (toRgba(s.backgroundColor)?.[3] ?? 0);
+              if (alpha > 0) under.push(a.getBoundingClientRect());
+              if (alpha >= 1) break;
+            }
+            const letters = linesSeen(el, box).filter((l) =>
+              under.every((r) => r.right > l.left + 1 && r.left < l.right - 1 && r.bottom > l.top + 1 && r.top < l.bottom - 1),
+            );
+            if (letters.length === 0) return false;
+            const around = new Set<Element>();
+            for (let a: Element | null = box; a; a = up(a)) around.add(a);
+            if (underlaysOverCap) return false;
+            if (loosePaint().some((r) => r === null || letters.some((l) => r.right > l.left + 1 && r.left < l.right - 1 && r.bottom > l.top + 1 && r.top < l.bottom - 1))) return false;
+            return !painters.some(([other, r]) => {
+              if (around.has(other)) return false;
+              if (!letters.some((l) => r.right > l.left + 1 && r.left < l.right - 1 && r.bottom > l.top + 1 && r.top < l.bottom - 1)) return false;
+              // A menu or a dialog that is not open is there with its box too.
+              const otherCheck = (other as Element & { checkVisibility?: (o: object) => boolean }).checkVisibility;
+              if (otherCheck && !otherCheck.call(other, { checkOpacity: true, opacityProperty: true, checkVisibilityCSS: true, visibilityProperty: true })) return false;
+              if (/^(img|picture|video|canvas|svg|iframe|object|embed)$/i.test(other.tagName)) return true;
+              return [null, "::before", "::after"].some((part) => {
+                const s = getComputedStyle(other, part);
+                if (part && (s.content === "none" || s.content === "normal")) return false;
+                return s.backgroundImage !== "none" || (toRgba(s.backgroundColor)?.[3] ?? 1) > 0;
+              });
+            });
+          },
+        ];
+        // The words on a button have the browser's own size unless the page
+        // sets one, and in WebKit on a Mac that is 11 px.
+        for (const { at, box, px } of looks.filter((l) => l.px < smallPx && !closest(l.at, "button")).sort((a, b) => a.px - b.px)) {
+          const words = wordsOf(at);
+          if (!words || linesSeen(at, box).length === 0) continue;
+          small = { px, words };
+          break;
+        }
+        for (const { at, box, contrast, needs } of looks.filter((l) => l.contrast > 0 && l.contrast < l.needs).sort((a, b) => a.contrast - b.contrast).slice(0, faintMax)) {
+          const words = wordsOf(at);
+          if (!words || !alone(at, box)) continue;
+          faint = { contrast, needs, words };
+          break;
         }
 
         // ── 3. Controls ───────────────────────────────────────────
@@ -1222,8 +1397,9 @@ export async function readDomSummary(
             type,
             role: el.getAttribute("role") ?? "",
             ariaLabel,
-            // What has a text of its own is known by that.
-            label: fullText && !el.matches(`input, select, textarea, ${EDITABLE}`) ? "" : head(spokenLabel.replace(/\s+/g, " "), fieldTerms.labelMax),
+            // What has a text of its own is known by that. Not cut here:
+            // a credential that is cut in two is not found by shownName.
+            label: fullText && !el.matches(`input, select, textarea, ${EDITABLE}`) ? "" : spokenLabel,
             placeholder,
             href,
             absHref,
@@ -1572,6 +1748,8 @@ export async function readDomSummary(
           brokenImages,
           unread,
           framePlaces,
+          small,
+          faint,
           errorPage: new RegExp(errorDocument).test(document.documentURI),
         };
       },
@@ -1594,6 +1772,8 @@ export async function readDomSummary(
         minChromaGap: MIN_CHROMA_GAP,
         painterCap: PAINTER_SCAN_CAP,
         minOpacity: MIN_OPACITY,
+        smallPx: SMALL_TEXT_PX,
+        faintMax: FAINT_LOOKED_AT,
         scope: part.within,
         frames: part.frames.map((f) => f.element),
       },
@@ -1673,11 +1853,22 @@ export async function readDomSummary(
     title: collapse(String(raw.title ?? "")),
     elements,
     outline,
+    ...(raw.small || raw.faint ? { legibility: legibilityOf(raw) } : {}),
     headings,
     ...(origins.length > 0 ? { frames: origins } : {}),
     totalInteractive: total + inFrames,
     textContent,
   };
+}
+
+/** What of the page is hard to read, with its numbers. A ratio is not rounded up: 4.496 is not the 4.5 that is asked for. */
+function legibilityOf({ small, faint }: RawSummary): string {
+  const down = (n: number, digits: number): number => Math.floor(n * 10 ** digits + 1e-6) / 10 ** digits;
+  return [
+    "[Small or Faint Text]",
+    ...(small ? [`Smallest: ${down(small.px, 1)} px, ${quote(shownName(small.words))}`] : []),
+    ...(faint ? [`Lowest contrast: ${down(faint.contrast, 2)} to 1, ${quote(shownName(faint.words))} (WCAG AA asks for ${faint.needs} at its size)`] : []),
+  ].join("\n");
 }
 
 const countOf = (raw: RawSummary): number => (Number.isFinite(raw.totalInteractive) ? raw.totalInteractive : (raw.interactive?.length ?? 0));
@@ -1832,8 +2023,11 @@ function displayHref(raw: string, abs: string, pageUrl: string): string {
 }
 
 function formatControl(c: RawControl, pageUrl: string): string {
-  const named = shownName(c.label ?? "");
-  const label = [c.text, c.ariaLabel, c.placeholder].some((said) => shownName(said) === named) ? "" : named;
+  // The first word of `role` that is a control's, or else what the element is
+  // without one.
+  const role = c.role.toLowerCase().split(/\s+/).find((word) => CONTROL_ROLES.has(word)) ?? c.type;
+  const named = shownName(c.label ?? "", [], role);
+  const label = [c.text, c.ariaLabel, c.placeholder].some((said) => shownName(said, [], role) === named) ? "" : named;
   const id = c.id ? (/^[A-Za-z][\w-]*$/.test(c.id) ? `#${c.id}` : `#${quote(c.id)}`) : "";
   const href = c.href ? displayHref(c.href, c.absHref, pageUrl) : "";
   return [

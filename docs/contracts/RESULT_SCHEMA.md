@@ -125,7 +125,8 @@ could not be measured.
 its element and id, its type, role, name and address, its state (`[checked]`,
 `[expanded]`, `[editable]`, ...), its text, and its value. The name of a
 field is what labels it: `label` is its `<label>` or what `aria-labelledby`
-names, at most 80 characters and the same name `refs` lists. What another
+names, at most 80 characters (200 for a checkbox, a radio button or a switch)
+and the same name `refs` lists. What another
 field in the label holds is `…` there. A `<select>` is
 named by the option it shows and ends with `options: N`, the number of
 options it has; a `<select multiple>` lists the selected values instead
@@ -143,6 +144,24 @@ in `dom.text_excerpt`, and a selector for it works in `act`.
 whose file did not load stands, or `[image not loaded]` when it has no alt
 text: at most 20, then a line with their total. Images that loaded, and ones
 still loading, add nothing.
+
+`dom.summary` ends with a section on text that is hard to read, when the page
+itself has some (its frames are not measured):
+
+```text
+[Small or Faint Text]
+Smallest: 9.5 px, "Until cancelled in writing."
+Lowest contrast: 2.32 to 1, "Card needed today." (WCAG AA asks for 4.5 at its size)
+```
+
+The first line is the smallest text under 12 px, the words on a button aside:
+their size is the browser's own unless the page sets one. The second is the text with
+the lowest contrast below what WCAG AA asks for: 4.5 to 1, or 3 to 1 for
+large text (24 px, or bold from 18.66 px). Either line can be absent. A text
+gets no contrast where the page does not say for certain what is behind it: a
+picture, a gradient, a filter, or a box that is not around the text. Left out
+are footnote marks, controls that are off, text hidden from assistive
+technology, and what someone types.
 
 What an open shadow root shows is read as a part of the page. A frame that
 is shown has a section of its own in `dom.summary` and in `dom.text_excerpt`,
@@ -421,7 +440,7 @@ close-up, `layout` is absent, and the result has `zoom`:
 ```jsonc
 "zoom": {
   "selector": ".price",   // absent unless the part was named by a selector
-  "x": 40, "y": 1230,     // the part shown, in page pixels from the top left
+  "x": 40, "y": 1230,     // the part shown, in page pixels from the top left; a checkbox, radio button or switch with its label
   "width": 100, "height": 20,
   "scale": 2,             // how much larger than on the page
   "note": "…"             // only when less, or a smaller scale, is shown than asked for

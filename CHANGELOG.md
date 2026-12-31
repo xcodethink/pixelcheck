@@ -7,12 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.3] - 2026-12-31 — text size and contrast in numbers, and small fixes; tool names and result fields are unchanged
+
 ### Changed
 
 - The README begins with a moving picture of a real run and what PixelCheck is
   good at, and shows four questions with the answers an AI gave.
 - The setup samples for Cursor and Claude Desktop have no API key in them any
   more. Most tools need none; the README says which do.
+- `dom.summary` ends with `[Small or Faint Text]` when the page has text
+  smaller than 12 px or with less contrast than WCAG AA asks for: the smallest
+  and the faintest, each with its number. An AI that did an audit itself was
+  asked to judge text size and contrast, and no reply said what they are. A
+  text over a picture, or over anything whose colour is not certain, gets no
+  number.
+- `judge` with dark patterns: when one was found (a score below 5), the
+  summary names it before anything else and says that the overall score is an
+  average. A page with a paid option ticked in advance could get 5 of 10 with
+  nothing next to it. How the score is made is unchanged.
+- The name of a checkbox, a radio button or a switch is shown with up to 200
+  characters in `refs` and `dom.summary`. It was cut at 80, like the names of
+  other controls, and what was cut off was the end of the sentence one agrees
+  to: the price, or how to cancel.
+- `see` with `zoom` on a checkbox, a radio button or a switch shows its label
+  too. It showed the empty box, without what one agrees to.
+- A shell command that finds no open page says which project it looked in, when
+  PixelCheck also runs for another one. It only said that no page is open,
+  also when the page was open and the command was given in another folder.
+
+### Fixed
+
+- The folder of a process that was killed is deleted with its owner record
+  last, also on Windows while a file in it is open. A deletion cut short at
+  that moment left a folder that nobody would delete.
+
+### Known limits
+
+- A page gets no contrast in `[Small or Faint Text]` where it is not certain
+  what is painted behind a faint text. Of 20 public pages that were compared
+  with axe-core, two had faint text that axe-core named and this did not.
+- The limits listed under 5.0.2 and 5.0.0 apply as well.
+
+### How this release was checked
+
+- The package was compared with 5.0.2 file by file: only the parts named above
+  differ. What `tools/list` returns is the same.
+- It was installed into an empty project, without an API key, next to 5.0.2:
+  each change above was tried on a checkout page, over MCP or in a shell, and
+  the replies of the two versions were compared. `see` ran in Chromium and
+  Firefox, and `act` in Firefox.
+- The contrasts named on 20 public pages were compared with axe-core. One was
+  named on 8 of them: 7 are the same as axe-core's, and the eighth, which
+  axe-core left undecided, was worked out from the two colours.
+- **Not checked by hand**: the folder of a killed process on Windows. The
+  tests for it run there.
 
 ## [5.0.2] - 2026-12-30 — small fixes after 5.0.1; tool names and result fields are unchanged, `see` accepts more for `zoom`
 

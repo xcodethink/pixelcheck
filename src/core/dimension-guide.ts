@@ -103,7 +103,7 @@ export const DIMENSION_GUIDE: Readonly<Record<ScoringDimension, DimensionGuide>>
     "10": "What matters is seen first and the rest is where one would look for it.",
   },
   accessibility: {
-    what_to_look_for: "Contrast and text size, labels on fields and buttons (dom.summary lists controls and their names), headings in order, reach by keyboard.",
+    what_to_look_for: "Contrast and text size (dom.summary ends with the smallest and the faintest text, measured, when it is hard to read), labels on fields and buttons (it lists controls and their names), headings in order, reach by keyboard.",
     "0": "Text too faint or small to read, unnamed controls.",
     "10": "Readable, every control named, and usable without a mouse.",
   },

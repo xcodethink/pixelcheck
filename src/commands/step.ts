@@ -18,7 +18,7 @@ import { BROWSER_NAMES } from "../core/browser/browser-name.js";
 import { ELEMENT_NAMES } from "../core/element-names.js";
 import { wordedForRun } from "../core/net-guard/settings-text.js";
 import { loadProjectEnvFile } from "../core/project-env.js";
-import { callDaemon, DaemonError, stopDaemons } from "../daemon/client.js";
+import { callDaemon, DaemonError, otherProjects, stopDaemons } from "../daemon/client.js";
 import { daemonPlace } from "../daemon/place.js";
 import type { ToolContent, ToolResult } from "../mcp/result.js";
 
@@ -181,7 +181,11 @@ export async function runStep(make: () => Step | Promise<Step>, asJson: boolean,
     const { reply, lost } = await callDaemon(place, step.tool, step.args, { start: step.without === "open one" });
     if (reply) return printReply(reply, step, lost ? ["The background program that kept the browser had crashed or been killed; this is a new browser."] : [], asJson, io);
     const { say, exit } = step.without as Exclude<Step["without"], string>;
-    return printText(lost && exit !== 0 ? LOST : say, exit, asJson, io);
+    if (lost && exit !== 0) return printText(LOST, exit, asJson, io);
+    // The page may well be open, only not from here.
+    const others = await otherProjects(place);
+    const elsewhere = `Each project has browsers of its own, and this is ${place.root}. PixelCheck also runs for ${others.join(", ")}: for a page opened there, give the command there.`;
+    return printText(others.length > 0 ? `${say}\n${elsewhere}` : say, exit, asJson, io);
   } catch (err) {
     if (err instanceof UsageError) return printText(err.message, 2, asJson, io);
     if (err instanceof DaemonError) return printText(err.message, 2, asJson, io, err.code);

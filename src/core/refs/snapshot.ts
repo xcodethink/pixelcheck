@@ -30,7 +30,7 @@ const NEAR_MAX = 40;
 const TESTID_MAX = 60;
 
 /** Roles of elements made to be used. */
-const CONTROL_ROLES: ReadonlySet<string> = new Set([
+export const CONTROL_ROLES: ReadonlySet<string> = new Set([
   "button",
   "checkbox",
   "combobox",
@@ -214,7 +214,7 @@ export async function usableOf(page: Page, nodes: readonly SnapshotNode[]): Prom
 
 /** The name of an element as a result shows it. */
 export function nameOf({ node, facts }: { node: SnapshotNode; facts: ElementFacts }): string {
-  return shownName(node.name || facts.text, facts.embedded);
+  return shownName(node.name || facts.text, facts.embedded, node.role);
 }
 
 /**

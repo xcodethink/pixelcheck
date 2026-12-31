@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { withoutValues } from "../src/core/refs/mask.js";
+import { shownName, withoutValues } from "../src/core/refs/mask.js";
 import { parseSnapshot, refLines, refsFile, type PageRefs } from "../src/core/refs/snapshot.js";
 
 describe("parseSnapshot", () => {
@@ -60,6 +60,19 @@ describe("withoutValues", () => {
     expect(withoutValues("Flash hunter2 hunter22 times", ["hunter2", "hunter22"])).toBe("Flash … … times");
     expect(withoutValues("Note two words", ["two\n  words", " "])).toBe("Note …");
     expect(withoutValues("Save", [])).toBe("Save");
+  });
+});
+
+describe("shownName", () => {
+  const terms = "Add protection to this order at $4.99 a month, charged to the card on file from today, every month until cancelled in writing";
+
+  it("gives what one ticks whole: its end says what it costs", () => {
+    for (const role of ["checkbox", "radio", "switch"]) expect(shownName(terms, [], role)).toBe(terms);
+    expect(shownName("a".repeat(300), [], "checkbox")).toBe(`${"a".repeat(199)}…`);
+  });
+
+  it("cuts the name of any other control at 80 characters", () => {
+    for (const role of ["link", "button", "textbox", ""]) expect(shownName(terms, [], role)).toBe(`${terms.slice(0, 79)}…`);
   });
 });
 

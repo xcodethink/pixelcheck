@@ -50,7 +50,12 @@ const NAMED: ReadonlyArray<[what: string, html: string, name: string]> = [
   ["a label that is not displayed", `<label for="d" style="display:none">Coupon</label><input id="d">`, "Coupon"],
   ["a label with another field in it", `<label><input type="checkbox"> Remind me in <input value="secret-5" aria-label="days"> days</label>`, "Remind me in … days"],
   ["a label with an editable part", `<label for="e">Reply to <span contenteditable>secret-words</span> now</label><input id="e">`, "Reply to … now"],
-  ["a long label", `<label>${"All of the terms and conditions ".repeat(8)}<input type="checkbox"></label>`, `${"All of the terms and conditions ".repeat(8).slice(0, 79)}…`],
+  ["a long label", `<label>${"All of the terms and conditions ".repeat(8)}<input></label>`, `${"All of the terms and conditions ".repeat(8).slice(0, 79)}…`],
+  ["a long label of what one agrees to", `<label>${"All of the terms and conditions ".repeat(8)}<input type="checkbox"></label>`, `${"All of the terms and conditions ".repeat(8).slice(0, 199)}…`],
+  ["a long label with a space where it is cut", `<label>${"a".repeat(200)} and more <input type="checkbox"></label>`, `${"a".repeat(199)}…`],
+  ["a long label with an address that holds a password where it is cut", `<label>${"a ".repeat(90)}https://me:secret-words@a.example/ <input type="checkbox"></label>`, `${"a ".repeat(90)}https://a.example/`],
+  ["a long label of a checkbox with a role that does not exist", `<label>${"All of the terms ".repeat(8)}<input type="checkbox" role="tickbox"></label>`, "All of the terms ".repeat(8).trim()],
+  ["a long label of a checkbox with a choice of roles", `<label>${"All of the terms ".repeat(8)}<input type="checkbox" role="tickbox switch"></label>`, "All of the terms ".repeat(8).trim()],
   ["a label with an address that holds a token", `<label>Send to https://a.example/cb?token=abcdef123456 <input></label>`, "Send to https://a.example/cb?token=[redacted]"],
 ];
 
@@ -65,6 +70,17 @@ describe("the name of a field in the DOM summary", () => {
     const inRefs = refs.find((r) => !["link", "clickable"].includes(r.role) && r.name !== "days")!;
     expect(inRefs.name).toBe(name);
     expect(field).not.toContain("secret");
+  });
+
+  // `refs` has no name here: Playwright leaves out one of more than 900 characters.
+  it("is whole when credentials are taken out of it, however long it is", async () => {
+    const label = `https://a.example/?token=${"x".repeat(950)} or https://me:your-key-here@b.example/ for 5 a month`;
+    expect(await controls(`<label>${label} <input type="checkbox"></label>`)).toEqual(['<input type="checkbox" label="https://a.example/?token=[redacted] or https://b.example/ for 5 a month" [unchecked]>']);
+  });
+
+  it("is not there twice when it is long", async () => {
+    const terms = "All of the terms ".repeat(8).trim();
+    expect(await controls(`<b id="t">${terms}</b><input type="checkbox" aria-labelledby="t" aria-label="${terms}">`)).toEqual([`<input type="checkbox" aria-label="${terms}" [unchecked]>`]);
   });
 
   it("is in the line of the field, before what it holds", async () => {

@@ -119,6 +119,8 @@ With \`--json\` every command prints one object: \`ok\`, \`exit_code\`, \`result
   network have to be named in PIXELCHECK_ALLOW_HOSTS first.
 - A click whose reply says \`timeout_maybe_applied\` may have worked. Look at the
   page before you repeat it.
+- A browser belongs to the project it was opened in, which is the folder with
+  its \`.git\` or \`package.json\`. Give every command for a page in that project.
 - The browser closes when you run \`pixelcheck close\`, after ${Math.round(idleMs / 60_000)} minutes without
   a command, and when the terminal is closed. \`pixelcheck close --all\` closes
   every browser these commands opened, in all projects.
