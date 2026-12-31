@@ -39,14 +39,18 @@ describe("archived result schemas", () => {
     }
   });
 
-  it.each(versions)("%s: is complete, says its version, and compiles", (version) => {
+  it.each(versions)("%s: is complete, and says its version", (version) => {
     const index = JSON.parse(fs.readFileSync(path.join(ARCHIVE, version, "index.json"), "utf8")) as {
       "x-result-schema-version": string;
       schemas: Array<{ file: string }>;
     };
     expect(index["x-result-schema-version"]).toBe(version);
     expect(schemaFiles(version).sort()).toEqual(index.schemas.map((s) => s.file).sort());
-    for (const file of schemaFiles(version)) expect(() => compile(version, file), file).not.toThrow();
+  });
+
+  // One test for each file: all of a version in one took 3 of its 5 seconds on a slow machine.
+  it.each(versions.flatMap((version) => schemaFiles(version).map((file) => [version, file])))("%s: %s compiles", (version, file) => {
+    expect(() => compile(version, file)).not.toThrow();
   });
 
   it.each(["see", "act"])("a `%s` result written by 4.0.1 validates against 2.1.0", (tool) => {
