@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.3] - 2026-12-31 — text size and contrast in numbers, and small fixes; tool names and result fields are unchanged
+
 ### Changed
 
 - The README begins with a moving picture of a real run and what PixelCheck is

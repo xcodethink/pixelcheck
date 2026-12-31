@@ -50,7 +50,8 @@ const NAMED: ReadonlyArray<[what: string, html: string, name: string]> = [
   ["a label that is not displayed", `<label for="d" style="display:none">Coupon</label><input id="d">`, "Coupon"],
   ["a label with another field in it", `<label><input type="checkbox"> Remind me in <input value="secret-5" aria-label="days"> days</label>`, "Remind me in … days"],
   ["a label with an editable part", `<label for="e">Reply to <span contenteditable>secret-words</span> now</label><input id="e">`, "Reply to … now"],
-  ["a long label", `<label>${"All of the terms and conditions ".repeat(8)}<input type="checkbox"></label>`, `${"All of the terms and conditions ".repeat(8).slice(0, 79)}…`],
+  ["a long label", `<label>${"All of the terms and conditions ".repeat(8)}<input></label>`, `${"All of the terms and conditions ".repeat(8).slice(0, 79)}…`],
+  ["a long label of what one agrees to", `<label>${"All of the terms and conditions ".repeat(8)}<input type="checkbox"></label>`, `${"All of the terms and conditions ".repeat(8).slice(0, 199)}…`],
   ["a label with an address that holds a token", `<label>Send to https://a.example/cb?token=abcdef123456 <input></label>`, "Send to https://a.example/cb?token=[redacted]"],
 ];
 
