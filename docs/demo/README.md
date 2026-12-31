@@ -15,6 +15,12 @@ Run "npm install -g pixelcheck", then "pixelcheck skills get" to learn how to us
 Look at http://127.0.0.1:8000/checkout.html as a customer on a phone, and tell me the worst problems, worst first.
 ```
 
+Or ask it one of the other questions from the README:
+
+- "Is this checkout trying to trick me?"
+- "Go through this checkout as the 72-year-old retired teacher on an iPad. Where do they hesitate, and what do they end up paying for?"
+- "Look at this checkout as a customer on a phone, fix the worst problems, and look again to make sure. Keep our design, and change as little as you can."
+
 ## What is wrong with it
 
 <details>

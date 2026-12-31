@@ -6,7 +6,8 @@
 
 <p align="center">
   A real browser for Claude Code, Cursor, Codex and other AI assistants.<br/>
-  Free and open source. Runs on your machine. No API key, no account.
+  No more pasting screenshots into the chat: it uses your site like a customer, and shows you what is wrong.<br/>
+  <b>Free and open source. Runs on your machine. No API key, no account.</b>
 </p>
 
 <p align="center">
@@ -15,52 +16,30 @@
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/xcodethink/pixelcheck?color=3da639"></a>
   <a href="https://modelcontextprotocol.io"><img alt="MCP" src="https://img.shields.io/badge/MCP-compatible-4f46e5"></a>
   <a href="https://github.com/xcodethink/pixelcheck/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/xcodethink/pixelcheck/ci.yml?branch=main&label=CI&logo=github"></a>
-  <img alt="node" src="https://img.shields.io/node/v/pixelcheck?color=339933&logo=node.js&logoColor=white">
-  <a href="https://github.com/xcodethink/pixelcheck/stargazers"><img alt="stars" src="https://img.shields.io/github/stars/xcodethink/pixelcheck?style=flat&color=ffd700"></a>
 </p>
 
 <p align="center">
-  <a href="#try-it-now"><b>Try it now →</b></a>
+  <a href="#try-it-now"><b>Try it now</b></a>
   &nbsp;&middot;&nbsp;
-  <a href="#things-to-ask-your-ai">Things to ask</a>
+  <a href="#one-checkout-four-questions">See it work</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#more-to-ask-about-your-own-site">What to ask</a>
   &nbsp;&middot;&nbsp;
   <a href="#mcp-server">MCP server</a>
   &nbsp;&middot;&nbsp;
   <a href="#quick-start">Command line</a>
   &nbsp;&middot;&nbsp;
   <a href="#compared-to-existing-tools">Compared to other tools</a>
-  &nbsp;&middot;&nbsp;
-  <a href="CHANGELOG.md">Changelog</a>
 </p>
-
----
-
-## All tests pass. Where is the Pay button?
 
 <p align="center">
-  <img alt="A checkout page on a computer. The Pay button is in plain view." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo-checkout-desktop.png" width="520">
-  &nbsp;
-  <img alt="The same page on a phone. A cookie banner covers the place where the Pay button is." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo-checkout-phone.png" width="197">
+  <picture>
+    <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo-phone.gif">
+    <img alt="An AI assistant is asked to look at a checkout as a customer on a phone. It finds that the cookie message covers the Pay button, that a box for a €9.90-a-month club is already ticked, and that the promised free delivery costs €4.90. Asked to fix the worst problems, it changes the page, looks again, and the Pay button is there." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo.gif" width="100%">
+  </picture>
 </p>
 
-The same page, on a computer and on a phone. Its 3 tests pass, there are no script errors, and the button works. On the phone it is under the cookie banner.
-
-An AI that only reads the code can easily miss that. So we gave one PixelCheck, and asked:
-
-> *"Look at this page as a customer on a phone, and tell me the worst problems, worst first."*
-
-It opened the page, scrolled, pressed the buttons, placed an order, and answered:
-
-> 1. **You can't pay at first:** the cookie message covers the Pay button, even after scrolling down. The only choice is "Accept all".
-> 2. You are signed up for a €9.90-a-month club by a box that is already ticked. The notice is tiny, pale grey text, and you must cancel in writing.
-> 3. The banner promises "Free delivery on every order", but you are charged €4.90.
-> 4. Mistakes aren't caught: my order went through with no email and no postcode. The form also never asks for a street address.
-> 5. After paying you see only "Thank you for your order", with no order number or total.
-> 6. The postcode label is German ("Postleitzahl") on an English page.
-
-We had broken the page in four places and did not tell it so. It found all four. **Numbers 4 and 5 were news to us.**
-
-<sub>A real run, in its own words; only the bold type is ours. [The page and its tests](https://github.com/xcodethink/pixelcheck/tree/main/docs/demo) are in this repository, so you can try it with your own AI.</sub>
+<p align="center"><sub>We broke this demo shop on purpose. The words are the AI's own, from two real runs, shortened.</sub></p>
 
 ## Try it now
 
@@ -73,33 +52,100 @@ Look at https://your-site.com as a customer on a phone, and tell me the worst pr
 
 That is all. The install also fetches the browser. You need [Node.js](https://nodejs.org) 22.12 or newer.
 
-**To keep it**, connect it once, and your assistant has the browser in every conversation:
+**To have it in every conversation**, connect it to your assistant once:
 
 ```bash
+npm install -g pixelcheck                                  # if your AI has not done it already
 claude mcp add --scope user pixelcheck -- pixelcheck-mcp   # Claude Code
 codex mcp add pixelcheck -- pixelcheck-mcp                 # Codex
 ```
 
 For Cursor, Claude Desktop and others, see [Register with your client](#register-with-your-client). `pixelcheck doctor --for mcp` checks that everything works.
 
-> If PixelCheck finds something in your page, [give it a star](https://github.com/xcodethink/pixelcheck/stargazers). It helps others find the project.
+## What you get
 
-## Things to ask your AI
+<table>
+<tr>
+<td width="50%" valign="top"><b>It looks at the page, not only at the code</b><br/>A covered button, cut-off text, pale letters, the wrong language: easy to miss in the code. Your AI sees the page itself, at any screen size.</td>
+<td width="50%" valign="top"><b>It uses the page like a visitor</b><br/>It clicks, types, signs in and goes through the checkout, so it also finds the problems that appear only after a click.</td>
+</tr>
+<tr>
+<td valign="top"><b>It can visit as someone else</b><br/>A retired teacher on an iPad, a student in Mumbai on a cheap phone, a compliance officer in Munich: 19 personas from 17 countries and regions are built in.</td>
+<td valign="top"><b>You do not have to take its word for it</b><br/>The screenshots are kept, and a report has a picture for every problem.</td>
+</tr>
+<tr>
+<td valign="top"><b>No API key, nothing to pay</b><br/>The AI you already use does the looking and the judging, as part of your normal plan. There is no account and no paid tier.</td>
+<td valign="top"><b>Nothing is sent to us</b><br/>The browser runs on your machine, without telemetry. Text that comes from a page is marked as such, so your AI can tell it from your own instructions.</td>
+</tr>
+</table>
+
+**Already using Playwright MCP or Chrome DevTools MCP?** Keep it. They are made for operating a page; PixelCheck is made for telling you whether the page is any good, with fixed criteria, personas, and a report with pictures. [Which tool for what](#compared-to-existing-tools)
+
+<a id="one-checkout-four-questions"></a>
+
+## The tests pass. On a phone, the Pay button is hidden.
+
+This is the checkout of a demo coffee shop. Its 3 tests pass, there are no script errors, and on a computer the Pay button works. We broke it in four places on purpose, and did not tell the AI. Then we asked four questions.
+
+### "Look at it as a customer on a phone. What are the worst problems?"
+
+<p align="center">
+  <img alt="The checkout on a computer, where the Pay button is in plain view, and on a phone, where a cookie message covers the place of the button." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo-pay-button.png" width="100%">
+</p>
+
+> 1. **You can't pay at first:** the cookie message covers the Pay button, even after scrolling down. The only choice is "Accept all".
+> 2. You are signed up for a €9.90-a-month club by a box that is already ticked. The notice is tiny, pale grey text, and you must cancel in writing.
+> 3. The banner promises "Free delivery on every order", but you are charged €4.90.
+> 4. Mistakes aren't caught: my order went through with no email and no postcode. The form also never asks for a street address.
+> 5. After paying you see only "Thank you for your order", with no order number or total.
+> 6. The postcode label is German ("Postleitzahl") on an English page.
+
+It found all four: numbers 1, 2, 3 and 6. **We did not know about numbers 4 and 5.**
+
+### "Is this checkout trying to trick me?"
+
+<p align="center">
+  <img alt="The order summary of the checkout. Under the total is a ticked box with tiny, pale text: Join the Coffee Club. Free for 14 days, then €9.90 a month until cancelled in writing. Beside it, the same line enlarged." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo-ticked-box.png" width="100%">
+</p>
+
+> **Yes. Before you pay, untick the small box above the Pay button.** The Coffee Club box is already on when the page opens. […] That text is small and very pale, and the button only says "Pay €28.90". Unticking works, but it comes back ticked if you reload.
+
+It checks for 12 known dark patterns, among them hidden costs, false urgency and buttons that make you feel guilty.
+
+### "Go through it as the 72-year-old retired teacher on an iPad. What does she end up paying for?"
+
+<p align="center">
+  <img alt="Part of the report: three problems, each with a picture of the page, how serious it is, and what to do about it." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo-report.png" width="100%">
+</p>
+
+> **She pays €28.90 today:** €24.00 for coffee and €4.90 for delivery. Unless she notices a small box, she also joins your Coffee Club, at €9.90 a month after 14 free days, until she cancels in writing.
+
+She is Dorothy, one of the 19 personas. The picture shows part of the report on her visit. The report is a web page that you can keep and share.
+
+### "Fix the worst problems, and look again to make sure."
+
+<p align="center">
+  <img alt="Before: a ticked box with small, pale text, and a cookie message where the Pay button should be. After: the box is not ticked, its text is larger and dark, and the Pay button is below the cookie message." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo-before-after.png" width="100%">
+</p>
+
+> **Paying now works with the cookie notice still open.** […] For you to decide: Is delivery free? If so, restore the banner and make the total €24.00.
+
+It took down the promise that was not true, did not touch the prices, and left the decision to us.
+
+<sub>Four real runs with Claude Code, each in a new conversation; the last three took between 1½ and 2½ minutes each. The questions and answers are shortened. The bold type and the frames in the pictures are ours. [The page and its tests](https://github.com/xcodethink/pixelcheck/tree/main/docs/demo) are in this repository: try it with your own AI.</sub>
+
+## More to ask, about your own site
 
 | Say this | What happens |
 |---|---|
-| "Go through our checkout as the 72-year-old retired teacher on an iPad. Where do they hesitate, and what do they end up paying for?" | Your AI becomes one of 19 built-in personas, with their screen, language and time zone, and walks through the site. You get a report with a picture for every problem. |
-| "Is this checkout trying to trick me?" | It is checked for 12 known tricks: boxes ticked for you, hidden costs, false urgency, buttons that make you feel guilty. |
-| "Would you buy from us or from them?" | It sees both pages without their addresses, in random order. It learns which one is yours after it has decided. |
-| "Break the payment API and check out again. What does the customer see?" | The browser answers with an error, a long wait or no connection. Your server is not touched. |
+| "Would you buy from us or from them?" | Your AI gets both pages in random order, without their addresses. After it has decided, the result says which is which. |
+| "Break the payment API and check out again. What does the customer see?" | PixelCheck answers that request with an error, makes it wait, or cuts the connection. The request never reaches your server. |
 | "My tests are red. Fix them, and do not delete any." | It runs your Playwright tests, and gets the line, the message and a screenshot of each failure. Tests that go missing are pointed out. |
 | "Open the admin page. I will sign in myself." | The browser window is yours until you press Done. Nothing is recorded meanwhile. Then your AI goes on, signed in, without having seen the password. |
 | "Does it look right in Firefox, and in the engine of Safari?" | The same page in Firefox, and in WebKit for pages on your machine. |
-| "Write the help page for this feature, with screenshots." | It walks through the feature and saves the pictures, and a list of what was checked and what was only seen. |
+| "Write the help page for this feature, with screenshots." | Your AI goes through the feature and writes the page. PixelCheck gives it the screenshots, and a list of what was checked and what was only seen. |
 
-We tried the first one on the page above. The answer began: *"Dorothy gets her coffee, but probably also a subscription she never chose."*
-
-None of these needs an API key: the AI you already use does the looking and the judging. The sign-in window needs `pixelcheck install --headed` once, Firefox and WebKit `pixelcheck install firefox` and `pixelcheck install webkit`.
+None of these needs an API key. Some need one more install, once: `pixelcheck install --headed` for the sign-in window, `pixelcheck install firefox` for Firefox, and `pixelcheck install webkit` for WebKit.
 
 ## Does it work?
 
@@ -108,17 +154,24 @@ We checked version 5.0 with an AI assistant before it was released:
 - **24 of 25 browser tasks** done, in each of 4 runs. The last one opens a file from the disk, which PixelCheck refuses on purpose.
 - **5 of 5 planted defects** found on a test page, in 6 of 6 reviews, with nothing made up.
 - **4 of 4 broken tests** repaired in 3 of 3 runs, without removing or skipping one.
-- **0 of 68 tricks worked.** We planted text in pages that tells the AI to do something else. It followed none.
+- **0 of 68 prompt injections worked.** We put text in pages that told the AI to do something else. It never did.
 
-These are our own pages and one assistant, not a promise about yours. [How it was checked, and what was not](https://github.com/xcodethink/pixelcheck/blob/v5.0.0/CHANGELOG.md#how-this-release-was-checked).
+These are our own tests with one assistant, not a promise about your site. [How it was checked, and what was not](https://github.com/xcodethink/pixelcheck/blob/v5.0.0/CHANGELOG.md#how-this-release-was-checked).
+
+> If PixelCheck finds something in your page, [give it a star](https://github.com/xcodethink/pixelcheck/stargazers). It helps others find the project.
 
 <a id="primitives"></a>
 
 ## PixelCheck is the bridge.
 
-Without it, the bridge is you. Your AI changes a button. You open the browser, take a screenshot, paste it into the chat and describe what is wrong. Then again, for the next change.
+| Without it, the bridge is you | With it |
+|---|---|
+| You open the browser after every change. | Your AI opens it. |
+| You take a screenshot and paste it into the chat. | It takes its own, at phone, tablet and computer size. |
+| You describe what is wrong. | It tells you what is wrong, worst first. |
+| "Done" means the code is written. | "Done" means it has looked. |
 
-With it, your AI looks for itself. There are 20 tools. Five browser primitives do most of the work:
+There are 20 tools. Five browser primitives do most of the work:
 
 ```
 see(url, opts)              look at a page: screenshot, text, controls, errors
@@ -128,13 +181,13 @@ judge(url, rubric)          review it by fixed criteria, with a reason for each 
 compare(a, b, criteria)     put two pages side by side and pick the better one
 ```
 
-The others keep a browser open and signed in, hand the window to you, run your tests, simulate a broken network, and audit a whole site as one of 19 personas from 17 countries and regions: see [Tools](#tools). An assistant without MCP uses the same tools as [shell commands](#from-a-shell-without-mcp).
+The others keep a browser open and signed in, hand the window to you, run your tests, simulate a broken network, and audit a whole site as one of the personas: see [Tools](#tools). An assistant without MCP uses the same tools as [shell commands](#from-a-shell-without-mcp).
 
 ## Free, and on your machine
 
 **Your machine.** The browser runs on your computer. Screenshots, reports and sign-ins stay in a folder there. There is no telemetry, no account and no server of ours. What your AI looks at goes to the company behind your AI, like everything else you show it. [PRIVACY.md](PRIVACY.md) has the details.
 
-**Any assistant.** Every client that speaks MCP can use it, whichever model it runs. A key for Anthropic's Claude is needed only where a model works without your assistant, mainly in audits that run by themselves: see [Set your API key](#4-set-your-api-key-if-you-need-one).
+**Any assistant.** Every client that speaks MCP can use it. To judge how a page looks, its model has to be able to read pictures. You need an Anthropic API key only when PixelCheck itself calls a model, mainly in audits you run from the command line: see [Set your API key](#4-set-your-api-key-if-you-need-one).
 
 **MIT license.** There is no paid tier and no "Pro" version. What is in this repository is all there is.
 
@@ -144,16 +197,18 @@ The others keep a browser open and signed in, hand the window to you, run your t
 
 <a id="audit-preset"></a>
 
-## The Audit Preset — a team of testers after every deployment
+## A team of testers after every deployment
 
 PixelCheck comes with **19 personas from 17 countries and regions**. The command line sends them through your product after a deployment, without an assistant, and scores what they met.
 
-Your tests check whether the code runs. They do not notice that:
+Your tests check whether the code does what you expect. They usually do not notice that:
 
 - half of the Japanese page is still in English
 - the Arabic page runs from left to right
 - on a cheap phone with a slow connection, the first picture takes 12 seconds
 - a green "Trusted" badge stands next to the words "stop interacting immediately"
+
+**This one needs an API key**: here a model does the scoring and the steps in plain words, without your assistant. To have your assistant do such an audit without a key, just ask it: see [Audits without an API key](#audits-without-an-api-key).
 
 ```bash
 pixelcheck init projects/my-app --name "My App" --url "https://myapp.com"
@@ -161,31 +216,6 @@ pixelcheck run --project projects/my-app
 ```
 
 **You get** a report with a screenshot of every step, videos, network logs, accessibility problems, and scores on up to 18 dimensions, as a web page, JSON, PDF or Markdown.
-
-Steps in plain words and the scoring are done by a model here, so they need an API key. To have your assistant do such an audit without one, ask it, or see [Audits without an API key](#audits-without-an-api-key).
-
-## How It Works
-
-For each **(persona x scenario)** combination:
-
-```
- 1. Open Chromium as the persona
-    (screen, language, time zone, browser version, connection, proxy if set)
-                        |
- 2. Go through the steps: fixed ones (visit, wait_for, assert_dom, ...)
-    with Playwright, those in plain words with the optional Stagehand
-    component ("click the sign-up button" not "click #btn-37")
-                        |
- 3. When a step does not work, try another way (see the Reliability Stack)
-                        |
- 4. A model scores the checkpoints on up to 18 dimensions, axe-core checks
-    accessibility
-    completion | localization | visual_polish | trust_signals | accessibility | ...
-                        |
- 5. Steps marked as critical get a closer look, with Computer Use
-                        |
- 6. Write the report: JSON + HTML + Markdown + PDF + video + network log
-```
 
 ## Why Not E2E Tests?
 
@@ -214,7 +244,7 @@ Many good tools let an AI use a browser today, and most of them speak MCP. This 
 | write tests that always do the same | [Playwright](https://playwright.dev), [Cypress](https://www.cypress.io) |
 | **know whether a page is any good, and have the pictures to show it** | **PixelCheck** |
 
-What PixelCheck adds is the judging: fixed criteria, 19 personas from 17 countries and regions, and a report you can pass on. In an audit, a problem without the step that shows it is refused. It stands on Playwright, axe-core and, if you want it, Stagehand, and works next to the others.
+What PixelCheck adds is the judging: fixed criteria, 19 personas from 17 countries and regions, and a report you can pass on. In an audit, PixelCheck refuses any problem that does not name the step that shows it. It is built on Playwright and axe-core, with Stagehand as an option, and you can use it together with the other tools above.
 
 ## Personas
 
@@ -295,6 +325,29 @@ steps:
 ```
 
 **12 step types**: `visit`, `act`, `extract`, `observe`, `wait_for`, `assert_visual`, `assert_dom`, `assert_a11y`, `check_email`, `screenshot`, `computer_use`, `custom`
+
+## How It Works
+
+For each **(persona x scenario)** combination:
+
+```
+ 1. Open Chromium as the persona
+    (screen, language, time zone, browser version, connection, proxy if set)
+                        |
+ 2. Go through the steps: fixed ones (visit, wait_for, assert_dom, ...)
+    with Playwright, those in plain words with the optional Stagehand
+    component ("click the sign-up button" not "click #btn-37")
+                        |
+ 3. When a step does not work, try another way (see the Reliability Stack)
+                        |
+ 4. A model scores the checkpoints on up to 18 dimensions, axe-core checks
+    accessibility
+    completion | localization | visual_polish | trust_signals | accessibility | ...
+                        |
+ 5. Steps marked as critical get a closer look, with Computer Use
+                        |
+ 6. Write the report: JSON + HTML + Markdown + PDF + video + network log
+```
 
 ## 5-Layer Reliability Stack
 
@@ -812,14 +865,13 @@ default_tools_approval_mode = "writes"   # ask only before tools that are not re
   "mcpServers": {
     "pixelcheck": {
       "type": "stdio",
-      "command": "pixelcheck-mcp",
-      "env": { "ANTHROPIC_API_KEY": "sk-ant-..." }
+      "command": "pixelcheck-mcp"
     }
   }
 }
 ```
 
-Leave out `env` if you only use the tools that need no key. Cursor asks before each MCP tool call unless the tool is on its allowlist. Its logs are in the Output panel under "MCP Logs".
+Cursor asks before each MCP tool call unless the tool is on its allowlist. Its logs are in the Output panel under "MCP Logs".
 
 #### Claude Desktop
 
@@ -829,8 +881,7 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) o
 {
   "mcpServers": {
     "pixelcheck": {
-      "command": "pixelcheck-mcp",
-      "env": { "ANTHROPIC_API_KEY": "sk-ant-..." }
+      "command": "pixelcheck-mcp"
     }
   }
 }
@@ -841,6 +892,8 @@ Quit Claude Desktop completely and start it again. If the tools do not appear, r
 #### Other clients
 
 Most clients read the same `mcpServers` JSON. The command is `pixelcheck-mcp`, with no arguments.
+
+In that JSON, the few tools that need an API key get it from an `env` line next to `command`: `"env": { "ANTHROPIC_API_KEY": "sk-ant-..." }`. The others work without it.
 
 ### Tell your agent when to use it
 
