@@ -16,6 +16,7 @@ import type { ElementHandle, Frame, Page } from "playwright";
 import { ERROR_DOCUMENT } from "../core/browser/browser-name.js";
 import { withinReadLimit } from "../core/page-read-limit.js";
 import { shownName } from "../core/refs/mask.js";
+import { CONTROL_ROLES } from "../core/refs/snapshot.js";
 import { redactUrl } from "../core/url-redaction.js";
 import { withoutFragment } from "../core/without-fragment.js";
 
@@ -146,6 +147,8 @@ interface RawControl {
   ariaLabel: string;
   /** What names a field besides those two: its `<label>`, or what `aria-labelledby` names. "…" stands for what another field in it holds. */
   label?: string;
+  /** True when `label` holds only its start. */
+  labelCut?: boolean;
   placeholder: string;
   /** The `href` attribute as written, for links. */
   href: string;
@@ -1216,6 +1219,7 @@ export async function readDomSummary(
           role: string;
           ariaLabel: string;
           label: string;
+          labelCut: boolean;
           placeholder: string;
           href: string;
           absHref: string;
@@ -1397,7 +1401,8 @@ export async function readDomSummary(
             role: el.getAttribute("role") ?? "",
             ariaLabel,
             // What has a text of its own is known by that.
-            label: fullText && !el.matches(`input, select, textarea, ${EDITABLE}`) ? "" : head(spokenLabel.replace(/\s+/g, " "), fieldTerms.labelMax + 1),
+            label: fullText && !el.matches(`input, select, textarea, ${EDITABLE}`) ? "" : head(spokenLabel.replace(/\s+/g, " "), fieldTerms.labelMax),
+            labelCut: spokenLabel.replace(/\s+/g, " ").length > fieldTerms.labelMax,
             placeholder,
             href,
             absHref,
@@ -2021,8 +2026,11 @@ function displayHref(raw: string, abs: string, pageUrl: string): string {
 }
 
 function formatControl(c: RawControl, pageUrl: string): string {
-  const named = shownName(c.label ?? "", [], c.role || c.type);
-  const label = [c.text, c.ariaLabel, c.placeholder].some((said) => shownName(said) === named) ? "" : named;
+  // As a browser reads `role`: the first word of it that it knows, or else
+  // what the element is without one.
+  const role = c.role.toLowerCase().split(/\s+/).find((word) => CONTROL_ROLES.has(word)) ?? c.type;
+  const named = shownName(c.label && c.labelCut ? `${c.label.trimEnd()}…` : (c.label ?? ""), [], role);
+  const label = [c.text, c.ariaLabel, c.placeholder].some((said) => shownName(said, [], role) === named) ? "" : named;
   const id = c.id ? (/^[A-Za-z][\w-]*$/.test(c.id) ? `#${c.id}` : `#${quote(c.id)}`) : "";
   const href = c.href ? displayHref(c.href, c.absHref, pageUrl) : "";
   return [

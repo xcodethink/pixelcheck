@@ -30,7 +30,7 @@ const NEAR_MAX = 40;
 const TESTID_MAX = 60;
 
 /** Roles of elements made to be used. */
-const CONTROL_ROLES: ReadonlySet<string> = new Set([
+export const CONTROL_ROLES: ReadonlySet<string> = new Set([
   "button",
   "checkbox",
   "combobox",
