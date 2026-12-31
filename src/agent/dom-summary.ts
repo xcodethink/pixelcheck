@@ -248,8 +248,6 @@ export const FIELD_TERMS = {
 const CONTROL_TEXT_MAX = 60;
 /** How much of a field's value its line shows. */
 const CONTROL_VALUE_MAX = 100;
-/** How much of a name is read before credentials are taken out of it and it is cut to what is shown: far more than that, so that one at the cut is whole when it is looked for. */
-const NAME_READ_MAX = 1_000;
 /** How many selected options of a `<select multiple>` its line lists. */
 const SELECTED_MAX = 10;
 /** How many images that did not load the visible text lists. */
@@ -404,7 +402,6 @@ export async function readDomSummary(
         faintMax,
         textMax,
         valueMax,
-        nameRead,
         selectedMax,
         brokenMax,
         altMax,
@@ -1117,7 +1114,7 @@ export async function readDomSummary(
             if (closest(el, `sup, sub, :disabled, [aria-disabled="true"], [aria-hidden="true"], ${EDITABLE}`)) return "";
             const own = Array.from(kidsOf(el)).map((n) => (n.nodeType === Node.TEXT_NODE ? (n.nodeValue ?? "") : ""));
             const words = own.join(" ").replace(/\s+/g, " ").trim();
-            return (words.match(/[\p{L}\p{N}]/gu) ?? []).length > 2 ? words.slice(0, nameRead) : "";
+            return (words.match(/[\p{L}\p{N}]/gu) ?? []).length > 2 ? words : "";
           },
           // The lines that can be seen: a word that is swapped for a picture
           // is moved out of its box, past the page's edge or where it is cut.
@@ -1400,8 +1397,9 @@ export async function readDomSummary(
             type,
             role: el.getAttribute("role") ?? "",
             ariaLabel,
-            // What has a text of its own is known by that.
-            label: fullText && !el.matches(`input, select, textarea, ${EDITABLE}`) ? "" : head(spokenLabel.replace(/\s+/g, " "), nameRead),
+            // What has a text of its own is known by that. Not cut here:
+            // a credential that is cut in two is not found by shownName.
+            label: fullText && !el.matches(`input, select, textarea, ${EDITABLE}`) ? "" : spokenLabel,
             placeholder,
             href,
             absHref,
@@ -1764,7 +1762,6 @@ export async function readDomSummary(
         nodeCap: TEXT_NODE_CAP,
         textMax: CONTROL_TEXT_MAX,
         valueMax: CONTROL_VALUE_MAX,
-        nameRead: NAME_READ_MAX,
         selectedMax: SELECTED_MAX,
         brokenMax: BROKEN_IMAGES_MAX,
         altMax: ALT_TEXT_MAX,

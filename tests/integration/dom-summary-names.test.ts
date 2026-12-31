@@ -72,6 +72,12 @@ describe("the name of a field in the DOM summary", () => {
     expect(field).not.toContain("secret");
   });
 
+  // `refs` has no name here: Playwright leaves out one of more than 900 characters.
+  it("is whole when credentials are taken out of it, however long it is", async () => {
+    const label = `https://a.example/?token=${"x".repeat(950)} or https://me:your-key-here@b.example/ for 5 a month`;
+    expect(await controls(`<label>${label} <input type="checkbox"></label>`)).toEqual(['<input type="checkbox" label="https://a.example/?token=[redacted] or https://b.example/ for 5 a month" [unchecked]>']);
+  });
+
   it("is not there twice when it is long", async () => {
     const terms = "All of the terms ".repeat(8).trim();
     expect(await controls(`<b id="t">${terms}</b><input type="checkbox" aria-labelledby="t" aria-label="${terms}">`)).toEqual([`<input type="checkbox" aria-label="${terms}" [unchecked]>`]);
