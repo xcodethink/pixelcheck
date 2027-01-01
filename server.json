@@ -6,12 +6,12 @@
     "url": "https://github.com/xcodethink/pixelcheck",
     "source": "github"
   },
-  "version": "5.0.3",
+  "version": "5.0.4",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "pixelcheck",
-      "version": "5.0.3",
+      "version": "5.0.4",
       "runtimeHint": "npx",
       "runtimeArguments": [
         { "type": "named", "name": "-p", "value": "pixelcheck" },

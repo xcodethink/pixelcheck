@@ -217,7 +217,7 @@
 "pino-std-serializers@7.1.0","MIT","https://github.com/pinojs/pino-std-serializers"
 "pino@10.4.0","MIT","https://github.com/pinojs/pino"
 "pino@9.14.0","MIT","https://github.com/pinojs/pino"
-"pixelcheck@5.0.3","MIT","https://github.com/xcodethink/pixelcheck"
+"pixelcheck@5.0.4","MIT","https://github.com/xcodethink/pixelcheck"
 "pkce-challenge@5.0.1","MIT","https://github.com/crouchcd/pkce-challenge"
 "playwright-core@1.66.1","Apache-2.0","https://github.com/microsoft/playwright"
 "playwright@1.66.1","Apache-2.0","https://github.com/microsoft/playwright"

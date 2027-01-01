@@ -1,12 +1,13 @@
 /**
  * How long a call waits for a tab that its steps open. In Chromium the
  * request for the tab's page mostly comes before the click ends, and in one
- * click of a hundred a few milliseconds after. What real tabs do is in
- * tests/integration/act-operations.test.ts.
+ * click of a hundred a few milliseconds after. In the other browsers it
+ * comes after, the later the busier the machine is. What real tabs do is in
+ * tests/integration/act-operations.test.ts and other-browsers.test.ts.
  */
 import { EventEmitter } from "node:events";
 import type { BrowserContext, Page } from "playwright";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Tabs } from "../src/core/tabs.js";
 
@@ -14,9 +15,18 @@ class FakeContext extends EventEmitter {
   readonly open: Page[] = [];
   pages = (): Page[] => this.open;
 
+  constructor(private readonly browserName = "chromium") {
+    super();
+  }
+
+  browser(): unknown {
+    return { browserType: () => ({ name: () => this.browserName }) };
+  }
+
   tab(url: string): Page {
     const page = Object.assign(new EventEmitter(), {
       url: () => url,
+      context: () => this,
       isClosed: () => false,
       opener: async () => null,
       bringToFront: async () => undefined,
@@ -45,8 +55,8 @@ class FakeContext extends EventEmitter {
   }
 }
 
-function given(): { context: FakeContext; tabs: Tabs } {
-  const context = new FakeContext();
+function given(browser?: string): { context: FakeContext; tabs: Tabs } {
+  const context = new FakeContext(browser);
   const first = context.tab("https://shop.example/");
   return { context, tabs: new Tabs(first, context as unknown as BrowserContext, { consoleErrors: [], settle: false }) };
 }
@@ -82,5 +92,49 @@ describe("a tab that a step opened", () => {
     await expect(tabs.switchTo(1, 100)).rejects.toThrow("There is no tab 1. There is one tab open, number 0.");
     expect(Date.now() - began).toBeLessThan(900);
     tabs.stop();
+  });
+});
+
+/** Firefox, which is waited for alike on every system. The clock is the test's own, so a slow machine changes nothing. */
+describe("a tab that a step opened in a browser that asks for it later", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  /** What is told after a step of `stepMs`, when the tab is asked for `askedAfterMs` after it, and how long that took. */
+  const newsAfter = async (stepMs: number, askedAfterMs: number, browser = "firefox"): Promise<{ told: number; waited: number }> => {
+    const { context, tabs } = given(browser);
+    context.opens("https://shop.example/terms", askedAfterMs);
+    const began = Date.now();
+    let waited = 0;
+    const news = tabs.news(true, stepMs).then((n) => {
+      waited = Date.now() - began;
+      return n;
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    const told = (await news).opened_tabs?.length ?? 0;
+    tabs.stop();
+    return { told, waited };
+  };
+
+  it("is told on that step although it comes late, when the step was slow too", async () => {
+    expect((await newsAfter(600, 400)).told).toBe(1);
+    expect((await newsAfter(300, 250)).told).toBe(1);
+  });
+
+  it("is waited for only briefly after a step that was quick", async () => {
+    expect((await newsAfter(20, 60)).told).toBe(1);
+    const { told, waited } = await newsAfter(20, 1_000);
+    expect(told).toBe(0);
+    expect(waited).toBeLessThanOrEqual(110);
+  });
+
+  it("is not waited for longer after a step that took very long", async () => {
+    const { told, waited } = await newsAfter(20_000, 1_000);
+    expect(told).toBe(0);
+    expect(waited).toBeLessThanOrEqual(510);
+  });
+
+  it("does not hold up Chromium, which asks at once", async () => {
+    expect((await newsAfter(20_000, 1_000, "chromium")).waited).toBeLessThanOrEqual(40);
   });
 });

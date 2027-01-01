@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.0.4] - 2027-01-01 — two small fixes; tool names and result fields are unchanged
+
+### Fixed
+
+- A step that opens a tab in Firefox, or in WebKit on macOS and Windows, says
+  so on a busy machine too. It waited 0.1 s for the tab, which could come
+  later than that: the next step told of it, and a `tab` step that closes it
+  found none. It now waits for as long as the step itself took, at least 0.1 s
+  and at most 0.5 s. On a machine that is not busy nothing takes longer.
+- An address that holds a password and was cut short, by the browser in an
+  error message or for the text beside a control in `refs`, is shown without
+  what was left of the password. The same goes for the beginning of a password
+  that `fill_secret` typed, where a text was cut in the middle of it.
+
+### Known limits
+
+- The limits listed under 5.0.3, 5.0.2 and 5.0.0 apply as well.
+
+### How this release was checked
+
+- The package was compared with 5.0.3 file by file: only the parts named above
+  differ. What `tools/list` returns is the same, character for character.
+- It was installed into an empty project, without an API key, next to 5.0.3:
+  `refs` of a page with addresses, and four links that open a tab, in WebKit,
+  Firefox and Chromium, over MCP. The replies of the two versions were compared.
+- On a Mac kept busy on purpose, the tab was asked for up to 0.4 s after the
+  click in WebKit, and never later than 0.7 times what the click took. Of four
+  rounds of eight clicks each, two failed with the code of 5.0.3 and none with
+  this one.
+- The new tests of the fixes were run on the code of 5.0.3 too, where they fail.
+- **Not checked by hand**: a busy machine with Windows. The tests run there.
+
 ## [5.0.3] - 2026-12-31 — text size and contrast in numbers, and small fixes; tool names and result fields are unchanged
 
 ### Changed

@@ -276,6 +276,36 @@ describe("redactText", () => {
     expect(redactText("proxy is http://admin:hunter2@10.0.0.1:3128 now")).toBe("proxy is http://10.0.0.1:3128 now");
   });
 
+  it.each([
+    ["in the password", "see https://me:hunter-two… for more", "see https://[redacted]… for more"],
+    ["in a password that starts with digits", "https://me:12345678…", "https://[redacted]…"],
+    ["after a sign that could end a sentence", "https://me:hunter!)…", "https://[redacted]…"],
+    ["in a password with an IPv6 address before it", "http://[::1]:hunter…", "http://[redacted]…"],
+    ["with three dots", "git clone https://me:hunter... failed", "git clone https://[redacted]... failed"],
+    ["at the end of a quoted text", '"https://me:hunter…" (cut)', '"https://[redacted]…" (cut)'],
+    ["in the host, after the password", "https://me:hunter2@files.exam…", "https://files.exam…"],
+    ["in a token in the path", "https://a.example/reset/abcdef1234567890ab…", "https://a.example/reset/[redacted]…"],
+    ["in a token in the query", "https://a.example/?token=abc12…", "https://a.example/?token=[redacted]…"],
+  ])("redacts an address cut %s", (_where, text, shown) => {
+    expect(redactText(text)).toBe(shown);
+  });
+
+  it("keeps a cut address that holds no credentials, and a port", () => {
+    for (const text of [
+      "Connecting to http://localhost:3000…",
+      "Connecting to http://localhost:3000...",
+      "https://shop.exam…",
+      "http://[2001:db8::1]:8080…",
+      "http://[2001:db8::1…",
+      "https://a.example/a:b…",
+      "https://a.example/docs/getting-started…",
+      // Not cut: a made-up port in a manual.
+      "Open http://localhost:PORT, then sign in.",
+    ]) {
+      expect(redactText(text)).toBe(text);
+    }
+  });
+
   it("redacts credential shapes that are not inside a URL", () => {
     const text = `token ${JWT} key ${AWS_KEY_ID} gh ${GH_TOKEN} anthropic ${ANTHROPIC_KEY}`;
     const out = redactText(text);

@@ -76,19 +76,42 @@ export function secretPattern(values: Iterable<string>): RegExp | null {
   return all.length > 0 ? new RegExp(all.join("|"), "g") : null;
 }
 
+/** A shorter beginning of a value is left where a text was cut: two letters are the start of many words. */
+const BEGINNING_MIN = 3;
+/** What says that a text was cut, also in JSON, with what a cut left of a percent code before it. */
+const CUT = "(?:%[0-9A-Fa-f]?)?(?=\\[?(?:…|\\.\\.\\.|\\\\{1,8}u2026))";
+
+/**
+ * Finds the beginning of `value` right before the mark of a cut: a text is
+ * often cut before it comes here, and the value with it. A short beginning
+ * counts only where it begins a word, as a short value does.
+ */
+function beginningPattern(value: string): RegExp | null {
+  const chars = /\p{Cs}/u.test(value) ? [] : [...value].map(writings);
+  if (chars.length <= BEGINNING_MIN) return null;
+  const upTo = (from: number): string => chars.slice(from).reduceRight((rest, char) => `(?:${char}${rest})?`, "");
+  const long = chars.length > WHOLE_WORD_BELOW ? `${chars.slice(0, WHOLE_WORD_BELOW).join("")}${upTo(WHOLE_WORD_BELOW)}${CUT}|` : "";
+  return new RegExp(`${long}${WORD_START}${chars.slice(0, BEGINNING_MIN).join("")}${upTo(BEGINNING_MIN)}${CUT}`, "g");
+}
+
 const known = new Set<string>();
 let pattern: RegExp | null = null;
+/** One for each value, the longest value first. Together in one pattern, long ones would be too large for it. */
+let beginnings: { of: string; pattern: RegExp }[] = [];
 
 /** From now on `value` is taken out of everything PixelCheck says or writes. */
 export function neverShow(value: string): void {
   if (known.has(value)) return;
   known.add(value);
   pattern = secretPattern(known);
+  const start = beginningPattern(value);
+  if (start) beginnings = [...beginnings, { of: value, pattern: start }].sort((a, b) => b.of.length - a.of.length);
 }
 
-/** `text` without the values given to {@link neverShow}. */
+/** `text` without the values given to {@link neverShow}, or the beginning of one where it was cut. */
 export function withoutKnownSecrets(text: string): string {
-  return pattern ? text.replace(pattern, "[REDACTED]") : text;
+  if (!pattern) return text;
+  return beginnings.reduce((left, start) => left.replace(start.pattern, "[REDACTED]"), text.replace(pattern, "[REDACTED]"));
 }
 
 /** The name of a file that is there is no secret of a page, though `/home/test` has a password in it that is `test`. */
@@ -121,4 +144,5 @@ export function replyWithoutKnownSecrets(text: string): string {
 export function _forgetKnownSecretsForTests(): void {
   known.clear();
   pattern = null;
+  beginnings = [];
 }

@@ -42,7 +42,13 @@ const CONTROLS = `<title>Controls</title><button data-testid=save>Save</button><
 <div style="height:60px;overflow:hidden"><div style="height:60px;overflow:auto"><div style="height:900px"></div><button>Scrolled to</button></div></div>
 <script>document.getElementById("shadow").attachShadow({mode:"open"}).innerHTML="<button>In shadow</button>"</script>`;
 
+/** Longer than any place it stands in shows of it. */
+const LONG_PASSWORD = "hunter2-".repeat(16);
+const ADDRESS = `https://me:${LONG_PASSWORD}@files.example/a`;
+const row = (words: string): string => `<li>${words} <button>Copy</button></li>`;
+
 const PAGES: Record<string, string> = {
+  "/addresses": `<title>Addresses</title><ul>${row(ADDRESS)}${row(`Mirror ${ADDRESS}`)}</ul><div onclick="1">${"a ".repeat(20)}${ADDRESS}</div>`,
   "/embeds": `<title>Embeds</title><iframe src="OTHER/inner"></iframe><button>Here</button>`,
   "/form": FORM,
   "/controls": CONTROLS,
@@ -127,6 +133,15 @@ describe("see with refs", () => {
       for (const file of kept) expect(file).not.toContain(secret);
     }
     expect(lines.join()).not.toContain("typed in place");
+  }, 60_000);
+
+  it("shows no part of a password in an address, however little of the address it has room for", async () => {
+    const { lines } = await look("/addresses");
+    expect(unnumbered(lines)).toEqual([
+      '[] button "Copy" near "https://files.example/a"',
+      '[] button "Copy" near "Mirror https://files.example/a"',
+      `[] clickable "${"a ".repeat(20)}https://files.example/a"`,
+    ]);
   }, 60_000);
 
   it("lists what can be used, in frames and shadow DOM too, and leaves out what cannot be seen", async () => {

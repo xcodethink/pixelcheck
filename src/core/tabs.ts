@@ -57,15 +57,25 @@ interface Watched {
 const NEW_TAB_LIMIT_MS = 3_000;
 /**
  * Chromium asks for a new tab's page before the click that opens the tab
- * ends; one click in a hundred ends up to 5 ms before that. The other
- * browsers ask up to about 10 ms after it.
+ * ends; one click in a hundred ends up to 5 ms before that.
  */
 const CHROMIUM_ASKS_WITHIN_MS = 30;
-const OTHER_BROWSERS_ASK_WITHIN_MS = 100;
+/**
+ * The other browsers ask after it: up to about 10 ms on a machine with
+ * nothing else to do, and up to 400 ms on a busy one. There the step takes
+ * long too, longer than that in every run measured, so its own time is
+ * waited, within these.
+ */
+const OTHER_BROWSERS_ASK_WITHIN_MS = { least: 100, most: 500 };
 /** On Linux WebKit starts a process for the tab first. */
 const WEBKIT_ON_LINUX_ASKS_WITHIN_MS = 500;
-const askWithin = (browser: BrowserName): number =>
-  browser === "chromium" ? CHROMIUM_ASKS_WITHIN_MS : browser === "webkit" && process.platform === "linux" ? WEBKIT_ON_LINUX_ASKS_WITHIN_MS : OTHER_BROWSERS_ASK_WITHIN_MS;
+/** How long after a step that took `stepMs` the request for a new tab's page can come. */
+function askWithin(browser: BrowserName, stepMs: number): number {
+  if (browser === "chromium") return CHROMIUM_ASKS_WITHIN_MS;
+  if (browser === "webkit" && process.platform === "linux") return WEBKIT_ON_LINUX_ASKS_WITHIN_MS;
+  const { least, most } = OTHER_BROWSERS_ASK_WITHIN_MS;
+  return Math.min(most, Math.max(least, stepMs));
+}
 /** A step that names a tab that is not there knows of it from somewhere. */
 const NAMED_TAB_ASKS_WITHIN_MS = 1_000;
 const TITLE_LIMIT_MS = 1_000;
@@ -94,8 +104,7 @@ export class Tabs {
   private readonly downloads: Downloads;
 
   private readonly context: BrowserContext | null;
-  /** How long after a step the request for a new tab's page can come. */
-  private readonly askWithinMs: number;
+  private readonly browser: BrowserName;
 
   constructor(
     private current: Page,
@@ -106,7 +115,7 @@ export class Tabs {
     this.context = typeof context?.pages === "function" ? context : null;
     this.downloads = opts.downloads ?? new Downloads();
     this.stops.push(() => this.downloads.stop());
-    this.askWithinMs = askWithin(browserNameOf(current));
+    this.browser = browserNameOf(current);
     this.watch(current, opts.consoleErrors);
     if (!this.context || !context) return;
     for (const page of context.pages()) this.watch(page);
@@ -237,7 +246,7 @@ export class Tabs {
   }
 
   /** Wait until no new tab is on its way, at most `limitMs`. One can still be asked for in the first `askWithinMs`. */
-  private async arrival(limitMs: number, askWithinMs = this.askWithinMs): Promise<void> {
+  private async arrival(limitMs: number, askWithinMs: number): Promise<void> {
     const began = Date.now();
     const passed = (): number => Date.now() - began;
     while ((this.awaited.size > 0 && passed() < limitMs) || (this.opened.length === 0 && passed() < Math.min(askWithinMs, limitMs))) {
@@ -249,11 +258,12 @@ export class Tabs {
    * What happened since the last call: tabs that opened, downloads that
    * started, and whether the tab in use closed itself. Waits for a tab that
    * is on its way, so that it is told on the step that opened it, and after
-   * a step that `acted` on the page also for one that is still to be asked for.
+   * a step that `acted` on the page, and took `stepMs` for it, also for one
+   * that is still to be asked for.
    */
-  async news(acted: boolean): Promise<TabNews> {
+  async news(acted: boolean, stepMs = 0): Promise<TabNews> {
     const deadline = Date.now() + NEW_TAB_LIMIT_MS;
-    await this.arrival(NEW_TAB_LIMIT_MS, acted ? undefined : 0);
+    await this.arrival(NEW_TAB_LIMIT_MS, acted ? askWithin(this.browser, stepMs) : 0);
     const news: TabNews = { warnings: [] };
 
     const started = this.downloads.taken();

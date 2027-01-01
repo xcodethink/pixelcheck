@@ -65,7 +65,10 @@ export const elementFacts = (el: Element, arg: { plain: string; minOpacity: numb
         parts.push(words);
         length += words.length + 1;
       }
-      return parts.join(" ").slice(0, most);
+      const all = parts.join(" ");
+      // Not cut within a word: an address that holds a password is known by
+      // the "@" after it. The caller cuts what it shows, when that is gone.
+      return all.slice(0, most) + (/^\S{1,2000}/.exec(all.slice(most))?.[0] ?? "");
     },
   ] as const;
 

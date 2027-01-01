@@ -50,6 +50,56 @@ describe.each([
   });
 });
 
+describe("the beginning of a value, where a text was cut", () => {
+  /** What was cut, and how the text says so. */
+  const cutAt = (length: number): string => [...PASSWORD].slice(0, length).join("");
+  const lengths = Array.from({ length: [...PASSWORD].length - 3 }, (_, i) => i + 3);
+
+  it.each(lengths)("is taken out when %i characters of it are left", (length) => {
+    neverShow(PASSWORD);
+
+    expect(withoutKnownSecrets(`h2: Password ${cutAt(length)}…`)).toBe("h2: Password [REDACTED]…");
+    expect(withoutKnownSecrets(`at ${cutAt(length)}...`)).toBe("at [REDACTED]...");
+    expect(withoutKnownSecrets(JSON.stringify({ a: `${cutAt(length)}…` }))).toBe('{"a":"[REDACTED]…"}');
+    expect(withoutKnownSecrets(`?p=${encodeURIComponent(cutAt(length))}…`)).toBe("?p=[REDACTED]…");
+  });
+
+  it("is taken out when the cut went through a percent code", () => {
+    neverShow("pass/word");
+
+    for (const left of ["pass%2Fwo…", "pass%2…", "pass%…"]) expect(withoutKnownSecrets(`?p=${left}`)).toBe("?p=[REDACTED]…");
+  });
+
+  it("is taken out of the middle of a word only when it is long", () => {
+    neverShow("correct-horse");
+
+    expect(withoutKnownSecrets("xcorrect-ho… and xcorr…")).toBe("x[REDACTED]… and xcorr…");
+  });
+
+  it("is left where nothing was cut, and when it is one or two letters", () => {
+    neverShow("correct-horse");
+
+    for (const text of ["correct", "correct-h, then …", "co…", "a correct…ion"]) {
+      expect(withoutKnownSecrets(text)).toBe(text === "a correct…ion" ? "a [REDACTED]…ion" : text);
+    }
+  });
+
+  it("can be that of the longest value that is kept, up to its last character but one", () => {
+    const longest = "0123456789".repeat(100);
+    neverShow(longest);
+
+    for (const length of [3, 120, 400, 401, 999]) expect(withoutKnownSecrets(`key ${longest.slice(0, length)}…`)).toBe("key [REDACTED]…");
+  });
+
+  it("can be that of any of the values, and of two in one text", () => {
+    const [first, second, third] = ["first-", "second-", "third-"].map((word) => word.repeat(20)) as [string, string, string];
+    [second, third, first].forEach(neverShow);
+
+    for (const value of [first, second, third]) expect(withoutKnownSecrets(`key ${value.slice(0, 50)}…`)).toBe("key [REDACTED]…");
+    expect(withoutKnownSecrets(`${third.slice(0, 9)}… ${first.slice(0, 70)}...`)).toBe("[REDACTED]… [REDACTED]...");
+  });
+});
+
 it("leaves a short value where it is part of a word", () => {
   neverShow("test");
 
