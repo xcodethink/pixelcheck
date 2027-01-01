@@ -84,10 +84,19 @@ describe("the beginning of a value, where a text was cut", () => {
     }
   });
 
-  it("can be that of the longest value that is kept", () => {
-    neverShow("&é/".repeat(250));
+  it("can be that of the longest value that is kept, up to its last character but one", () => {
+    const longest = "0123456789".repeat(100);
+    neverShow(longest);
 
-    expect(withoutKnownSecrets(`key ${"&é/".repeat(40)}…`)).toBe("key [REDACTED]…");
+    for (const length of [3, 120, 400, 401, 999]) expect(withoutKnownSecrets(`key ${longest.slice(0, length)}…`)).toBe("key [REDACTED]…");
+  });
+
+  it("can be that of any of the values, and of two in one text", () => {
+    const [first, second, third] = ["first-", "second-", "third-"].map((word) => word.repeat(20)) as [string, string, string];
+    [second, third, first].forEach(neverShow);
+
+    for (const value of [first, second, third]) expect(withoutKnownSecrets(`key ${value.slice(0, 50)}…`)).toBe("key [REDACTED]…");
+    expect(withoutKnownSecrets(`${third.slice(0, 9)}… ${first.slice(0, 70)}...`)).toBe("[REDACTED]… [REDACTED]...");
   });
 });
 
