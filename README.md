@@ -33,7 +33,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xcodethink/pixelcheck/blob/main/docs/images/pixelcheck-video.mp4"><img alt="Play the video with sound, 46 seconds. Everyone builds with AI now, and it says: done. Then you open the page. On a phone the button is gone, sign up does nothing, a server error leaves the customer waiting, the revenue is not a number, and the German page is half English. With PixelCheck, the AI finds all five, fixes them, and looks again." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/pixelcheck-video.gif" width="100%"></a>
+  <a href="https://cdn.jsdelivr.net/gh/xcodethink/pixelcheck@main/docs/images/pixelcheck-video.mp4"><img alt="Play the video with sound, 46 seconds. Everyone builds with AI now, and it says: done. Then you open the page. On a phone the button is gone, sign up does nothing, a server error leaves the customer waiting, the revenue is not a number, and the German page is half English. With PixelCheck, the AI finds all five, fixes them, and looks again." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/pixelcheck-video.gif" width="100%"></a>
 </p>
 
 <p align="center"><sub>Demo pages, broken on purpose. The findings are from a real run, shortened.</sub></p>
