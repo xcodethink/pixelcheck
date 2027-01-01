@@ -451,29 +451,44 @@ export function redactUrl(input: string, givenBy?: string): string {
  */
 const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]{0,100}:\/\/[^\s"'<>`]+/gi;
 
-/** The punctuation at the end of `text` that ends a sentence rather than the URL before it. The marker's own bracket belongs to the URL. */
+/** The punctuation at the end of `text` that ends a sentence rather than the URL before it, and the mark of a cut. The marker's own bracket belongs to the URL. */
 function trailingPunctuation(text: string): string {
   let end = text.length;
-  while (end > 0 && ".,;:!?)]}".includes(text[end - 1]!) && !text.endsWith(REDACTED, end)) end--;
+  while (end > 0 && ".,;:!?)]}…".includes(text[end - 1]!) && !text.endsWith(REDACTED, end)) end--;
   return text.slice(end);
 }
+
+/** What says that a text was cut. */
+const CUT = /…|\.\.\./;
+
+/**
+ * The start of a URL that was cut in its authority, after a colon with no
+ * port behind it: that is the beginning of a password, whose `@` is gone
+ * with the rest. An IPv6 address has its colons in brackets.
+ */
+const CUT_IN_PASSWORD = /^([a-z][a-z0-9+.-]*:\/\/)(?:\[[^\]/?#]*\]|[^:[/?#]*):(?!\d{1,5}$)[^/?#]+$/i;
 
 /**
  * Return free text (a log line, a popup's body text) with credentials
  * removed: every absolute URL in it goes through {@link redactUrl}, and
  * credential-shaped values anywhere else are replaced. A URL that carries
  * nothing to remove is left exactly as written, and punctuation that ends
- * the sentence is not treated as part of the URL. Never throws.
+ * the sentence is not treated as part of the URL. A URL cut short, which
+ * ends with "…" or "...", is judged by what is left of it. Never throws.
  */
 export function redactText(text: string): string {
   if (!text) return text;
   const withUrls = text.replace(URL_IN_TEXT, (match) => {
     const trail = trailingPunctuation(match);
-    // `user:pass@` is cut as written (up to the last `@` of the authority).
-    const candidate = (trail ? match.slice(0, -trail.length) : match).replace(
-      /^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i,
-      "$1",
-    );
+    // `user:pass@` is taken out as written (up to the last `@` of the authority).
+    const withoutLogin = (url: string): string => url.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, "$1");
+    const cutAt = trail.search(CUT);
+    if (cutAt !== -1) {
+      // A password can itself end with what would end a sentence.
+      const cut = CUT_IN_PASSWORD.exec(withoutLogin(match.slice(0, match.length - trail.length + cutAt)));
+      if (cut) return cut[1]! + REDACTED + trail.slice(cutAt);
+    }
+    const candidate = withoutLogin(trail ? match.slice(0, -trail.length) : match);
     // redactUrl re-serialises the scheme, host and an empty path; keep the
     // original bytes unless a parameter or path segment was redacted.
     const redacted = redactUrl(candidate);

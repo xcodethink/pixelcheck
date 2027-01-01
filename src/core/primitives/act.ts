@@ -590,7 +590,7 @@ export async function act(opts: ActOptions): Promise<ActResult> {
           // The dialog the step was told to answer may come a moment later.
           else if (step.on_dialog) await until(() => watch.any, DIALOG_WAIT_MS);
         }
-        const news = await tabs.news(changesPage(step));
+        const news = await tabs.news(changesPage(step), result.duration_ms);
         // The page may have gone somewhere the guard refuses during the step
         // (a link it clicked, a redirect it waited through), whether or not
         // the step itself succeeded. The step then fails with what was

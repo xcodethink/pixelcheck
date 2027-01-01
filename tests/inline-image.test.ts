@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import sharp from "sharp";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { REPLY_IMAGE_MAX_BYTES, screenshotParts } from "../src/core/image.js";
 import { inlineImage, wantedPart, withInlineImage } from "../src/mcp/inline-image.js";
@@ -46,10 +46,10 @@ async function noise(width: number, height: number): Promise<Buffer> {
   return sharp(raw, { raw: { width, height, channels: 3 } }).png().toBuffer();
 }
 
-async function pageWith(png: Buffer, over: Record<string, unknown> = {}) {
-  const file = path.join(dir, "screenshot.png");
+async function pageWith(png: Buffer, over: Record<string, unknown> = {}, folder = dir) {
+  const file = path.join(folder, "screenshot.png");
   fs.writeFileSync(file, png);
-  return { status: "ok", screenshot: { path: file, sha256: "a".repeat(64) }, artifacts_dir: dir, ...over };
+  return { status: "ok", screenshot: { path: file, sha256: "a".repeat(64) }, artifacts_dir: folder, ...over };
 }
 
 /** The mean red of the first and last row of a JPEG. */
@@ -107,27 +107,6 @@ describe("the image in the reply", () => {
     );
   });
 
-  it("is one full-size part of a page 10,000 px tall; the files hold every row", async () => {
-    const height = 10_000;
-    const out = await inlineImage(await pageWith(await gradient(1280, height)), 3);
-    const info = (out.result as { inline_image?: { parts: number; y: number; rows: number; width: number } }).inline_image!;
-    expect(info).toMatchObject({ part: 3, y: 2240, rows: 1400, width: 1280, height: 1400 });
-    const [top, bottom] = await edgeReds(image(out.blocks));
-    expect(Math.abs(top - (2240 / height) * 255)).toBeLessThan(4);
-    expect(Math.abs(bottom - (3640 / height) * 255)).toBeLessThan(4);
-
-    const text = textOf(out.blocks[0]);
-    expect(text).toContain(`Image: part 3 of ${info.parts} of the screenshot (y 2240-3640 of 10000 px).`);
-    expect(text).toContain(`All parts: ${path.join(dir, "image-part-1.jpg")} to image-part-${info.parts}.jpg.`);
-    let last = 0;
-    for (let n = 1; n <= info.parts; n++) {
-      const [first, end] = await edgeReds(fs.readFileSync(path.join(dir, `image-part-${n}.jpg`)));
-      expect(first, `part ${n} starts at or above the end of the one before`).toBeLessThanOrEqual(last + 3);
-      last = end;
-    }
-    expect(last).toBeGreaterThan(251);
-  });
-
   it("is the last part when the call asks for one that does not exist, and says so", async () => {
     const out = await inlineImage(await pageWith(await gradient(400, 3000)), 9);
     expect(textOf(out.blocks[0])).toMatch(/^There is no part 9; this is the last one\. Image: part 3 of 3 /);
@@ -153,6 +132,44 @@ describe("the image in the reply", () => {
   it("says when it was scaled down", async () => {
     const out = await inlineImage(await pageWith(await gradient(1920, 1000)), 1);
     expect(textOf(out.blocks[0])).toContain("scaled to 82%, so small text may be unreadable; see with zoom shows one part larger.");
+  });
+});
+
+// Made before the clock of a test starts: on a busy machine the picture and
+// its parts alone have taken most of a test's five seconds.
+describe("the image of a page 10,000 px tall", () => {
+  const height = 10_000;
+  let folder: string;
+  let out: Awaited<ReturnType<typeof inlineImage>>;
+  let parts: number;
+
+  beforeAll(async () => {
+    folder = fs.mkdtempSync(path.join(os.tmpdir(), "inline-image-tall-"));
+    out = await inlineImage(await pageWith(await gradient(1280, height), {}, folder), 3);
+    parts = (out.result as { inline_image?: { parts: number } }).inline_image?.parts ?? 0;
+  });
+
+  afterAll(() => fs.rmSync(folder, { recursive: true, force: true }));
+
+  it("is one full-size part of it", async () => {
+    expect(out.result).toMatchObject({ inline_image: { part: 3, y: 2240, rows: 1400, width: 1280, height: 1400 } });
+    const [top, bottom] = await edgeReds(image(out.blocks));
+    expect(Math.abs(top - (2240 / height) * 255)).toBeLessThan(4);
+    expect(Math.abs(bottom - (3640 / height) * 255)).toBeLessThan(4);
+
+    const text = textOf(out.blocks[0]);
+    expect(text).toContain(`Image: part 3 of ${parts} of the screenshot (y 2240-3640 of 10000 px).`);
+    expect(text).toContain(`All parts: ${path.join(folder, "image-part-1.jpg")} to image-part-${parts}.jpg.`);
+  });
+
+  it("leaves no row out of the files", async () => {
+    let last = 0;
+    for (let n = 1; n <= parts; n++) {
+      const [first, end] = await edgeReds(fs.readFileSync(path.join(folder, `image-part-${n}.jpg`)));
+      expect(first, `part ${n} starts at or above the end of the one before`).toBeLessThanOrEqual(last + 3);
+      last = end;
+    }
+    expect(last).toBeGreaterThan(251);
   });
 });
 
