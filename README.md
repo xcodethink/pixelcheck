@@ -33,13 +33,10 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo-phone.gif">
-    <img alt="An AI assistant is asked to look at a checkout as a customer on a phone. It finds that the cookie message covers the Pay button, that a box for a €9.90-a-month club is already ticked, and that the promised free delivery costs €4.90. Asked to fix the worst problems, it changes the page, looks again, and the Pay button is there." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo.gif" width="100%">
-  </picture>
+  <a href="https://cdn.jsdelivr.net/gh/xcodethink/pixelcheck@main/docs/images/pixelcheck-video.mp4"><img alt="Play the video with sound, 46 seconds. Everyone builds with AI now, and it says: done. Then you open the page. On a phone the button is gone, sign up does nothing, a server error leaves the customer waiting, the revenue is not a number, and the German page is half English. With PixelCheck, the AI finds all five, fixes them, and looks again." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/pixelcheck-video.gif" width="100%"></a>
 </p>
 
-<p align="center"><sub>We broke this demo shop on purpose. The words are the AI's own, from two real runs, shortened.</sub></p>
+<p align="center"><sub>Demo pages, broken on purpose. The findings are from a real run, shortened.</sub></p>
 
 ## Try it now
 
@@ -86,6 +83,15 @@ For Cursor, Claude Desktop and others, see [Register with your client](#register
 ## The tests pass. On a phone, the Pay button is hidden.
 
 This is the checkout of a demo coffee shop. Its 3 tests pass, there are no script errors, and on a computer the Pay button works. We broke it in four places on purpose, and did not tell the AI. Then we asked four questions.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo-phone.gif">
+    <img alt="An AI assistant is asked to look at a checkout as a customer on a phone. It finds that the cookie message covers the Pay button, that a box for a €9.90-a-month club is already ticked, and that the promised free delivery costs €4.90. Asked to fix the worst problems, it changes the page, looks again, and the Pay button is there." src="https://raw.githubusercontent.com/xcodethink/pixelcheck/main/docs/images/demo.gif" width="100%">
+  </picture>
+</p>
+
+<p align="center"><sub>The words are the AI's own, from two real runs, shortened.</sub></p>
 
 ### "Look at it as a customer on a phone. What are the worst problems?"
 
